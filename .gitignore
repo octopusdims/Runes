@@ -1,0 +1,8 @@
+/build*/
+/*.o
+*.ppm
+.DS_Store
+
+/out/
+/docs/measurements/
+/docs/reproductions/

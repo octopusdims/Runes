@@ -1,0 +1,94 @@
+#include "metal_compiler.hpp"
+#include <runes/codegen/msl.hpp>
+#include <runes/runtime/rhi/device_interface.hpp>
+
+namespace runes::metal {
+
+std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> device,
+                       std::shared_ptr<const ir::Function> function, CompileOptions options) {
+    @autoreleasepool {
+        auto key = ir::stable_hash(*function);
+        key ^=
+            static_cast<std::uint64_t>(options.fast_math) + 0x9e3779b97f4a7c15ull + (key << 6u) + (key >> 2u);
+        {
+            std::scoped_lock lock{_cache_mutex};
+            if (const auto found = _cache.find(key); found != _cache.end()) {
+                if (auto cached = found->second.lock()) {
+                    return cached;
+                }
+            }
+        }
+
+        auto artifact = codegen::compile_msl(*function);
+        if (!artifact) {
+            return std::unexpected(artifact.error());
+        }
+        auto *source = &artifact->source;
+        NSString *source_string = [[NSString alloc] initWithBytes:source->data()
+                                                           length:source->size()
+                                                         encoding:NSUTF8StringEncoding];
+        NSError *library_error = nil;
+        auto compile_options = [[MTLCompileOptions alloc] init];
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+        if (@available(macOS 15.0, *)) {
+            compile_options.mathMode = options.fast_math ? MTLMathModeFast : MTLMathModeSafe;
+        } else
+#endif
+        {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            compile_options.fastMathEnabled = options.fast_math;
+#pragma clang diagnostic pop
+        }
+        id<MTLLibrary> library = [device newLibraryWithSource:source_string
+                                                      options:compile_options
+                                                        error:&library_error];
+        if (library == nil) {
+            return std::unexpected(Error{
+                .code = ErrorCode::compilation_failed,
+                .message =
+                    "Metal failed to compile generated MSL: " + from_ns(library_error.localizedDescription),
+                .generated_source = *source,
+            });
+        }
+
+        NSString *function_name = [NSString stringWithUTF8String:function->name.c_str()];
+        id<MTLFunction> metal_function = [library newFunctionWithName:function_name];
+        if (metal_function == nil) {
+            return std::unexpected(Error{
+                .code = ErrorCode::compilation_failed,
+                .message = "generated Metal library does not contain " + function->name,
+                .generated_source = *source,
+            });
+        }
+        NSError *pipeline_error = nil;
+        id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:metal_function
+                                                                                  error:&pipeline_error];
+        if (state == nil) {
+            return std::unexpected(Error{
+                .code = ErrorCode::compilation_failed,
+                .message = "Metal failed to create compute pipeline: " +
+                           from_ns(pipeline_error.localizedDescription),
+                .generated_source = *source,
+            });
+        }
+
+        auto pipeline = std::make_shared<MetalPipeline>();
+        pipeline->owner = owner;
+        pipeline->device_id = owner->device_id();
+        pipeline->backend = detail::BackendKind::metal;
+        pipeline->binding_layout = std::move(artifact->bindings);
+        pipeline->function = std::move(function);
+        pipeline->generated_source = std::move(*source);
+        pipeline->library = library;
+        pipeline->state = state;
+        {
+            std::scoped_lock lock{_cache_mutex};
+            _cache[key] = pipeline;
+        }
+        return pipeline;
+    }
+}
+
+} // namespace runes::metal

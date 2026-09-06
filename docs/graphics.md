@@ -1,0 +1,214 @@
+# Graphics reference
+
+[Manual index](README.md) · [API index](api.md#graphics)
+
+Include `runes/graphics.hpp` and link `Runes::Graphics`. The optional module
+records vertex/fragment IR, validates typed contracts, and submits indexed
+raster commands through the shared runtime. Its bundled execution backend is
+Metal; shader recording and internal offline MSL generation can be built
+without Metal.
+
+## Devices and resources
+
+`graphics::create_device(compute_device)` returns
+`expected<graphics::Device, Error>` and shares that exact compute device.
+`graphics_device.compute_device()` returns a handle to it. The no-argument
+factory creates a Metal device and then a graphics view. A foreign or
+unsupported backend is rejected rather than emulated by the interpreter.
+
+Allocate geometry, render targets and shader resources through the same device:
+
+| Operation | Resource |
+| --- | --- |
+| `create_vertex_buffer<Vertex>(span<const Vertex>)` | `VertexBuffer<Vertex>`; `Vertex` must be trivially copyable |
+| `create_index_buffer<Index>(span<const Index>)` | `IndexBuffer<Index>`; index type is `uint16_t` or `uint32_t` |
+| `create_render_target(width, height)` | RGBA32F `RenderTarget` |
+| `create_depth_target(width, height)` | Depth32F `DepthTarget` |
+| `create_buffer/create_uniform/create_texture2d/create_sampler` | Shared runtime resource types |
+
+Geometry creation uploads initial data and returns a handle directly; allocation
+or initialization failures can throw. `VertexBuffer` and `IndexBuffer` expose
+`size()`. `RenderTarget` exposes `width()`, `height()`, `download()`, and a mutable
+`texture()` reference for compute/sampling. Its synchronous download uses the
+owning default stream, with the [runtime ordering rules](runtime.md#readback-and-synchronous-access).
+`DepthTarget` exposes its extent but has no public download operation.
+
+## Stage interfaces
+
+`StageIO<Fields...>` declares stage inputs and outputs. Semantic/location pairs
+must be unique. Names label contracts; stage linkage uses locations and types.
+
+| Field | Role |
+| --- | --- |
+| `Attribute<Name, T, Location>` | Vertex input attribute |
+| `Varying<Name, T, Location>` | Vertex output / fragment input |
+| `Position` | Required `float4` clip-space vertex output |
+| `Color<Attachment, T>` | Fragment output; current native output is `Color<0, float4>` |
+| `EmptyIO` | No declared input fields |
+
+For example:
+
+```cpp
+using namespace runes;
+using namespace runes::graphics;
+
+using VIn = StageIO<Attribute<"position", float2, 0u>>;
+using VOut = StageIO<Position>;
+using FOut = StageIO<Color<0u, float4>>;
+
+auto vertex = make_vertex_shader<VIn, VOut>(
+    [](VertexInput<VIn> input, VertexOutput<VOut> output) {
+        const auto p = input.get<0u>();
+        output.position(dsl::make_float4(dsl::extract<0u>(p),
+                                        dsl::extract<1u>(p), 0.0f, 1.0f));
+    });
+auto fragment = make_fragment_shader<EmptyIO, FOut>(
+    [](FragmentInput<EmptyIO>, FragmentOutput<FOut> output) {
+        output.color(float4{1.0f, 0.5f, 0.0f, 1.0f});
+    });
+```
+
+`VertexInput::get<Location>()` reads a declared attribute; `vertex_id()` and
+`instance_id()` provide scalar unsigned builtins. `VertexOutput::position`
+writes position and `set<Location>` writes a declared varying.
+`FragmentInput::get<Location>` reads a varying and `FragmentOutput::color`
+writes the declared color. Fragment varying inputs must match vertex outputs
+in type and location.
+
+Shader definitions run synchronously during construction. They use the same
+expressions, locals and structured control flow as compute where the stage
+allows them. They expose `build_error`, `ir_function`, `ir_ptr`, and `dump_ir`.
+Closure types must be trivially copyable; runtime resources use explicit
+contracts. Writing outputs on every relevant path is the shader author's
+responsibility; declaration compatibility alone does not establish coverage of
+all control-flow paths.
+
+## Resource contracts
+
+`Resource<Name, Proxy>` declares a slot and `ResourceContract<Slots...>` groups
+uniquely named slots. The third template parameter to `make_vertex_shader` or
+`make_fragment_shader` is the resource contract; it defaults to
+`EmptyResources`. A shader with resources receives a third argument that exposes
+`get<Name>()`, returning the corresponding DSL proxy.
+
+```cpp
+using TintResources = ResourceContract<Resource<"tint", Uniform<float4>>>;
+auto tinted = make_fragment_shader<EmptyIO, FOut, TintResources>(
+    [](FragmentInput<EmptyIO>, FragmentOutput<FOut> output, auto resources) {
+        output.color(resources.template get<"tint">().value());
+    });
+```
+
+On the host, `bind<Name>(resource)` names an existing runtime handle.
+`bind_resources<Contract>(...)` produces a `ResourceSet<Contract>` in declaration
+order. Every slot must be supplied exactly once, with a matching name, type and
+access mode. Source order of named bindings is irrelevant. Missing, duplicate,
+wrong-type or const-for-write bindings fail C++ compilation. `ResourceSet`
+retains the underlying bindings; the intermediate named binding refers to the
+supplied handle and should be consumed while that handle is alive.
+
+`RenderPipeline::bind(vertices, indices, vertex_resources, fragment_resources)`
+returns `BoundDraw`. Empty contracts permit `bind(vertices, indices)`.
+These bind operations do not return expected values; recording and submission
+perform runtime handle and ownership checks.
+
+## Vertex layouts and pipelines
+
+`VertexLayout{sizeof(Vertex)}` describes one interleaved vertex buffer.
+`attribute<T>(location, offsetof(Vertex, member))` appends a location/type/offset
+mapping. Use a standard-layout host type when using `offsetof`, respect Runes
+vector alignment, and supply a mapping for each required attribute. The layout
+stride must equal `sizeof(Vertex)`; matching locations, types and in-stride
+attribute extents are checked by graphics code generation.
+
+`graphics_device.compile<Vertex>(vertex_shader, fragment_shader, layout, desc)`
+returns `expected<RenderPipeline<Vertex, VertexResources, FragmentResources>, Error>`.
+It checks stage linkage, recording errors and layout before native pipeline
+creation. `pipeline.generated_source()` exposes the generated MSL as a view
+owned by the pipeline.
+
+`PipelineDesc` has these settings:
+
+| Setting | Values / default |
+| --- | --- |
+| `cull` | `none` (default), `front`, `back` |
+| `front_face` | `counter_clockwise` (default), `clockwise` |
+| `blend.enabled` | False by default; enables the fixed alpha blend described below |
+| `depth.enabled` | False by default |
+| `depth.write_enabled` | True by default; relevant when depth is enabled |
+| `depth.compare` | `less` (default), `less_equal`, `always` |
+
+Enabled blending computes source RGB times source alpha plus destination RGB
+times one minus source alpha; alpha uses source alpha plus destination alpha
+times one minus source alpha. Arbitrary blend factors/operations are not exposed.
+The native raster pipeline uses RGBA32F color and optional Depth32F depth.
+
+## Render recording
+
+`RenderEncoder` is move-only. `begin_pass(target, descriptor, depth)` opens a
+pass, with an optional `DepthTarget*`. Targets must have positive, matching
+extents. `RenderPassDesc` defaults to clearing color to `{0,0,0,1}`, depth to
+`1.0`, and `clear = true`. The initial viewport/scissor cover the target.
+
+`set_viewport(Viewport)` and `set_scissor(ScissorRect)` require an active pass.
+Viewport width/height must be positive, with an ordered depth range inside
+[0,1]. The scissor must have a nonzero extent and fit within the target.
+
+`draw_indexed(bound_draw, index_count, first_index = 0, instance_count = 1)`
+records indexed triangles. Both counts must be positive, the selected indices
+must be in the index buffer, and each referenced vertex must exist. A
+depth-enabled pipeline requires a depth target. An active color attachment
+cannot simultaneously be a shader texture resource in the same draw.
+
+`end_pass()` closes the pass. All these operations return
+`expected<void, Error>`. Keep the target/depth handle objects alive and unmoved
+while the pass is active: the encoder holds pointers to them during recording.
+Each recorded draw then retains the underlying resource states.
+
+Clearing is attached to the first recorded draw in a pass. A pass with no draw
+does not issue a standalone clear command. Before append/submit, close the pass
+and ensure the encoder contains draws.
+
+## Shared command submission
+
+`graphics_device.submit(render_encoder)` uses the shared default stream;
+`submit(stream, render_encoder)` selects another stream on the same device.
+Both return `expected<Submission, Error>` with the common runtime wait and
+profiling behavior.
+
+`graphics_device.append(command_encoder, render_encoder)` returns
+`expected<void, Error>` and inserts draws into an existing compute/transfer
+sequence. It consumes the render encoder and validates its commands against
+the graphics device. The enclosing sequence can then be submitted to that
+device or one of its streams.
+
+A compute dispatch can fill a sampled texture, a draw can read it and write a
+render target, and a later dispatch can read `target.texture()`. Whole-resource
+dependencies preserve that sequence without an intermediate CPU readback. All
+resources, pipelines and the submission stream must share a device.
+
+Use Runtime [swapchains](runtime.md#presentation) to present a texture.
+Window creation and input handling belong to the application; they are not
+part of the Graphics API.
+
+## Limits
+
+The bundled raster executor is Metal-only. The interpreter has no raster
+fallback. Current interfaces expose one vertex buffer, indexed triangles with
+instance counts, one `float4` color attachment and optional depth. There is no
+public MSAA configuration, stencil state, arbitrary blend equation, tessellation
+or geometry stage.
+
+Varying and attribute types must be accepted by the graphics MSL generator.
+Texture sampling uses explicit constant LOD zero. Within a shader stage, a
+sampled texture parameter cannot also use direct read/write access; sampled
+textures must have read-only access. Compute threadgroup memory/barriers and
+compute dispatch builtins are not raster-stage operations.
+
+Offline graphics emission is currently an implementation interface:
+`graphics::detail::compile_graphics_msl` returns source plus independent vertex
+and fragment binding layouts. It requires `Runes::Graphics`, but not a running
+Metal device. Its declaration is in
+`include/runes/graphics/detail/device_interface.hpp`; it carries the same
+internal compatibility boundary as other `detail` APIs. Public consumers
+normally obtain MSL through a compiled pipeline.

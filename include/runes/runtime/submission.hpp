@@ -1,0 +1,33 @@
+#pragma once
+
+#include <expected>
+#include <memory>
+#include <utility>
+
+#include <runes/error.hpp>
+#include <runes/runtime/event.hpp>
+
+namespace runes {
+
+class Submission {
+private:
+    std::shared_ptr<detail::Completion> _state;
+    explicit Submission(std::shared_ptr<detail::Completion> state)
+        : _state{std::move(state)} {}
+    friend class Device;
+    friend class Stream;
+
+public:
+    Submission() = default;
+    [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_state); }
+    [[nodiscard]] bool ready() const { return _state && _state->ready(); }
+    [[nodiscard]] Event event() const { return Event{_state}; }
+    [[nodiscard]] std::expected<void, Error> wait() const;
+    [[nodiscard]] std::expected<SubmissionProfile, Error> profile() const;
+    // May run inline if already complete, otherwise on a backend completion thread.
+    // Callbacks must be short/non-blocking; UI work must be dispatched to the UI thread.
+    // wait() guarantees work/readback completion, not that callbacks have returned.
+    [[nodiscard]] std::expected<void, Error> on_complete(CompletionCallback callback) const;
+};
+
+} // namespace runes

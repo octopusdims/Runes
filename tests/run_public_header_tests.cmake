@@ -1,0 +1,38 @@
+foreach(variable RUNES_CXX_COMPILER RUNES_INCLUDE_DIR RUNES_BINARY_DIR)
+    if(NOT DEFINED ${variable} OR "${${variable}}" STREQUAL "")
+        message(FATAL_ERROR "${variable} is required")
+    endif()
+endforeach()
+
+set(empty_source "${RUNES_BINARY_DIR}/runes-public-header-check.cpp")
+file(WRITE "${empty_source}" "// Intentionally empty.\n")
+file(GLOB_RECURSE headers LIST_DIRECTORIES FALSE
+    "${RUNES_INCLUDE_DIR}/runes/*.hpp")
+
+foreach(header IN LISTS headers)
+    set(extra_options)
+    if(header MATCHES "/dsl/sugar\\.hpp$")
+        if(NOT RUNES_DOLLAR_SYNTAX_SUPPORTED)
+            continue()
+        endif()
+        list(APPEND extra_options
+            -DRUNES_ENABLE_DOLLAR_SYNTAX=1
+            -DRUNES_DOLLAR_SYNTAX_SUPPORTED=1)
+        if(RUNES_CXX_COMPILER_ID MATCHES "Clang")
+            list(APPEND extra_options -Wno-dollar-in-identifier-extension)
+        endif()
+    endif()
+
+    execute_process(
+        COMMAND "${RUNES_CXX_COMPILER}" -std=c++23
+                -I "${RUNES_INCLUDE_DIR}"
+                ${extra_options}
+                -fsyntax-only -x c++ -include "${header}" "${empty_source}"
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE error)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR
+            "Public header is not self-contained: ${header}\n${output}\n${error}")
+    endif()
+endforeach()

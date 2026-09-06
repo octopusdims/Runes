@@ -1,0 +1,101 @@
+#include "metal_stream.hpp"
+#include "metal_command_encoder.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace runes::metal {
+
+std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue(detail::CommandList list) {
+    @autoreleasepool {
+        auto completion = std::make_shared<MetalCompletion>();
+        completion->device_id = _device_id;
+        completion->dependencies = list.waits;
+        std::scoped_lock lock{_mutex};
+        auto cb = [_queue commandBuffer];
+        if (cb == nil) {
+            return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                         .message = "Metal could not allocate a command buffer"});
+        }
+        for (const auto &wait : list.waits) {
+            auto point = std::dynamic_pointer_cast<MetalCompletion>(wait);
+            if (!point) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "event is not a Metal completion point"});
+            }
+            [cb encodeWaitForEvent:point->event value:point->value];
+        }
+
+        std::vector<id<MTLFence>> fences(list.commands.size(), nil);
+        for (const auto &dependency : list.dependencies) {
+            if (fences[dependency.before] == nil) {
+                fences[dependency.before] = [_device newFence];
+                if (fences[dependency.before] == nil) {
+                    return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                                 .message = "Metal could not allocate a dependency fence"});
+                }
+            }
+        }
+        MetalCommandEncoder encoder{_device};
+        std::vector<MetalCommandEncoder::PendingReadback> readbacks;
+        for (std::size_t i = 0; i < list.commands.size(); ++i) {
+            std::vector<void *> waits;
+            for (const auto &dependency : list.dependencies) {
+                if (dependency.after == i) {
+                    auto fence = (__bridge void *)fences[dependency.before];
+                    if (std::find(waits.begin(), waits.end(), fence) == waits.end()) {
+                        waits.push_back(fence);
+                    }
+                }
+            }
+            detail::NativeCommandContext context{detail::BackendKind::metal, _device_id, (__bridge void *)cb,
+                                                 waits, (__bridge void *)fences[i]};
+            auto result = encoder.encode(list.commands[i], context, readbacks);
+            if (!result) {
+                return std::unexpected(result.error());
+            }
+        }
+
+        completion->event = _timeline;
+        completion->value = ++_value;
+        [cb encodeSignalEvent:_timeline value:completion->value];
+        auto retained = std::make_shared<detail::CommandList>(std::move(list));
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> finished) {
+          @autoreleasepool {
+              (void)retained; // Commands retain resources, pipelines, and upload staging through
+                              // completion.
+              if (finished.status == MTLCommandBufferStatusError) {
+                  completion->finish(
+                      std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                            .message = "Metal command buffer failed: " +
+                                                       from_ns(finished.error.localizedDescription)}));
+                  // Failed GPU work must not strand streams waiting for its event.
+                  if (completion->event.signaledValue < completion->value) {
+                      completion->event.signaledValue = completion->value;
+                  }
+                  return;
+              }
+              for (const auto &readback : readbacks) {
+                  if (readback.row_bytes == 0) {
+                      std::memcpy(readback.result->bytes.data(), readback.staging.contents,
+                                  readback.result->bytes.size());
+                  } else {
+                      for (std::size_t y = 0; y < readback.height; ++y) {
+                          std::memcpy(readback.result->bytes.data() + y * readback.tight_row_bytes,
+                                      static_cast<const std::byte *>(readback.staging.contents) +
+                                          y * readback.row_bytes,
+                                      readback.tight_row_bytes);
+                      }
+                  }
+              }
+              const auto gpu_ms = (finished.GPUEndTime - finished.GPUStartTime) * 1000.0;
+              completion->finish({}, std::isfinite(gpu_ms) && gpu_ms > 0 ? std::optional<double>{gpu_ms}
+                                                                         : std::nullopt);
+          }
+        }];
+        [cb commit]; // Commit while holding the stream lock: order is defined before returning.
+        return completion;
+    }
+}
+
+} // namespace runes::metal

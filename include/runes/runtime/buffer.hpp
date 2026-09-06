@@ -1,0 +1,152 @@
+#pragma once
+
+#include <cstddef>
+#include <cstring>
+#include <expected>
+#include <memory>
+#include <mutex>
+#include <source_location>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include <runes/runtime/rhi/resource.hpp>
+
+namespace runes {
+
+template<DslPrimitive T>
+class Buffer {
+private:
+    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+                  "bool buffer elements are deferred beyond Runes v0.1");
+    std::shared_ptr<detail::BufferState> _state;
+
+    explicit Buffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
+    friend class Device;
+
+public:
+    using value_type = T;
+
+    Buffer() = default;
+
+    [[nodiscard]] std::size_t size(
+        const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("buffer", where);
+        return _state ? _state->count : 0u;
+    }
+    [[nodiscard]] bool empty(
+        const std::source_location &where = std::source_location::current()) const {
+        return size(where) == 0u;
+    }
+
+    [[nodiscard]] std::expected<void, Error> upload(
+        std::span<const T> values,
+        const std::source_location &where = std::source_location::current()) {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state || values.size() != _state->count) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "buffer upload size does not match allocation"});
+        }
+        return detail::upload_buffer(_state, std::as_bytes(values));
+    }
+
+    [[nodiscard]] std::expected<void, Error> upload(
+        std::span<T> values,
+        const std::source_location &where = std::source_location::current()) {
+        return upload(std::span<const T>{values.data(), values.size()}, where);
+    }
+
+    [[nodiscard]] std::expected<std::vector<T>, Error> download(
+        const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "cannot download from an empty buffer handle"});
+        }
+        std::vector<T> result(_state->count);
+        auto bytes = detail::download_buffer(_state, 0, _state->size_bytes());
+        if (!bytes) { return std::unexpected(bytes.error()); }
+        if (!bytes->empty()) { std::memcpy(result.data(), bytes->data(), bytes->size()); }
+        return result;
+    }
+
+    [[nodiscard]] std::expected<T, Error> read(
+        std::size_t index,
+        const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state || index >= _state->count) {
+            return std::unexpected(Error{.code = ErrorCode::out_of_bounds,
+                                         .message = "host buffer read is out of bounds"});
+        }
+        T value{};
+        auto bytes = detail::download_buffer(_state, index * sizeof(T), sizeof(T));
+        if (!bytes) { return std::unexpected(bytes.error()); }
+        std::memcpy(&value, bytes->data(), sizeof(T));
+        return value;
+    }
+
+    [[nodiscard]] std::expected<void, Error> write(
+        std::size_t index, const T &value,
+        const std::source_location &where = std::source_location::current()) {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state || index >= _state->count) {
+            return std::unexpected(Error{.code = ErrorCode::out_of_bounds,
+                                         .message = "host buffer write is out of bounds"});
+        }
+        return detail::upload_buffer(_state, std::as_bytes(std::span{&value, 1}), index * sizeof(T));
+    }
+
+    [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept {
+        return _state;
+    }
+
+    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
+        return detail::ResourceBinding{.kind = ir::ParameterKind::buffer,
+                                       .buffer = _state};
+    }
+};
+
+template<DslPrimitive T>
+class UniformValue {
+private:
+    std::shared_ptr<detail::BufferState> _state;
+    explicit UniformValue(std::shared_ptr<detail::BufferState> state)
+        : _state{std::move(state)} {}
+    friend class Device;
+
+public:
+    using value_type = T;
+    UniformValue() = default;
+
+    [[nodiscard]] std::expected<void, Error> update(
+        const T &value,
+        const std::source_location &where = std::source_location::current()) {
+        detail::reject_host_access_during_recording("uniform", where);
+        if (!_state) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "cannot update an empty uniform"});
+        }
+        return detail::upload_buffer(_state, std::as_bytes(std::span{&value, 1}));
+    }
+
+    [[nodiscard]] std::expected<T, Error> read(
+        const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("uniform", where);
+        if (!_state) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "cannot read an empty uniform"});
+        }
+        T value{};
+        auto bytes = detail::download_buffer(_state, 0, sizeof(T));
+        if (!bytes) { return std::unexpected(bytes.error()); }
+        std::memcpy(&value, bytes->data(), sizeof(T));
+        return value;
+    }
+
+    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
+        return detail::ResourceBinding{.kind = ir::ParameterKind::uniform,
+                                       .buffer = _state};
+    }
+};
+
+} // namespace runes

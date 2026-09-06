@@ -1,0 +1,254 @@
+# Runtime reference
+
+[Manual index](README.md) · [API index](api.md#runtime)
+
+The runtime coordinates device-owned resources, compiled kernels, ordered
+submission and completion. Include `runes/runtime.hpp` for the common API and a
+backend header to create an executable device.
+
+## Devices and backends
+
+`interpreter::create_device()` returns `Device` directly.
+`metal::create_device()` returns `std::expected<Device, Error>` and can fail when
+a Metal device is unavailable. `Device::valid()`, `id()`, `name()`, and
+`capabilities()` expose identity and execution limits. Capabilities include
+threadgroup dimensions, total threads, shared memory, partial groups, native
+graphics, presentation and GPU timing.
+
+`Context` is an explicit registry of already-linked factories. Its
+`DeviceFactory` type is `std::function<std::expected<Device, Error>()>`.
+`register_backend(name, factory)` rejects empty names, missing factories and
+duplicate names. `create_device(name)` rejects unknown names or an invalid
+returned device. `registered_backends()` returns sorted names. Registry access
+is mutex-protected; a factory is called outside the registry lock.
+
+```cpp
+runes::Context context;
+auto registered = context.register_backend("cpu", runes::interpreter::create_device);
+if (!registered) { throw std::runtime_error(registered.error().describe()); }
+auto created = context.create_device("cpu");
+if (!created) { throw std::runtime_error(created.error().describe()); }
+auto device = std::move(*created);
+```
+
+The registry does not discover or load dynamic plugins. A default-constructed
+`Device` is invalid. Operations requiring an allocation or capabilities throw
+`std::logic_error` on such a handle; compile/stream/submission operations report
+errors through their expected results.
+
+## Resource ownership
+
+Buffers, textures, uniforms and samplers are shared-ownership handles. Each
+resource and compiled pipeline belongs to one device instance. Even two devices
+of the same backend cannot directly exchange resources, pipelines or events.
+Shared validation rejects foreign-device commands on submission. Typed binding
+checks additionally reject incompatible resource types and const handles for
+write parameters during C++ compilation.
+
+Resources remain resident in their backend across submissions. Recorded commands
+retain their resources and pipelines; releasing an application handle after
+submission does not invalidate in-flight work. The resource state retains its
+device owner. Avoid keeping raw implementation pointers beyond that ownership.
+Sharing a handle does not synchronize concurrent data access.
+
+## Resource creation
+
+| Device operation | Result | Contract |
+| --- | --- | --- |
+| `create_buffer<T>(count)` | `Buffer<T>` | Allocate primitive non-bool elements |
+| `create_buffer<T>(span<const T>)` | `expected<Buffer<T>, Error>` | Allocate and synchronously upload initial elements |
+| `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive value |
+| `create_texture2d<float4>(width, height)` | `Texture2D<float4>` | Allocate RGBA32F pixels |
+| `create_sampler(SamplerDesc)` | `Sampler` | Nearest/linear filter; clamp-to-edge/repeat addressing |
+
+Counts and offsets for public buffer operations are in elements. Bound buffer
+counts must fit the 32-bit DSL address space. Texture upload/download uses a
+flat row-major array with exactly `width * height` pixels. A nonempty texture
+extent is required for dispatch and presentation.
+
+`SamplerDesc` defaults to nearest filtering and clamp-to-edge in both axes.
+Allocation APIs retain C++ exceptions: oversized checked buffer/texture
+allocations throw `std::length_error`, allocation failures may throw
+`std::bad_alloc`, and synchronous initialization helpers returning raw handles
+can throw `std::runtime_error` for transfer failures. An expected return does
+not suppress allocation exceptions raised before that result is constructed.
+
+## Compilation and binding
+
+`Device::compile(kernel, CompileOptions{})` returns an expected typed
+`ComputePipeline<Dimensions, ParameterTuple>`. Recording errors propagate from
+`build_error()`. `CompileOptions::fast_math` defaults to false; the Metal
+compiler uses it and includes it in its device-local cache key. The interpreter
+accepts the option but does not alter its execution for it.
+
+Calling `pipeline(resources...)` returns a `BoundKernel`, not an expected
+result. Its constraints enforce resource count, types and writable bindings.
+The call retains handles; actual handle validity, dispatch shape and device
+ownership are checked during recording/submission. `generated_source()` returns
+a string view of interpreter IR or Metal MSL whose lifetime follows the
+pipeline. Independent MSL emission is described in
+[architecture](architecture.md#msl-lowering).
+
+## Command recording
+
+`CommandEncoder` is move-only. Populate it, check operation results, and move it
+into `Device::submit` or `Stream::submit`. Submission consumes the encoder;
+empty or already-finished encoders are rejected. Do not record concurrently
+into one encoder.
+
+| Operation | Result | Meaning |
+| --- | --- | --- |
+| `dispatch(bound, DispatchSize, ThreadgroupSize)` | `expected<void, Error>` | Record compute; default group is `{64, 1, 1}` |
+| `dispatch(bound, count, group_size)` | `expected<void, Error>` | 1D convenience, group size defaults to 64 |
+| `copy(source, target, count, source_offset, target_offset)` | `expected<void, Error>` | Buffer copy; offsets default to zero |
+| `upload(buffer, values, offset)` | `expected<void, Error>` | Copy a host span into command-owned storage immediately; offset defaults to zero |
+| `update(uniform, value)` | `expected<void, Error>` | Record a snapshot of a uniform update |
+| `upload(texture, pixels)` | `expected<void, Error>` | Record an entire texture upload |
+| `download(buffer)` / `download(texture)` | `expected<Readback<T>, Error>` | Record full readback into owned storage |
+| `present(swapchain, image)` | `expected<bool, Error>` | Record display or report temporary drawable absence |
+
+Use `DispatchSize::one/two/three` to construct extents. Every dispatch/group
+axis must be positive. For 1D kernels, y/z must be one; for 2D, z must be one.
+Submission checks device group/shared-memory limits and partial-group support;
+Metal also checks the concrete pipeline's maximum threads per group.
+
+Copy ranges are checked without overflowing offset-plus-count arithmetic.
+Partially overlapping in-place copies at different offsets are rejected;
+identical ranges are permitted. A zero-count copy records no command. Upload
+spans may be changed or released after successful recording because commands
+own their snapshots.
+
+The runtime tracks whole-resource read-after-write, write-after-read, and
+write-after-write dependencies within each command list. Aliases within a
+command are merged. This tracks all outstanding readers; it does not infer
+cross-stream synchronization, texture subresources, or byte-range independence.
+
+## Streams and events
+
+Each device has a lazily created default stream and can create additional
+streams. Each stream submits in queue order. Independently scheduled streams
+must explicitly synchronize conflicting resource accesses.
+
+| Operation | Result and behavior |
+| --- | --- |
+| `Device::default_stream()` / `create_stream()` | `expected<Stream, Error>` |
+| `Device::submit(commands)` | `expected<Submission, Error>` on the default stream |
+| `Stream::submit(commands)` | `expected<Submission, Error>` on that stream |
+| `Stream::signal()` | `expected<Event, Error>` for an immutable completion point |
+| `Stream::wait(event)` | `expected<Submission, Error>`; enqueue a wait without blocking the caller |
+| `Stream::synchronize()` | `expected<void, Error>`; host-wait for a new completion point |
+| `Submission::event()` | `Event` associated with that submission |
+| `Event::wait()` / `ready()` | Host wait returning `expected<void, Error>` / boolean poll |
+
+To order two streams on the same device, obtain the producer submission's
+`event()`, successfully enqueue `consumer_stream.wait(event)`, and then submit
+consumer work on that stream. An event is a fixed point: later producer work
+does not extend it. Reusing it preserves the same wait. Cross-device events and
+empty events are rejected. If multiple host threads submit to one stream, use
+host synchronization when the relative call order matters.
+
+## Readback and synchronous access
+
+`Readback<T>` owns its staging/result storage. `ready()` polls completion;
+`wait()` returns `expected<vector<T>, Error>`. A readback with no submitted
+command reports an error rather than blocking indefinitely. Rejected submissions
+attach their failure to associated readbacks.
+
+A readback recorded after a dispatch on the same encoder observes that
+sequence's writes:
+
+```cpp
+// commands already contains a dispatch writing output; stream owns that device.
+auto readback = commands.download(output);
+if (!readback) { throw std::runtime_error(readback.error().describe()); }
+auto submitted = stream.submit(std::move(commands));
+if (!submitted) { throw std::runtime_error(submitted.error().describe()); }
+auto values = readback->wait();
+if (!values) { throw std::runtime_error(values.error().describe()); }
+```
+
+`Buffer::upload/download/read/write`, `UniformValue::update/read`, and
+`Texture2D::upload/download` are synchronous convenience APIs using the owner's
+**default stream**. Buffer `upload` requires exactly the allocated element count;
+use command upload for partial ranges. These helpers do not automatically wait
+for independent streams. Wait for the relevant producer submission first,
+enqueue its event on the default stream, or record the transfer on the original
+stream. Avoid blocking transfer helpers from a completion callback.
+
+## Completion and profiling
+
+`Submission::wait()` returns `expected<void, Error>` and `ready()` polls it.
+`profile()` waits and returns `expected<SubmissionProfile, Error>`:
+
+- `elapsed_ms`: host time from backend enqueue to final completion publication,
+  including queue/dependency waits, excluding prior recording/validation.
+- `gpu_ms`: optional whole-command-buffer GPU time. Metal includes transfers,
+  compute and any render/display work; Interpreter reports no value.
+
+`on_complete(CompletionCallback)` returns `expected<void, Error>` for callback
+registration. The callback receives `expected<SubmissionProfile, Error>`.
+Registration with an invalid submission or empty callback fails. A valid
+registration is notified at most once, including registration racing completion.
+Already-complete submissions may invoke the callback synchronously during
+registration; otherwise it runs on the thread publishing completion, such as a
+CPU worker or Metal completion callback thread.
+
+Callbacks must be short and non-blocking. Dispatch UI work to the UI thread and
+capture state with a sufficient lifetime. Callback exceptions are isolated.
+`wait()` guarantees work/readback completion, but does not guarantee that user
+callbacks have returned. Code needing drained statistics callbacks must track
+that separately. Execution/dependency errors are propagated through wait,
+profile and callback results. Backend completion joining is specified in
+[backend contracts](backends.md#completion-and-threading).
+
+## Presentation
+
+Presentation is a Runtime capability and does not require the Graphics module.
+`NativeSurface` is an opaque tagged handle: the current native path uses
+`SurfaceKind::cocoa_view` and an application-owned Cocoa view. Window creation,
+input and view lifetime belong to the application. Keep the view alive and
+attached while presenting, and serialize swapchain configuration and present
+recording on its UI thread.
+
+`Device::create_swapchain(surface, options)` returns `expected<Swapchain, Error>`.
+`SwapchainOptions` defaults to 1x1 drawable pixels, VSync on, and three buffers.
+Extents must be positive and the buffer count at least two; the Metal
+implementation accepts two or three buffers and 1..16384 pixels per axis.
+`resize(width, height)` and
+`set_vsync(enabled)` return expected results. `options()` and `device_id()`
+inspect the handle. Drawable sizes are pixels, not Cocoa points.
+
+`commands.present(swapchain, image)` requires an open encoder, a valid swapchain
+and a nonempty RGBA32F texture from the same device. A successful `true` means a
+present command was recorded. A successful `false` means no drawable is
+available: discard the frame's encoder and retry on a later UI tick. An error
+is distinct from temporary absence. Recorded commands retain their acquired
+drawable and input texture until completion.
+
+Present declares a texture read in the same dependency graph as compute and
+transfers. Metal samples the image into its native drawable; differing image
+and drawable extents are allowed. There is no implicit host readback. A backend
+without presentation returns `unsupported` for a valid request.
+
+## Errors and diagnostics
+
+`Error` contains `code`, `message`, `location`, `node_id`, and optionally
+`generated_source`; `describe()` formats the diagnostic. Locations/IR node IDs
+are populated where available, rather than guaranteed for every runtime error.
+
+| Error code | Typical source |
+| --- | --- |
+| `invalid_program`, `type_mismatch`, `invalid_control_flow` | Malformed IR, incompatible operations, illegal recording/submission sequence |
+| `invalid_binding` | Invalid handles, ownership/type mismatch, capability or range-contract failure |
+| `out_of_bounds` | Buffer/array/index/texture access or copy range outside storage |
+| `divergent_barrier` | Unsupported barrier placement or early-exit interaction |
+| `backend_unavailable` | Missing backend/device or invalid device operation |
+| `compilation_failed` | Native source or pipeline compilation |
+| `execution_failed` | Execution, dependency, conversion or native command failure |
+| `unsupported` | Operation or capability absent from this implementation |
+
+C++ constraints reject many type/access errors before runtime. Recording
+errors appear in `build_error()`. Compile, command recording, submission,
+registration and completion have their own expected results; success at an
+earlier stage does not imply execution succeeded. Allocation and raw-handle
+initialization exceptions remain part of the API as described above.

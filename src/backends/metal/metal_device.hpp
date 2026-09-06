@@ -1,0 +1,31 @@
+#pragma once
+
+#include "metal_compiler.hpp"
+#include <runes/runtime/rhi/device_interface.hpp>
+
+namespace runes::metal {
+
+class MetalDevice final : public detail::DeviceImpl {
+    __strong id<MTLDevice> _device;
+    MetalCompiler _compiler;
+
+  public:
+    explicit MetalDevice(id<MTLDevice> device) : _device{device} {}
+    detail::BackendKind kind() const noexcept override { return detail::BackendKind::metal; }
+    std::string name() const override;
+    void *native_handle() const noexcept override { return (__bridge void *)_device; }
+    DeviceCapabilities capabilities() const noexcept override;
+    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override;
+    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override;
+    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter filter, detail::AddressMode u,
+                                                         detail::AddressMode v) override;
+    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
+    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
+    create_swapchain(NativeSurface surface, SwapchainOptions options) override;
+    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+    compile(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
+        return _compiler.compile(shared_from_this(), _device, std::move(function), options);
+    }
+};
+
+} // namespace runes::metal

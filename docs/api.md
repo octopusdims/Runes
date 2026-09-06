@@ -1,0 +1,117 @@
+# API index
+
+[Manual index](README.md)
+
+This index maps major interface families to headers and their reference
+contracts. Template signatures are abbreviated; the headers define exact
+constraints and overloads. Names are in `runes` unless qualified otherwise.
+
+## Header entry points
+
+| Include | Exposes | Link target for implementation |
+| --- | --- | --- |
+| `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
+| `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
+| `runes/interpreter.hpp` | Runtime and CPU device factory | `Runes::Interpreter` |
+| `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
+| `runes/codegen.hpp`, `runes/codegen/msl.hpp` | Compute MSL generation and reflection | `Runes::CodegenMSL` |
+| `runes/graphics.hpp` | Raster stage/resource contracts, buffers, shaders, pipelines, encoders and device | `Runes::Graphics` |
+| `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
+| `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
+
+Headers do not enable optional compiled components. See
+[component availability](build.md#components). Fine-grained semantic headers can
+be included independently; standard umbrellas do not include the sugar header.
+
+## Types and diagnostics
+
+| Header | Symbols | Contract |
+| --- | --- | --- |
+| `runes/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
+| `runes/error.hpp` | `ErrorCode`, `SourceLocation`, `Error::describe` | [Errors](runtime.md#errors-and-diagnostics) |
+| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.1.0 |
+
+## DSL
+
+Recording names live in `runes::dsl`; the syntax umbrella re-exports the main
+types, control-flow functions and builtins in `runes`. Vector/matrix construction
+and extraction helpers can be qualified with `runes::dsl`.
+
+| Header under `runes/dsl/` | Symbols | Contract |
+| --- | --- | --- |
+| `func.hpp` | `Kernel1D/2D/3D`, `build_error`, `ir_function`, `ir_ptr`, `dump_ir` | [Recording model](dsl.md#recording-model) |
+| `expr.hpp`, `var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
+| `operators.hpp` | Arithmetic/comparison/boolean operators, `cast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
+| `sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
+| `resource.hpp`, `arg.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
+| `builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
+| `local.hpp`, `shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
+| `atomic.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
+| `func.hpp`, `struct.hpp` | `Callable`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
+
+## Runtime
+
+| Header under `runes/runtime/` | Symbols | Contract |
+| --- | --- | --- |
+| `context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
+| `device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
+| `buffer.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access) |
+| `image.hpp`, `sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode` | [Resources](runtime.md#resource-creation) |
+| `shader.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
+| `command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
+| `stream.hpp`, `event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
+| `readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |
+| `submission.hpp`, `profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
+| `surface.hpp`, `swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
+| `rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
+| `rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
+
+Backend factories are `interpreter::create_device()` from
+`runes/interpreter.hpp` and `metal::create_device()` from `runes/metal.hpp`.
+Their return types differ: `Device` versus `expected<Device, Error>`.
+
+## Graphics
+
+All entries below live in `runes::graphics`.
+
+| Header under `runes/graphics/` | Symbols | Contract |
+| --- | --- | --- |
+| `stage_io.hpp` | `FixedString`, `Attribute`, `Varying`, `Position`, `Color`, `StageIO`, `EmptyIO`, stage input/output proxies | [Stage interfaces](graphics.md#stage-interfaces) |
+| `resource.hpp` | `Resource`, `ResourceContract`, `EmptyResources`, `bind`, `bind_resources`, `ResourceSet` | [Resource contracts](graphics.md#resource-contracts) |
+| `raster_shader.hpp` | `VertexShader`, `FragmentShader`, `make_vertex_shader`, `make_fragment_shader`, recording diagnostics/IR | [Stage interfaces](graphics.md#stage-interfaces) |
+| `vertex_attribute.hpp` | `VertexAttributeDesc`, `VertexLayout::attribute/stride/attributes` | [Vertex layouts](graphics.md#vertex-layouts-and-pipelines) |
+| `raster_state.hpp` | `PipelineDesc`, `CullMode`, `FrontFace`, `BlendState`, `DepthState`, `CompareFunction` | [Pipeline state](graphics.md#vertex-layouts-and-pipelines) |
+| `buffer.hpp` | `VertexBuffer`, `IndexBuffer`, `GraphicsIndex`, `RenderTarget`, `DepthTarget` | [Devices and resources](graphics.md#devices-and-resources) |
+| `raster_pipeline.hpp` | `RenderPipeline`, `BoundDraw`, `bind`, `generated_source` | [Binding](graphics.md#resource-contracts) |
+| `render_pass.hpp`, `viewport.hpp` | `RenderPassDesc`, `Viewport`, `ScissorRect` | [Render recording](graphics.md#render-recording) |
+| `command_encoder.hpp` | `RenderEncoder`, begin/end pass, viewport/scissor, indexed draw and dependency count | [Render recording](graphics.md#render-recording) |
+| `device.hpp`, `submission.hpp` | Graphics `Device`, factories, allocation/compile/append/submit; shared `Submission` | [Shared submission](graphics.md#shared-command-submission) |
+
+## IR and code generation
+
+| Header | Symbols | Contract |
+| --- | --- | --- |
+| `runes/ir.hpp` | `ir::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
+| `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `ir::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
+| `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
+| `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |
+
+## Implementation interfaces
+
+Publicly installed implementation declarations are useful to backend authors,
+but their `detail` types do not promise stable source or binary compatibility.
+Avoid using them for ordinary application resource access.
+
+| Header group | Principal interfaces | Contract |
+| --- | --- | --- |
+| `runes/dsl/detail/function_builder.hpp` | `FunctionBuilder`, `BuilderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
+| `runes/runtime/rhi/device_interface.hpp` | `DeviceImpl`, `submit_commands` | [Device/backend contracts](backends.md#devices-resources-and-pipelines) |
+| `runes/runtime/rhi/resource.hpp`, `pipeline.hpp` | Resource states/descriptors/bindings, `PipelineImpl` | [Ownership and storage](backends.md#devices-resources-and-pipelines) |
+| `runes/runtime/rhi/command.hpp`, `stream_interface.hpp` | `CommandList`, resource usage/dependencies, validation, `StreamImpl`, `ExtensionCommand`, `NativeCommandContext` | [Commands and extensions](backends.md#commands-and-extensions) |
+| `runes/runtime/rhi/completion.hpp` | `Completion`, `ReadbackState` | [Completion and threading](backends.md#completion-and-threading) |
+| `runes/runtime/rhi/swapchain_interface.hpp` | `SwapchainImpl` | [Presentation contracts](backends.md#commands-and-extensions) |
+| `runes/graphics/detail/device_interface.hpp` | `GraphicsDeviceImpl`, draw/pipeline states, `GraphicsMslArtifact`, `compile_graphics_msl`, `generate_graphics_msl` | [Graphics implementation boundary](graphics.md#limits) |
+
+Native Objective-C++ implementation headers remain under `src/backends/metal`
+and are not installed.

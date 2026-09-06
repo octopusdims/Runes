@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.25)
+project(RunesConsumer LANGUAGES CXX)
+
+find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax)
+
+enable_testing()
+option(RUNES_TEST_DOLLAR_SYNTAX "Test the optional dollar syntax consumer" ON)
+if(RUNES_TEST_DOLLAR_SYNTAX)
+    add_executable(runes-consumer main.cpp)
+    target_link_libraries(runes-consumer PRIVATE
+        Runes::Interpreter
+        Runes::DollarSyntax)
+    add_test(NAME external.consumer COMMAND runes-consumer)
+endif()
+
+add_executable(runes-portable-consumer portable.cpp)
+target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
+add_test(NAME external.portable_consumer COMMAND runes-portable-consumer)
+
+if(TARGET Runes::Metal)
+    add_executable(runes-metal-only-consumer metal.cpp)
+    target_link_libraries(runes-metal-only-consumer PRIVATE Runes::Metal)
+    add_test(NAME external.metal_only_consumer COMMAND runes-metal-only-consumer)
+    set_tests_properties(external.metal_only_consumer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
+
+if(TARGET Runes::Graphics)
+    add_executable(runes-graphics-consumer graphics.cpp)
+    target_link_libraries(runes-graphics-consumer PRIVATE Runes::Graphics)
+    add_test(NAME external.graphics_consumer COMMAND runes-graphics-consumer)
+    set_tests_properties(external.graphics_consumer PROPERTIES SKIP_RETURN_CODE 77)
+endif()

@@ -1,0 +1,208 @@
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <source_location>
+#include <type_traits>
+#include <utility>
+
+#include <runes/dsl/builtin.hpp>
+#include <runes/dsl/var.hpp>
+
+namespace runes::dsl {
+
+template<typename T, ir::Access Access>
+class BufferArg {
+private:
+    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+                  "bool buffer elements are not supported in Runes v0.1");
+    detail::FunctionBuilder *_builder{nullptr};
+    std::uint32_t _parameter{0};
+
+    friend struct detail::function_traits<void>;
+    BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter) noexcept
+        : _builder{&builder}, _parameter{parameter} {}
+
+public:
+    using element_type = T;
+    static constexpr ir::Access access = Access;
+
+    BufferArg() = delete;
+
+    [[nodiscard]] Expr<std::uint32_t> size(
+        const std::source_location &where = std::source_location::current()) const {
+        return Expr<std::uint32_t>{*_builder,
+                                   _builder->buffer_size(_parameter, SourceLocation::current(where))};
+    }
+
+    [[nodiscard]] Expr<T> read(
+        const Expr<std::uint32_t> &index,
+        const std::source_location &where = std::source_location::current()) const
+        requires(Access != ir::Access::write) {
+        return Expr<T>{*_builder, _builder->buffer_read(_parameter, index.node(),
+                                                        ir::type_of<T>(),
+                                                        SourceLocation::current(where))};
+    }
+
+    template<typename I>
+        requires(!detail::is_dsl_value_v<I> && std::convertible_to<I, std::uint32_t> &&
+                 Access != ir::Access::write)
+    [[nodiscard]] Expr<T> read(I index,
+                               const std::source_location &where = std::source_location::current()) const {
+        return read(detail::literal_expr<std::uint32_t>(static_cast<std::uint32_t>(index)), where);
+    }
+
+    template<typename V>
+        requires(Access != ir::Access::read &&
+                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+    void write(const Expr<std::uint32_t> &index, V &&value,
+               const std::source_location &where = std::source_location::current()) const {
+        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        _builder->buffer_write(_parameter, index.node(), expression.node(),
+                               SourceLocation::current(where));
+    }
+
+    template<typename V>
+        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
+                 Access == ir::Access::read_write &&
+                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+    [[nodiscard]] Expr<T> atomic_fetch_add(
+        const Expr<std::uint32_t> &index, V &&value,
+        const std::source_location &where = std::source_location::current()) const {
+        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        return Expr<T>{*_builder,
+                       _builder->atomic_fetch_add(_parameter, index.node(), expression.node(),
+                                                  ir::type_of<T>(),
+                                                  SourceLocation::current(where))};
+    }
+
+public:
+    BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter,
+              std::in_place_t) noexcept
+        : _builder{&builder}, _parameter{parameter} {}
+};
+
+template<typename T>
+using BufferRead = BufferArg<T, ir::Access::read>;
+template<typename T>
+using BufferWrite = BufferArg<T, ir::Access::write>;
+template<typename T>
+using BufferReadWrite = BufferArg<T, ir::Access::read_write>;
+
+template<DslPrimitive T>
+class Uniform {
+private:
+    detail::FunctionBuilder *_builder{nullptr};
+    std::uint32_t _parameter{0};
+
+public:
+    using element_type = T;
+    static constexpr ir::Access access = ir::Access::read;
+
+    Uniform() = delete;
+    Uniform(detail::FunctionBuilder &builder, std::uint32_t parameter,
+            std::in_place_t) noexcept
+        : _builder{&builder}, _parameter{parameter} {}
+
+    [[nodiscard]] Expr<T> value(
+        const std::source_location &where = std::source_location::current()) const {
+        return Expr<T>{*_builder,
+                       _builder->uniform_read(_parameter, ir::type_of<T>(),
+                                              SourceLocation::current(where))};
+    }
+
+    [[nodiscard]] operator Expr<T>() const { return value(); }
+};
+
+class SamplerRef {
+private:
+    detail::FunctionBuilder *_builder{nullptr};
+    std::uint32_t _parameter{0};
+
+public:
+    SamplerRef() = delete;
+    SamplerRef(detail::FunctionBuilder &builder, std::uint32_t parameter,
+               std::in_place_t) noexcept
+        : _builder{&builder}, _parameter{parameter} {}
+
+    [[nodiscard]] detail::FunctionBuilder &builder() const noexcept { return *_builder; }
+    [[nodiscard]] std::uint32_t parameter() const noexcept { return _parameter; }
+};
+
+template<typename T, ir::Access Access>
+class TextureArg {
+private:
+    static_assert(std::same_as<T, float4>,
+                  "Runes v0.1 textures currently expose float4 pixels");
+    detail::FunctionBuilder *_builder{nullptr};
+    std::uint32_t _parameter{0};
+
+public:
+    using element_type = T;
+    static constexpr ir::Access access = Access;
+
+    TextureArg() = delete;
+    TextureArg(detail::FunctionBuilder &builder, std::uint32_t parameter,
+               std::in_place_t) noexcept
+        : _builder{&builder}, _parameter{parameter} {}
+
+    [[nodiscard]] BuiltinUInt3 size(
+        const std::source_location &where = std::source_location::current()) const {
+        const auto location = SourceLocation::current(where);
+        return BuiltinUInt3{
+            .x = Expr<std::uint32_t>{*_builder,
+                                     _builder->texture_size(_parameter, 0u, location)},
+            .y = Expr<std::uint32_t>{*_builder,
+                                     _builder->texture_size(_parameter, 1u, location)},
+            .z = detail::literal_expr<std::uint32_t>(1u, location),
+        };
+    }
+
+    [[nodiscard]] Expr<T> read(
+        const Expr<uint2> &coordinate,
+        const std::source_location &where = std::source_location::current()) const
+        requires(Access != ir::Access::write) {
+        return Expr<T>{*_builder,
+                       _builder->texture_read(_parameter, coordinate.node(),
+                                              ir::type_of<T>(),
+                                              SourceLocation::current(where))};
+    }
+
+    template<typename V>
+        requires(Access != ir::Access::read &&
+                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+    void write(const Expr<uint2> &coordinate, V &&value,
+               const std::source_location &where = std::source_location::current()) const {
+        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        _builder->texture_write(_parameter, coordinate.node(), expression.node(),
+                                SourceLocation::current(where));
+    }
+
+    template<typename L>
+        requires(Access != ir::Access::write &&
+                 (detail::is_dsl_value_v<L> || std::convertible_to<L, float>))
+    [[nodiscard]] Expr<T> sample_level(
+        const SamplerRef &sampler, const Expr<float2> &uv, L &&lod,
+        const std::source_location &where = std::source_location::current()) const {
+        if (&sampler.builder() != _builder) {
+            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
+                                              .message = "texture and sampler belong to different kernels"}};
+        }
+        auto level = detail::as_expr<float>(std::forward<L>(lod));
+        return Expr<T>{*_builder,
+                       _builder->texture_sample_level(
+                           _parameter, sampler.parameter(), uv.node(), level.node(),
+                           ir::type_of<T>(), SourceLocation::current(where))};
+    }
+};
+
+template<typename T>
+using TextureRead = TextureArg<T, ir::Access::read>;
+template<typename T>
+using TextureWrite = TextureArg<T, ir::Access::write>;
+template<typename T>
+using TextureReadWrite = TextureArg<T, ir::Access::read_write>;
+
+
+} // namespace runes::dsl

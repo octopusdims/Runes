@@ -1,0 +1,84 @@
+#include <runes/graphics.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <span>
+
+using namespace runes;
+using namespace runes::graphics;
+
+struct Vertex {
+    float2 position;
+    float4 color;
+};
+
+using VIn = StageIO<Attribute<"position", float2, 0u>,
+                    Attribute<"color", float4, 1u>>;
+using VOut = StageIO<Position, Varying<"color", float4, 0u>>;
+using FIn = StageIO<Varying<"color", float4, 0u>>;
+using FOut = StageIO<Color<0u, float4>>;
+
+int main() {
+    auto vertex = make_vertex_shader<VIn, VOut>(
+        [](VertexInput<VIn> input, VertexOutput<VOut> output) {
+            const auto p = input.get<0u>();
+            output.position(dsl::make_float4(dsl::extract<0u>(p),
+                                             dsl::extract<1u>(p), 0.0f, 1.0f));
+            output.set<0u>(input.get<1u>());
+        });
+    auto fragment = make_fragment_shader<FIn, FOut>(
+        [](FragmentInput<FIn> input, FragmentOutput<FOut> output) {
+            output.color(input.get<0u>());
+        });
+    auto device_result = graphics::create_device();
+    if (!device_result) {
+        std::cerr << device_result.error().describe() << '\n';
+        return 1;
+    }
+    auto device = std::move(*device_result);
+    VertexLayout layout{sizeof(Vertex)};
+    layout.attribute<float2>(0u, offsetof(Vertex, position))
+          .attribute<float4>(1u, offsetof(Vertex, color));
+    auto pipeline = device.compile<Vertex>(vertex, fragment, layout);
+    if (!pipeline) {
+        std::cerr << pipeline.error().describe() << '\n';
+        return 1;
+    }
+
+    const std::array<Vertex, 3> vertices{
+        Vertex{{-0.8f, -0.8f}, {1, 0, 0, 1}},
+        Vertex{{ 0.8f, -0.8f}, {0, 1, 0, 1}},
+        Vertex{{ 0.0f,  0.8f}, {0, 0, 1, 1}},
+    };
+    const std::array<std::uint16_t, 3> indices{0u, 1u, 2u};
+    auto vb = device.create_vertex_buffer<Vertex>(std::span{vertices});
+    auto ib = device.create_index_buffer<std::uint16_t>(std::span{indices});
+    auto target = device.create_render_target(256u, 256u);
+    RenderEncoder encoder;
+    if (!encoder.begin_pass(target) ||
+        !encoder.draw_indexed(pipeline->bind(vb, ib), 3u) ||
+        !encoder.end_pass()) {
+        return 1;
+    }
+    auto submission = device.submit(std::move(encoder));
+    if (!submission || !submission->wait()) { return 1; }
+    auto pixels = target.download();
+    if (!pixels) { return 1; }
+
+    std::ofstream image{"triangle.ppm", std::ios::binary};
+    image << "P6\n256 256\n255\n";
+    for (const auto &pixel : *pixels) {
+        for (std::size_t channel = 0; channel < 3u; ++channel) {
+            const auto value = static_cast<unsigned char>(
+                std::clamp(pixel[channel], 0.0f, 1.0f) * 255.0f);
+            image.write(reinterpret_cast<const char *>(&value), 1);
+        }
+    }
+    std::cout << "wrote triangle.ppm\n\n--- graphics MSL ---\n"
+              << pipeline->generated_source();
+}
+

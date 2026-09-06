@@ -1,0 +1,16 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/RunesTargets.cmake")
+
+foreach(_runes_component Core Runtime CodegenMSL Interpreter Metal Graphics DollarSyntax)
+    if(TARGET "Runes::${_runes_component}")
+        set("Runes_${_runes_component}_FOUND" TRUE)
+    else()
+        set("Runes_${_runes_component}_FOUND" FALSE)
+    endif()
+endforeach()
+
+check_required_components(Runes)

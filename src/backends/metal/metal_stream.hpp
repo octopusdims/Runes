@@ -1,0 +1,23 @@
+#pragma once
+
+#include "metal_resource.hpp"
+#include <runes/runtime/rhi/stream_interface.hpp>
+
+namespace runes::metal {
+
+class MetalStream final : public detail::StreamImpl {
+    DeviceId _device_id;
+    __strong id<MTLDevice> _device;
+    __strong id<MTLCommandQueue> _queue;
+    __strong id<MTLSharedEvent> _timeline;
+    std::mutex _mutex;
+    std::uint64_t _value{0};
+
+  public:
+    MetalStream(DeviceId device_id, id<MTLDevice> device, id<MTLCommandQueue> queue,
+                id<MTLSharedEvent> timeline)
+        : _device_id{device_id}, _device{device}, _queue{queue}, _timeline{timeline} {}
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override;
+};
+
+} // namespace runes::metal

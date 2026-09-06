@@ -1,0 +1,18 @@
+file(GLOB_RECURSE public_headers "${RUNES_SOURCE_DIR}/include/runes/runtime/*.hpp")
+set(portable_sources ${public_headers}
+    "${RUNES_SOURCE_DIR}/examples/fractal/fractal.hpp"
+    "${RUNES_SOURCE_DIR}/examples/fractal/fractal.cpp")
+foreach(source IN LISTS portable_sources)
+    file(READ "${source}" content)
+    if(content MATCHES "#import|Metal/Metal|AppKit/|QuartzCore/|id<MTL|CAMetalLayer")
+        message(FATAL_ERROR "Native graphics API leaked into portable source: ${source}")
+    endif()
+endforeach()
+file(READ "${RUNES_SOURCE_DIR}/examples/platform/cocoa_fractal_window.mm" window)
+if(window MATCHES "Metal/Metal|QuartzCore/|CAMetalLayer|id<MTL|native_handle|implementation\\(|ExtensionCommand")
+    message(FATAL_ERROR "Cocoa window adapter contains backend implementation details")
+endif()
+file(READ "${RUNES_SOURCE_DIR}/CMakeLists.txt" targets)
+if(targets MATCHES "add_library\\(runes_metal src/backends/metal\\.mm")
+    message(FATAL_ERROR "Metal backend was collapsed into the old monolithic source")
+endif()

@@ -1,0 +1,54 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <expected>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+#include <runes/error.hpp>
+#include <runes/runtime/rhi/device_info.hpp>
+#include <runes/runtime/profiling.hpp>
+
+namespace runes::detail {
+
+struct Completion : std::enable_shared_from_this<Completion> {
+    DeviceId device_id{0};
+    std::promise<std::expected<void, Error>> promise;
+    std::shared_future<std::expected<void, Error>> future{promise.get_future().share()};
+    std::atomic_bool completed{false};
+    // Backends must set dependencies BEFORE making the submission executable.
+    std::vector<std::shared_ptr<Completion>> dependencies;
+    virtual ~Completion() = default;
+
+    void finish(std::expected<void, Error> result = {}, std::optional<double> gpu_ms = {});
+    void on_complete(CompletionCallback callback) const;
+    [[nodiscard]] std::expected<SubmissionProfile, Error> profile() const;
+    [[nodiscard]] bool ready() const {
+        return future.wait_for(std::chrono::seconds{0}) == std::future_status::ready;
+    }
+    [[nodiscard]] std::expected<void, Error> wait() const {
+        return future.get();
+    }
+
+private:
+    const std::chrono::steady_clock::time_point _start{std::chrono::steady_clock::now()};
+    mutable std::mutex _callback_mutex;
+    mutable std::vector<CompletionCallback> _callbacks;
+    std::optional<std::expected<SubmissionProfile, Error>> _result;
+    void publish(std::expected<void, Error> result, std::optional<double> gpu_ms);
+};
+
+struct ReadbackState {
+    mutable std::mutex mutex;
+    std::shared_ptr<Completion> completion;
+    std::vector<std::byte> bytes;
+};
+
+[[nodiscard]] std::expected<std::vector<std::byte>, Error>
+readback_result(const std::shared_ptr<ReadbackState> &state);
+
+} // namespace runes::detail

@@ -1,0 +1,141 @@
+# Runes
+
+Runes is a C++23 embedded language for compute kernels, with a CPU interpreter
+and a Metal backend. C++ expressions record a typed, structured GPU intermediate
+representation; the same kernel can run on the interpreter or compile to Metal
+Shading Language. An optional graphics module adds typed raster shaders and
+shares resources and command submission with compute.
+
+## Capabilities
+
+- Explicit 1D, 2D, and 3D SIMT dispatch, structured control flow, and reusable
+  recording-time callables.
+- 32-bit integer and floating-point values, booleans, vectors, square float
+  matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
+- Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered
+  streams, events, and asynchronous readback.
+- Deterministic interpreter execution with source-located diagnostics; runtime
+  MSL compilation and device-local pipeline caching on Metal.
+- Optional indexed raster drawing, typed stage I/O, named resource contracts,
+  compute/render resource sharing, and runtime swapchain presentation.
+
+The current version is **0.1.0**. Supported backends are Interpreter and Metal.
+Language and backend limits are documented in the [developer manual](docs/README.md).
+
+## Build and test
+
+Requires CMake 3.25+ and a compiler **and standard library** with C++23 support,
+including `std::expected`. Metal requires an Apple platform with the native
+frameworks and a usable Metal device. The macOS window examples also require
+AppKit. The interpreter can be built without Metal or Graphics.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Metal is enabled by default on Apple platforms. Graphics, tests, and examples
+are enabled by default; window examples and microbenchmarks are opt-in.
+For an interpreter-only build, add
+`-DRUNES_ENABLE_METAL=OFF -DRUNES_ENABLE_GRAPHICS=OFF` when configuring.
+See [build and integration](docs/build.md) for all options and components.
+
+## Example
+
+This complete program doubles four values on the CPU and checks the result.
+Save it as `main.cpp` in a separate application directory, such as
+`../runes-app` relative to the Runes source directory.
+
+```cpp
+#include <runes/interpreter.hpp>
+
+#include <array>
+#include <iostream>
+#include <span>
+#include <utility>
+#include <vector>
+
+int main() {
+    using namespace runes;
+
+    Kernel1D double_values = [](BufferRead<float> input,
+                                BufferWrite<float> output) {
+        const auto i = dispatch_id().x;
+        if_(i < output.size(), [&] {
+            output.write(i, input.read(i) * 2.0f);
+        });
+    };
+
+    auto device = interpreter::create_device();
+    const std::array<float, 4> values{1.0f, 2.0f, 3.0f, 4.0f};
+    auto input = device.create_buffer<float>(std::span{values});
+    if (!input) { return 1; }
+    auto output = device.create_buffer<float>(values.size());
+
+    auto pipeline = device.compile(double_values);
+    if (!pipeline) {
+        std::cerr << pipeline.error().describe() << '\n';
+        return 2;
+    }
+    CommandEncoder commands;
+    if (!commands.dispatch((*pipeline)(*input, output), 4u)) { return 3; }
+    auto submission = device.submit(std::move(commands));
+    if (!submission || !submission->wait()) { return 4; }
+
+    auto result = output.download();
+    if (!result) { return 5; }
+    for (float value : *result) { std::cout << value << ' '; }
+    std::cout << '\n';
+    return *result == std::vector<float>{2.0f, 4.0f, 6.0f, 8.0f} ? 0 : 6;
+}
+```
+
+`if_` records device control flow. Ordinary C++ `if` and `for` execute while
+recording the kernel. Optional `$if`, `$for`, and related macros require both
+`<runes/dsl/sugar.hpp>` and `Runes::DollarSyntax`; this example needs neither.
+See [DSL reference](docs/dsl.md) for their semantics and compiler requirements.
+
+## Install and integrate
+
+From the Runes source directory, install the build:
+
+```sh
+cmake --install build --prefix "$PWD/build/install"
+```
+
+Place this `CMakeLists.txt` beside the example's `main.cpp`:
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(RunesExample LANGUAGES CXX)
+
+find_package(Runes 0.1 REQUIRED COMPONENTS Interpreter)
+add_executable(runes-example main.cpp)
+target_link_libraries(runes-example PRIVATE Runes::Interpreter)
+```
+
+Then, from the Runes source directory:
+
+```sh
+cmake -S ../runes-app -B ../runes-app/build \
+  -DCMAKE_PREFIX_PATH="$PWD/build/install"
+cmake --build ../runes-app/build --parallel
+../runes-app/build/runes-example
+```
+
+The program prints `2 4 6 8` and exits successfully. Exported targets carry the
+C++23 requirement and their dependencies. Other targets include `Runes::Core`,
+`Runes::Runtime`, `Runes::CodegenMSL`, `Runes::Metal`, `Runes::Graphics`, and
+`Runes::DollarSyntax`; optional targets must be enabled in the installed build.
+
+## Documentation
+
+The [developer manual](docs/README.md) covers the [API index](docs/api.md),
+[DSL](docs/dsl.md), [runtime](docs/runtime.md), [graphics](docs/graphics.md),
+[architecture and IR](docs/architecture.md), and
+[backend implementation](docs/backends.md).
+[Examples and benchmarks](docs/examples.md) describes the existing executables,
+including the live fractal window and its headless benchmark.
+
+Runes is distributed under the [MIT License](LICENSE).

@@ -1,0 +1,75 @@
+# Runes developer manual
+
+This manual describes the interfaces and implementation contracts of Runes
+0.1.0. It is organized by subject for application developers, library
+maintainers, and backend implementers. The [project README](../README.md)
+contains a complete executable example.
+
+## Contents
+
+| Reference | Coverage |
+| --- | --- |
+| [Build and integration](build.md) | Requirements, CMake options, exported components, installation, verification |
+| [API index](api.md) | Header entry points and major types and functions |
+| [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
+| [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
+| [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
+| [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
+| [Backends](backends.md) | Interpreter and Metal internals, RHI interfaces, backend extension requirements |
+| [Examples and benchmarks](examples.md) | Runnable examples, benchmark commands, timing definitions and interpretation |
+
+## Finding a contract
+
+| Task | Reference |
+| --- | --- |
+| Choose headers and link targets | [API entry points](api.md#header-entry-points), [components](build.md#components) |
+| Distinguish host execution from device recording | [Recording model](dsl.md#recording-model) |
+| Share data between commands or streams | [Resource ownership](runtime.md#resource-ownership), [ordering](runtime.md#streams-and-events) |
+| Diagnose invalid programs or execution failures | [Errors and diagnostics](runtime.md#errors-and-diagnostics) |
+| Use raster and compute together | [Shared command submission](graphics.md#shared-command-submission) |
+| Present a compute texture | [Presentation](runtime.md#presentation) |
+| Understand generated code and cache keys | [MSL lowering](architecture.md#msl-lowering), [structural hashing](architecture.md#structural-hashing) |
+| Implement an additional backend | [Backend contracts](backends.md#backend-contracts), [integration requirements](backends.md#integration-and-validation) |
+| Interpret a performance measurement | [Timing definitions](examples.md#timing-definitions) |
+
+## Conventions and boundaries
+
+Names in `runes` describe application-facing types; recording APIs also live in
+`runes::dsl` and are re-exported through the DSL umbrella. Raster APIs use
+`runes::graphics`. Unless a listing includes `main`, code fragments describe a
+local operation and assume the surrounding resources and error handling exist.
+The complete README program can be compiled as written.
+
+File paths shown in code spans identify locations in a source checkout. Only
+manual pages and the project README/License are linked relatively, so the same
+navigation works after installation under `share/doc/Runes`.
+
+Backend contracts in `detail` and `runtime/rhi` are implementation interfaces;
+they do not provide a stable binary plugin ABI. Public header availability does
+not imply that every backend supports every operation. Check
+[backend capabilities](backends.md#capability-matrix) and the specific API's
+constraints. Unsupported language features are listed in
+[DSL limits](dsl.md#current-limits).
+
+## Maintaining this manual
+
+Keep this manual organized by subject: build and integration, API, DSL,
+runtime, graphics, architecture, backends, and runnable examples. Each contract
+has one owning page; other pages link to it. Update that page with the feature
+or behavior it describes. The root README introduces the project and links here.
+
+Commit public contracts, build requirements, lasting design rationale,
+reproducible example and benchmark instructions, licenses, and third-party
+notices. Keep regression tests and reusable benchmark programs in their source
+directories.
+
+Keep local investigation notes, review reports, acceptance tables, machine
+snapshots, timing samples, logs, generated IR/assembly, and one-off diagnostic
+scripts under the ignored `out/` directory. They are working artifacts, not
+manual pages or commit attachments. Extract an enduring contract or regression
+test before discarding a diagnostic experiment. Do not add dated reports to
+the manual; record measurements separately with their source and build context.
+
+The installed manual contains this index and the eight topic pages above.
+Adding a manual page requires updating this index and the explicit CMake
+install list.

@@ -1,0 +1,144 @@
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+
+#include <runes/runtime/buffer.hpp>
+#include <runes/runtime/command_encoder.hpp>
+#include <runes/runtime/image.hpp>
+#include <runes/runtime/rhi/device_interface.hpp>
+#include <runes/runtime/sampler.hpp>
+#include <runes/runtime/shader.hpp>
+#include <runes/runtime/submission.hpp>
+#include <runes/runtime/stream.hpp>
+#include <runes/runtime/swapchain.hpp>
+
+namespace runes {
+
+class Device {
+private:
+    std::shared_ptr<detail::DeviceImpl> _impl;
+
+    [[nodiscard]] detail::DeviceImpl &require_impl() const {
+        if (!_impl) { throw std::logic_error{"cannot allocate resources on an invalid device"}; }
+        return *_impl;
+    }
+
+public:
+    Device() = default;
+    explicit Device(std::shared_ptr<detail::DeviceImpl> impl) : _impl{std::move(impl)} {}
+
+    [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_impl); }
+    [[nodiscard]] std::string name() const { return _impl ? _impl->name() : "invalid"; }
+    [[nodiscard]] DeviceId id() const noexcept { return _impl ? _impl->device_id() : 0; }
+    [[nodiscard]] DeviceCapabilities capabilities() const { return require_impl().capabilities(); }
+    [[nodiscard]] const std::shared_ptr<detail::DeviceImpl> &implementation() const noexcept {
+        return _impl;
+    }
+    [[nodiscard]] std::expected<Stream, Error> create_stream() const;
+    [[nodiscard]] std::expected<Stream, Error> default_stream() const;
+    [[nodiscard]] std::expected<Swapchain, Error> create_swapchain(
+        NativeSurface surface, SwapchainOptions options = {}) const;
+
+    template<DslPrimitive T>
+    [[nodiscard]] Buffer<T> create_buffer(std::size_t count) const {
+        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+                      "bool buffer elements are deferred beyond Runes v0.1");
+        auto &impl = require_impl();
+        if (count > std::vector<std::byte>{}.max_size() / sizeof(T)) {
+            throw std::length_error{"buffer allocation size exceeds the storage limit"};
+        }
+        auto state = impl.create_buffer({ir::type_of<T>(), sizeof(T), count});
+        return Buffer<T>{std::move(state)};
+    }
+
+    template<typename T = float4>
+    [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width,
+                                                std::uint32_t height) const {
+        static_assert(std::same_as<T, float4>,
+                      "Runes v0.1 textures currently expose float4 pixels");
+        auto &impl = require_impl();
+        if (width != 0u && height > std::vector<std::byte>{}.max_size() / sizeof(T) / width) {
+            throw std::length_error{"texture allocation size exceeds the storage limit"};
+        }
+        auto state = impl.create_texture({width, height});
+        return Texture2D<T>{std::move(state)};
+    }
+
+    template<DslPrimitive T>
+    [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
+        auto state = require_impl().create_buffer({ir::type_of<T>(), sizeof(T), 1});
+        auto result = detail::upload_buffer(state, std::as_bytes(std::span{&value, 1}));
+        if (!result) { throw std::runtime_error{result.error().describe()}; }
+        return UniformValue<T>{std::move(state)};
+    }
+
+    [[nodiscard]] Sampler create_sampler(SamplerDesc desc = {}) const {
+        auto state = require_impl().create_sampler(
+            desc.filter == TextureFilter::linear ? detail::Filter::linear : detail::Filter::nearest,
+            desc.address_u == TextureAddressMode::repeat ? detail::AddressMode::repeat : detail::AddressMode::clamp_to_edge,
+            desc.address_v == TextureAddressMode::repeat ? detail::AddressMode::repeat : detail::AddressMode::clamp_to_edge);
+        return Sampler{std::move(state)};
+    }
+
+    template<DslPrimitive T>
+    [[nodiscard]] std::expected<Buffer<T>, Error>
+    create_buffer(std::span<const T> initial) const {
+        auto buffer = create_buffer<T>(initial.size());
+        if (auto result = buffer.upload(initial); !result) {
+            return std::unexpected(result.error());
+        }
+        return buffer;
+    }
+
+    template<typename Definition>
+    [[nodiscard]] auto compile(const dsl::Kernel1D<Definition> &kernel,
+                               CompileOptions options = {}) const
+        -> std::expected<ComputePipeline<1, typename dsl::Kernel1D<Definition>::args_tuple>, Error> {
+        return compile_kernel<1, typename dsl::Kernel1D<Definition>::args_tuple>(
+            kernel, options);
+    }
+
+    template<typename Definition>
+    [[nodiscard]] auto compile(const dsl::Kernel2D<Definition> &kernel,
+                               CompileOptions options = {}) const
+        -> std::expected<ComputePipeline<2, typename dsl::Kernel2D<Definition>::args_tuple>, Error> {
+        return compile_kernel<2, typename dsl::Kernel2D<Definition>::args_tuple>(
+            kernel, options);
+    }
+
+    template<typename Definition>
+    [[nodiscard]] auto compile(const dsl::Kernel3D<Definition> &kernel,
+                               CompileOptions options = {}) const
+        -> std::expected<ComputePipeline<3, typename dsl::Kernel3D<Definition>::args_tuple>, Error> {
+        return compile_kernel<3, typename dsl::Kernel3D<Definition>::args_tuple>(
+            kernel, options);
+    }
+
+    [[nodiscard]] std::expected<Submission, Error> submit(CommandEncoder encoder) const;
+
+private:
+    template<unsigned Dimensions, typename Tuple, typename Kernel>
+    [[nodiscard]] std::expected<ComputePipeline<Dimensions, Tuple>, Error>
+    compile_kernel(const Kernel &kernel, CompileOptions options) const {
+        if (!_impl) {
+            return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
+                                         .message = "cannot compile with an invalid device"});
+        }
+        if (kernel.build_error()) { return std::unexpected(*kernel.build_error()); }
+        auto compiled = _impl->compile(kernel.ir_ptr(), options);
+        if (!compiled) { return std::unexpected(compiled.error()); }
+        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled)};
+    }
+};
+
+} // namespace runes

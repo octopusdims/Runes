@@ -1,0 +1,285 @@
+#include <runes/interpreter.hpp>
+#include <runes/codegen/msl.hpp>
+#ifdef RUNES_TEST_METAL
+#include <runes/metal.hpp>
+#endif
+
+#include <array>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+
+using namespace runes;
+
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
+}
+template <typename T> T require(std::expected<T, Error> result) {
+    if (!result) {
+        throw std::runtime_error{result.error().describe()};
+    }
+    return std::move(*result);
+}
+void require(std::expected<void, Error> result) {
+    if (!result) {
+        throw std::runtime_error{result.error().describe()};
+    }
+}
+
+void registration(const Context::DeviceFactory &factory) {
+    Context context;
+    require(context.register_backend("test", factory));
+    check(!context.register_backend("test", factory), "duplicate backend accepted");
+    check(!context.register_backend("", factory), "empty backend name accepted");
+    check(!context.create_device("missing"), "unknown backend accepted");
+    auto a = require(context.create_device("test"));
+    auto b = require(context.create_device("test"));
+    check(a.id() != 0 && a.id() != b.id(), "device identities are not unique");
+    check(context.registered_backends() == std::vector<std::string>{"test"}, "backend enumeration failed");
+    bool rejected = false;
+    try {
+        (void)Device{}.create_buffer<float>(1);
+    } catch (const std::logic_error &) {
+        rejected = true;
+    }
+    check(rejected, "invalid device still allocates resources");
+}
+
+void binding_layouts() {
+    Kernel1D mixed = [](BufferRead<float> input, Uniform<float> scale, TextureRead<float4> image,
+                        SamplerRef sampler, BufferWrite<float> output) {
+        output.write(dispatch_id().x,
+                     input.read(dispatch_id().x) * scale.value() +
+                         extract<0>(image.sample_level(sampler, def(float2{0.5f, 0.5f}), 0.0f)));
+    };
+    auto artifact = require(codegen::compile_msl(mixed.ir_function()));
+    const std::array<unsigned, 5> slots{0, 1, 0, 0, 2};
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        check(mixed.ir_function().parameters[i].name == "arg" + std::to_string(i),
+              "parameter order is unstable");
+        check(artifact.bindings.parameters[i].slot == slots[i], "MSL layout has incorrect physical slots");
+    }
+    check(artifact.bindings.metadata_buffer_slot == 3, "metadata binding collides with user bindings");
+
+    Kernel1D empty = [] {};
+    auto function = empty.ir_function();
+    for (int i = 0; i < 20; ++i) {
+        function.parameters.push_back(
+            {.name = "sampler" + std::to_string(i), .kind = ir::ParameterKind::sampler});
+    }
+    require(ir::validate(function));
+    check(!codegen::compile_msl(function), "MSL target limits were not checked in lowering");
+    auto cpu = interpreter::create_device();
+    require(cpu.implementation()->compile(std::make_shared<const ir::Function>(function), {}));
+}
+
+void ownership(Device &a, Device &b) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 7u); };
+    auto pipeline = require(a.compile(kernel));
+    auto foreign = b.create_buffer<std::uint32_t>(4);
+    CommandEncoder wrong_resource;
+    require(wrong_resource.dispatch(pipeline(foreign), 4, 4));
+    auto ticket = require(wrong_resource.download(foreign));
+    check(!a.submit(std::move(wrong_resource)), "foreign resource accepted by same-backend device");
+    check(ticket.ready() && !ticket.wait(), "rejected submission stranded its readback");
+
+    CommandEncoder wrong_pipeline;
+    require(wrong_pipeline.dispatch(pipeline(foreign), 4, 4));
+    check(!b.submit(std::move(wrong_pipeline)), "foreign pipeline accepted");
+    auto own = a.create_buffer<std::uint32_t>(4);
+    CommandEncoder wrong_copy;
+    require(wrong_copy.copy(own, foreign, 4));
+    check(!a.submit(std::move(wrong_copy)), "cross-device copy was silently accepted");
+    auto stream_a = require(a.create_stream());
+    auto stream_b = require(b.create_stream());
+    auto event = require(stream_a.signal());
+    check(!stream_b.wait(event), "cross-device event was accepted");
+    require(event.wait());
+    check(event.ready(), "completed event is not ready");
+    check(!Event{}.wait(), "empty event wait succeeded");
+    check(!Stream{}.signal(), "invalid stream signaled an event");
+}
+
+void transfers_and_streams(Device &device) {
+    Kernel1D increment = [](BufferReadWrite<std::uint32_t> value) {
+        const auto i = dispatch_id().x;
+        value.write(i, value.read(i) + 1u);
+    };
+    auto pipeline = require(device.compile(increment));
+    auto values = device.create_buffer<std::uint32_t>(8);
+    const auto native_handle = values.state()->native_handle();
+    auto producer = require(device.create_stream());
+    auto consumer = require(device.create_stream());
+    std::array<std::uint32_t, 8> initial{1, 2, 3, 4, 5, 6, 7, 8};
+    CommandEncoder first;
+    require(first.upload(values, std::span{initial}));
+    initial.fill(999); // Upload owns a snapshot from recording time.
+    require(first.dispatch(pipeline(values), 8, 4));
+    auto submission = require(producer.submit(std::move(first)));
+    check(!first.dispatch(pipeline(values), 8, 4), "submitted encoder can still be recorded into");
+    auto point = submission.event();
+    auto wait = require(consumer.wait(point));
+    (void)wait;
+
+    for (unsigned i = 0; i < 24; ++i) {
+        CommandEncoder next;
+        require(next.dispatch(pipeline(values), 8, 4));
+        require(consumer.submit(std::move(next))); // Intentionally no host wait between submissions.
+    }
+    CommandEncoder last;
+    auto result = require(last.download(values));
+    check(!result.wait(), "unsubmitted readback should report an error, not block");
+    auto finished = require(consumer.submit(std::move(last)));
+    auto actual = require(result.wait());
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        check(actual[i] == i + 26, "stream order or cross-stream event visibility is incorrect");
+    }
+    require(finished.wait());
+    check(finished.ready() && result.ready(), "completion polling failed");
+    check(values.state()->native_handle() == native_handle,
+          "resource allocation changed between submissions");
+
+    require(require(producer.wait(finished.event())).wait());
+    require(producer.synchronize());
+    const std::array<std::uint32_t, 2> patch{80, 90};
+    CommandEncoder update;
+    require(update.upload(values, std::span<const std::uint32_t>{patch}, 3));
+    auto patched = require(update.download(values));
+    require(require(device.submit(std::move(update))).wait());
+    auto patched_values = require(patched.wait());
+    check(patched_values[2] == 28 && patched_values[3] == 80 && patched_values[4] == 90 &&
+              patched_values[5] == 31,
+          "partial upload overwrote neighboring elements");
+    require(values.write(0, 123));
+    check(require(values.read(0)) == 123, "synchronous host access does not use device storage");
+
+    auto empty = device.create_buffer<std::uint32_t>(0);
+    CommandEncoder zero;
+    require(zero.upload(empty, std::span<const std::uint32_t>{}));
+    auto empty_result = require(zero.download(empty));
+    require(require(device.submit(std::move(zero))).wait());
+    check(require(empty_result.wait()).empty(), "empty resource transfer failed");
+}
+
+void dependency_graph(Device &device) {
+    auto buffer = device.create_buffer<std::uint32_t>(1);
+    const std::array<std::uint32_t, 1> one{1}, two{2};
+    CommandEncoder commands;
+    require(commands.upload(buffer, std::span<const std::uint32_t>{one}));
+    auto read_a = require(commands.download(buffer));
+    auto read_b = require(commands.download(buffer));
+    require(commands.upload(buffer, std::span<const std::uint32_t>{two}));
+    auto read_c = require(commands.download(buffer));
+    check(commands.dependency_count() == 6, "last-writer/outstanding-readers dependencies are incomplete");
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(read_a.wait())[0] == 1 && require(read_b.wait())[0] == 1 && require(read_c.wait())[0] == 2,
+          "transfer dependencies produced incorrect snapshots");
+
+    Kernel1D alias = [](BufferWrite<std::uint32_t> out, BufferRead<std::uint32_t> in) {
+        out.write(dispatch_id().x, in.read(dispatch_id().x) + 1u);
+    };
+    auto pipeline = require(device.compile(alias));
+    CommandEncoder aliases;
+    require(aliases.dispatch(pipeline(buffer, buffer), 1, 1));
+    auto read = require(aliases.download(buffer));
+    check(aliases.dependency_count() == 1, "read alias erased a write in the same command");
+    require(require(device.submit(std::move(aliases))).wait());
+    check(require(read.wait())[0] == 3, "aliased dispatch/readback failed");
+}
+
+void texture_transfers(Device &device) {
+    auto image = device.create_texture2d<float4>(17, 3);
+    std::vector<float4> pixels(51);
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        pixels[i] = float4{static_cast<float>(i), 2, 3, 4};
+    }
+    CommandEncoder commands;
+    require(commands.upload(image, std::span<const float4>{pixels}));
+    auto result = require(commands.download(image));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(result.wait()) == pixels, "texture transfer row padding was not handled");
+
+    auto uniform = device.create_uniform<std::uint32_t>(0);
+    auto output = device.create_buffer<std::uint32_t>(1);
+    Kernel1D read_uniform = [](Uniform<std::uint32_t> value, BufferWrite<std::uint32_t> out) {
+        out.write(def(0u), value.value());
+    };
+    auto pipeline = require(device.compile(read_uniform));
+    CommandEncoder update;
+    require(update.update(uniform, 42u));
+    require(update.dispatch(pipeline(uniform, output), 1, 1));
+    auto uniform_result = require(update.download(output));
+    require(require(device.submit(std::move(update))).wait());
+    check(require(uniform_result.wait())[0] == 42u, "recorded uniform update is not ordered before dispatch");
+}
+
+void lifetime(const Context::DeviceFactory &factory) {
+    for (int iteration = 0; iteration < 4; ++iteration) {
+        Readback<std::uint32_t> result;
+        {
+            auto device = require(factory());
+            auto stream = require(device.create_stream());
+            auto output = device.create_buffer<std::uint32_t>(32);
+            Kernel1D fill = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 19u); };
+            auto pipeline = require(device.compile(fill));
+            CommandEncoder commands;
+            require(commands.dispatch(pipeline(output), 32, 8));
+            result = require(commands.download(output));
+            require(stream.submit(std::move(commands)));
+        } // Device, stream, resource, pipeline, and Submission handles all disappear before the readback
+          // wait.
+        check(require(result.wait()) == std::vector<std::uint32_t>(32, 19),
+              "in-flight resources were released too early");
+    }
+}
+
+void failed_event() {
+    auto device = interpreter::create_device();
+    auto source = require(device.create_stream());
+    auto target = require(device.create_stream());
+    Kernel1D invalid = [](BufferWrite<std::uint32_t> out) { out.write(def(99u), 1u); };
+    auto buffer = device.create_buffer<std::uint32_t>(1);
+    auto pipeline = require(device.compile(invalid));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(buffer), 1, 1));
+    auto submission = require(source.submit(std::move(commands)));
+    auto dependent = require(target.wait(submission.event()));
+    check(!dependent.wait(), "event wait lost its producer's execution failure");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        Context::DeviceFactory factory = [] { return interpreter::create_device(); };
+        if (argc > 1 && std::string_view{argv[1]} == "--metal") {
+#ifdef RUNES_TEST_METAL
+            factory = metal::create_device;
+            if (!factory()) {
+                return 77;
+            }
+#else
+            return 77;
+#endif
+        }
+        registration(factory);
+        binding_layouts();
+        auto a = require(factory());
+        auto b = require(factory());
+        ownership(a, b);
+        transfers_and_streams(a);
+        dependency_graph(a);
+        texture_transfers(a);
+        lifetime(factory);
+        failed_event();
+        std::cout << "Runtime ownership, streams, transfers, dependencies, and layouts passed.\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        return 1;
+    }
+}
