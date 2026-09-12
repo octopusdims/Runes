@@ -1,0 +1,212 @@
+#include "dsl_cost_cases.hpp"
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+
+#ifndef RUNES_BENCH_REVISION
+#define RUNES_BENCH_REVISION "unreported"
+#endif
+#ifndef RUNES_BENCH_SOURCE_DIRTY
+#define RUNES_BENCH_SOURCE_DIRTY "unreported"
+#endif
+#ifndef RUNES_BENCH_COMPILER
+#define RUNES_BENCH_COMPILER "unreported"
+#endif
+#ifndef RUNES_BENCH_BUILD_TYPE
+#define RUNES_BENCH_BUILD_TYPE "unreported"
+#endif
+
+namespace runes::bench {
+std::uint64_t consumed_results{};
+
+template<typename Operation>
+Samples measure(const Options &options, Operation operation) {
+    Samples result;
+    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+        const auto start = Clock::now();
+        auto retained = operation();
+        const auto elapsed = microseconds(Clock::now() - start);
+        // Retain returned artifacts until after the timestamp. Destruction and
+        // report formatting are outside each measured API call.
+        consumed_results += retained.size();
+        if (i >= options.warmups) result.us.push_back(elapsed);
+    }
+    return result;
+}
+
+Result run(const Workload &workload, const Options &options, const Device &device,
+           std::map<std::string, std::vector<double>> &references) {
+    auto fixture = workload.prepare(device);
+    auto program = fixture.construct();
+    Result row;
+    row.name = workload.name; row.variant = workload.variant; row.pair = workload.pair;
+    row.size = workload.size; row.depth = workload.depth;
+    row.device = device.name(); row.backend = options.backend;
+    row.callable_setup_us = fixture.callable_setup_us;
+    row.source = count_source(program); row.flat = count_flat(program);
+    row.verification = program.verify(device);
+    if (!row.pair.empty()) {
+        auto [i, inserted] = references.emplace(row.pair, row.verification.actual);
+        if (!inserted) {
+            row.equivalent_pair = equal_outputs(i->second, row.verification.actual);
+            if (!*row.equivalent_pair) throw std::runtime_error{"equivalent pair changed outputs: " + row.pair};
+        }
+    }
+    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+        auto recorded = fixture.construct();
+        if (i >= options.warmups) row.timings["construction"].us.push_back(recorded.construction_us);
+    }
+    row.timings["finalize_inclusive"] = measure(options, [&] { return finalize(program); });
+    row.msl_bytes = msl(program).size();
+    row.timings["msl_api"] = measure(options, [&] { return msl(program); });
+#ifdef RUNES_BENCH_SPIRV
+    row.spirv_available = true;
+    for (const auto &artifact : spirv(program)) {
+        row.spirv_bytes += artifact.words.size() * sizeof(std::uint32_t);
+        row.spirv_assembly_bytes += artifact.assembly.size();
+    }
+    row.timings["spirv_api"] = measure(options, [&] { return spirv(program); });
+#endif
+    row.codegen_validation = true;
+    if (options.backend == "interpreter") {
+        row.cache_status = "not_applicable: Interpreter::compile has no Runes cache";
+#ifdef RUNES_BENCH_GRAPHICS
+        if (program.layout) {
+            row.cache_status = "not_applicable: Interpreter has no graphics pipeline compiler";
+            return row;
+        }
+#endif
+        for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+            auto compiled = program.compile(device);
+            if (i >= options.warmups) row.timings["device_compile_uncached_api"].us.push_back(compiled.us);
+        }
+    } else {
+        // No commands execute on this device. Each miss pipeline is released
+        // before the next compile. Backends retain only weak cache pointers;
+        // Program and Fixture own IR/resources, never pipelines.
+        auto fresh_device = create_device(options.backend);
+        auto fresh_fixture = workload.prepare(fresh_device);
+        auto fresh_program = fresh_fixture.construct();
+        row.cache_status = "weak-cache misses with released pipelines; hits retain first pipeline; driver cache uncontrolled";
+        for (unsigned i = 0; i < options.misses; ++i) {
+            auto compiled = fresh_program.compile(fresh_device);
+            row.timings["runes_cache_miss_compile_api"].us.push_back(compiled.us);
+        }
+        auto first = fresh_program.compile(fresh_device);
+        for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+            auto compiled = fresh_program.compile(fresh_device);
+            if (i >= options.warmups) row.timings["runes_cache_hit_compile_api"].us.push_back(compiled.us);
+        }
+    }
+    return row;
+}
+
+Options arguments(int argc, char **argv) {
+    Options result;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto value = [&] {
+            if (++i >= argc) throw std::runtime_error{"missing value for " + arg};
+            return std::string{argv[i]};
+        };
+        if (arg == "--backend") result.backend = value();
+        else if (arg == "--output") result.output = value();
+        else if (arg == "--filter") result.filter = value();
+        else if (arg == "--cpu") result.cpu = value();
+        else if (arg == "--driver") result.driver = value();
+        else if (arg == "--environment") result.environment = value();
+        else if (arg == "--smoke") result.smoke = true;
+        else if (arg == "--help") {
+            std::cout << "runes-dsl-benchmark [--backend interpreter|vulkan|metal] [--smoke]\n"
+                         "  --output PREFIX  Write PREFIX.jsonl and PREFIX.md (default dsl-cost)\n"
+                         "  --filter TEXT    Select matching workload names\n"
+                         "  --cpu TEXT       Record CPU model; defaults to unspecified\n"
+                         "  --driver TEXT    Record driver version; defaults to unreported\n"
+                         "  --environment TEXT  Record OS version and run conditions\n"
+                         "Default: 3 warmups, 30 samples, 7 Runes-cache misses.\n"
+                         "Smoke: reduced sizes, 1 warmup, 2 samples and 2 misses. No GPU time is measured.\n";
+            std::exit(0);
+        } else throw std::runtime_error{"unknown argument: " + arg};
+    }
+    if (result.smoke) { result.warmups = 1; result.samples = 2; result.misses = 2; }
+    return result;
+}
+
+std::string platform() {
+#ifdef _WIN32
+    return "Windows";
+#elif defined(__APPLE__)
+    return "macOS";
+#elif defined(__linux__)
+    return "Linux";
+#else
+    return "unknown";
+#endif
+}
+
+void metadata(std::ostream &out, const Options &options, const Device &device, std::int64_t started) {
+    out << "{\"type\":\"metadata\",\"schema\":1,\"source_revision\":" << json_string(RUNES_BENCH_REVISION)
+        << ",\"source_dirty_at_configure\":" << json_string(RUNES_BENCH_SOURCE_DIRTY)
+        << ",\"run_started_unix_seconds\":" << started
+        << ",\"environment\":" << json_string(options.environment)
+        << ",\"compiler\":" << json_string(RUNES_BENCH_COMPILER)
+        << ",\"build_type\":" << json_string(RUNES_BENCH_BUILD_TYPE)
+#ifdef NDEBUG
+        << ",\"ndebug\":true"
+#else
+        << ",\"ndebug\":false"
+#endif
+        << ",\"platform\":" << json_string(platform()) << ",\"backend\":" << json_string(options.backend)
+        << ",\"device\":" << json_string(device.name()) << ",\"cpu\":" << json_string(options.cpu)
+        << ",\"driver\":" << json_string(options.driver) << ",\"fast_math\":false"
+        << ",\"warmups\":" << options.warmups << ",\"samples\":" << options.samples
+        << ",\"miss_samples\":" << options.misses << ",\"smoke\":" << (options.smoke ? "true" : "false")
+        << ",\"time_unit\":\"microseconds\",\"driver_cache\":\"uncontrolled\","
+           "\"construction_scope\":\"complete factory including Callable definitions and finalization; prebuilt synthetic Callable setup reported separately\","
+           "\"finalize_scope\":\"source validation plus expansion plus flat validation; overlaps construction\","
+           "\"codegen_scope\":\"complete APIs including validation, bindings, assembly/disassembly as applicable\","
+           "\"native_scope\":\"Device compile API, not pure driver compile; no dispatch in timing\"}\n";
+}
+} // namespace runes::bench
+
+int main(int argc, char **argv) {
+    using namespace runes::bench;
+    try {
+        const auto options = arguments(argc, argv);
+        const auto started = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto device = create_device(options.backend);
+        const auto parent = std::filesystem::path{options.output}.parent_path();
+        if (!parent.empty()) std::filesystem::create_directories(parent);
+        std::ofstream raw{options.output + ".jsonl"};
+        if (!raw) throw std::runtime_error{"cannot open output JSONL"};
+        metadata(raw, options, device, started); raw.flush();
+        std::vector<Result> results;
+        std::map<std::string, std::vector<double>> references;
+        for (const auto &workload : workloads(options.smoke)) {
+            if (!options.filter.empty() && workload.name.find(options.filter) == std::string::npos) continue;
+            std::cerr << "[dsl-cost] " << workload.name << '/' << workload.variant
+                      << " size=" << workload.size << " depth=" << workload.depth << '\n';
+            auto row = run(workload, options, device, references);
+            write_result(raw, row); raw.flush();
+            if (!raw) throw std::runtime_error{"failed to write JSONL"};
+            results.push_back(std::move(row));
+        }
+        if (results.empty()) throw std::runtime_error{"filter did not select any workloads"};
+        std::ostringstream report_metadata;
+        report_metadata << "Backend: " << options.backend << "; device: " << device.name()
+            << "; platform: " << platform() << "; CPU: " << options.cpu << "; driver: " << options.driver
+            << ". Environment: " << options.environment << ". Started (Unix seconds): " << started
+            << ".\n\nCompiler: " << RUNES_BENCH_COMPILER << "; build: " << RUNES_BENCH_BUILD_TYPE
+            << "; source dirty at configure: " << RUNES_BENCH_SOURCE_DIRTY
+            << "; fast_math: false. Warmups: " << options.warmups << "; samples: " << options.samples
+            << "; Runes-cache miss samples: " << options.misses << '.';
+        write_report(options.output + ".md", results, RUNES_BENCH_REVISION, options.smoke, report_metadata.str());
+        std::cout << results.size() << " workloads verified and measured; " << options.output
+                  << ".jsonl and " << options.output << ".md\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << "dsl-cost: " << e.what() << '\n';
+        return 1;
+    }
+}

@@ -171,8 +171,7 @@ if(RUNES_BUILD_EXAMPLES)
 endif()
 
 if(RUNES_BUILD_BENCHMARKS)
-    add_executable(runes-hash-benchmark benchmarks/stable_hash.cpp)
-    target_link_libraries(runes-hash-benchmark PRIVATE Runes::Core)
+    add_subdirectory(benchmarks)
 endif()
 
 set(RUNES_AVAILABLE_COMPONENTS)

@@ -22,6 +22,7 @@ created under the build directory's `examples` subdirectory.
 | `runes-streams` | `examples/07_streams.cpp` | Explicit backend selection, streams/events and readback; defaults to Interpreter |
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
 | `runes-reduction` | `examples/09_reduction.cpp` | Interpreter/Metal/Vulkan; exact integer group partials with host aggregation |
+| `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; Release cost measurements and JSONL/Markdown reports under `benchmarks` |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; independent of the examples option, built at build root |
 
 With tests and examples enabled, the build also produces
@@ -208,6 +209,9 @@ Interpreter output marks GPU time unavailable. The serial headless loop measures
 per-frame latency, not maximum pipelined throughput. Animated window workloads
 change over time, so their HUD is not a fixed-work performance comparison.
 
+See [DSL cost measurements](examples.md#dsl-recording-and-compilation) for construction, finalization, generated
+code and pipeline cache measurements using the same real-workload factories.
+
 ## Structural hash benchmark
 
 ```sh
@@ -223,6 +227,57 @@ it does not measure complete pipeline compilation or kernel execution. The
 text hash is a benchmark reference implementation. Record fresh results for
 the environment being evaluated rather than treating a previous run as a
 project performance guarantee.
+
+## DSL recording and compilation
+
+`runes-dsl-benchmark` measures the current DSL and shader compilation APIs. It does not optimize IR, change backends, measure GPU throughput, or estimate native machine-code size.
+
+Build the optional target in Release mode. The default runtime is the Interpreter; graphics code generation is included when Graphics is enabled. SPIR-V and native backend measurements are available only when those components were built. Shared example factories are header-only, so `RUNES_BUILD_EXAMPLES=OFF` does not disable the benchmark's real workloads.
+
+```sh
+cmake -S . -B build-cost -DCMAKE_BUILD_TYPE=Release -DRUNES_BUILD_BENCHMARKS=ON
+cmake --build build-cost --config Release --target runes-dsl-benchmark
+build-cost/benchmarks/runes-dsl-benchmark --output out/benchmarks/interpreter --cpu "CPU model"
+```
+
+On multi-configuration generators the executable is in `build-cost/benchmarks/Release/`. Windows adds `.exe`. Enable Vulkan with `RUNES_ENABLE_VULKAN=ON` and the project's documented dependency prefix, then run with `--backend vulkan`. On macOS, a Metal build accepts `--backend metal`. Supply `--driver "version"` to preserve the driver version alongside the device name. Use `--environment "OS version; run conditions"` to record the operating system version and any known power/load settings. Each run also records its start time as Unix seconds. Missing CPU, driver or environment information is explicitly reported as unspecified/unreported.
+
+`--smoke` reduces workload sizes and uses one warmup, two samples, and two Runes-cache misses. It checks the harness and output format; its timings are not performance evidence. `--filter TEXT` selects workload names for diagnosis. Full runs use three warmups, thirty CPU/API samples, and seven Runes-cache misses. Progress goes to stderr, and each completed workload is flushed to JSONL.
+
+### What is measured
+
+| Field | Boundary |
+|---|---|
+| construction | Complete kernel/shader factory call. Includes any Callable definitions made by that factory, entry recording, and automatic finalization. |
+| callable_setup_us | One-time preparation of the deliberately pre-recorded synthetic Callable. Excluded from repeated construction and reported separately. |
+| finalize_inclusive | Repeated `ir::finalize_entry` on the same immutable source graph: source validation, expansion, and flat validation. Overlaps construction; do not add these times. |
+| msl_api | Complete compute `compile_msl` or linked graphics `compile_graphics_msl`, including validation, bindings and generation. |
+| spirv_api | Complete `compile_spirv` API, including IR validation, generation, assembly, SPIR-V validation and disassembly. Graphics includes both stages with the same layout/varying map as native compilation. |
+| device_compile_uncached_api | Interpreter `Device::compile`; it has no Runes cache. Graphics has no Interpreter compiler, so this metric is unavailable there. |
+| runes_cache_miss_compile_api | Native public device compile on a separate, unexecuted fixture. Each returned pipeline is released before the next sample, expiring the backend's weak cache entry. |
+| runes_cache_hit_compile_api | Repeated public device compile while the first compiled pipeline remains alive. |
+
+Resources, devices, semantic verification, result destruction and report formatting are outside the relevant timed calls. Returned codegen artifacts remain alive until after the timestamp. Native timings include the complete API path, not just driver compilation. Driver caches are not cleared or controlled. No dispatch is timed; Vulkan's compile-time `{1,1,1}` pipeline is therefore not confused with first-dispatch specialization for another workgroup size.
+
+### Workloads and equivalence
+
+- Arithmetic chains of 64, 512 and 4096 steps compare compound assignment with an explicit copy of each intermediate result.
+- Read-only reuse compares a value copy with an explicit Expr view. The source stays unchanged throughout this case; this equivalence does not permit replacing general snapshots with views.
+- One, eight and sixty-four Callable invocations at depths one and four compare pre-recorded device functions with the same handwritten arithmetic.
+- Six-field Struct round trips include a float4 and float2x2, comparing direct construction with value parameters and multiple Callable results.
+- Fractal, integer reduction and textured triangle use the factories in `examples/common/`. These are the same algorithms used by the real examples, not benchmark-only substitutes.
+
+Every compute workload executes once against a host reference before timing. Paired outputs are also compared before collecting the second variant's timing samples. Integer reduction checks all partial sums and a uint64 host total. The native graphics run checks two textured interior pixels and the untouched background. Portable graphics explicitly records `semantic_verification: null`, because Interpreter has no raster execution; linked MSL and optional SPIR-V validation still run. Compilation success is not reported as pixel correctness.
+
+Source graph counts deduplicate shared Callable objects by pointer identity. Flat counts cover all nodes and statements in every block. Local-to-local initializers and assignments are recorded as **copy candidates**: required snapshots and value parameters also appear in these counts. Generated sizes are UTF-8 MSL bytes, SPIR-V word bytes, and diagnostic SPIR-V assembly bytes. They are not resident memory or native binary size.
+
+### Reports
+
+`--output PREFIX` creates `PREFIX.jsonl` and `PREFIX.md`. JSONL records the source revision and dirty state at CMake configure time, compiler, build type, NDEBUG, platform, CPU, device, driver, options, sample counts, verification inputs/outputs, graph statistics, and every timed sample. Reconfigure after committing before recording a published result so this provenance describes the binary that was built.
+
+Markdown reports CPU/API median and P95, native cache-miss median and range, and paired structural/code-size differences. The generated observations are evidence, not an automatic optimization recommendation. Review full Release measurements for the real examples before deciding whether a measured copying cost warrants a later optimization task. An older revision comparison requires equivalent verified workloads and the same machine, compiler and options; these current-only pairs do not estimate the old DSL's performance.
+
+When tests and benchmarks are both enabled, `runes.dsl_benchmark.smoke` runs the portable harness and validates its JSONL schema, sample counts, semantic results and paired equivalence. Missing optional backends are represented as unavailable metrics, not zero-cost measurements.
 
 ## Verification coverage
 

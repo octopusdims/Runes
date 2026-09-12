@@ -91,7 +91,7 @@ These are the project-defined build options:
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
-| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build `runes-hash-benchmark`, independently of examples |
+| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build `runes-hash-benchmark` and `runes-dsl-benchmark`, independently of examples |
 | `RUNES_BUILD_WINDOW_EXAMPLE` | `OFF` | Enable native window examples when examples and their platform/module requirements are enabled |
 
 Graphics can be enabled without a native backend for shader recording and offline
@@ -204,6 +204,7 @@ The suite covers the following contracts:
 | `runes.public_headers` | Independent syntax compilation of public headers |
 | `runes.install_consumer` | Installed consumers, component isolation with GPU packages disabled, optional/missing components and repeated package lookup |
 | `runes.fractal.*` | Shared renderer, scalar-reference comparison, backend execution and CLI validation |
+| `runes.dsl_benchmark.smoke` | Optional benchmark execution, JSONL schema, samples and paired semantic equality; no timing thresholds |
 | `runes.example_workloads`, backend variants | Shared fractal/reduction/shader factories, exact partial sums, scalar pixels, generated MSL/SPIR-V and native textured pixels |
 
 Enabled tests depend on the build options and compiler probe. GPU tests that
