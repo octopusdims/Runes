@@ -31,6 +31,7 @@ enum class IndexType : std::uint8_t { u16, u32 };
 struct IndexBufferState {
     IndexType type{IndexType::u16};
     std::size_t count{0};
+    std::uint32_t max_index{0};
     std::vector<std::byte> bytes;
     std::shared_ptr<runes::detail::BufferState> storage;
 };

@@ -684,7 +684,10 @@ std::expected<void, Error> RenderEncoder::set_viewport(Viewport viewport) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "set_viewport requires an active render pass"});
     }
-    if (viewport.width <= 0.0 || viewport.height <= 0.0 ||
+    if (!std::isfinite(viewport.x) || !std::isfinite(viewport.y) ||
+        !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        !std::isfinite(viewport.near_depth) || !std::isfinite(viewport.far_depth) ||
+        viewport.width <= 0.0 || viewport.height <= 0.0 ||
         viewport.near_depth < 0.0 || viewport.far_depth > 1.0 ||
         viewport.near_depth > viewport.far_depth) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
@@ -726,24 +729,28 @@ RenderEncoder::draw_indexed(BoundDraw draw, std::uint32_t index_count,
         return std::unexpected(Error{.code = ErrorCode::out_of_bounds,
                                      .message = "indexed draw range is invalid"});
     }
-    const auto index_size = draw._indices->type == detail::IndexType::u16
-                                ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
-    for (std::size_t i = 0; i < index_count; ++i) {
-        std::uint32_t vertex_index = 0u;
-        const auto byte_offset = (static_cast<std::size_t>(first_index) + i) * index_size;
-        if (draw._indices->type == detail::IndexType::u16) {
-            std::uint16_t value = 0u;
-            std::memcpy(&value, draw._indices->bytes.data() + byte_offset, sizeof(value));
-            vertex_index = value;
-        } else {
-            std::memcpy(&vertex_index, draw._indices->bytes.data() + byte_offset,
-                        sizeof(vertex_index));
-        }
-        if (vertex_index >= draw._vertices->count) {
-            return std::unexpected(Error{
-                .code = ErrorCode::out_of_bounds,
-                .message = "index buffer references a vertex outside the vertex buffer",
-            });
+    // Index buffers are immutable. Their maximum validates every subrange at once
+    // when the entire buffer fits; otherwise inspect only the requested subrange.
+    if (draw._indices->max_index >= draw._vertices->count) {
+        const auto index_size = draw._indices->type == detail::IndexType::u16
+                                    ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+        for (std::size_t i = 0; i < index_count; ++i) {
+            std::uint32_t vertex_index = 0u;
+            const auto byte_offset = (static_cast<std::size_t>(first_index) + i) * index_size;
+            if (draw._indices->type == detail::IndexType::u16) {
+                std::uint16_t value = 0u;
+                std::memcpy(&value, draw._indices->bytes.data() + byte_offset, sizeof(value));
+                vertex_index = value;
+            } else {
+                std::memcpy(&vertex_index, draw._indices->bytes.data() + byte_offset,
+                            sizeof(vertex_index));
+            }
+            if (vertex_index >= draw._vertices->count) {
+                return std::unexpected(Error{
+                    .code = ErrorCode::out_of_bounds,
+                    .message = "index buffer references a vertex outside the vertex buffer",
+                });
+            }
         }
     }
     if (draw._pipeline->descriptor.depth.enabled && _depth == nullptr) {

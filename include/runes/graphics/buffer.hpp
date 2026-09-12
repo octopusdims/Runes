@@ -14,6 +14,8 @@
 
 namespace runes::graphics {
 
+class Device;
+
 template<typename Vertex>
 class VertexBuffer {
 private:

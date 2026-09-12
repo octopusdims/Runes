@@ -60,6 +60,9 @@ public:
         state->count = values.size();
         state->bytes.resize(values.size_bytes());
         std::memcpy(state->bytes.data(), values.data(), values.size_bytes());
+        for (const auto index : values) {
+            if (index > state->max_index) { state->max_index = index; }
+        }
         auto device = compute_device();
         if (!device.valid()) { throw std::logic_error{"invalid graphics device"}; }
         state->storage = device.implementation()->create_buffer({{}, sizeof(Index), values.size()});
