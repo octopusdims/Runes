@@ -1,0 +1,167 @@
+#include "backend_device.hpp"
+
+#include <array>
+#include <iostream>
+
+using namespace runes;
+
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) { throw std::runtime_error{message}; }
+}
+template<typename T> T require(std::expected<T, Error> result) {
+    if (!result) { throw std::runtime_error{result.error().describe()}; }
+    return std::move(*result);
+}
+void require(std::expected<void, Error> result) {
+    if (!result) { throw std::runtime_error{result.error().describe()}; }
+}
+
+template<typename Condition>
+concept AcceptsWhileCondition = requires(Condition &condition) {
+    while_(condition, [] {});
+};
+static_assert(!AcceptsWhileCondition<Bool>);
+static_assert(!AcceptsWhileCondition<Expr<bool>>);
+
+template<typename Kernel>
+std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
+    check(!kernel.build_error(), "control-flow kernel did not record");
+    require(ir::validate(kernel.ir_function()));
+    auto output = device.create_buffer<std::uint32_t>(count);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    return require(output.download());
+}
+
+void predicate_recording_and_execution(Device &device) {
+    unsigned predicate_recordings = 0u, body_recordings = 0u;
+    Kernel1D kernel = [&](BufferWrite<std::uint32_t> output) {
+        UInt index = 0u, comparisons = 0u;
+        while_([&] {
+            ++predicate_recordings;
+            comparisons += 1u;
+            return index < 4u;
+        }, [&] {
+            ++body_recordings;
+            index += 1u;
+        });
+        output.write(def(0u), index);
+        output.write(def(1u), comparisons);
+    };
+    check(predicate_recordings == 1u && body_recordings == 1u,
+          "while predicate/body must each be recorded exactly once");
+    check(run(device, kernel, 2) == std::vector<std::uint32_t>{4u, 5u},
+          "while predicate must execute N+1 times for N completed iterations");
+
+    Kernel1D empty = [](BufferWrite<std::uint32_t> output) {
+        UInt comparisons = 0u, bodies = 0u;
+        while_([&] {
+            comparisons += 1u;
+            return def(false);
+        }, [&] { bodies += 1u; });
+        output.write(def(0u), comparisons);
+        output.write(def(1u), bodies);
+    };
+    check(run(device, empty, 2) == std::vector<std::uint32_t>{1u, 0u},
+          "false initial predicate must execute once without entering the body");
+}
+
+void nested_continue_and_break(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        UInt outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
+        while_([&] {
+            outer_tests += 1u;
+            return outer < 3u;
+        }, [&] {
+            outer += 1u;
+            UInt inner = 0u;
+            while_([&] {
+                inner_tests += 1u;
+                return inner < 5u;
+            }, [&] {
+                inner += 1u;
+                if_(inner == 2u, [&] { continue_(); });
+                if_(inner == 4u, [&] { break_(); });
+                sum += outer * 10u + inner;
+            });
+            if_(outer == 2u, [&] { continue_(); });
+            sum += 100u;
+        });
+        output.write(def(0u), outer_tests);
+        output.write(def(1u), inner_tests);
+        output.write(def(2u), sum);
+    };
+    check(run(device, kernel, 3) == std::vector<std::uint32_t>{4u, 12u, 332u},
+          "continue did not refresh the predicate or nested break escaped its own loop");
+}
+
+void for_bounds_are_snapshots(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        UInt begin = 2u, end = 5u, iterations = 0u, sum = 0u;
+        for_(begin, end, [&](auto index) {
+            begin = 100u;
+            end = 0u;
+            iterations += 1u;
+            sum += index;
+        });
+        output.write(def(0u), iterations);
+        output.write(def(1u), sum);
+
+        UInt stride_sum = 0u;
+        for_(1u, 8u, 2u, [&](auto index) { stride_sum += index; });
+        output.write(def(2u), stride_sum);
+
+        UInt outer = 0u, nested_sum = 0u;
+        while_([&] { return outer < 3u; }, [&] {
+            outer += 1u;
+            UInt nested_end = outer;
+            for_(nested_end, [&](auto index) {
+                nested_end = 0u;
+                nested_sum += index + 1u;
+            });
+        });
+        output.write(def(3u), nested_sum);
+    };
+    check(run(device, kernel, 4) == std::vector<std::uint32_t>{3u, 9u, 16u, 10u},
+          "for bounds must freeze at each loop entry while preserving a literal step");
+}
+
+void eager_boolean_values(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        UInt evaluations = 0u;
+        const auto evaluate = [&](bool result) {
+            evaluations += 1u;
+            return def(result);
+        };
+        const auto conjunction = evaluate(false) & evaluate(true);
+        const auto disjunction = evaluate(true) | evaluate(false);
+        output.write(def(0u), evaluations);
+        output.write(def(1u), cast<std::uint32_t>(conjunction));
+        output.write(def(2u), cast<std::uint32_t>(disjunction));
+    };
+    check(run(device, kernel, 3) == std::vector<std::uint32_t>{4u, 0u, 1u},
+          "scalar boolean & and | must evaluate both operands and retain their values");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        auto selected = tests::create_device(argc > 1 ? argv[1] : "");
+        if (!selected) {
+            std::cerr << selected.error().describe() << '\n';
+            return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
+        }
+        predicate_recording_and_execution(*selected);
+        nested_continue_and_break(*selected);
+        for_bounds_are_snapshots(*selected);
+        eager_boolean_values(*selected);
+        std::cout << "DSL predicate, snapshot bounds and nested control flow passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

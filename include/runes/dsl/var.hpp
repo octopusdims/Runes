@@ -10,30 +10,54 @@
 
 namespace runes::dsl {
 
+template<DslPrimitive T> class Var;
+namespace detail {
+template<DslPrimitive T>
+[[nodiscard]] Var<T> materialize(FunctionBuilder &builder, ir::NodeId value,
+                               SourceLocation location = {});
+}
+
 template<DslPrimitive T>
 class Var {
 private:
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
+    std::weak_ptr<const ir::Function> _context;
 
 public:
     using value_type = T;
 
     Var(detail::FunctionBuilder &builder, ir::NodeId node) noexcept
-        : _builder{&builder}, _node{node} {}
+        : _builder{&builder}, _node{node}, _context{builder.function_ptr()} {}
 
     explicit Var(const std::source_location &where = std::source_location::current()) {
         _builder = &detail::FunctionBuilder::current();
+        _context = _builder->function_ptr();
         _node = _builder->local(ir::type_of<T>(), std::nullopt, SourceLocation::current(where));
     }
 
+    Var(const Var &other) : Var{static_cast<Expr<T>>(other)} {}
+    Var(Var &&other) : Var{static_cast<Expr<T>>(other)} {}
+    Var &operator=(const Var &other) { return *this = static_cast<Expr<T>>(other); }
+    Var &operator=(Var &&other) { return *this = static_cast<Expr<T>>(other); }
+
     template<typename U>
-        requires(detail::is_dsl_value_v<U> || std::convertible_to<U, T>)
+        requires(!std::same_as<std::remove_cvref_t<U>, Var> &&
+                 (detail::is_dsl_value_v<U> || std::convertible_to<U, T>))
     Var(U &&initial, const std::source_location &where = std::source_location::current());
 
-    [[nodiscard]] operator Expr<T>() const noexcept { return Expr<T>{*_builder, _node}; }
-    [[nodiscard]] detail::FunctionBuilder &builder() const { return *_builder; }
-    [[nodiscard]] ir::NodeId node() const noexcept { return _node; }
+    [[nodiscard]] operator Expr<T>() const { return Expr<T>{builder(), _node}; }
+    [[nodiscard]] detail::FunctionBuilder &builder() const {
+        auto *current = detail::FunctionBuilder::try_current();
+        auto context = _context.lock();
+        if (current != _builder || !context || !current ||
+            context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
+                .message = "variable belongs to a different or expired recording context"}};
+        }
+        return *current;
+    }
+    [[nodiscard]] ir::NodeId node() const { (void)builder(); return _node; }
 
     template<typename U>
         requires(detail::is_dsl_value_v<U> || std::convertible_to<U, T>)
@@ -48,6 +72,12 @@ public:
 };
 
 namespace detail {
+
+template<DslPrimitive T>
+[[nodiscard]] Var<T> materialize(FunctionBuilder &builder, ir::NodeId value,
+                               SourceLocation location) {
+    return Var<T>{builder, builder.local(ir::type_of<T>(), value, std::move(location))};
+}
 
 template<DslPrimitive T>
 struct is_var<Var<T>> : std::true_type {};
@@ -99,7 +129,7 @@ template<typename L, typename R>
         throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                  .message = "expressions belong to different kernels"}};
     }
-    return Expr<T>{l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<T>())};
+    return materialize<T>(l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<T>()));
 }
 
 template<typename L, typename R>
@@ -114,14 +144,16 @@ template<typename L, typename R>
         throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                  .message = "expressions belong to different kernels"}};
     }
-    return Expr<bool>{l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<bool>())};
+    return materialize<bool>(l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<bool>()));
 }
 
 } // namespace detail
 
-template<typename U>
+template<typename U> requires(!detail::is_dsl_value_v<U>)
 Var(U) -> Var<std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std::int32_t,
                                  std::remove_cvref_t<U>>>;
+template<typename U> requires(detail::is_dsl_value_v<U>)
+Var(U) -> Var<detail::dsl_value_type_t<U>>;
 
 template<typename U>
     requires(detail::is_dsl_value_v<U> ||
@@ -130,19 +162,21 @@ template<typename U>
 [[nodiscard]] auto def(U &&value) {
     if constexpr (detail::is_dsl_value_v<U>) {
         using T = detail::dsl_value_type_t<U>;
-        return detail::as_expr<T>(std::forward<U>(value));
+        return Var<T>{detail::as_expr<T>(std::forward<U>(value))};
     } else {
         using Raw = std::remove_cvref_t<U>;
         using T = std::conditional_t<std::same_as<Raw, int>, std::int32_t, Raw>;
-        return detail::literal_expr<T>(static_cast<T>(value));
+        return Var<T>{static_cast<T>(value)};
     }
 }
 
 template<DslPrimitive T>
 template<typename U>
-    requires(detail::is_dsl_value_v<U> || std::convertible_to<U, T>)
+    requires(!std::same_as<std::remove_cvref_t<U>, Var<T>> &&
+             (detail::is_dsl_value_v<U> || std::convertible_to<U, T>))
 Var<T>::Var(U &&initial, const std::source_location &where) {
     _builder = &detail::FunctionBuilder::current();
+    _context = _builder->function_ptr();
     auto expression = detail::as_expr<T>(std::forward<U>(initial));
     _node = _builder->local(ir::type_of<T>(), expression.node(), SourceLocation::current(where));
 }
@@ -152,7 +186,7 @@ template<typename U>
     requires(detail::is_dsl_value_v<U> || std::convertible_to<U, T>)
 Var<T> &Var<T>::operator=(U &&value) {
     auto expression = detail::as_expr<T>(std::forward<U>(value));
-    _builder->assign(_node, expression.node(), SourceLocation::current());
+    builder().assign(_node, expression.node(), SourceLocation::current());
     return *this;
 }
 

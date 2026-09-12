@@ -3,14 +3,14 @@
 #include <cstdint>
 #include <source_location>
 
-#include <runes/dsl/expr.hpp>
+#include <runes/dsl/var.hpp>
 
 namespace runes::dsl {
 
 struct BuiltinUInt3 {
-    Expr<std::uint32_t> x;
-    Expr<std::uint32_t> y;
-    Expr<std::uint32_t> z;
+    Var<std::uint32_t> x;
+    Var<std::uint32_t> y;
+    Var<std::uint32_t> z;
 };
 
 [[nodiscard]] BuiltinUInt3 dispatch_id(

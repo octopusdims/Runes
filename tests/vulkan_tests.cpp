@@ -120,7 +120,7 @@ std::vector<std::uint32_t> partial_groups(Device device) {
         UInt sum = 0u;
         for_(size.x * size.y * size.z, [&](auto i) {
             const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
-            if_((g.x * size.x + x < extent.x) && (g.y * size.y + y < extent.y) &&
+            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
                     (g.z * size.z + z < extent.z),
                 [&] { sum += shared.read(i); });
         });

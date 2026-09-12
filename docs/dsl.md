@@ -10,8 +10,8 @@ execute kernels.
 
 `Kernel1D`, `Kernel2D`, and `Kernel3D` record a `void` lambda synchronously during
 construction. The lambda's resource proxies identify explicit logical
-parameters, in declaration order. Operators append typed nodes, while variable
-assignments and control-flow builders append statements to structured blocks.
+parameters, in declaration order. Ordinary operators record typed values and
+local declarations; assignments and control-flow builders append statements to structured blocks.
 A recorded kernel contains IR and can be compiled for multiple devices.
 
 Ordinary C++ code executes on the host during recording. A C++ loop can unroll a
@@ -45,28 +45,41 @@ recording independently; `Device::compile` also propagates it.
 
 | Category | Host representation | Recording representation |
 | --- | --- | --- |
-| Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | `Expr<T>`; mutable `Bool`, `Int`, `UInt`, `Float` |
-| Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | `Expr<T>` and corresponding `Bool2`, `Float4`, etc. aliases of `Var<T>` |
-| Matrix | `float2x2`, `float3x3`, `float4x4` | `Expr<T>` or `Var<T>` |
+| Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | `Var<T>`; aliases `Bool`, `Int`, `UInt`, `Float`; read-only `Expr<T>` views |
+| Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | `Var<T>` and corresponding aliases such as `Bool2`, `Float4`; read-only `Expr<T>` views |
+| Matrix | `float2x2`, `float3x3`, `float4x4` | `Var<T>` values or read-only `Expr<T>` views |
 | Composite expression | No buffer ABI representation | `Struct<T...>` containing member expressions |
 
-`Expr<T>` is a typed reference to an IR node. `Var<T>` records a mutable local;
-assignment and `+=`, `-=`, `*=` append device statements. `def(value)` produces
-an expression from a host literal or a DSL value; it does not allocate a local.
+`Var<T>` records a mutable local; assignment and `+=`, `-=`, `*=` append device
+statements. Ordinary arithmetic, comparisons, resource reads, and `def(value)`
+produce `Var<T>` snapshots. Their values are stored when the corresponding device
+statement executes and survive later changes to the original operands.
+Copying or moving a `Var<T>` creates an independent local initialized from its
+current value. Assigning one variable to another copies its value without
+changing either variable's identity.
+
+`Expr<T>` is an explicit read-only view of an existing IR node. It is not a
+mutable value or a rebindable host handle; assigning to an `Expr<T>` is rejected.
+Use `Var<T>` for stored results and mutable state.
 Initialize locals and array entries before reading them rather than relying on
 backend-specific storage initialization.
 
-An expression referring to mutable locals is evaluated when a consuming device
-statement executes. Saving that expression in a C++ `auto` variable does not
-save its current device value. Initialize a `Var<T>` from the expression when
-the value must survive later changes to the referenced locals.
+```cpp
+UInt value = 1u;
+const auto saved = value + 2u; // Saves 3 on the device.
+UInt copied = value;          // Independent local, initially 1.
+value = 9u;                   // saved remains 3; copied remains 1.
+copied = 4u;                  // value remains 9.
+```
 
 Arithmetic requires matching DSL operand types. Host literals are converted to
 the corresponding DSL type. Boolean arithmetic is rejected; integer modulo and
 bitwise operations require integer operands. Comparisons produce scalar boolean
-expressions and do not accept aggregate vector/matrix comparisons. Logical
-`&&`, `||`, and `!` operate on boolean expressions. Overloaded `&&`/`||` do not
-provide C++ short-circuit recording; use `if_` to guard resource accesses.
+values and do not accept aggregate vector/matrix comparisons. Scalar boolean
+`&`, `|`, and `!` provide logical conjunction, disjunction, and negation.
+Both operands of `&` and `|` are evaluated. DSL `&&` and `||` are rejected;
+use `if_` to guard resource accesses and other conditional effects. Parenthesize
+comparisons, for example `(x < width) & (y < height)`.
 
 Matrices support addition, subtraction and matrix multiplication. Matrix
 division and matrix casts are rejected by IR validation. `cast<T>` explicitly
@@ -99,7 +112,7 @@ see [resource creation](runtime.md#resource-creation).
 | `SamplerRef` | `Sampler` | Passed to a texture sampling operation |
 
 Buffer indices are `Expr<std::uint32_t>`; `read` also accepts convertible host
-integer indices. `size()` is a device expression. Boolean buffer elements are
+integer indices. `size()` is a device value snapshot. Boolean buffer elements are
 unsupported, including boolean vectors. Uniforms support the primitive types,
 including booleans. The public texture format is RGBA32F with `float4` pixels.
 Texture coordinates for read/write are `Expr<uint2>`; texture `size()` returns
@@ -131,14 +144,16 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 | `for_(end, body)` | Unsigned induction from zero to exclusive end, step one |
 | `for_(begin, end, body)` | Explicit begin, exclusive end, step one |
 | `for_(begin, end, step, body)` | Unsigned bounds, positive compile-time constant step; body receives `Var<std::uint32_t>` |
-| `while_(condition, body)` | Re-evaluate the recorded boolean condition on each iteration |
+| `while_(predicate, body)` | Predicate is a zero-argument lambda returning a scalar DSL boolean; execute its recorded statements before each iteration |
 | `loop_(body)` | Unbounded device loop with explicit termination |
 | `break_()`, `continue_()` | Apply to an enclosing device loop; invalid outside one |
 | `return_()` | Record an early exit from a compute entry |
 
 DSL loop bounds use `u32`; converted host bounds must be nonnegative and in
 range. Choose bounds and steps that avoid unsigned induction overflow. A
-zero/dynamic step is rejected during validation. The interpreter additionally
+zero/dynamic step is rejected during validation. Begin and end are captured as
+device value snapshots once on each entry to a `for_` loop; changing the original
+bound variables in the body does not change that loop's range. The interpreter additionally
 limits accumulated loop iterations per lane to 1,000,000 and reports an
 execution error when exceeded; that is an interpreter execution guard, not a
 GPU scheduling guarantee.
@@ -153,7 +168,24 @@ Kernel1D sum_four = [](BufferRead<float> input, BufferWrite<float> output) {
 };
 ```
 
-This fragment assumes at least four input elements and an output element for
+Use a predicate lambda for `while_`, so that reading mutable state and computing
+its condition happen inside the device loop:
+
+```cpp
+UInt index = 0u;
+while_([&] { return index < 4u; }, [&] {
+    index += 1u;
+    if_(index == 2u, [&] { continue_(); });
+});
+```
+
+The host invokes the predicate and body once to record them. On the device the
+predicate runs before every iteration, including after `continue_()`, and once
+more when the loop exits normally. A previously saved boolean value is not a
+predicate. The optional `$while (condition) { ... };` syntax supplies the lambda
+automatically.
+
+The sum example assumes at least four input elements and an output element for
 each dispatched lane. The host executes the `for_` body once to record the loop.
 
 ### Optional DollarSyntax
@@ -176,7 +208,7 @@ A temporary capturing lambda cannot provide that lifetime.
 ```cpp
 using namespace runes;
 
-Callable<Expr<float>(Expr<float>)> square = [](Expr<float> x) { return x * x; };
+Callable<Float(Expr<float>)> square = [](Expr<float> x) { return x * x; };
 Kernel1D squared = [square](BufferRead<float> input, BufferWrite<float> output) {
     const auto i = dispatch_id().x;
     output.write(i, square(input.read(i)));

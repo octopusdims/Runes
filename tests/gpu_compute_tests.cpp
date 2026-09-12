@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
                             Uniform<std::uint32_t> height,
                             BufferWrite<float> result) {
         const auto id = dispatch_id();
-        if_(id.x < width.value() && id.y < height.value(), [&] {
+        if_((id.x < width.value()) & (id.y < height.value()), [&] {
             result.write(id.x * height.value() + id.y,
                          input.read(id.y * width.value() + id.x));
         });
@@ -226,7 +226,7 @@ int main(int argc, char **argv) {
             }
         }
         result.write(dsl::make_uint2(id.x, id.y),
-                     static_cast<Expr<float4>>(sum) /
+                     sum /
                          float4{9.0f, 9.0f, 9.0f, 9.0f});
     };
     std::array<float4, 9> blur_pixels{};

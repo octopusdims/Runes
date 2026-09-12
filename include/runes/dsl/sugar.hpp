@@ -22,7 +22,7 @@
     *([&]() { return (__VA_ARGS__); }) % [&]() -> void
 
 #define $while(...)                                                                 \
-    ::runes::dsl::detail::WhileBuilder{(__VA_ARGS__),                               \
+    ::runes::dsl::detail::WhileBuilder{[&]() { return (__VA_ARGS__); },             \
                                        ::runes::SourceLocation::current()} %         \
         [&]() -> void
 

@@ -2,6 +2,26 @@ add_executable(runes-core-tests core_tests.cpp)
 target_link_libraries(runes-core-tests PRIVATE
     Runes::Interpreter Runes::CodegenMSL)
 add_test(NAME runes.core COMMAND runes-core-tests)
+function(runes_add_dsl_suite suite)
+    add_executable(runes-${suite}-tests ${suite}_tests.cpp)
+    target_link_libraries(runes-${suite}-tests PRIVATE Runes::Interpreter Runes::CodegenMSL)
+    add_test(NAME runes.${suite} COMMAND runes-${suite}-tests)
+    set_tests_properties(runes.${suite} PROPERTIES TIMEOUT 60)
+    if(TARGET Runes::Vulkan)
+        target_link_libraries(runes-${suite}-tests PRIVATE Runes::Vulkan Runes::CodegenSPIRV)
+        target_compile_definitions(runes-${suite}-tests PRIVATE RUNES_TEST_VULKAN=1)
+        add_test(NAME runes.${suite}.vulkan COMMAND runes-${suite}-tests --vulkan)
+        set_tests_properties(runes.${suite}.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endif()
+    if(TARGET Runes::Metal)
+        target_link_libraries(runes-${suite}-tests PRIVATE Runes::Metal)
+        target_compile_definitions(runes-${suite}-tests PRIVATE RUNES_TEST_METAL=1)
+        add_test(NAME runes.${suite}.metal COMMAND runes-${suite}-tests --metal)
+        set_tests_properties(runes.${suite}.metal PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endif()
+endfunction()
+runes_add_dsl_suite(dsl_value)
+runes_add_dsl_suite(dsl_control_flow)
 add_executable(runes-ir-contract-tests ir_contract_tests.cpp)
 target_link_libraries(runes-ir-contract-tests PRIVATE Runes::Interpreter Runes::CodegenMSL)
 add_test(NAME runes.ir_contracts COMMAND runes-ir-contract-tests)
@@ -154,6 +174,10 @@ runes_add_compile_fail_test(
     runes.compile_fail.invalid_bool_arithmetic
     compile_fail/invalid_bool_arithmetic.cpp
     "Runes arithmetic operators do not accept bool values")
+runes_add_compile_fail_test(runes.compile_fail.scalar_logical
+    compile_fail/scalar_logical.cpp "deleted")
+runes_add_compile_fail_test(runes.compile_fail.expr_rebind
+    compile_fail/expr_rebind.cpp "deleted")
 runes_add_compile_fail_test(
     runes.compile_fail.captured_runtime_resource
     compile_fail/captured_runtime_resource.cpp

@@ -107,26 +107,36 @@ IfChain ElseIfBuilder::operator%(Body &&body) {
     return IfChain{builder, else_block, nested_index};
 }
 
+template<typename Predicate>
 class WhileBuilder {
 private:
-    Expr<bool> _condition;
+    Predicate _predicate;
     SourceLocation _location;
 
 public:
-    WhileBuilder(Expr<bool> condition, SourceLocation location)
-        : _condition{condition}, _location{std::move(location)} {}
+    WhileBuilder(Predicate predicate, SourceLocation location)
+        : _predicate{std::move(predicate)}, _location{std::move(location)} {
+        static_assert(std::invocable<Predicate &>,
+                      "while_ requires a zero-argument predicate lambda");
+    }
 
     template<typename Body>
     void operator%(Body &&body) {
-        auto &builder = _condition.builder();
+        auto &builder = FunctionBuilder::current();
         auto block = builder.create_block();
         builder.append_statement(ir::Statement{
-            .kind = ir::StatementKind::while_,
-            .operands = {_condition.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+            .kind = ir::StatementKind::loop,
             .body = block,
-            .location = std::move(_location),
+            .location = _location,
         });
         builder.push_block(block);
+        // Record the predicate once inside the loop: every device iteration,
+        // including a continue, executes its statements before testing the result.
+        auto condition = std::invoke(_predicate);
+        static_assert(is_dsl_value_v<decltype(condition)> &&
+                          std::same_as<dsl_value_type_t<decltype(condition)>, bool>,
+                      "while_ predicate must return a scalar DSL boolean");
+        (void)(IfBuilder{!condition, _location} % [&] { builder.break_(_location); });
         std::invoke(std::forward<Body>(body));
         builder.pop_block();
     }
@@ -154,8 +164,8 @@ public:
 
 class ForBuilder {
 private:
-    Expr<std::uint32_t> _begin;
-    Expr<std::uint32_t> _end;
+    Var<std::uint32_t> _begin;
+    Var<std::uint32_t> _end;
     Expr<std::uint32_t> _step;
     SourceLocation _location;
 
@@ -235,10 +245,11 @@ void if_else(const Expr<bool> &condition, ThenBody &&then_body, ElseBody &&else_
     chain / std::forward<ElseBody>(else_body);
 }
 
-template<typename Body>
-void while_(const Expr<bool> &condition, Body &&body,
+template<typename Predicate, typename Body>
+    requires std::invocable<Predicate &>
+void while_(Predicate &&predicate, Body &&body,
             const std::source_location &where = std::source_location::current()) {
-    detail::WhileBuilder{condition, SourceLocation::current(where)} %
+    detail::WhileBuilder{std::forward<Predicate>(predicate), SourceLocation::current(where)} %
         std::forward<Body>(body);
 }
 
@@ -283,11 +294,20 @@ template<DslPrimitive T>
 inline void return_at(const SourceLocation &location, const Expr<T> &value) {
     detail::FunctionBuilder::current().return_(value.node(), location);
 }
+template<DslPrimitive T>
+inline void return_at(const SourceLocation &location, const Var<T> &value) {
+    return_at(location, detail::as_expr<T>(value));
+}
 inline void return_(const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where));
 }
 template<DslPrimitive T>
 inline void return_(const Expr<T> &value,
+                    const std::source_location &where = std::source_location::current()) {
+    return_at(SourceLocation::current(where), value);
+}
+template<DslPrimitive T>
+inline void return_(const Var<T> &value,
                     const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where), value);
 }

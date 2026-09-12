@@ -16,7 +16,7 @@ private:
 
 public:
     explicit Struct(Expr<Members>... members)
-        : _members{std::move(members)...} {}
+        : _members{static_cast<Expr<Members>>(Var<Members>{members})...} {}
 
     template<std::size_t Index>
         requires(Index < sizeof...(Members))

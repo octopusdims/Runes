@@ -94,7 +94,7 @@ void stable_hashing() {
 void full_control_flow() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
         UInt value = 0u;
-        while_(value < 10u, [&] {
+        while_([&] { return value < 10u; }, [&] {
             value += 1u;
             if_(value == 2u, [&] { continue_(); });
             if_(value == 5u, [&] { break_(); });
@@ -123,7 +123,7 @@ void standard_builder_control_flow() {
                     [&] { value += i; },
                     [&] { value += 1u; });
         });
-        while_(value < 7u, [&] { value += 1u; });
+        while_([&] { return value < 7u; }, [&] { value += 1u; });
         loop_([&] {
             value += 1u;
             if_(value == 9u, [&] { break_(); });
@@ -281,7 +281,7 @@ void texture_convolution() {
             }
         }
         target.write(dsl::make_uint2(id.x, id.y),
-                     static_cast<Expr<float4>>(sum) /
+                     sum /
                          float4{9.0f, 9.0f, 9.0f, 9.0f});
     };
     auto device = interpreter::create_device();
@@ -337,7 +337,7 @@ void matrix_transpose() {
                             Uniform<std::uint32_t> height,
                             BufferWrite<float> output) {
         const auto id = dispatch_id();
-        if_(id.x < width.value() && id.y < height.value(), [&] {
+        if_((id.x < width.value()) & (id.y < height.value()), [&] {
             output.write(id.x * height.value() + id.y,
                          input.read(id.y * width.value() + id.x));
         });

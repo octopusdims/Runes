@@ -8,7 +8,7 @@ namespace runes::examples::fractal {
 
 namespace {
 // All fractal arithmetic is recorded by Runes and compiled through its selected backend.
-// Mutable temporaries are intentional: an Expr references variables, it is not a saved value.
+// Arithmetic results are snapshots; the loop updates only its explicit state variables.
 auto fractal_kernel() {
     return Kernel2D{
         [](TextureWrite<float4> image, Uniform<float4> camera, Uniform<std::uint32_t> max_iterations) {
@@ -21,10 +21,10 @@ auto fractal_kernel() {
                        dsl::extract<1>(view);
             Float x = 0.0f, y = 0.0f, xx = 0.0f, yy = 0.0f;
             runes::UInt count = 0u;
-            while_(count < max_iterations.value() && xx + yy <= 4.0f, [&] {
-                Float next_y = 2.0f * x * y + cy;
+            while_([&] { return (count < max_iterations.value()) & (xx + yy <= 4.0f); }, [&] {
+                const auto next_y = 2.0f * x * y + cy;
                 x = xx - yy + cx;
-                y = static_cast<dsl::Expr<float>>(next_y);
+                y = next_y;
                 xx = x * x;
                 yy = y * y;
                 count += 1u;

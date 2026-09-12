@@ -11,21 +11,30 @@ class Expr {
 private:
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
+    std::weak_ptr<const ir::Function> _context;
 
 public:
     using value_type = T;
 
     Expr() = default;
     Expr(detail::FunctionBuilder &builder, ir::NodeId node) noexcept
-        : _builder{&builder}, _node{node} {}
+        : _builder{&builder}, _node{node}, _context{builder.function_ptr()} {}
+    Expr(const Expr &) = default;
+    Expr(Expr &&) noexcept = default;
+    Expr &operator=(const Expr &) = delete;
+    Expr &operator=(Expr &&) = delete;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        if (_builder == nullptr || _node == ir::invalid_node) {
-            throw std::logic_error{"invalid Runes expression"};
+        auto *current = detail::FunctionBuilder::try_current();
+        const auto context = _context.lock();
+        if (_builder == nullptr || _node == ir::invalid_node || current != _builder ||
+            !context || context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
+                .message = "expression is invalid or belongs to a different recording context"}};
         }
         return *_builder;
     }
-    [[nodiscard]] ir::NodeId node() const noexcept { return _node; }
+    [[nodiscard]] ir::NodeId node() const { (void)builder(); return _node; }
 };
 
 namespace detail {

@@ -53,16 +53,18 @@ template<typename L, typename R> requires detail::BinaryOperands<L, R>
 template<typename L, typename R> requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator&(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
-                  "Runes bitwise operations require an integer type");
-    return detail::arithmetic(ir::BinaryOp::bit_and, std::forward<L>(lhs), std::forward<R>(rhs));
+    static_assert(std::same_as<T, bool> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
+                  "Runes bitwise operations require an integer or scalar bool type");
+    constexpr auto operation = std::same_as<T, bool> ? ir::BinaryOp::logical_and : ir::BinaryOp::bit_and;
+    return detail::arithmetic(operation, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template<typename L, typename R> requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator|(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
-                  "Runes bitwise operations require an integer type");
-    return detail::arithmetic(ir::BinaryOp::bit_or, std::forward<L>(lhs), std::forward<R>(rhs));
+    static_assert(std::same_as<T, bool> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
+                  "Runes bitwise operations require an integer or scalar bool type");
+    constexpr auto operation = std::same_as<T, bool> ? ir::BinaryOp::logical_or : ir::BinaryOp::bit_or;
+    return detail::arithmetic(operation, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template<typename L, typename R> requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator^(L &&lhs, R &&rhs) {
@@ -72,22 +74,16 @@ template<typename L, typename R> requires detail::BinaryOperands<L, R>
     return detail::arithmetic(ir::BinaryOp::bit_xor, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
-[[nodiscard]] inline Expr<bool> logical_and(const Expr<bool> &lhs,
+[[nodiscard]] inline Var<bool> logical_and(const Expr<bool> &lhs,
                                             const Expr<bool> &rhs) {
     return detail::arithmetic(ir::BinaryOp::logical_and, lhs, rhs);
 }
-[[nodiscard]] inline Expr<bool> logical_or(const Expr<bool> &lhs,
+[[nodiscard]] inline Var<bool> logical_or(const Expr<bool> &lhs,
                                            const Expr<bool> &rhs) {
     return detail::arithmetic(ir::BinaryOp::logical_or, lhs, rhs);
 }
-[[nodiscard]] inline Expr<bool> operator&&(const Expr<bool> &lhs,
-                                           const Expr<bool> &rhs) {
-    return logical_and(lhs, rhs);
-}
-[[nodiscard]] inline Expr<bool> operator||(const Expr<bool> &lhs,
-                                           const Expr<bool> &rhs) {
-    return logical_or(lhs, rhs);
-}
+bool operator&&(const Expr<bool> &, const Expr<bool> &) = delete;
+bool operator||(const Expr<bool> &, const Expr<bool> &) = delete;
 
 template<typename L, typename R> requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator==(L &&lhs, R &&rhs) {
@@ -127,24 +123,24 @@ template<typename L, typename R> requires detail::BinaryOperands<L, R>
 }
 
 template<DslPrimitive T>
-[[nodiscard]] Expr<T> operator-(const Expr<T> &value) {
+[[nodiscard]] Var<T> operator-(const Expr<T> &value) {
     static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
-    return Expr<T>{value.builder(), value.builder().unary(ir::UnaryOp::negate, value.node(),
-                                                          ir::type_of<T>())};
+    return detail::materialize<T>(value.builder(), value.builder().unary(ir::UnaryOp::negate, value.node(),
+                                                          ir::type_of<T>()));
 }
 
 template<typename T>
     requires(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>)
-[[nodiscard]] Expr<T> operator~(const Expr<T> &value) {
-    return Expr<T>{value.builder(), value.builder().unary(ir::UnaryOp::bit_not,
+[[nodiscard]] Var<T> operator~(const Expr<T> &value) {
+    return detail::materialize<T>(value.builder(), value.builder().unary(ir::UnaryOp::bit_not,
                                                           value.node(),
-                                                          ir::type_of<T>())};
+                                                          ir::type_of<T>()));
 }
 
 template<DslPrimitive To, typename From>
     requires(detail::is_dsl_value_v<From>)
-[[nodiscard]] Expr<To> cast(
+[[nodiscard]] Var<To> cast(
     From &&value,
     const std::source_location &where = std::source_location::current()) {
     using Source = detail::dsl_value_type_t<From>;
@@ -156,20 +152,20 @@ template<DslPrimitive To, typename From>
     static_assert(!source_type.is_matrix() && !target_type.is_matrix(),
                   "matrix element casts are deferred beyond v0.1");
     auto expression = detail::as_expr<Source>(std::forward<From>(value));
-    return Expr<To>{expression.builder(),
+    return detail::materialize<To>(expression.builder(),
                     expression.builder().cast(expression.node(), target_type,
-                                              SourceLocation::current(where))};
+                                              SourceLocation::current(where)));
 }
 
-[[nodiscard]] inline Expr<bool> operator!(const Expr<bool> &value) {
-    return Expr<bool>{value.builder(), value.builder().unary(ir::UnaryOp::logical_not,
-                                                             value.node(), ir::type_of<bool>())};
+[[nodiscard]] inline Var<bool> operator!(const Expr<bool> &value) {
+    return detail::materialize<bool>(value.builder(), value.builder().unary(ir::UnaryOp::logical_not,
+                                                             value.node(), ir::type_of<bool>()));
 }
 
 namespace detail {
 
 template<typename Scalar, std::size_t N, typename... Values>
-[[nodiscard]] Expr<Vec<Scalar, N>> make_vector(Values &&...values) {
+[[nodiscard]] Var<Vec<Scalar, N>> make_vector(Values &&...values) {
     static_assert(sizeof...(Values) == N);
     std::array<Expr<Scalar>, N> expressions{
         as_expr<Scalar>(std::forward<Values>(values))...};
@@ -183,52 +179,52 @@ template<typename Scalar, std::size_t N, typename... Values>
         }
         nodes[i] = expressions[i].node();
     }
-    return Expr<Vec<Scalar, N>>{
+    return detail::materialize<Vec<Scalar, N>>(
         builder, builder.construct(ir::type_of<Vec<Scalar, N>>(), nodes,
-                                   static_cast<std::uint32_t>(N))};
+                                   static_cast<std::uint32_t>(N)));
 }
 
 } // namespace detail
 
 template<typename X, typename Y>
-[[nodiscard]] Expr<float2> make_float2(X &&x, Y &&y) {
+[[nodiscard]] Var<float2> make_float2(X &&x, Y &&y) {
     return detail::make_vector<float, 2>(std::forward<X>(x), std::forward<Y>(y));
 }
 template<typename X, typename Y, typename Z>
-[[nodiscard]] Expr<float3> make_float3(X &&x, Y &&y, Z &&z) {
+[[nodiscard]] Var<float3> make_float3(X &&x, Y &&y, Z &&z) {
     return detail::make_vector<float, 3>(std::forward<X>(x), std::forward<Y>(y),
                                          std::forward<Z>(z));
 }
 template<typename X, typename Y, typename Z, typename W>
-[[nodiscard]] Expr<float4> make_float4(X &&x, Y &&y, Z &&z, W &&w) {
+[[nodiscard]] Var<float4> make_float4(X &&x, Y &&y, Z &&z, W &&w) {
     return detail::make_vector<float, 4>(std::forward<X>(x), std::forward<Y>(y),
                                          std::forward<Z>(z), std::forward<W>(w));
 }
 template<typename X, typename Y>
-[[nodiscard]] Expr<uint2> make_uint2(X &&x, Y &&y) {
+[[nodiscard]] Var<uint2> make_uint2(X &&x, Y &&y) {
     return detail::make_vector<std::uint32_t, 2>(std::forward<X>(x), std::forward<Y>(y));
 }
 template<typename X, typename Y, typename Z>
-[[nodiscard]] Expr<uint3> make_uint3(X &&x, Y &&y, Z &&z) {
+[[nodiscard]] Var<uint3> make_uint3(X &&x, Y &&y, Z &&z) {
     return detail::make_vector<std::uint32_t, 3>(std::forward<X>(x), std::forward<Y>(y),
                                                  std::forward<Z>(z));
 }
 
 template<typename... Columns>
     requires(sizeof...(Columns) == 2u)
-[[nodiscard]] Expr<float2x2> make_float2x2(Columns &&...columns) {
+[[nodiscard]] Var<float2x2> make_float2x2(Columns &&...columns) {
     std::array<Expr<float2>, 2> expressions{
         detail::as_expr<float2>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
     std::array<ir::NodeId, 4> nodes{expressions[0].node(), expressions[1].node(),
                                     ir::invalid_node, ir::invalid_node};
-    return Expr<float2x2>{
-        builder, builder.construct(ir::type_of<float2x2>(), nodes, 2u)};
+    return detail::materialize<float2x2>(
+        builder, builder.construct(ir::type_of<float2x2>(), nodes, 2u));
 }
 
 template<typename... Columns>
     requires(sizeof...(Columns) == 3u)
-[[nodiscard]] Expr<float3x3> make_float3x3(Columns &&...columns) {
+[[nodiscard]] Var<float3x3> make_float3x3(Columns &&...columns) {
     std::array<Expr<float3>, 3> expressions{
         detail::as_expr<float3>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
@@ -237,13 +233,13 @@ template<typename... Columns>
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }
-    return Expr<float3x3>{
-        builder, builder.construct(ir::type_of<float3x3>(), nodes, 3u)};
+    return detail::materialize<float3x3>(
+        builder, builder.construct(ir::type_of<float3x3>(), nodes, 3u));
 }
 
 template<typename... Columns>
     requires(sizeof...(Columns) == 4u)
-[[nodiscard]] Expr<float4x4> make_float4x4(Columns &&...columns) {
+[[nodiscard]] Var<float4x4> make_float4x4(Columns &&...columns) {
     std::array<Expr<float4>, 4> expressions{
         detail::as_expr<float4>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
@@ -252,26 +248,40 @@ template<typename... Columns>
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }
-    return Expr<float4x4>{
-        builder, builder.construct(ir::type_of<float4x4>(), nodes, 4u)};
+    return detail::materialize<float4x4>(
+        builder, builder.construct(ir::type_of<float4x4>(), nodes, 4u));
 }
 
 template<std::size_t Index, typename T, std::size_t N>
     requires(Index < N)
-[[nodiscard]] Expr<T> extract(const Expr<Vec<T, N>> &vector) {
-    return Expr<T>{vector.builder(),
+[[nodiscard]] Var<T> extract(const Expr<Vec<T, N>> &vector) {
+    return detail::materialize<T>(vector.builder(),
                    vector.builder().extract(vector.node(), static_cast<std::uint32_t>(Index),
-                                            ir::type_of<T>())};
+                                            ir::type_of<T>()));
 }
 
 template<std::size_t Index, std::size_t N>
     requires(Index < N)
-[[nodiscard]] Expr<FloatVec<N>> extract(const Expr<FloatMatrix<N>> &matrix) {
-    return Expr<FloatVec<N>>{
+[[nodiscard]] Var<FloatVec<N>> extract(const Expr<FloatMatrix<N>> &matrix) {
+    return detail::materialize<FloatVec<N>>(
         matrix.builder(),
         matrix.builder().extract(matrix.node(), static_cast<std::uint32_t>(Index),
-                                 ir::type_of<FloatVec<N>>())};
+                                 ir::type_of<FloatVec<N>>()));
 }
 
+template<DslPrimitive T>
+[[nodiscard]] auto operator-(const Var<T> &value) {
+    return -static_cast<Expr<T>>(value);
+}
+template<typename T>
+    requires(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>)
+[[nodiscard]] auto operator~(const Var<T> &value) {
+    return ~static_cast<Expr<T>>(value);
+}
+template<std::size_t Index, DslPrimitive T>
+    requires requires(const Expr<T> &expression) { extract<Index>(expression); }
+[[nodiscard]] auto extract(const Var<T> &value) {
+    return extract<Index>(static_cast<Expr<T>>(value));
+}
 
 } // namespace runes::dsl

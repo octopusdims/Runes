@@ -7,6 +7,7 @@
 #ifdef RUNES_TEST_GRAPHICS
 #include <runes/graphics.hpp>
 #endif
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -26,9 +27,9 @@ void require(std::expected<void, Error> result) {
 
 void invalid_scopes() {
     Kernel1D branch = [](BufferWrite<std::uint32_t> output) {
-        Expr<std::uint32_t> escaped;
-        if_(def(false), [&] { UInt value = 7u; escaped = static_cast<Expr<std::uint32_t>>(value); });
-        output.write(def(0u), escaped);
+        std::optional<Expr<std::uint32_t>> escaped;
+        if_(def(false), [&] { UInt value = 7u; escaped.emplace(value.builder(), value.node()); });
+        output.write(def(0u), *escaped);
     };
     check(branch.build_error().has_value(), "branch-local expression escaped validation");
     check(!codegen::compile_msl(branch.ir_function()), "MSL accepted a branch-local escape");
@@ -36,9 +37,9 @@ void invalid_scopes() {
     check(!codegen::compile_spirv(branch.ir_function()), "SPIR-V accepted a branch-local escape");
 #endif
     Kernel1D loop = [](BufferWrite<std::uint32_t> output) {
-        Expr<std::uint32_t> escaped;
-        for_(2u, [&](auto index) { escaped = static_cast<Expr<std::uint32_t>>(index); });
-        output.write(def(0u), escaped);
+        std::optional<Expr<std::uint32_t>> escaped;
+        for_(2u, [&](auto index) { escaped.emplace(index.builder(), index.node()); });
+        output.write(def(0u), *escaped);
     };
     check(loop.build_error().has_value(), "loop induction escaped its scope");
     Kernel1D valid = [](BufferWrite<std::uint32_t> output) {
@@ -71,7 +72,12 @@ void entry_returns() {
 #ifdef RUNES_TEST_VULKAN
         check(!codegen::compile_spirv(function), "SPIR-V accepted an entry return value");
 #endif
-        function.blocks[function.entry_block].statements[0].operands[0] = ir::invalid_node;
+        auto &statements = function.blocks[function.entry_block].statements;
+        const auto returned = std::find_if(statements.begin(), statements.end(), [](const auto &statement) {
+            return statement.kind == ir::StatementKind::return_;
+        });
+        check(returned != statements.end(), "valued return was not recorded");
+        returned->operands[0] = ir::invalid_node;
         require(ir::validate(function));
 #ifdef RUNES_TEST_VULKAN
         require(codegen::compile_spirv(function));
@@ -111,7 +117,7 @@ void expression_cache_reuse() {
 void shared_expressions(Device &device) {
     for (int depth : {8, 12, 18}) {
         Kernel1D kernel = [depth](BufferRead<float> input, BufferWrite<float> output) {
-            auto value = input.read(0u);
+            Float value = input.read(0u);
             for (int i = 0; i < depth; ++i) { value = value + value; }
             output.write(def(0u), value);
         };
@@ -136,31 +142,32 @@ void shared_expressions(Device &device) {
     }
 }
 
-void lazy_evaluation(Device &device) {
+void snapshot_evaluation(Device &device) {
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory, BufferWrite<std::uint32_t> output) {
-        auto read = memory.read(0u);
-        auto twice = read + read;
+        memory.write(def(0u), 2u);
+        const auto read = memory.read(0u);
+        const auto twice = read + read;
         memory.write(def(0u), 3u);
         output.write(def(0u), twice);
         memory.write(def(0u), 5u);
         output.write(def(1u), twice);
         UInt index = 0u, sum = 0u;
-        const auto condition = index < 5u;
-        while_(condition, [&] {
+        while_([&] { return index < 5u; }, [&] {
             index += 1u;
             if_(index == 2u, [&] { continue_(); });
             sum += index;
         });
         output.write(def(2u), sum);
+        output.write(def(3u), memory.read(0u) * 2u);
     };
     auto memory = device.create_buffer<std::uint32_t>(1);
-    auto output = device.create_buffer<std::uint32_t>(3);
+    auto output = device.create_buffer<std::uint32_t>(4);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(memory, output), 1u));
     require(require(device.submit(std::move(commands))).wait());
-    check(require(output.download()) == std::vector<std::uint32_t>{6u, 10u, 13u},
-          "expression cache changed lazy reads or loop/continue semantics");
+    check(require(output.download()) == std::vector<std::uint32_t>{4u, 4u, 13u, 10u},
+          "saved reads changed after writes, or loop predicates stopped refreshing");
 }
 
 #ifdef RUNES_TEST_GRAPHICS
@@ -169,7 +176,7 @@ void raster_expressions() {
     using Empty = StageIO<>;
     auto vertex = make_vertex_shader<Empty, StageIO<Position>>(
         [](VertexInput<Empty>, VertexOutput<StageIO<Position>> output) {
-            auto value = def(float4{1.0f, 1.0f, 1.0f, 1.0f});
+            Float4 value = float4{1.0f, 1.0f, 1.0f, 1.0f};
             for (int i = 0; i < 18; ++i) { value = value + value; }
             output.position(value);
         });
@@ -194,7 +201,7 @@ int main(int argc, char **argv) {
         entry_returns();
         expression_cache_reuse();
         shared_expressions(*selected);
-        lazy_evaluation(*selected);
+        snapshot_evaluation(*selected);
 #ifdef RUNES_TEST_GRAPHICS
         raster_expressions();
 #endif

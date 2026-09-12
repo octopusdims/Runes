@@ -58,7 +58,7 @@ int main() {
             [](FragmentInput<Varyings> in, FragmentOutput<Colors> out) {
                 auto scale = extract<1>(extract<1>(in.get<0>()));
                 if_else(
-                    in.get<2>() && (in.get<3>() == 0u),
+                    in.get<2>() & (in.get<3>() == 0u),
                     [&] { out.color(in.get<1>() * dsl::make_float4(scale, scale, scale, scale)); },
                     [&] { out.color(float4{0, 0, 1, 1}); });
             });
