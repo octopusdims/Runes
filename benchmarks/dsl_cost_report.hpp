@@ -159,10 +159,11 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
             << timing(r, "construction") << " | " << timing(r, "finalize_inclusive") << " | "
             << timing(r, "msl_api") << " | " << timing(r, "spirv_api") << " |\n";
     }
-    out << "\n| Workload / variant | Device compile us | Runes miss us | Runes hit us | Semantic execution |\n"
-        << "|---|---:|---:|---:|---|\n";
+    out << "\n| Workload / variant | Size / depth | Device compile us | Runes miss us | Runes hit us | Semantic execution |\n"
+        << "|---|---:|---:|---:|---:|---|\n";
     for (const auto &r : results) {
-        out << "| " << r.name << " / " << r.variant << " | " << timing(r, "device_compile_uncached_api")
+        out << "| " << r.name << " / " << r.variant << " | " << r.size << " / " << r.depth
+            << " | " << timing(r, "device_compile_uncached_api")
             << " | " << timing(r, "runes_cache_miss_compile_api") << " | "
             << timing(r, "runes_cache_hit_compile_api") << " | "
             << (r.verification.passed ? (*r.verification.passed ? "passed" : "FAILED") : "not available") << " |\n";
