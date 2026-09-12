@@ -11,13 +11,16 @@
 
 #include <runes/graphics/resource.hpp>
 #include <runes/graphics/stage_io.hpp>
+#include <runes/ir/recorded_function.hpp>
 
 namespace runes::graphics {
 
 template<typename Inputs, typename Outputs, typename Resources, typename Definition>
 class VertexShader {
 private:
-    std::shared_ptr<ir::Function> _function;
+    std::shared_ptr<const ir::Function> _function;
+    std::shared_ptr<const ir::RecordedFunction> _recorded;
+    std::vector<ir::CapturedResource> _captures;
     std::optional<Error> _error;
 
 public:
@@ -26,18 +29,18 @@ public:
     using resource_contract = Resources;
     using definition_type = Definition;
 
-    explicit VertexShader(Definition definition)
-        : _function{std::make_shared<ir::Function>()} {
-        static_assert(std::is_trivially_copyable_v<Definition>,
-                      "shader captures must be trivially copyable host constants or DSL Callable values; runtime resources must use ResourceContract");
+    explicit VertexShader(Definition definition) {
+        auto function = std::make_shared<ir::Function>();
+        _function = function;
         static_assert(detail::has_position_v<Outputs>,
                       "vertex output contract must contain Position");
-        _function->name = "runes_vertex_main";
-        _function->entry = ir::EntryKind::vertex;
-        _function->dimensions = 0u;
-        _function->blocks.push_back(ir::Block{.id = 0u});
+        function->name = "runes_vertex_main";
+        function->entry = ir::EntryKind::vertex;
+        function->dimensions = 0u;
+        function->blocks.push_back(ir::Block{.id = 0u});
         try {
-            dsl::detail::FunctionBuilder builder{_function};
+            dsl::detail::FunctionBuilder builder{function};
+            _recorded = builder.recorded_function();
             dsl::detail::BuilderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
             if constexpr (Resources::size == 0u &&
@@ -53,8 +56,12 @@ public:
                 std::invoke(definition, VertexInput<Inputs>{builder},
                             VertexOutput<Outputs>{builder}, resources);
             }
-            if (auto result = ir::validate(*_function); !result) {
-                _error = result.error();
+            auto prepared = ir::finalize_entry(_recorded);
+            if (!prepared) {
+                _error = prepared.error();
+            } else {
+                _function = std::move(prepared->function);
+                _captures = std::move(prepared->captures);
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -69,6 +76,14 @@ public:
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
+    [[nodiscard]] std::string dump_recorded_ir() const { return ir::dump_recorded(*_recorded); }
+    [[nodiscard]] const ir::RecordedFunction &recorded_ir() const noexcept { return *_recorded; }
+    [[nodiscard]] std::shared_ptr<const ir::RecordedFunction> recorded_ir_ptr() const noexcept {
+        return _recorded;
+    }
+    [[nodiscard]] const std::vector<ir::CapturedResource> &captures() const noexcept {
+        return _captures;
+    }
 };
 
 template<typename Inputs, typename Outputs, typename Resources = EmptyResources,
@@ -81,7 +96,9 @@ template<typename Inputs, typename Outputs, typename Resources = EmptyResources,
 template<typename Inputs, typename Outputs, typename Resources, typename Definition>
 class FragmentShader {
 private:
-    std::shared_ptr<ir::Function> _function;
+    std::shared_ptr<const ir::Function> _function;
+    std::shared_ptr<const ir::RecordedFunction> _recorded;
+    std::vector<ir::CapturedResource> _captures;
     std::optional<Error> _error;
 
 public:
@@ -90,18 +107,18 @@ public:
     using resource_contract = Resources;
     using definition_type = Definition;
 
-    explicit FragmentShader(Definition definition)
-        : _function{std::make_shared<ir::Function>()} {
-        static_assert(std::is_trivially_copyable_v<Definition>,
-                      "shader captures must be trivially copyable host constants or DSL Callable values; runtime resources must use ResourceContract");
+    explicit FragmentShader(Definition definition) {
+        auto function = std::make_shared<ir::Function>();
+        _function = function;
         static_assert(detail::has_color0_v<Outputs>,
                       "v0.1 fragment output must contain Color<0, float4>");
-        _function->name = "runes_fragment_main";
-        _function->entry = ir::EntryKind::fragment;
-        _function->dimensions = 0u;
-        _function->blocks.push_back(ir::Block{.id = 0u});
+        function->name = "runes_fragment_main";
+        function->entry = ir::EntryKind::fragment;
+        function->dimensions = 0u;
+        function->blocks.push_back(ir::Block{.id = 0u});
         try {
-            dsl::detail::FunctionBuilder builder{_function};
+            dsl::detail::FunctionBuilder builder{function};
+            _recorded = builder.recorded_function();
             dsl::detail::BuilderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
             if constexpr (Resources::size == 0u &&
@@ -117,8 +134,12 @@ public:
                 std::invoke(definition, FragmentInput<Inputs>{builder},
                             FragmentOutput<Outputs>{builder}, resources);
             }
-            if (auto result = ir::validate(*_function); !result) {
-                _error = result.error();
+            auto prepared = ir::finalize_entry(_recorded);
+            if (!prepared) {
+                _error = prepared.error();
+            } else {
+                _function = std::move(prepared->function);
+                _captures = std::move(prepared->captures);
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -133,6 +154,14 @@ public:
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
+    [[nodiscard]] std::string dump_recorded_ir() const { return ir::dump_recorded(*_recorded); }
+    [[nodiscard]] const ir::RecordedFunction &recorded_ir() const noexcept { return *_recorded; }
+    [[nodiscard]] std::shared_ptr<const ir::RecordedFunction> recorded_ir_ptr() const noexcept {
+        return _recorded;
+    }
+    [[nodiscard]] const std::vector<ir::CapturedResource> &captures() const noexcept {
+        return _captures;
+    }
 };
 
 template<typename Inputs, typename Outputs, typename Resources = EmptyResources,

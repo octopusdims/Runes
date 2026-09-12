@@ -192,7 +192,9 @@ The suite covers the following contracts:
 | Test group | Coverage |
 | --- | --- |
 | `runes.core`, `runes.regressions`, `runes.dollar_syntax` | Recording, interpreter semantics, numeric/layout regressions and optional syntax |
-| `runes.ir_contracts`, backend variants | Lexical scope and cycle rejection, shared DAG growth, lazy reads and loop recomputation |
+| `runes.dsl_value`, `runes.dsl_control_flow`, backend variants | Value snapshots, independent variable copies, predicate execution and frozen loop bounds |
+| `runes.callable`, `runes.capture`, backend variants | Independent function recording, scoped returns, value/reference arguments and captured resource ownership/binding |
+| `runes.ir_contracts`, backend variants | Lexical scope and cycle rejection, shared DAG growth, saved reads and loop predicate recomputation |
 | `runes.extensions` | Custom backend raster discovery, device identity and extension lifetime through GraphicsCore alone |
 | `runes.runtime`, `runes.submission`, `runes.presentation` | Ownership, dependencies, transfers, completion, timing and mock presentation |
 | `runes.metal`, `.metal` variants, `runes.graphics` | Native compute, runtime/completion behavior and raster execution |
@@ -206,6 +208,13 @@ Enabled tests depend on the build options and compiler probe. GPU tests that
 use skip return code 77 are reported as skipped when a native device is
 unavailable; a skip is not verification of GPU execution. The mock presentation
 test does not create a native window. Fractal tests require examples to be on.
+
+To run the DSL semantics suites on all enabled backends:
+
+```sh
+ctest --test-dir build --output-on-failure \
+  -R '^runes\.(dsl_value|dsl_control_flow|callable|capture)(\.|$)'
+```
 
 For Metal API Validation on a system with a usable device:
 

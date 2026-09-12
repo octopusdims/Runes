@@ -22,6 +22,14 @@ function(runes_add_dsl_suite suite)
 endfunction()
 runes_add_dsl_suite(dsl_value)
 runes_add_dsl_suite(dsl_control_flow)
+runes_add_dsl_suite(callable)
+runes_add_dsl_suite(capture)
+if(TARGET Runes::GraphicsCore)
+    foreach(suite IN ITEMS callable capture)
+        target_link_libraries(runes-${suite}-tests PRIVATE Runes::GraphicsCore)
+        target_compile_definitions(runes-${suite}-tests PRIVATE RUNES_TEST_GRAPHICS=1)
+    endforeach()
+endif()
 add_executable(runes-ir-contract-tests ir_contract_tests.cpp)
 target_link_libraries(runes-ir-contract-tests PRIVATE Runes::Interpreter Runes::CodegenMSL)
 add_test(NAME runes.ir_contracts COMMAND runes-ir-contract-tests)
@@ -178,10 +186,12 @@ runes_add_compile_fail_test(runes.compile_fail.scalar_logical
     compile_fail/scalar_logical.cpp "deleted")
 runes_add_compile_fail_test(runes.compile_fail.expr_rebind
     compile_fail/expr_rebind.cpp "deleted")
-runes_add_compile_fail_test(
-    runes.compile_fail.captured_runtime_resource
-    compile_fail/captured_runtime_resource.cpp
-    "kernel captures must be trivially copyable")
+runes_add_compile_fail_test(runes.compile_fail.callable_reference_rvalue
+    compile_fail/callable_reference_rvalue.cpp "Callable reference arguments require mutable Var lvalues")
+runes_add_compile_fail_test(runes.compile_fail.callable_reference_return
+    compile_fail/callable_reference_return.cpp "Callable cannot return a device reference")
+runes_add_compile_fail_test(runes.compile_fail.callable_const_reference
+    compile_fail/callable_const_reference.cpp "Callable references require mutable primitive T& signatures")
 runes_add_compile_fail_test(
     runes.compile_fail.graphics_missing_resource
     compile_fail/graphics_missing_resource.cpp

@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include <runes/runtime/rhi/resource.hpp>
+#include <runes/runtime/detail/capture.hpp>
 
 namespace runes {
 
@@ -29,9 +29,18 @@ public:
 
     Buffer() = default;
 
+    [[nodiscard]] detail::CapturedBuffer<T> operator->() const {
+        return detail::CapturedBuffer<T>{binding()};
+    }
+    template<ir::Access Access>
+    [[nodiscard]] operator dsl::BufferArg<T, Access>() const {
+        return detail::capture_buffer<T, Access>(binding(), SourceLocation::current());
+    }
+
+
     [[nodiscard]] std::size_t size(
         const std::source_location &where = std::source_location::current()) const {
-        detail::reject_host_access_during_recording("buffer", where);
+        (void)where;
         return _state ? _state->count : 0u;
     }
     [[nodiscard]] bool empty(
@@ -117,6 +126,14 @@ private:
 public:
     using value_type = T;
     UniformValue() = default;
+
+    [[nodiscard]] detail::CapturedUniform<T> operator->() const {
+        return detail::CapturedUniform<T>{binding()};
+    }
+    [[nodiscard]] operator dsl::Uniform<T>() const {
+        return detail::capture_uniform<T>(binding(), SourceLocation::current());
+    }
+
 
     [[nodiscard]] std::expected<void, Error> update(
         const T &value,

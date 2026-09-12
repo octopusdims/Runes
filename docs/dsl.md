@@ -11,8 +11,11 @@ execute kernels.
 `Kernel1D`, `Kernel2D`, and `Kernel3D` record a `void` lambda synchronously during
 construction. The lambda's resource proxies identify explicit logical
 parameters, in declaration order. Ordinary operators record typed values and
-local declarations; assignments and control-flow builders append statements to structured blocks.
-A recorded kernel contains IR and can be compiled for multiple devices.
+local declarations; assignments and control-flow builders append statements to
+structured blocks. Construction finalizes the recorded function graph into one
+entry IR, inlining any independently recorded `Callable` definitions. A kernel
+without captured runtime resources can be compiled for multiple devices;
+[resource captures](#resource-captures) belong to their allocation's device.
 
 Ordinary C++ code executes on the host during recording. A C++ loop can unroll a
 fixed number of operations. A C++ conditional chooses which operations to
@@ -38,8 +41,12 @@ against the output size does not validate the input's size.
 
 `build_error()` returns `const std::optional<Error>&`. Check it when inspecting
 recording independently; `Device::compile` also propagates it.
-`ir_function()` provides a const reference, `ir_ptr()` a shared const handle, and
-`dump_ir()` a textual representation.
+`ir_function()` provides a const reference to the finalized entry, `ir_ptr()` a
+shared const handle, and `dump_ir()` its textual representation. These are the
+inputs used by backends and standalone code generation. `recorded_ir()`,
+`recorded_ir_ptr()`, and `dump_recorded_ir()` expose the source graph with
+independent functions and call sites. `captures()` exposes the finalized entry's
+resource bindings separately from its executable IR.
 
 ## Types and expressions
 
@@ -48,7 +55,7 @@ recording independently; `Device::compile` also propagates it.
 | Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | `Var<T>`; aliases `Bool`, `Int`, `UInt`, `Float`; read-only `Expr<T>` views |
 | Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | `Var<T>` and corresponding aliases such as `Bool2`, `Float4`; read-only `Expr<T>` views |
 | Matrix | `float2x2`, `float3x3`, `float4x4` | `Var<T>` values or read-only `Expr<T>` views |
-| Composite expression | No buffer ABI representation | `Struct<T...>` containing member expressions |
+| Composite value | No buffer ABI representation | `Struct<T...>` containing read-only member snapshots |
 
 `Var<T>` records a mutable local; assignment and `+=`, `-=`, `*=` append device
 statements. Ordinary arithmetic, comparisons, resource reads, and `def(value)`
@@ -60,7 +67,8 @@ changing either variable's identity.
 
 `Expr<T>` is an explicit read-only view of an existing IR node. It is not a
 mutable value or a rebindable host handle; assigning to an `Expr<T>` is rejected.
-Use `Var<T>` for stored results and mutable state.
+An explicit view of a local observes that local's value at its use site; it does
+not freeze the value. Use `Var<T>` or `def(view)` to take a snapshot.
 Initialize locals and array entries before reading them rather than relying on
 backend-specific storage initialization.
 
@@ -70,6 +78,10 @@ const auto saved = value + 2u; // Saves 3 on the device.
 UInt copied = value;          // Independent local, initially 1.
 value = 9u;                   // saved remains 3; copied remains 1.
 copied = 4u;                  // value remains 9.
+
+Expr<std::uint32_t> view = value; // Explicit read-only view of value.
+const auto snapshot = def(view); // Saves 9.
+value = 12u;                     // view observes 12; snapshot remains 9.
 ```
 
 Arithmetic requires matching DSL operand types. Host literals are converted to
@@ -97,26 +109,27 @@ backend. In particular, `float3` occupies 16 bytes in host storage.
 
 ## Resource parameters
 
-Resource proxies describe device access. Runtime allocations are bound later;
+Explicit resource proxies describe device access. Runtime allocations are bound later;
 see [resource creation](runtime.md#resource-creation).
 
 | Proxy | Bound runtime type | Operations |
 | --- | --- | --- |
 | `BufferRead<T>` | `Buffer<T>` | `size`, `read` |
-| `BufferWrite<T>` | Mutable `Buffer<T>` | `size`, `write` |
-| `BufferReadWrite<T>` | Mutable `Buffer<T>` | `size`, `read`, `write`; integer `atomic_fetch_add` |
+| `BufferWrite<T>` | `Buffer<T>` | `size`, `write` |
+| `BufferReadWrite<T>` | `Buffer<T>` | `size`, `read`, `write`; integer `atomic_fetch_add` |
 | `Uniform<T>` | `UniformValue<T>` | `value()` or conversion to `Expr<T>` |
 | `TextureRead<float4>` | `Texture2D<float4>` | `size`, `read`, `sample_level` |
-| `TextureWrite<float4>` | Mutable `Texture2D<float4>` | `size`, `write` |
-| `TextureReadWrite<float4>` | Mutable `Texture2D<float4>` | `size`, `read`, `write`, subject to backend sampling restrictions |
+| `TextureWrite<float4>` | `Texture2D<float4>` | `size`, `write` |
+| `TextureReadWrite<float4>` | `Texture2D<float4>` | `size`, `read`, `write`, subject to backend sampling restrictions |
 | `SamplerRef` | `Sampler` | Passed to a texture sampling operation |
 
-Buffer indices are `Expr<std::uint32_t>`; `read` also accepts convertible host
-integer indices. `size()` is a device value snapshot. Boolean buffer elements are
+Buffer indices accept unsigned DSL values through `Expr<std::uint32_t>`;
+`read` also accepts convertible host integer indices. `size()` and `read()`
+return device value snapshots. Boolean buffer elements are
 unsupported, including boolean vectors. Uniforms support the primitive types,
 including booleans. The public texture format is RGBA32F with `float4` pixels.
-Texture coordinates for read/write are `Expr<uint2>`; texture `size()` returns
-x/y extent expressions and z equal to one.
+Texture coordinates for read/write accept `Expr<uint2>` or `Var<uint2>`;
+texture `size()` returns x/y extent snapshots and z equal to one.
 
 `texture.sample_level(sampler, uv, lod)` takes `Expr<float2>` normalized
 coordinates and a float LOD. IR validation requires the LOD to be a literal
@@ -125,13 +138,58 @@ linear filtering and clamp-to-edge or repeat addressing independently in u/v.
 The backend's texture access rules also apply; see
 [MSL lowering](architecture.md#msl-lowering).
 
-Kernel/shader closure types must be trivially copyable. Capture host constants
-or lightweight `Callable` values by value; pass runtime resources as explicit
-parameters or graphics resource contracts. Capturing a RAII resource handle by
-value fails the closure constraint. Guarded host accessors such as buffer
-`size/read/upload` also reject access while recording, including access through
-a captured reference. Runtime resource state must not be frozen into IR by
-reading it from the recording lambda.
+The proxy's access mode defines permitted device operations. Constness of a host
+resource handle does not make the allocation read-only on the device. A const
+`Buffer<T>` handle can therefore bind a `BufferWrite<T>` parameter.
+
+## Resource captures
+
+Kernel, shader, and `Callable` definitions can capture runtime buffers, textures,
+uniforms, and samplers. Use `->` on a captured handle to record device operations:
+
+```cpp
+auto scale = device.create_uniform<float>(2.0f);
+auto output = device.create_buffer<float>(4u);
+Kernel1D scaled = [scale, output](BufferRead<float> input) {
+    const auto i = dispatch_id().x;
+    if_(i < output->size(), [&] {
+        const auto value = input.read(i);
+        output->write(i, value * scale->value());
+    });
+};
+// Compile scaled, then bind only its explicit input parameter.
+// Input and output must both contain an element for every active lane.
+```
+
+`buffer->read/write/size/atomic_fetch_add`, `texture->read/write/size/sample_level`,
+and `uniform->value()` use the same device semantics as explicit proxies. A
+runtime sampler converts to `SamplerRef` when passed to `sample_level`. Runtime
+handles can also be passed to resource parameters of a `Callable`; their
+conversion records a capture in the caller. Explicit proxies support both
+`.` and `->` syntax.
+
+Registration retains the allocation used while recording, including resources
+reached through nested callables. Copying a definition preserves those bindings.
+Reassigning the original host handle later does not retarget the capture, and
+destroying that handle does not release a still-captured allocation. The capture
+holds storage, not a copy of its contents: later uploads and uniform updates are
+visible according to normal stream ordering. Compiling on a different device
+reports `invalid_binding`.
+
+Captures append to the entry's explicit parameters; callers bind only the
+explicit parameters or graphics contracts. Repeated uses of the same captured
+allocation are deduplicated and their access requirements combined. Captured
+bindings remain separate from native pipeline caches, so equal code can share a
+compiled pipeline while retaining different resources.
+
+The dot syntax on a runtime handle remains host access. Immutable metadata such
+as `buffer.size()` and `texture.width()/height()` is available during recording
+and can become a host constant. Synchronous data access such as `buffer.read()`
+or `upload()` and `uniform.read()/update()` is rejected while recording. Use
+`buffer->read()` or `uniform->value()` for device data. Closures need not be
+trivially copyable; their host definitions run synchronously and are not kept
+for later execution. Captured DSL variables, expressions, and resource proxies
+still cannot cross recording contexts; pass them as callable arguments instead.
 
 ## Control flow
 
@@ -139,7 +197,7 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 
 | Builder | Contract |
 | --- | --- |
-| `if_(condition, body)` | Record one branch; condition is `Expr<bool>`, body is a zero-argument callable |
+| `if_(condition, body)` | Record one branch; condition is a scalar DSL boolean, body is a zero-argument callable |
 | `if_else(condition, then_body, else_body)` | Record both branches, selecting one at execution |
 | `for_(end, body)` | Unsigned induction from zero to exclusive end, step one |
 | `for_(begin, end, body)` | Explicit begin, exclusive end, step one |
@@ -147,7 +205,7 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 | `while_(predicate, body)` | Predicate is a zero-argument lambda returning a scalar DSL boolean; execute its recorded statements before each iteration |
 | `loop_(body)` | Unbounded device loop with explicit termination |
 | `break_()`, `continue_()` | Apply to an enclosing device loop; invalid outside one |
-| `return_()` | Record an early exit from a compute entry |
+| `return_()`, `return_(value)` | Exit the current recorded function; compute entries return void, callables follow their declared result type |
 
 DSL loop bounds use `u32`; converted host bounds must be nonnegative and in
 range. Choose bounds and steps that avoid unsigned induction overflow. A
@@ -198,32 +256,68 @@ accept `$` in identifiers, as checked by [CMake](build.md#cmake-options).
 
 ## Callables and structs
 
-`Callable<R(Args...)>` invokes its definition during recording, so its
-operations are inlined into the surrounding IR. It is not a device function
-pointer. Captureless functions/lambdas can be held as function pointers. A
-capturing callable must refer to a suitable lvalue function object; that
-reference is non-owning and must stay alive through kernel/shader construction.
-A temporary capturing lambda cannot provide that lifetime.
+`Callable<R(Args...)>` records its definition once, during its own construction,
+in an independent function context. A call made from a kernel, shader, or another
+callable records a call site; it does not run the callee's host definition again.
+Entry finalization inlines that graph for all backends. A `Callable` owns its
+recorded function and nested dependencies, so a temporary capturing lambda is
+valid and the original closure need not outlive construction.
 
 ```cpp
 using namespace runes;
 
-Callable<Float(Expr<float>)> square = [](Expr<float> x) { return x * x; };
+Callable<float(float)> square = [](Float x) { return x * x; };
 Kernel1D squared = [square](BufferRead<float> input, BufferWrite<float> output) {
     const auto i = dispatch_id().x;
     output.write(i, square(input.read(i)));
 };
 ```
 
-`Struct<T...>` and `make_struct(values...)` group member expressions, accessed
-with `.get<I>()`. They are useful as callable results. Members expand in the
-frontend; `Struct` has no standalone IR aggregate-storage type and cannot be a
-buffer element or a uniform payload.
+Use native types in signatures, such as `float`, `uint3`, and `float4x4`, and
+their DSL wrappers in the definition. `Var<T>` and `Expr<T>` signature spellings
+are also normalized to device values. `Callable square = [](Float x) { return
+x * x; };` deduces the signature; a generic lambda needs an explicit signature.
+Primitive and `Struct` parameters pass independent values. A mutable reference
+parameter, such as `Callable<void(float&)>`, requires a `Float&` definition
+parameter and a mutable `Float` lvalue argument, and updates that caller local.
+Resource parameters use proxies such as `BufferRead<float>` and preserve their
+access contracts. Return types can be a primitive, `Struct`, or `void`, but not
+a device reference or a resource.
+
+Each callable has its own return domain. `return_(value)` inside DSL control
+flow exits that callable even from nested loops, then execution resumes after
+the call. A normal C++ `return value;` records the final result when the host
+definition finishes. For example:
+
+```cpp
+Callable<float(float)> nonnegative = [](Float value) {
+    if_(value < 0.0f, [&] { return_(def(0.0f)); });
+    return value;
+};
+Callable<void(float&)> increment = [](Float &value) {
+    value += 1.0f;
+    return_();
+};
+```
+
+Non-void callables must return a compatible value on every reachable path.
+`build_error()` reports recording/validation failures before the callable is
+used; a caller also propagates such failures. `recorded_ir()`,
+`recorded_ir_ptr()`, and `dump_recorded_ir()` inspect the independent source graph;
+`dump_ir()` is an alias for the callable's recorded dump.
+Recursive call graphs are rejected. Calls must occur during recording and
+cannot share local values across function contexts except through arguments.
+
+`Struct<T...>` and `make_struct(values...)` group read-only member snapshots,
+accessed with `.get<I>()`. They are useful as callable arguments and results.
+Members expand in the frontend; `Struct` has no standalone IR aggregate-storage
+type and cannot be a buffer element or a uniform payload. Use `def(value.get<I>())`
+to create a mutable copy of a member.
 
 ## SIMT and memory
 
 `dispatch_id()`, `dispatch_size()`, `thread_id()`, `threadgroup_id()`, and
-`threadgroup_size()` return `BuiltinUInt3` with `.x/.y/.z` unsigned expressions.
+`threadgroup_size()` return `BuiltinUInt3` with `.x/.y/.z` unsigned snapshots.
 Dispatch extents describe the logical lanes; group sizes describe their grouping.
 Runtime validation checks dimensionality and device limits. Partial final groups
 are supported only when the device advertises `non_uniform_threadgroups`.
@@ -238,7 +332,10 @@ single dispatch.
 `threadgroup_barrier()` is valid only as a top-level compute statement. A
 barrier inside a branch or any loop is rejected even if its condition appears
 uniform. A kernel containing a barrier cannot contain an explicit `return_()`
-anywhere in its structured blocks; IR validation rejects that combination.
+anywhere in its finalized structured blocks; IR validation rejects that
+combination. Callable returns are lowered to local control flow, but a callable
+cannot bypass barrier placement rules: a barrier nested under a call site's
+branch/loop or guarded by an earlier callable return is still rejected.
 
 `BufferReadWrite<std::int32_t>` and `BufferReadWrite<std::uint32_t>` expose
 `atomic_fetch_add(index, value)`, returning the prior value. No shared-array

@@ -114,6 +114,14 @@ void recording_lifetime() {
     bool rejected = false;
     try { (void)escaped->node(); } catch (const std::exception &) { rejected = true; }
     check(rejected, "expression was usable outside recording");
+    std::optional<Array<std::uint32_t, 1>> private_array;
+    std::optional<ThreadgroupArray<std::uint32_t, 1>> shared_array;
+    Kernel1D arrays = [&] { private_array.emplace(); shared_array.emplace(); };
+    check(!arrays.build_error(), "array recording failed");
+    Kernel1D escaped_private = [&] { (void)private_array->read(def(0u)); };
+    Kernel1D escaped_shared = [&] { shared_array->write(def(0u), 1u); };
+    check(escaped_private.build_error() && escaped_shared.build_error(),
+          "array was usable in another recording context");
 }
 }
 int main(int argc, char **argv) {

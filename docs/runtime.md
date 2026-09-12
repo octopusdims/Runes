@@ -45,14 +45,21 @@ Buffers, textures, uniforms and samplers are shared-ownership handles. Each
 resource and compiled pipeline belongs to one device instance. Even two devices
 of the same backend cannot directly exchange resources, pipelines or events.
 Shared validation rejects foreign-device commands on submission. Typed binding
-checks additionally reject incompatible resource types and const handles for
-write parameters during C++ compilation.
+checks additionally reject incompatible resource types during C++ compilation.
+The DSL proxy's access mode controls device reads and writes. Constness of a
+shared host handle does not make its allocation read-only on the device.
 
 Resources remain resident in their backend across submissions. Recorded commands
 retain their resources and pipelines; releasing an application handle after
 submission does not invalidate in-flight work. The resource state retains its
 device owner. Avoid keeping raw implementation pointers beyond that ownership.
 Sharing a handle does not synchronize concurrent data access.
+
+Kernel, shader, and callable resource captures retain the allocation referenced
+during recording. Rebinding or destroying the original handle does not change
+that allocation's capture. Later uploads and updates change its contents with
+the same ordering requirements as explicitly bound resources. See
+[DSL capture syntax](dsl.md#resource-captures).
 
 ## Resource creation
 
@@ -80,17 +87,27 @@ not suppress allocation exceptions raised before that result is constructed.
 
 `Device::compile(kernel, CompileOptions{})` returns an expected typed
 `ComputePipeline<Dimensions, ParameterTuple>`. Recording errors propagate from
-`build_error()`. `CompileOptions::fast_math` defaults to false; the Metal
-compiler uses it and includes it in its device-local cache key. The interpreter
+`build_error()`. Kernel construction has already finalized its independent
+callable graph into the common entry IR. Captured resources must belong to the
+compilation device; a foreign-device capture reports `invalid_binding`.
+`CompileOptions::fast_math` defaults to false; native compilers include it in
+their device-local cache keys. The interpreter
 accepts the option but does not alter its execution for it.
 
 Calling `pipeline(resources...)` returns a `BoundKernel`, not an expected
-result. Its constraints enforce resource count, types and writable bindings.
+result. Its constraints enforce the count and types of explicit resource
+parameters. Captures are retained by the typed pipeline and appended to those
+bindings automatically. A fully captured kernel is bound with `pipeline()`.
 The call retains handles; actual handle validity, dispatch shape and device
 ownership are checked during recording/submission. `generated_source()` returns
 a string view of interpreter IR or Metal MSL whose lifetime follows the
 pipeline. Independent MSL emission is described in
 [architecture](architecture.md#msl-lowering).
+
+Native code caches use finalized IR and compilation options, including resource
+descriptors but excluding captured handle identities and contents. Each typed
+pipeline retains its own capture bindings even when it shares compiled code
+with another pipeline.
 
 ## Command recording
 
@@ -177,6 +194,12 @@ use command upload for partial ranges. These helpers do not automatically wait
 for independent streams. Wait for the relevant producer submission first,
 enqueue its event on the default stream, or record the transfer on the original
 stream. Avoid blocking transfer helpers from a completion callback.
+
+These synchronous data-access helpers are rejected inside a DSL recording
+definition. Immutable host metadata, including buffer `size()/empty()` and
+texture `width()/height()`, remains available there. Use the handle's `->`
+syntax to record device operations; its reads return snapshots when executed
+on the device, without a host transfer during recording.
 
 ## Completion and profiling
 

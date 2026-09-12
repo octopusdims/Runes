@@ -41,7 +41,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 
 | Header under `runes/dsl/` | Symbols | Contract |
 | --- | --- | --- |
-| `func.hpp` | `Kernel1D/2D/3D`, `build_error`, `ir_function`, `ir_ptr`, `dump_ir` | [Recording model](dsl.md#recording-model) |
+| `func.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
 | `expr.hpp`, `var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `operators.hpp` | Arithmetic/comparison/boolean operators, `cast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
@@ -50,7 +50,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `local.hpp`, `shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `atomic.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
-| `func.hpp`, `struct.hpp` | `Callable`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
+| `func.hpp`, `struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
 
 ## Runtime
 
@@ -58,8 +58,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | --- | --- | --- |
 | `context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
 | `device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
-| `buffer.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access) |
-| `image.hpp`, `sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode` | [Resources](runtime.md#resource-creation) |
+| `buffer.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
+| `image.hpp`, `sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
 | `shader.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
 | `command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
 | `stream.hpp`, `event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
@@ -95,6 +95,7 @@ All entries below live in `runes::graphics`.
 | --- | --- | --- |
 | `runes/ir.hpp` | `ir::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
 | `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `ir::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
+| `runes/ir/recorded_function.hpp` | `ir::RecordedFunction`, `FormalParameter`, `CallSite`, `ReturnSite`, `CapturedResource`, `PreparedEntry`, `validate_recorded`, `finalize_entry`, `dump_recorded` | [Recorded function graphs](architecture.md#ir-structure) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
 | `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |
 

@@ -9,7 +9,7 @@ Each layer corresponds to a [CMake component](build.md#components).
 
 | Layer | Responsibility | Source locations |
 | --- | --- | --- |
-| Core / DSL | Types, recording, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `src/dsl/builder.cpp`, `src/ir.cpp`, `src/ir/validation.cpp` |
+| Core / DSL | Types, function recording, common inlining, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `include/runes/ir/recorded_function.hpp`, `src/dsl/builder.cpp`, `src/ir.cpp`, `src/ir/validation.cpp`, `src/ir/recorded_function.cpp` |
 | Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
 | CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
 | CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp` |
@@ -60,7 +60,10 @@ Runes uses explicit CMake linking and a shared structured IR.
 Host C++ definition
         |
         v
-FunctionBuilder -> typed nodes + structured statements -> ir::Function
+FunctionBuilder -> ir::RecordedFunction graph + captured resource bindings
+        |
+        v
+ir::finalize_entry -> call-free ir::Function + separate captured bindings
                                             +-----------+------------+
                                             |           |            |
                                        Interpreter     MSL         SPIR-V
@@ -79,21 +82,32 @@ Resources + typed pipeline bindings -> CommandEncoder -> CommandList
 ```
 
 The active `FunctionBuilder` is thread-local. `BuilderScope` establishes and
-restores it while synchronous kernel/shader construction runs. Resource
-parameters are recorded in deterministic left-to-right order. An `Expr` records
-a typed node reference; a `Var` has explicit declaration/assignment statements.
-C++ callable invocation expands into that same function. There is no separate
-device call ABI for `Callable` or storage ABI for DSL `Struct`.
+restores it while synchronous kernel/shader/callable construction runs. Resource
+parameters are recorded in deterministic left-to-right order. An `Expr` is a
+read-only typed node reference; a `Var` has explicit declaration/assignment
+statements. Ordinary operations and resource reads materialize `Var` snapshots.
+Copies and moves of variables create independent device locals.
 
-A typed pipeline owns its compiled representation and shared const function.
-Binding gathers resource handles in logical parameter order. The encoder owns
+A `Callable` records once in its own builder and owns an immutable source
+function graph. Calls reference that graph with value, reference, or resource
+arguments, and each function has its own return domain. Kernel, vertex, and
+fragment construction invoke the common `ir::finalize_entry` path: it validates
+and inlines the graph, remaps locals/resources, lowers callable returns, and
+validates the resulting `ir::Function`. All backends consume this same prepared
+entry. There is no native device call ABI for `Callable` or storage ABI for DSL
+`Struct`.
+
+A typed pipeline owns its compiled representation, shared const function, and
+captured resource bindings. Explicit parameters precede deduplicated captures;
+nested callables contribute their captures at each recorded call site. Binding gathers
+explicit handles and retained captures in logical parameter order. The encoder owns
 recorded commands and transfer snapshots. The common submission path derives
 resource usage, checks ownership/capabilities, builds dependencies and delegates
 the resulting list to a stream implementation.
 
 ## IR structure
 
-The IR is defined in `include/runes/ir.hpp`:
+The backend entry IR is defined in `include/runes/ir.hpp`:
 
 | Type | Representation |
 | --- | --- |
@@ -117,10 +131,35 @@ Stage-specific nodes/statements are constrained by validation and the target
 emitter. The IR contains logical resource meaning; it does not contain Metal
 buffer/texture/sampler slot numbers or native resource handles.
 
+`include/runes/ir/recorded_function.hpp` defines the source graph above that IR:
+
+| Type | Representation |
+| --- | --- |
+| `RecordedFunction` | Immutable body, formal parameters, result types, call/return sites and transitive captured resources |
+| `FormalParameter`, `CallArgument` | Value/reference/resource passing mode with typed local or logical resource references |
+| `CallSite`, `ReturnSite` | Source statement anchors, callee ownership, arguments/results and source locations |
+| `CapturedResource` | Retained resource ownership, descriptor, device identity and logical parameter index |
+| `PreparedEntry` | Finalized `Function` and the entry's separate captured bindings |
+
+The recorded body can contain call/return anchors that are not executable entry
+IR. Do not pass `recorded_ir().body` directly to a backend or code generator.
+Use an entry's `ir_function()`/`ir_ptr()`, or call `ir::finalize_entry` on a
+recorded entry and retain both parts of `PreparedEntry`. Core holds capture
+ownership through an opaque forward-declared resource state; allocation,
+device validation and binding remain Runtime responsibilities.
+
 ## Validation and diagnostics
 
-`ir::validate(function)` returns `expected<void, Error>`. Kernel/shader
-construction invokes it, and compilation/lowering also validates its input.
+`ir::validate_recorded` checks independent callable signatures, argument/result
+contracts, reachable return paths and graph dependencies, rejecting recursion.
+Entry finalization lowers each callable return into local result/control state,
+so it cannot return from the caller. Returns through nested loops leave those
+loops before the caller resumes. Value arguments receive independent locals;
+reference arguments alias the caller's mutable local. Graph expansion has
+implementation limits and reports an error rather than expanding indefinitely.
+
+`ir::validate(function)` returns `expected<void, Error>`. Entry finalization
+invokes it after inlining, and compilation/lowering also validates its input.
 Validation checks IDs and references, node/statement operand types, resource
 kind/access, allocation references, structured block validity and stage rules.
 The implementation lives in `src/ir/validation.cpp`, separate from dump/hash/type
@@ -131,8 +170,10 @@ variables and atomic results cannot escape. Unsupported operations such as matri
 division or nonzero/dynamic sample LOD are rejected before target lowering.
 
 Barriers require compute entry and top-level placement. A function containing
-a barrier cannot also contain an explicit return statement. This restricts
-programs before native execution; it is not general divergence analysis.
+a barrier cannot also contain an explicit entry return statement. Callable
+returns are removed, but their lowered guards must still satisfy the placement
+rules. A barrier inside a call nested under control flow is rejected. This
+restricts programs before native execution; it is not general divergence analysis.
 
 Shared runtime validation separately checks device ownership, buffer address
 limits, group capabilities, transfer shapes and extension contracts. Native
@@ -143,8 +184,9 @@ failure model.
 
 `SourceLocation` carries file, line, column and function. `Error` can also carry
 an IR node ID and generated source. `ir::dump` and kernel `dump_ir` provide a
-human-readable diagnostic representation. Source locations do not enter the
-structural cache hash.
+human-readable finalized-entry representation. `ir::dump_recorded` and an
+entry's `dump_recorded_ir` retain independent functions/call sites for debugging.
+Source locations do not enter the structural cache hash.
 
 ## Data layout
 
@@ -187,6 +229,13 @@ function changes its hash. The hash is an implementation cache key, not a
 serialized-program format, a cryptographic identity or a cross-version cache
 compatibility promise.
 
+Hashing and backend metadata operate on the finalized entry, including all
+inlined callees and captured parameter descriptors. Callee code and captured
+access modes therefore affect the cache key. Concrete captured handle identities,
+device pointers and resource contents do not enter the code hash. The runtime's
+typed pipeline keeps those bindings outside the shared compiled representation,
+so different captures cannot inherit a previous caller's resources on a cache hit.
+
 The Metal and Vulkan compute compilers combine this hash with
 `CompileOptions::fast_math` and keep weak pipeline references within each device.
 Vulkan additionally caches native pipelines specialized for each workgroup size.
@@ -202,6 +251,12 @@ validated IR and its dump without a native code cache.
 `MslArtifact` contains `source` and `bindings`. `generate_msl(function)` is a
 source-only convenience wrapper. Both require `Runes::CodegenMSL` and work
 without executing a Metal device.
+
+These entry points consume prepared `ir::Function` values, including those
+returned by a kernel's `ir_function()`. Standalone SPIR-V and graphics MSL
+generation use the same finalized-entry contract. Offline tools that construct
+source function graphs must first use `ir::finalize_entry`; direct generation
+does not replay host definitions or implicitly bind captured resources.
 
 `BindingLayout::parameters` parallels logical IR parameters; each
 `ParameterBinding` contains its resource kind and physical slot.
@@ -224,20 +279,25 @@ interfaces. Compute and graphics retain separate statement generators for their
 stage structure, while both use
 `src/codegen/msl_expression.*` for expression semantics.
 
-Shared expression nodes are evaluated once per expression use. MSL emits typed
-temporaries and sequenced comma expressions; assignments remain at the use site,
-so loop conditions still run after `continue`. SPIR-V and Interpreter use the
-private `src/ir/evaluation_cache.hpp` helper for the same DAG traversal contract.
-Separate uses reset the cache: a deferred buffer read observes intervening writes,
-and each loop iteration recomputes mutable expressions. Atomic effects retain their
-explicit statement/result model. The cost of one expression use is proportional to
-the reachable graph, rather than the size of its recursively expanded tree.
+Ordinary DSL operations emit local declarations, so a saved resource read or
+arithmetic result is evaluated at its declaration and keeps that value after
+later writes. `while_` records its predicate inside an unconditional loop,
+followed by a false-condition break and the body. Predicate statements therefore
+run before every iteration, including after `continue`, and once on normal exit.
+`for_` snapshots its begin/end values before entering the loop.
 
-`runes.ir_contracts` exercises scope/cycle rejection, deferred reads, loop conditions
-and graph growth. For its 12-doubling, 15-node kernel, the new emitters produce
-1,462 MSL bytes and 452 SPIR-V words; the previous recursive emitters produced
-53,819 bytes and 131,396 words on the same checkout. These are code-size checks,
-not GPU timing measurements.
+Within a single low-level expression use, shared expression nodes are evaluated
+once. MSL emits typed temporaries and sequenced comma expressions; SPIR-V and
+Interpreter use the private `src/ir/evaluation_cache.hpp` helper for the same
+DAG traversal contract. Separate uses reset that cache, but do not reevaluate
+already materialized DSL snapshots. Atomic effects retain their explicit
+statement/result model. The cost of an expression use is proportional to the
+reachable graph rather than its recursively expanded tree.
+
+`runes.ir_contracts` exercises scope/cycle rejection, saved reads, loop predicates
+and graph growth. `runes.dsl_value`, `runes.dsl_control_flow`, `runes.callable`,
+and `runes.capture` cover the higher-level value, return and ownership contracts;
+enabled backend variants run the same behavior through native lowering.
 
 ## Extending the implementation
 

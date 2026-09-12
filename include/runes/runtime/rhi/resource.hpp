@@ -24,8 +24,8 @@ inline void reject_host_access_during_recording(
     if (dsl::detail::FunctionBuilder::try_current() != nullptr) {
         throw dsl::detail::BuildFailure{Error{
             .code = ErrorCode::invalid_binding,
-            .message = "captured runtime " + std::string{resource} +
-                       " cannot be accessed during kernel recording; pass it as an explicit parameter",
+            .message = "host " + std::string{resource} +
+                       " access is unavailable during DSL recording; use resource-> for device operations",
             .location = SourceLocation::current(where),
         }};
     }

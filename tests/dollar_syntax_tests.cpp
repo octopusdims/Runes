@@ -6,7 +6,13 @@
 using namespace runes;
 
 int main() {
-    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+    using Pair = Struct<std::uint32_t, std::uint32_t>;
+    Callable<Pair(std::uint32_t)> choose = [](UInt value) {
+        $if (value == 3u) { $return(make_struct(value, 7u)); };
+        $return(make_struct(0u, 0u));
+    };
+    Callable<std::uint32_t()> literal = [] { $return(5u); };
+    Kernel1D kernel = [choose, literal](BufferWrite<std::uint32_t> output) {
         UInt value = 0u;
         $for (i, 4u) { value += i; };
         $if (value < 6u) {
@@ -22,9 +28,11 @@ int main() {
             $if (repeat == 2u) { $continue; };
         };
         output.write(def(1u), repeat);
+        auto pair = choose(repeat);
+        output.write(def(2u), pair.get<0>() + pair.get<1>() + literal());
     };
     auto device = interpreter::create_device();
-    auto output = device.create_buffer<std::uint32_t>(2u);
+    auto output = device.create_buffer<std::uint32_t>(3u);
     auto pipeline = device.compile(kernel);
     if (!pipeline) { return 1; }
     CommandEncoder encoder;
@@ -32,5 +40,5 @@ int main() {
     auto submission = device.submit(std::move(encoder));
     if (!submission || !submission->wait()) { return 3; }
     auto result = output.download();
-    return result && (*result)[0] == 2u && (*result)[1] == 3u ? 0 : 4;
+    return result && (*result)[0] == 2u && (*result)[1] == 3u && (*result)[2] == 15u ? 0 : 4;
 }

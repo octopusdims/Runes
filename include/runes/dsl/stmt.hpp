@@ -298,6 +298,10 @@ template<DslPrimitive T>
 inline void return_at(const SourceLocation &location, const Var<T> &value) {
     return_at(location, detail::as_expr<T>(value));
 }
+template<DslPrimitive T>
+inline void return_at(const SourceLocation &location, T value) {
+    return_at(location, detail::literal_expr<T>(value));
+}
 inline void return_(const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where));
 }
@@ -308,6 +312,11 @@ inline void return_(const Expr<T> &value,
 }
 template<DslPrimitive T>
 inline void return_(const Var<T> &value,
+                    const std::source_location &where = std::source_location::current()) {
+    return_at(SourceLocation::current(where), value);
+}
+template<DslPrimitive T>
+inline void return_(T value,
                     const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where), value);
 }

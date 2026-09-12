@@ -504,13 +504,13 @@ void diagnostics() {
           "empty command submission is rejected");
 
     auto hidden_buffer = device.create_buffer<std::uint32_t>(1u);
-    Kernel1D hidden_reference = [&hidden_buffer](BufferWrite<std::uint32_t> values) {
-        values.write(def(0u), static_cast<std::uint32_t>(hidden_buffer.size()));
+    Kernel1D hidden_reference = [&hidden_buffer](BufferWrite<std::uint32_t>) {
+        (void)hidden_buffer.read(0u);
     };
     check(hidden_reference.build_error().has_value() &&
               hidden_reference.build_error()->code == ErrorCode::invalid_binding &&
               !hidden_reference.build_error()->location.file.empty(),
-          "captured runtime resource references cannot influence recording");
+          "host resource content reads are rejected during recording");
 
     Kernel1D unsupported_lod = [](TextureRead<float4> image, SamplerRef sampler,
                                   BufferWrite<float4> values) {

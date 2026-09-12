@@ -1,4 +1,5 @@
 #include <runes/ir.hpp>
+#include "validation_detail.hpp"
 
 #include <bit>
 #include <functional>
@@ -24,6 +25,188 @@ namespace {
 [[nodiscard]] constexpr bool is_vector(Type type, ScalarKind scalar,
                                        std::uint8_t lanes) noexcept {
     return type.scalar == scalar && type.columns == 1u && type.lanes == lanes;
+}
+
+[[nodiscard]] std::expected<void, Error>
+validate_resource_metadata(const Function &f) {
+    for (std::size_t i = 0; i < f.parameters.size(); ++i) {
+        const auto &parameter = f.parameters[i];
+        if ((parameter.kind == ParameterKind::sampler &&
+             !parameter.element_type.is_void()) ||
+            (parameter.kind != ParameterKind::sampler &&
+             !valid_value_type(parameter.element_type))) {
+            return std::unexpected(Error{.code = ErrorCode::type_mismatch,
+                                         .message = "resource parameter has an invalid element type"});
+        }
+        if (parameter.kind == ParameterKind::sampler &&
+            parameter.access != Access::read) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "sampler parameters are read-only"});
+        }
+        if (parameter.kind == ParameterKind::uniform &&
+            parameter.access != Access::read) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "uniform parameters are read-only"});
+        }
+        if (parameter.kind == ParameterKind::buffer &&
+            parameter.element_type.is_bool()) {
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "bool buffers are deferred beyond v0.1"});
+        }
+        if (parameter.kind == ParameterKind::texture &&
+            parameter.element_type != type_of<float4>()) {
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "v0.1 textures require float4 elements"});
+        }
+    }
+    for (const auto &allocation : f.private_allocations) {
+        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                         .message = "private arrays require a type and positive size"});
+        }
+    }
+    for (const auto &allocation : f.shared_allocations) {
+        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                         .message = "shared arrays require a type and positive size"});
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] std::expected<void, Error>
+validate_node_resources(const Function &f, const Node &node) {
+    auto require_parameter = [&](ParameterKind kind, Access forbidden_access,
+                                 std::string_view operation)
+        -> std::expected<void, Error> {
+        if (node.index >= f.parameters.size() ||
+            f.parameters[node.index].kind != kind ||
+            f.parameters[node.index].access == forbidden_access) {
+            return std::unexpected(Error{
+                .code = ErrorCode::invalid_binding,
+                .message = std::string{operation} + " violates its resource contract",
+                .location = node.location,
+                .node_id = node.id,
+            });
+        }
+        return {};
+    };
+    switch (node.kind) {
+        case NodeKind::buffer_size:
+            if (node.index >= f.parameters.size() ||
+                f.parameters[node.index].kind != ParameterKind::buffer) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "buffer size uses a non-buffer parameter",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        case NodeKind::buffer_read:
+            if (auto result = require_parameter(ParameterKind::buffer, Access::write,
+                                                "buffer read"); !result) {
+                return result;
+            }
+            break;
+        case NodeKind::uniform_read:
+            if (node.index >= f.parameters.size() ||
+                f.parameters[node.index].kind != ParameterKind::uniform) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "uniform read uses a non-uniform parameter",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        case NodeKind::texture_size:
+            if (node.index >= f.parameters.size() ||
+                f.parameters[node.index].kind != ParameterKind::texture) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "texture size uses a non-texture parameter",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        case NodeKind::texture_read:
+        case NodeKind::texture_sample_level:
+            if (auto result = require_parameter(ParameterKind::texture, Access::write,
+                                                "texture read"); !result) {
+                return result;
+            }
+            if (node.kind == NodeKind::texture_sample_level &&
+                (node.immediate[0] >= f.parameters.size() ||
+                 f.parameters[node.immediate[0]].kind != ParameterKind::sampler)) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "texture sample has no valid sampler",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        case NodeKind::atomic_fetch_add:
+            if (node.index >= f.parameters.size() ||
+                f.parameters[node.index].kind != ParameterKind::buffer ||
+                f.parameters[node.index].access != Access::read_write ||
+                !node.type.is_scalar() || !node.type.is_integer()) {
+                return std::unexpected(Error{
+                    .code = ErrorCode::invalid_binding,
+                    .message = "atomic operation requires a read-write i32/u32 buffer",
+                    .location = node.location,
+                    .node_id = node.id,
+                });
+            }
+            break;
+        case NodeKind::private_read:
+            if (node.index >= f.private_allocations.size()) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                             .message = "private array read has an invalid allocation",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        case NodeKind::shared_read:
+            if (node.index >= f.shared_allocations.size()) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                             .message = "shared read has an invalid allocation",
+                                             .location = node.location,
+                                             .node_id = node.id});
+            }
+            break;
+        default: break;
+    }
+    return {};
+}
+
+[[nodiscard]] std::expected<void, Error>
+validate_statement_resources(const Function &f, const Statement &stmt) {
+    if (stmt.kind == StatementKind::buffer_write) {
+        if (stmt.index >= f.parameters.size() ||
+            f.parameters[stmt.index].kind != ParameterKind::buffer ||
+            f.parameters[stmt.index].access == Access::read) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "buffer write violates its resource contract",
+                                         .location = stmt.location});
+        }
+    }
+    if (stmt.kind == StatementKind::texture_write) {
+        if (stmt.index >= f.parameters.size() ||
+            f.parameters[stmt.index].kind != ParameterKind::texture ||
+            f.parameters[stmt.index].access == Access::read) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "texture write violates its resource contract",
+                                         .location = stmt.location});
+        }
+    }
+    if (stmt.kind == StatementKind::private_write &&
+        stmt.index >= f.private_allocations.size()) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                     .message = "private array index is invalid",
+                                     .location = stmt.location});
+    }
+    if (stmt.kind == StatementKind::shared_write &&
+        stmt.index >= f.shared_allocations.size()) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                     .message = "shared array index is invalid",
+                                     .location = stmt.location});
+    }
+    return {};
 }
 
 [[nodiscard]] std::expected<void, Error>
@@ -539,39 +722,9 @@ validate_block(const Function &f, BlockId id, std::uint32_t loop_depth,
                                          .location = stmt.location,
                                          .node_id = stmt.operands[0]});
         }
-        if (stmt.kind == StatementKind::buffer_write) {
-            if (stmt.index >= f.parameters.size() ||
-                f.parameters[stmt.index].kind != ParameterKind::buffer ||
-                f.parameters[stmt.index].access == Access::read) {
-                active[id] = false;
-                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "buffer write violates its resource contract",
-                                             .location = stmt.location});
-            }
-        }
-        if (stmt.kind == StatementKind::texture_write) {
-            if (stmt.index >= f.parameters.size() ||
-                f.parameters[stmt.index].kind != ParameterKind::texture ||
-                f.parameters[stmt.index].access == Access::read) {
-                active[id] = false;
-                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "texture write violates its resource contract",
-                                             .location = stmt.location});
-            }
-        }
-        if (stmt.kind == StatementKind::private_write &&
-            stmt.index >= f.private_allocations.size()) {
+        if (auto result = validate_statement_resources(f, stmt); !result) {
             active[id] = false;
-            return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                         .message = "private array index is invalid",
-                                         .location = stmt.location});
-        }
-        if (stmt.kind == StatementKind::shared_write &&
-            stmt.index >= f.shared_allocations.size()) {
-            active[id] = false;
-            return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                         .message = "shared array index is invalid",
-                                         .location = stmt.location});
+            return result;
         }
         const auto nested_loop_depth = loop_depth +
             (stmt.kind == StatementKind::for_ || stmt.kind == StatementKind::while_ ||
@@ -706,6 +859,20 @@ std::expected<void, Error> validate_node_graph(const Function &function) {
 
 } // namespace
 
+std::expected<void, Error> detail::validate_recorded_resources(const Function &f) {
+    return validate_resource_metadata(f);
+}
+
+std::expected<void, Error> detail::validate_recorded_node_types(const Function &f, const Node &node) {
+    if (auto result = validate_node_types(f, node); !result) { return result; }
+    return validate_node_resources(f, node);
+}
+
+std::expected<void, Error> detail::validate_recorded_statement_types(const Function &f, const Statement &statement) {
+    if (auto result = validate_statement_types(f, statement); !result) { return result; }
+    return validate_statement_resources(f, statement);
+}
+
 std::expected<void, Error> validate(const Function &f) {
     if (f.blocks.empty() || f.entry_block >= f.blocks.size()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
@@ -722,51 +889,10 @@ std::expected<void, Error> validate(const Function &f) {
                                          .message = "block ids are not stable and contiguous"});
         }
     }
-    for (std::size_t i = 0; i < f.parameters.size(); ++i) {
-        const auto &parameter = f.parameters[i];
-        if ((parameter.kind == ParameterKind::sampler &&
-             !parameter.element_type.is_void()) ||
-            (parameter.kind != ParameterKind::sampler &&
-             !valid_value_type(parameter.element_type))) {
-            return std::unexpected(Error{.code = ErrorCode::type_mismatch,
-                                         .message = "resource parameter has an invalid element type"});
-        }
-        if (parameter.kind == ParameterKind::sampler &&
-            parameter.access != Access::read) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "sampler parameters are read-only"});
-        }
-        if (parameter.kind == ParameterKind::uniform &&
-            parameter.access != Access::read) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "uniform parameters are read-only"});
-        }
-        if (parameter.kind == ParameterKind::buffer &&
-            parameter.element_type.is_bool()) {
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                         .message = "bool buffers are deferred beyond v0.1"});
-        }
-        if (parameter.kind == ParameterKind::texture &&
-            parameter.element_type != type_of<float4>()) {
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                         .message = "v0.1 textures require float4 elements"});
-        }
-    }
-    for (const auto &allocation : f.private_allocations) {
-        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                         .message = "private arrays require a type and positive size"});
-        }
-    }
-    for (const auto &allocation : f.shared_allocations) {
-        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                         .message = "shared arrays require a type and positive size"});
-        }
-        if (f.entry != EntryKind::compute) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                         .message = "shared memory is only valid in compute kernels"});
-        }
+    if (auto result = validate_resource_metadata(f); !result) { return result; }
+    if (!f.shared_allocations.empty() && f.entry != EntryKind::compute) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                     .message = "shared memory is only valid in compute kernels"});
     }
     for (std::size_t i = 0; i < f.nodes.size(); ++i) {
         if (f.nodes[i].id != i) {
@@ -786,100 +912,8 @@ std::expected<void, Error> validate(const Function &f) {
         if (auto result = validate_node_types(f, node); !result) {
             return result;
         }
-        auto require_parameter = [&](ParameterKind kind, Access forbidden_access,
-                                     std::string_view operation)
-            -> std::expected<void, Error> {
-            if (node.index >= f.parameters.size() ||
-                f.parameters[node.index].kind != kind ||
-                f.parameters[node.index].access == forbidden_access) {
-                return std::unexpected(Error{
-                    .code = ErrorCode::invalid_binding,
-                    .message = std::string{operation} + " violates its resource contract",
-                    .location = node.location,
-                    .node_id = node.id,
-                });
-            }
-            return {};
-        };
+        if (auto result = validate_node_resources(f, node); !result) { return result; }
         switch (node.kind) {
-            case NodeKind::buffer_size:
-                if (node.index >= f.parameters.size() ||
-                    f.parameters[node.index].kind != ParameterKind::buffer) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                                 .message = "buffer size uses a non-buffer parameter",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
-            case NodeKind::buffer_read:
-                if (auto result = require_parameter(ParameterKind::buffer, Access::write,
-                                                    "buffer read"); !result) {
-                    return result;
-                }
-                break;
-            case NodeKind::uniform_read:
-                if (node.index >= f.parameters.size() ||
-                    f.parameters[node.index].kind != ParameterKind::uniform) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                                 .message = "uniform read uses a non-uniform parameter",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
-            case NodeKind::texture_size:
-                if (node.index >= f.parameters.size() ||
-                    f.parameters[node.index].kind != ParameterKind::texture) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                                 .message = "texture size uses a non-texture parameter",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
-            case NodeKind::texture_read:
-            case NodeKind::texture_sample_level:
-                if (auto result = require_parameter(ParameterKind::texture, Access::write,
-                                                    "texture read"); !result) {
-                    return result;
-                }
-                if (node.kind == NodeKind::texture_sample_level &&
-                    (node.immediate[0] >= f.parameters.size() ||
-                     f.parameters[node.immediate[0]].kind != ParameterKind::sampler)) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                                 .message = "texture sample has no valid sampler",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
-            case NodeKind::atomic_fetch_add:
-                if (node.index >= f.parameters.size() ||
-                    f.parameters[node.index].kind != ParameterKind::buffer ||
-                    f.parameters[node.index].access != Access::read_write ||
-                    !node.type.is_scalar() || !node.type.is_integer()) {
-                    return std::unexpected(Error{
-                        .code = ErrorCode::invalid_binding,
-                        .message = "atomic operation requires a read-write i32/u32 buffer",
-                        .location = node.location,
-                        .node_id = node.id,
-                    });
-                }
-                break;
-            case NodeKind::private_read:
-                if (node.index >= f.private_allocations.size()) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                                 .message = "private array read has an invalid allocation",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
-            case NodeKind::shared_read:
-                if (node.index >= f.shared_allocations.size() ||
-                    f.entry != EntryKind::compute) {
-                    return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                                 .message = "shared read has an invalid allocation",
-                                                 .location = node.location,
-                                                 .node_id = node.id});
-                }
-                break;
             case NodeKind::stage_input:
             case NodeKind::vertex_id:
             case NodeKind::instance_id:

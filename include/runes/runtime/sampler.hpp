@@ -4,7 +4,7 @@
 #include <memory>
 #include <utility>
 
-#include <runes/runtime/rhi/resource.hpp>
+#include <runes/runtime/detail/capture.hpp>
 
 namespace runes {
 
@@ -26,6 +26,10 @@ private:
 
 public:
     Sampler() = default;
+    [[nodiscard]] operator dsl::SamplerRef() const {
+        return detail::capture_sampler(binding(), SourceLocation::current());
+    }
+
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
         return detail::ResourceBinding{.kind = ir::ParameterKind::sampler,
                                        .sampler = _state};

@@ -17,7 +17,7 @@ created under the build directory's `examples` subdirectory.
 | `runes-simt` | `examples/03_simt.cpp` | Interpreter histogram with shared memory/barrier and atomic operations |
 | `runes-metal-compute` | `examples/04_metal_compute.cpp` | Metal target enabled and a native device available |
 | `runes-command-system` | `examples/05_command_system.cpp` | Interpreter dispatch/copy dependencies and asynchronous submission |
-| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics and Metal/Vulkan; write `triangle.ppm` in the working directory |
+| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics and Metal/Vulkan; independently recorded color callable with a captured tint uniform; write `triangle.ppm` |
 | `runes-cametal-layer` | `examples/06_cametal_layer.mm` | Apple, Graphics and window option; native execution needs Metal |
 | `runes-streams` | `examples/07_streams.cpp` | Explicit backend selection, streams/events and readback; defaults to Interpreter |
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
@@ -44,6 +44,16 @@ See [Vulkan dependencies](build.md#vulkan-dependencies) for build requirements.
 The source examples illustrate local error handling; they do not all use the
 same exit code for an unavailable GPU. Follow CTest's skip reporting when
 interpreting automated checks.
+
+The triangle example records its color callable once and captures a device
+uniform through `tint->value()`. Its fragment shader calls that function, and
+the pipeline binds the retained uniform automatically with `bind(vb, ib)`.
+The default white tint preserves the interpolated vertex colors. Run the
+example from a writable directory; it writes `triangle.ppm` there.
+
+The fractal example uses a predicate lambda for its device `while_` loop. Its
+`next_y` snapshot retains the old x/y values while the iteration assigns the
+new x, preserving the complex-number recurrence.
 
 ## Fractal configuration
 

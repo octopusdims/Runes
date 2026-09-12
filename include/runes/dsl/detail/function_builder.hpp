@@ -16,6 +16,7 @@
 #include <utility>
 
 #include <runes/ir.hpp>
+#include <runes/ir/recorded_function.hpp>
 
 namespace runes::dsl {
 
@@ -37,6 +38,7 @@ public:
 class FunctionBuilder {
 private:
     std::shared_ptr<ir::Function> _function;
+    std::shared_ptr<ir::RecordedFunction> _recorded;
     std::vector<ir::BlockId> _block_stack;
 
 public:
@@ -45,6 +47,19 @@ public:
     [[nodiscard]] ir::Function &function() noexcept { return *_function; }
     [[nodiscard]] const ir::Function &function() const noexcept { return *_function; }
     [[nodiscard]] std::shared_ptr<ir::Function> function_ptr() const noexcept { return _function; }
+    [[nodiscard]] std::shared_ptr<ir::RecordedFunction> recorded_function() const noexcept { return _recorded; }
+    void set_callable(std::vector<ir::Type> returns);
+    [[nodiscard]] ir::NodeId add_value_parameter(ir::Type type, bool reference,
+                                                SourceLocation location = {});
+    void add_resource_parameter(std::uint32_t parameter);
+    [[nodiscard]] std::vector<ir::NodeId> call(
+        std::shared_ptr<const ir::RecordedFunction> callee,
+        std::vector<ir::CallArgument> arguments, SourceLocation location = {});
+    void return_values(std::vector<ir::NodeId> values, SourceLocation location = {});
+    [[nodiscard]] std::uint32_t capture_resource(
+        ir::ParameterKind kind, ir::Type type, ir::Access access,
+        std::shared_ptr<runes::detail::ResourceState> resource, std::uint64_t device_id,
+        SourceLocation location = {});
     [[nodiscard]] ir::BlockId current_block() const;
 
     [[nodiscard]] ir::NodeId append_node(ir::Node node);
@@ -183,10 +198,22 @@ using dsl_value_type_t = typename dsl_value_type<std::remove_cvref_t<T>>::type;
 template<typename F>
 struct function_traits : function_traits<decltype(&std::remove_reference_t<F>::operator())> {};
 
+template<typename R, typename... Args>
+struct function_traits<R (*)(Args...)> {
+    using return_type = R;
+    using args_tuple = std::tuple<std::remove_cvref_t<Args>...>;
+    using declared_args_tuple = std::tuple<Args...>;
+    static constexpr std::size_t arity = sizeof...(Args);
+};
+
+template<typename R, typename... Args>
+struct function_traits<R (*)(Args...) noexcept> : function_traits<R (*)(Args...)> {};
+
 template<typename C, typename R, typename... Args>
 struct function_traits<R (C::*)(Args...) const> {
     using return_type = R;
     using args_tuple = std::tuple<std::remove_cvref_t<Args>...>;
+    using declared_args_tuple = std::tuple<Args...>;
     static constexpr std::size_t arity = sizeof...(Args);
 };
 

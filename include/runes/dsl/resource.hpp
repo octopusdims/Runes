@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <source_location>
 #include <type_traits>
 #include <utility>
@@ -19,10 +20,11 @@ private:
                   "bool buffer elements are not supported in Runes v0.1");
     detail::FunctionBuilder *_builder{nullptr};
     std::uint32_t _parameter{0};
+    std::weak_ptr<const ir::Function> _context;
 
     friend struct detail::function_traits<void>;
     BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter) noexcept
-        : _builder{&builder}, _parameter{parameter} {}
+        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
 public:
     using element_type = T;
@@ -30,11 +32,30 @@ public:
 
     BufferArg() = delete;
 
+    [[nodiscard]] detail::FunctionBuilder &builder() const {
+        auto *current = detail::FunctionBuilder::try_current();
+        auto context = _context.lock();
+        if (_builder == nullptr || current != _builder || !context ||
+            context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{
+                .code = ErrorCode::invalid_program,
+                .message = "resource proxy belongs to a different or expired recording context",
+            }};
+        }
+        return *_builder;
+    }
+    [[nodiscard]] std::uint32_t parameter() const {
+        (void)builder();
+        return _parameter;
+    }
+    [[nodiscard]] const BufferArg *operator->() const noexcept { return this; }
+
+
     [[nodiscard]] Var<std::uint32_t> size(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return detail::materialize<std::uint32_t>(
-            *_builder, _builder->buffer_size(_parameter, location), location);
+            builder(), builder().buffer_size(_parameter, location), location);
     }
 
     [[nodiscard]] Var<T> read(
@@ -43,7 +64,7 @@ public:
         requires(Access != ir::Access::write) {
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
-            *_builder, _builder->buffer_read(_parameter, index.node(), ir::type_of<T>(), location),
+            builder(), builder().buffer_read(_parameter, index.node(), ir::type_of<T>(), location),
             location);
     }
 
@@ -61,7 +82,7 @@ public:
     void write(const Expr<std::uint32_t> &index, V &&value,
                const std::source_location &where = std::source_location::current()) const {
         auto expression = detail::as_expr<T>(std::forward<V>(value));
-        _builder->buffer_write(_parameter, index.node(), expression.node(),
+        builder().buffer_write(_parameter, index.node(), expression.node(),
                                SourceLocation::current(where));
     }
 
@@ -75,14 +96,14 @@ public:
         auto expression = detail::as_expr<T>(std::forward<V>(value));
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
-            *_builder, _builder->atomic_fetch_add(_parameter, index.node(), expression.node(),
+            builder(), builder().atomic_fetch_add(_parameter, index.node(), expression.node(),
                                                   ir::type_of<T>(), location), location);
     }
 
 public:
     BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter,
               std::in_place_t) noexcept
-        : _builder{&builder}, _parameter{parameter} {}
+        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
 template<typename T>
@@ -97,21 +118,41 @@ class Uniform {
 private:
     detail::FunctionBuilder *_builder{nullptr};
     std::uint32_t _parameter{0};
+    std::weak_ptr<const ir::Function> _context;
 
 public:
     using element_type = T;
     static constexpr ir::Access access = ir::Access::read;
 
     Uniform() = delete;
+
+    [[nodiscard]] detail::FunctionBuilder &builder() const {
+        auto *current = detail::FunctionBuilder::try_current();
+        auto context = _context.lock();
+        if (_builder == nullptr || current != _builder || !context ||
+            context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{
+                .code = ErrorCode::invalid_program,
+                .message = "resource proxy belongs to a different or expired recording context",
+            }};
+        }
+        return *_builder;
+    }
+    [[nodiscard]] std::uint32_t parameter() const {
+        (void)builder();
+        return _parameter;
+    }
+    [[nodiscard]] const Uniform *operator->() const noexcept { return this; }
+
     Uniform(detail::FunctionBuilder &builder, std::uint32_t parameter,
             std::in_place_t) noexcept
-        : _builder{&builder}, _parameter{parameter} {}
+        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] Var<T> value(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
-            *_builder, _builder->uniform_read(_parameter, ir::type_of<T>(), location), location);
+            builder(), builder().uniform_read(_parameter, ir::type_of<T>(), location), location);
     }
 
     [[nodiscard]] operator Expr<T>() const { return value(); }
@@ -121,15 +162,33 @@ class SamplerRef {
 private:
     detail::FunctionBuilder *_builder{nullptr};
     std::uint32_t _parameter{0};
+    std::weak_ptr<const ir::Function> _context;
 
 public:
     SamplerRef() = delete;
+
+    [[nodiscard]] detail::FunctionBuilder &builder() const {
+        auto *current = detail::FunctionBuilder::try_current();
+        auto context = _context.lock();
+        if (_builder == nullptr || current != _builder || !context ||
+            context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{
+                .code = ErrorCode::invalid_program,
+                .message = "resource proxy belongs to a different or expired recording context",
+            }};
+        }
+        return *_builder;
+    }
+    [[nodiscard]] std::uint32_t parameter() const {
+        (void)builder();
+        return _parameter;
+    }
+    [[nodiscard]] const SamplerRef *operator->() const noexcept { return this; }
+
     SamplerRef(detail::FunctionBuilder &builder, std::uint32_t parameter,
                std::in_place_t) noexcept
-        : _builder{&builder}, _parameter{parameter} {}
+        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const noexcept { return *_builder; }
-    [[nodiscard]] std::uint32_t parameter() const noexcept { return _parameter; }
 };
 
 template<typename T, ir::Access Access>
@@ -139,24 +198,44 @@ private:
                   "Runes v0.1 textures currently expose float4 pixels");
     detail::FunctionBuilder *_builder{nullptr};
     std::uint32_t _parameter{0};
+    std::weak_ptr<const ir::Function> _context;
 
 public:
     using element_type = T;
     static constexpr ir::Access access = Access;
 
     TextureArg() = delete;
+
+    [[nodiscard]] detail::FunctionBuilder &builder() const {
+        auto *current = detail::FunctionBuilder::try_current();
+        auto context = _context.lock();
+        if (_builder == nullptr || current != _builder || !context ||
+            context.get() != current->function_ptr().get()) {
+            throw detail::BuildFailure{Error{
+                .code = ErrorCode::invalid_program,
+                .message = "resource proxy belongs to a different or expired recording context",
+            }};
+        }
+        return *_builder;
+    }
+    [[nodiscard]] std::uint32_t parameter() const {
+        (void)builder();
+        return _parameter;
+    }
+    [[nodiscard]] const TextureArg *operator->() const noexcept { return this; }
+
     TextureArg(detail::FunctionBuilder &builder, std::uint32_t parameter,
                std::in_place_t) noexcept
-        : _builder{&builder}, _parameter{parameter} {}
+        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] BuiltinUInt3 size(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return BuiltinUInt3{
             .x = detail::materialize<std::uint32_t>(
-                *_builder, _builder->texture_size(_parameter, 0u, location), location),
+                builder(), builder().texture_size(_parameter, 0u, location), location),
             .y = detail::materialize<std::uint32_t>(
-                *_builder, _builder->texture_size(_parameter, 1u, location), location),
+                builder(), builder().texture_size(_parameter, 1u, location), location),
             .z = detail::literal_expr<std::uint32_t>(1u, location),
         };
     }
@@ -167,7 +246,7 @@ public:
         requires(Access != ir::Access::write) {
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
-            *_builder, _builder->texture_read(_parameter, coordinate.node(),
+            builder(), builder().texture_read(_parameter, coordinate.node(),
                                               ir::type_of<T>(), location), location);
     }
 
@@ -177,7 +256,7 @@ public:
     void write(const Expr<uint2> &coordinate, V &&value,
                const std::source_location &where = std::source_location::current()) const {
         auto expression = detail::as_expr<T>(std::forward<V>(value));
-        _builder->texture_write(_parameter, coordinate.node(), expression.node(),
+        builder().texture_write(_parameter, coordinate.node(), expression.node(),
                                 SourceLocation::current(where));
     }
 
@@ -187,14 +266,14 @@ public:
     [[nodiscard]] Var<T> sample_level(
         const SamplerRef &sampler, const Expr<float2> &uv, L &&lod,
         const std::source_location &where = std::source_location::current()) const {
-        if (&sampler.builder() != _builder) {
+        if (&sampler.builder() != &builder()) {
             throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
                                               .message = "texture and sampler belong to different kernels"}};
         }
         auto level = detail::as_expr<float>(std::forward<L>(lod));
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
-            *_builder, _builder->texture_sample_level(
+            builder(), builder().texture_sample_level(
                            _parameter, sampler.parameter(), uv.node(), level.node(),
                            ir::type_of<T>(), location), location);
     }

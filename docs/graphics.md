@@ -71,7 +71,9 @@ auto fragment = make_fragment_shader<EmptyIO, FOut>(
 ```
 
 `VertexInput::get<Location>()` reads a declared attribute; `vertex_id()` and
-`instance_id()` provide scalar unsigned builtins. `VertexOutput::position`
+`instance_id()` provide scalar unsigned builtins. These input reads and IDs
+return `Var<T>` snapshots, with the same value semantics as compute.
+`VertexOutput::position`
 writes position and `set<Location>` writes a declared varying.
 `FragmentInput::get<Location>` reads a varying and `FragmentOutput::color`
 writes the declared color. Fragment varying inputs must match vertex outputs
@@ -79,9 +81,11 @@ in type and location.
 
 Shader definitions run synchronously during construction. They use the same
 expressions, locals and structured control flow as compute where the stage
-allows them. They expose `build_error`, `ir_function`, `ir_ptr`, and `dump_ir`.
-Closure types must be trivially copyable; runtime resources use explicit
-contracts. Writing outputs on every relevant path is the shader author's
+allows them, including independently recorded callables. They expose
+`build_error`, `ir_function`, `ir_ptr`, and `dump_ir` for the finalized entry,
+plus `recorded_ir`, `recorded_ir_ptr`, and `dump_recorded_ir` for the source
+function graph. Closures can capture runtime resources as described in
+[resource captures](dsl.md#resource-captures). Writing outputs on every relevant path is the shader author's
 responsibility; declaration compatibility alone does not establish coverage of
 all control-flow paths.
 
@@ -105,7 +109,8 @@ On the host, `bind<Name>(resource)` names an existing runtime handle.
 `bind_resources<Contract>(...)` produces a `ResourceSet<Contract>` in declaration
 order. Every slot must be supplied exactly once, with a matching name, type and
 access mode. Source order of named bindings is irrelevant. Missing, duplicate,
-wrong-type or const-for-write bindings fail C++ compilation. `ResourceSet`
+or wrong-type bindings fail C++ compilation. Resource proxy access modes govern
+device operations; a const host handle may still bind a write parameter. `ResourceSet`
 retains the underlying bindings; the intermediate named binding refers to the
 supplied handle and should be consumed while that handle is alive.
 
@@ -113,6 +118,14 @@ supplied handle and should be consumed while that handle is alive.
 returns `BoundDraw`. Empty contracts permit `bind(vertices, indices)`.
 These bind operations do not return expected values; recording and submission
 perform runtime handle and ownership checks.
+
+Captured resources coexist with explicit contracts. Each shader stage appends
+its captures after its contract slots; callers supply only the declared
+`ResourceSet`s. Nested callables can contribute captures to either stage.
+Compilation checks that all captures belong to the graphics device, and the
+typed render pipeline retains each stage's bindings separately from cached
+native code. Capture ownership and later content updates follow the
+[runtime rules](runtime.md#resource-ownership).
 
 ## Vertex layouts and pipelines
 

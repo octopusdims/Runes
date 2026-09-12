@@ -9,7 +9,9 @@ shares resources and command submission with compute.
 ## Capabilities
 
 - Explicit 1D, 2D, and 3D SIMT dispatch, structured control flow, and reusable
-  recording-time callables.
+  independently recorded callables with value/reference parameters and scoped returns.
+- Value snapshots for ordinary expressions and resource reads; mutable `Var`
+  locals, explicit read-only `Expr` views, and owned resource captures.
 - 32-bit integer and floating-point values, booleans, vectors, square float
   matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
 - Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered

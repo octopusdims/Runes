@@ -43,20 +43,12 @@ template<typename T, typename U>
 struct binding_compatible<dsl::Uniform<T>, UniformValue<U>>
     : std::bool_constant<std::same_as<T, U>> {};
 
-template<typename Parameter>
-[[nodiscard]] consteval bool requires_mutable_binding() {
-    if constexpr (requires { Parameter::access; }) {
-        return Parameter::access != ir::Access::read;
-    }
-    return false;
-}
-
+// A const host handle does not make device storage read-only. The shader's
+// resource proxy Access is the device-side permission contract.
 template<typename Parameter, typename Argument>
 inline constexpr bool binding_compatible_v =
     binding_compatible<std::remove_cvref_t<Parameter>,
-                       std::remove_cvref_t<Argument>>::value &&
-    (!requires_mutable_binding<std::remove_cvref_t<Parameter>>() ||
-     !std::is_const_v<std::remove_reference_t<Argument>>);
+                       std::remove_cvref_t<Argument>>::value;
 
 } // namespace detail
 
@@ -81,8 +73,10 @@ template<unsigned Dimensions, typename... Parameters>
 class ComputePipeline<Dimensions, std::tuple<Parameters...>> {
 private:
     std::shared_ptr<detail::PipelineImpl> _impl;
-    explicit ComputePipeline(std::shared_ptr<detail::PipelineImpl> impl)
-        : _impl{std::move(impl)} {}
+    std::vector<ir::CapturedResource> _captures;
+    explicit ComputePipeline(std::shared_ptr<detail::PipelineImpl> impl,
+                             std::vector<ir::CapturedResource> captures)
+        : _impl{std::move(impl)}, _captures{std::move(captures)} {}
     friend class Device;
 
 public:
@@ -94,7 +88,8 @@ public:
         requires(sizeof...(Arguments) == sizeof...(Parameters) &&
                  (detail::binding_compatible_v<Parameters, Arguments> && ...))
     [[nodiscard]] BoundKernel operator()(Arguments &&...arguments) const {
-        return BoundKernel{_impl, {arguments.binding()...}};
+        return BoundKernel{_impl, detail::merge_captured_bindings(
+                                      {arguments.binding()...}, _captures)};
     }
 
     [[nodiscard]] std::string_view generated_source() const noexcept {

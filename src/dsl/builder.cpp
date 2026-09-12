@@ -9,7 +9,100 @@ thread_local FunctionBuilder *active_builder = nullptr;
 }
 
 FunctionBuilder::FunctionBuilder(std::shared_ptr<ir::Function> function)
-    : _function{std::move(function)}, _block_stack{_function->entry_block} {}
+    : _function{std::move(function)}, _recorded{std::make_shared<ir::RecordedFunction>()},
+      _block_stack{_function->entry_block} {
+    _recorded->body = _function;
+}
+
+void FunctionBuilder::set_callable(std::vector<ir::Type> returns) {
+    _recorded->callable = true;
+    _recorded->return_types = std::move(returns);
+}
+
+ir::NodeId FunctionBuilder::add_value_parameter(ir::Type type, bool reference,
+                                               SourceLocation location) {
+    auto node = append_node(ir::Node{.kind = ir::NodeKind::local, .type = type,
+                                     .location = std::move(location)});
+    _recorded->formals.push_back({reference ? ir::PassingMode::reference : ir::PassingMode::value,
+                                  type, node, 0});
+    return node;
+}
+
+void FunctionBuilder::add_resource_parameter(std::uint32_t parameter) {
+    _recorded->formals.push_back({ir::PassingMode::resource,
+                                  _function->parameters.at(parameter).element_type,
+                                  ir::invalid_node, parameter});
+}
+
+std::vector<ir::NodeId> FunctionBuilder::call(
+    std::shared_ptr<const ir::RecordedFunction> callee,
+    std::vector<ir::CallArgument> arguments, SourceLocation location) {
+    if (!callee || !callee->callable) {
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program,
+                                 .message = "call target is not a recorded Callable",
+                                 .location = location}};
+    }
+    // Register transitive captures at the call's recording position so entry
+    // bindings retain first-use order even when a later statement captures directly.
+    for (const auto &capture : callee->captures) {
+        (void)capture_resource(capture.descriptor.kind, capture.descriptor.element_type,
+                               capture.descriptor.access, capture.resource,
+                               capture.device_id, location);
+    }
+    std::vector<ir::NodeId> results;
+    for (auto type : callee->return_types) {
+        results.push_back(append_node(ir::Node{.kind = ir::NodeKind::local, .type = type,
+                                               .location = location}));
+    }
+    _recorded->calls.push_back({current_block(), _function->block(current_block()).statements.size(),
+                                std::move(callee), std::move(arguments), results, location});
+    append_statement(ir::Statement{.kind = ir::StatementKind::expression,
+                                    .location = std::move(location)});
+    return results;
+}
+
+void FunctionBuilder::return_values(std::vector<ir::NodeId> values, SourceLocation location) {
+    if (!_recorded->callable) {
+        append_statement(ir::Statement{.kind = ir::StatementKind::return_,
+                                        .operands = {values.empty() ? ir::invalid_node : values.front(),
+                                                     ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                        .location = std::move(location)});
+        return;
+    }
+    _recorded->returns.push_back({current_block(), _function->block(current_block()).statements.size(),
+                                  std::move(values), location});
+    append_statement(ir::Statement{.kind = ir::StatementKind::expression,
+                                    .location = std::move(location)});
+}
+
+std::uint32_t FunctionBuilder::capture_resource(
+    ir::ParameterKind kind, ir::Type type, ir::Access access,
+    std::shared_ptr<runes::detail::ResourceState> resource, std::uint64_t device_id,
+    SourceLocation location) {
+    if (!resource) {
+        throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
+                                 .message = "cannot capture an empty runtime resource",
+                                 .location = std::move(location)}};
+    }
+    for (auto &capture : _recorded->captures) {
+        if (capture.resource != resource || capture.descriptor.kind != kind ||
+            capture.descriptor.element_type != type) { continue; }
+        if (capture.device_id != device_id) {
+            throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
+                                     .message = "captured resource has inconsistent device identity",
+                                     .location = std::move(location)}};
+        }
+        if (capture.descriptor.access != access) { capture.descriptor.access = ir::Access::read_write; }
+        _function->parameters[capture.parameter_index].access = capture.descriptor.access;
+        return capture.parameter_index;
+    }
+    const auto index = static_cast<std::uint32_t>(_function->parameters.size());
+    ir::Parameter descriptor{.name = "capture" + std::to_string(_recorded->captures.size()),
+                              .kind = kind, .element_type = type, .access = access};
+    _function->parameters.push_back(descriptor);
+    _recorded->captures.push_back({std::move(resource), std::move(descriptor), device_id, index});
+    return index;
+}
 
 ir::BlockId FunctionBuilder::current_block() const {
     if (_block_stack.empty()) {
@@ -371,12 +464,9 @@ void FunctionBuilder::continue_(SourceLocation location) {
                                     .location = std::move(location)});
 }
 void FunctionBuilder::return_(std::optional<ir::NodeId> value, SourceLocation location) {
-    append_statement(ir::Statement{
-        .kind = ir::StatementKind::return_,
-        .operands = {value.value_or(ir::invalid_node), ir::invalid_node, ir::invalid_node,
-                     ir::invalid_node},
-        .location = std::move(location),
-    });
+    std::vector<ir::NodeId> values;
+    if (value) { values.push_back(*value); }
+    return_values(std::move(values), std::move(location));
 }
 
 FunctionBuilder &FunctionBuilder::current() {

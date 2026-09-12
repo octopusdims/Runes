@@ -140,10 +140,20 @@ public:
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "vertex layout stride does not match Vertex"});
         }
+        const auto device_id = compute_device().id();
+        if (auto validation = runes::detail::validate_captures(
+                vertex.captures(), vertex.ir_function(), VR::size, device_id); !validation) {
+            return std::unexpected(validation.error());
+        }
+        if (auto validation = runes::detail::validate_captures(
+                fragment.captures(), fragment.ir_function(), FR::size, device_id); !validation) {
+            return std::unexpected(validation.error());
+        }
         auto compiled = _impl->compile(vertex.ir_ptr(), fragment.ir_ptr(),
                                        std::move(layout), descriptor);
         if (!compiled) { return std::unexpected(compiled.error()); }
-        return RenderPipeline<Vertex, VR, FR>{std::move(*compiled)};
+        return RenderPipeline<Vertex, VR, FR>{std::move(*compiled), vertex.captures(),
+                                               fragment.captures()};
     }
 
     [[nodiscard]] std::expected<Submission, Error> submit(RenderEncoder encoder) const;

@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include <runes/runtime/rhi/resource.hpp>
+#include <runes/runtime/detail/capture.hpp>
 
 namespace runes {
 
@@ -31,14 +31,23 @@ public:
     using value_type = T;
     Texture2D() = default;
 
+    [[nodiscard]] detail::CapturedTexture<T> operator->() const {
+        return detail::CapturedTexture<T>{binding()};
+    }
+    template<ir::Access Access>
+    [[nodiscard]] operator dsl::TextureArg<T, Access>() const {
+        return detail::capture_texture<T, Access>(binding(), SourceLocation::current());
+    }
+
+
     [[nodiscard]] std::uint32_t width(
         const std::source_location &where = std::source_location::current()) const {
-        detail::reject_host_access_during_recording("texture", where);
+        (void)where;
         return _state ? _state->width : 0u;
     }
     [[nodiscard]] std::uint32_t height(
         const std::source_location &where = std::source_location::current()) const {
-        detail::reject_host_access_during_recording("texture", where);
+        (void)where;
         return _state ? _state->height : 0u;
     }
 

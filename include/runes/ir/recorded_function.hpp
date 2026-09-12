@@ -1,0 +1,75 @@
+#pragma once
+
+#include <memory>
+#include <vector>
+#include <runes/ir.hpp>
+
+namespace runes::detail { struct ResourceState; }
+
+namespace runes::ir {
+
+struct CapturedResource {
+    std::shared_ptr<runes::detail::ResourceState> resource;
+    Parameter descriptor;
+    std::uint64_t device_id{0};
+    std::uint32_t parameter_index{0};
+};
+
+enum class PassingMode : std::uint8_t { value, reference, resource };
+
+struct FormalParameter {
+    PassingMode mode{PassingMode::value};
+    Type type;
+    NodeId node{invalid_node};
+    std::uint32_t resource_parameter{0};
+};
+
+struct CallArgument {
+    PassingMode mode{PassingMode::value};
+    NodeId node{invalid_node};
+    std::uint32_t resource_parameter{0};
+};
+
+struct RecordedFunction;
+
+// The body contains an invalid expression statement at each call/return anchor.
+// Only this typed source graph may contain anchors; finalization removes all of
+// them before exposing the ordinary Function to a backend.
+struct CallSite {
+    BlockId block{invalid_block};
+    std::size_t statement{0};
+    std::shared_ptr<const RecordedFunction> callee;
+    std::vector<CallArgument> arguments;
+    std::vector<NodeId> results;
+    SourceLocation location;
+};
+
+struct ReturnSite {
+    BlockId block{invalid_block};
+    std::size_t statement{0};
+    std::vector<NodeId> values;
+    SourceLocation location;
+};
+
+struct RecordedFunction {
+    std::shared_ptr<const Function> body;
+    bool callable{false};
+    std::vector<FormalParameter> formals;
+    // Empty is void; multiple leaves represent a frontend Struct value.
+    std::vector<Type> return_types;
+    std::vector<CallSite> calls;
+    std::vector<ReturnSite> returns;
+    std::vector<CapturedResource> captures;
+};
+
+struct PreparedEntry {
+    std::shared_ptr<const Function> function;
+    std::vector<CapturedResource> captures;
+};
+
+[[nodiscard]] std::expected<void, Error> validate_recorded(const RecordedFunction &function);
+[[nodiscard]] std::expected<PreparedEntry, Error>
+finalize_entry(const std::shared_ptr<const RecordedFunction> &function);
+[[nodiscard]] std::string dump_recorded(const RecordedFunction &function);
+
+} // namespace runes::ir

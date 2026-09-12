@@ -39,8 +39,13 @@ template<typename Vertex, typename VertexResources, typename FragmentResources>
 class RenderPipeline {
 private:
     std::shared_ptr<detail::RenderPipelineImpl> _impl;
-    explicit RenderPipeline(std::shared_ptr<detail::RenderPipelineImpl> impl)
-        : _impl{std::move(impl)} {}
+    std::vector<ir::CapturedResource> _vertex_captures;
+    std::vector<ir::CapturedResource> _fragment_captures;
+    explicit RenderPipeline(std::shared_ptr<detail::RenderPipelineImpl> impl,
+                            std::vector<ir::CapturedResource> vertex_captures,
+                            std::vector<ir::CapturedResource> fragment_captures)
+        : _impl{std::move(impl)}, _vertex_captures{std::move(vertex_captures)},
+          _fragment_captures{std::move(fragment_captures)} {}
     friend class Device;
 
 public:
@@ -52,8 +57,10 @@ public:
         ResourceSet<VertexResources> vertex_resources,
         ResourceSet<FragmentResources> fragment_resources) const {
         return BoundDraw{_impl, vertices._state, indices._state,
-                         std::move(vertex_resources._bindings),
-                         std::move(fragment_resources._bindings)};
+                         runes::detail::merge_captured_bindings(
+                             std::move(vertex_resources._bindings), _vertex_captures),
+                         runes::detail::merge_captured_bindings(
+                             std::move(fragment_resources._bindings), _fragment_captures)};
     }
 
     template<GraphicsIndex Index>

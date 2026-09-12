@@ -231,6 +231,14 @@ GPU implementations keep native storage in subclasses. `PipelineImpl` must
 retain its owner, device ID, backend kind, function and generated representation;
 backends using physical reflection must store their compile result's layout.
 
+The public DSL finalizes independent callable graphs before the backend compile
+entry is reached. Backends consume the same call-free `ir::Function` for compute
+and raster stages; they do not replay C++ definitions or implement a device call
+ABI. Captures appear as ordinary logical resource parameters in this function.
+The typed runtime pipeline holds their concrete bindings separately and appends
+them when commands are bound. A cached `PipelineImpl` must not retain the first
+caller's captured resources as bindings for later users of the same code.
+
 Preserve the [data layout](architecture.md#data-layout), including padded
 vectors, matrix columns and bool uniform conversion. Keep native types and
 platform includes out of portable Runtime headers. Resource/stream allocation

@@ -135,9 +135,14 @@ private:
                                          .message = "cannot compile with an invalid device"});
         }
         if (kernel.build_error()) { return std::unexpected(*kernel.build_error()); }
+        if (auto validation = detail::validate_captures(
+                kernel.captures(), kernel.ir_function(), std::tuple_size_v<Tuple>, id());
+            !validation) {
+            return std::unexpected(validation.error());
+        }
         auto compiled = _impl->compile(kernel.ir_ptr(), options);
         if (!compiled) { return std::unexpected(compiled.error()); }
-        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled)};
+        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled), kernel.captures()};
     }
 };
 
