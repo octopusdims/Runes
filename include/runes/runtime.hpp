@@ -5,7 +5,7 @@
 #include <runes/runtime/readback.hpp>
 #include <runes/runtime/context.hpp>
 
-// Runtime resource and device interfaces.
+// Runtime umbrella for resources, devices and command submission.
 #include <runes/dsl.hpp>
 #include <runes/runtime/buffer.hpp>
 #include <runes/runtime/command_encoder.hpp>

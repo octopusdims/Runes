@@ -1,9 +1,9 @@
 # Runes
 
-Runes is a C++23 embedded language for compute kernels, with a CPU interpreter
-and a Metal backend. C++ expressions record a typed, structured GPU intermediate
-representation; the same kernel can run on the interpreter or compile to Metal
-Shading Language. An optional graphics module adds typed raster shaders and
+Runes is a C++23 embedded language for compute kernels, with Interpreter,
+Metal and Vulkan backends. C++ expressions record typed, structured GPU IR;
+the same kernel can run on the interpreter or compile to MSL or native SPIR-V.
+An optional graphics module adds typed raster shaders and
 shares resources and command submission with compute.
 
 ## Capabilities
@@ -19,7 +19,7 @@ shares resources and command submission with compute.
 - Optional indexed raster drawing, typed stage I/O, named resource contracts,
   compute/render resource sharing, and runtime swapchain presentation.
 
-The current version is **0.1.0**. Supported backends are Interpreter and Metal.
+The current version is **0.1.0**. Supported backends are Interpreter, Metal and Vulkan.
 Language and backend limits are documented in the [developer manual](docs/README.md).
 
 ## Build and test
@@ -40,6 +40,12 @@ are enabled by default; window examples and microbenchmarks are opt-in.
 For an interpreter-only build, add
 `-DRUNES_ENABLE_METAL=OFF -DRUNES_ENABLE_GRAPHICS=OFF` when configuring.
 See [build and integration](docs/build.md) for all options and components.
+
+On Windows or Linux, enable Vulkan 1.3 with `-DRUNES_ENABLE_VULKAN=ON`.
+Dependencies are found locally unless `-DRUNES_FETCH_DEPENDENCIES=ON` is explicit.
+Add `-DRUNES_BUILD_WINDOW_EXAMPLE=ON` for GLFW windows. See [build dependencies](docs/build.md#vulkan-dependencies),
+[backend contracts](docs/backends.md#vulkan-implementation), and
+[validation setup](docs/build.md#vulkan-validation).
 
 ## Example
 
@@ -126,7 +132,8 @@ cmake --build ../runes-app/build --parallel
 
 The program prints `2 4 6 8` and exits successfully. Exported targets carry the
 C++23 requirement and their dependencies. Other targets include `Runes::Core`,
-`Runes::Runtime`, `Runes::CodegenMSL`, `Runes::Metal`, `Runes::Graphics`, and
+`Runes::Runtime`, `Runes::CodegenMSL`, `Runes::CodegenSPIRV`, `Runes::Metal`,
+`Runes::Vulkan`, `Runes::GraphicsCore`, `Runes::Graphics`, and
 `Runes::DollarSyntax`; optional targets must be enabled in the installed build.
 
 ## Documentation

@@ -15,7 +15,7 @@ contains a complete executable example.
 | [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
 | [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
-| [Backends](backends.md) | Interpreter and Metal internals, RHI interfaces, backend extension requirements |
+| [Backends](backends.md) | Backend capabilities, implementation contracts and extension requirements |
 | [Examples and benchmarks](examples.md) | Runnable examples, benchmark commands, timing definitions and interpretation |
 
 ## Finding a contract

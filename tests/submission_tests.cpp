@@ -1,4 +1,4 @@
-#include <runes/interpreter.hpp>
+#include "backend_device.hpp"
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
 #endif
@@ -131,19 +131,12 @@ void backend_contract(Device device) {
 int main(int argc, char **argv) {
     try {
         completion_contract();
-        if (argc > 1 && std::string_view{argv[1]} == "--metal") {
-#ifdef RUNES_TEST_METAL
-            auto device = metal::create_device();
-            if (!device) {
-                return 77;
-            }
-            backend_contract(std::move(*device));
-#else
-            return 77;
-#endif
-        } else {
-            backend_contract(interpreter::create_device());
+        auto device = tests::create_device(argc > 1 ? argv[1] : "");
+        if (!device) {
+            std::cerr << device.error().describe() << '\n';
+            return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        backend_contract(std::move(*device));
         std::cout << "submission profiling/callback tests passed\n";
         return 0;
     } catch (const std::exception &error) {

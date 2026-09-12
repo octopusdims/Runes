@@ -4,17 +4,19 @@
 
 Include `runes/graphics.hpp` and link `Runes::Graphics`. The optional module
 records vertex/fragment IR, validates typed contracts, and submits indexed
-raster commands through the shared runtime. Its bundled execution backend is
-Metal; shader recording and internal offline MSL generation can be built
-without Metal.
+raster commands through the shared runtime. Native execution supports Metal and
+Vulkan; shader recording and internal offline MSL generation can be built without
+either native backend. See [Vulkan raster and layouts](backends.md#vulkan-submission-and-graphics).
 
 ## Devices and resources
 
 `graphics::create_device(compute_device)` returns
 `expected<graphics::Device, Error>` and shares that exact compute device.
-`graphics_device.compute_device()` returns a handle to it. The no-argument
-factory creates a Metal device and then a graphics view. A foreign or
-unsupported backend is rejected rather than emulated by the interpreter.
+`graphics_device.compute_device()` returns a handle to it. This overload discovers
+the compute device's raster extension and also supports custom backends. It can
+be linked through GraphicsCore and the chosen backend directly. The no-argument
+factory in Graphics creates Metal on Apple or Vulkan on Windows/Linux when enabled.
+Devices without a raster extension return an error.
 
 Allocate geometry, render targets and shader resources through the same device:
 
@@ -193,13 +195,15 @@ part of the Graphics API.
 
 ## Limits
 
-The bundled raster executor is Metal-only. The interpreter has no raster
+Native raster executors are available for Metal and Vulkan. The interpreter has no raster
 fallback. Current interfaces expose one vertex buffer, indexed triangles with
 instance counts, one `float4` color attachment and optional depth. There is no
 public MSAA configuration, stencil state, arbitrary blend equation, tessellation
 or geometry stage.
 
-Varying and attribute types must be accepted by the graphics MSL generator.
+Varying and attribute types must be accepted by the selected backend generator.
+Vulkan uses host byte layouts and assigns matrix-aware physical varying locations;
+Metal retains its MSL-specific limits.
 Texture sampling uses explicit constant LOD zero. Within a shader stage, a
 sampled texture parameter cannot also use direct read/write access; sampled
 textures must have read-only access. Compute threadgroup memory/barriers and
@@ -207,7 +211,8 @@ compute dispatch builtins are not raster-stage operations.
 
 Offline graphics emission is currently an implementation interface:
 `graphics::detail::compile_graphics_msl` returns source plus independent vertex
-and fragment binding layouts. It requires `Runes::Graphics`, but not a running
+and fragment binding layouts. It requires `Runes::GraphicsCore` (also linked by
+`Runes::Graphics`), but not a running
 Metal device. Its declaration is in
 `include/runes/graphics/detail/device_interface.hpp`; it carries the same
 internal compatibility boundary as other `detail` APIs. Public consumers

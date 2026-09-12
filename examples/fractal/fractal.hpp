@@ -32,6 +32,7 @@ struct Options {
     std::uint32_t width{960}, height{640}, iterations{256};
     std::uint32_t frames{0}, warmup{10};
     bool benchmark{false}, help{false}, vsync{false};
+    bool validation{false};
     std::string backend;
 };
 struct Timing {

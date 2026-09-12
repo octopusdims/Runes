@@ -14,9 +14,12 @@
 #include <runes/graphics/vertex_attribute.hpp>
 #include <runes/graphics/viewport.hpp>
 #include <runes/runtime/rhi/resource.hpp>
+#include <runes/runtime/rhi/device_extension.hpp>
 #include <runes/runtime/rhi/command.hpp>
 
 namespace runes::graphics {
+
+class Device;
 
 namespace detail {
 
@@ -72,8 +75,9 @@ struct DrawCommand {
     bool first_in_pass{true};
 };
 
-class GraphicsDeviceImpl {
+class GraphicsDeviceImpl : public runes::detail::DeviceExtension {
 public:
+    static constexpr std::string_view extension_name = "runes.graphics.raster";
     virtual ~GraphicsDeviceImpl() = default;
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual std::shared_ptr<runes::detail::DeviceImpl> device() const = 0;
@@ -86,6 +90,9 @@ public:
 };
 
 [[nodiscard]] std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand &command);
+
+[[nodiscard]] std::expected<void, Error> validate_graphics_pipeline(
+    const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);
 
 struct GraphicsMslArtifact {
     std::string source;

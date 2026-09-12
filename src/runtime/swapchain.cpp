@@ -21,7 +21,12 @@ std::expected<Swapchain, Error> Device::create_swapchain(NativeSurface surface,
     if (!_impl) {
         return std::unexpected(invalid("invalid device"));
     }
-    if (!surface.handle || surface.kind == SurfaceKind::none || !valid_options(options)) {
+    const bool valid_surface = surface.kind == SurfaceKind::xlib_window
+        ? surface.display && surface.window_id
+        : surface.kind == SurfaceKind::wayland_surface
+            ? surface.display && surface.handle
+            : surface.kind != SurfaceKind::none && surface.handle;
+    if (!valid_surface || !valid_options(options)) {
         return std::unexpected(
             invalid("swapchain requires a valid surface, nonzero extent and at least two buffers"));
     }

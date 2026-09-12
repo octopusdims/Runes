@@ -2,6 +2,14 @@
 #include "metal_stream.hpp"
 #include <runes/metal.hpp>
 
+#ifdef RUNES_BACKEND_GRAPHICS
+#include <runes/graphics/detail/device_interface.hpp>
+namespace runes::graphics {
+std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
+create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);
+}
+#endif
+
 namespace runes::metal {
 
 std::string MetalDevice::name() const { return "Metal: " + from_ns(_device.name); }
@@ -41,6 +49,16 @@ std::expected<Device, Error> create_device() {
         }
         return Device{std::make_shared<MetalDevice>(device)};
     }
+}
+
+std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
+MetalDevice::extension(std::string_view name) {
+#ifdef RUNES_BACKEND_GRAPHICS
+    if (name == graphics::detail::GraphicsDeviceImpl::extension_name) {
+        return graphics::create_metal_raster_extension(shared_from_this());
+    }
+#endif
+    return detail::DeviceImpl::extension(name);
 }
 
 } // namespace runes::metal

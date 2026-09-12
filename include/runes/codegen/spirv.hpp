@@ -1,0 +1,53 @@
+#pragma once
+
+#include <string>
+#include <array>
+#include <optional>
+#include <vector>
+#include <runes/ir.hpp>
+
+namespace runes::codegen {
+
+enum class SpirvResourceKind : std::uint8_t { storage_buffer, sampled_image, storage_image, sampler };
+struct SpirvBinding {
+    std::uint32_t binding{0};
+    SpirvResourceKind kind{SpirvResourceKind::storage_buffer};
+    ir::Type element_type;
+    ir::Access access{ir::Access::read};
+    // Logical host layout; backing storage buffers are padded to whole 32-bit words.
+    std::size_t element_stride{0};
+    std::size_t column_stride{0};
+    bool byte_boolean{false};
+};
+struct SpirvAttribute {
+    std::uint32_t location{0};
+    ir::Type type;
+    std::size_t offset{0};
+};
+struct SpirvVarying {
+    std::uint32_t logical_location{0};
+    std::uint32_t location{0};
+    ir::Type type;
+};
+struct SpirvOptions {
+    bool fast_math{false};
+    std::size_t vertex_stride{0};
+    std::vector<SpirvAttribute> attributes;
+    // The graphics linker supplies the same mapping to both stages.
+    std::vector<SpirvVarying> varyings;
+};
+struct SpirvArtifact {
+    ir::EntryKind entry{ir::EntryKind::compute};
+    std::vector<std::uint32_t> words;
+    std::string assembly;
+    std::uint32_t descriptor_set{0};
+    std::vector<SpirvBinding> parameters;
+    std::uint32_t metadata_binding{0};
+    std::optional<std::uint32_t> vertices_binding;
+    std::array<std::uint32_t, 3> local_size_specialization_ids{0, 1, 2};
+};
+
+[[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,
+                                                                const SpirvOptions &options = {});
+
+} // namespace runes::codegen

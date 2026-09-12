@@ -8,6 +8,7 @@
 
 #include <runes/error.hpp>
 #include <runes/runtime/rhi/command.hpp>
+#include <runes/runtime/rhi/device_extension.hpp>
 #include <runes/runtime/rhi/stream_interface.hpp>
 #include <runes/runtime/rhi/swapchain_interface.hpp>
 
@@ -25,6 +26,11 @@ public:
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual DeviceCapabilities capabilities() const noexcept = 0;
     [[nodiscard]] virtual void *native_handle() const noexcept { return nullptr; }
+    [[nodiscard]] virtual std::expected<std::shared_ptr<DeviceExtension>, Error>
+    extension(std::string_view name) {
+        return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                     .message = "device extension is unavailable: " + std::string{name}});
+    }
     [[nodiscard]] virtual std::shared_ptr<BufferState> create_buffer(BufferDesc descriptor) = 0;
     [[nodiscard]] virtual std::shared_ptr<TextureState> create_texture(TextureDesc descriptor) = 0;
     [[nodiscard]] virtual std::shared_ptr<SamplerState> create_sampler(

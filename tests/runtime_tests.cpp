@@ -1,4 +1,4 @@
-#include <runes/interpreter.hpp>
+#include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
@@ -255,16 +255,11 @@ void failed_event() {
 
 int main(int argc, char **argv) {
     try {
-        Context::DeviceFactory factory = [] { return interpreter::create_device(); };
-        if (argc > 1 && std::string_view{argv[1]} == "--metal") {
-#ifdef RUNES_TEST_METAL
-            factory = metal::create_device;
-            if (!factory()) {
-                return 77;
-            }
-#else
-            return 77;
-#endif
+        const std::string_view backend = argc > 1 ? argv[1] : "";
+        Context::DeviceFactory factory = [backend] { return tests::create_device(backend); };
+        if (auto probe = factory(); !probe) {
+            std::cerr << probe.error().describe() << '\n';
+            return probe.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         registration(factory);
         binding_layouts();

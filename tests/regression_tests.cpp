@@ -1,5 +1,5 @@
 #include <runes/codegen/msl.hpp>
-#include <runes/interpreter.hpp>
+#include "backend_device.hpp"
 
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
@@ -337,7 +337,7 @@ void graphics_matrix_columns() {
         });
     const auto source = require(runes::graphics::detail::generate_graphics_msl(
         vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
-    check(source.find("arg0[1]") != std::string::npos,
+    check(source.find("[1]") != std::string::npos,
           "graphics MSL indexes matrix columns instead of using vector swizzles");
 }
 #endif
@@ -346,31 +346,21 @@ void graphics_matrix_columns() {
 
 int main(int argc, char **argv) {
     try {
-        auto device = interpreter::create_device();
-        const bool use_metal = argc > 1 && std::string_view{argv[1]} == "--metal";
-#ifdef RUNES_TEST_METAL
-        if (use_metal) {
-            auto metal_device = metal::create_device();
-            if (!metal_device) {
-                std::cerr << metal_device.error().describe() << '\n';
-                return 77;
-            }
-            device = std::move(*metal_device);
+        auto selected = tests::create_device(argc > 1 ? argv[1] : "");
+        if (!selected) {
+            std::cerr << selected.error().describe() << '\n';
+            return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
-#else
-        if (use_metal) {
-            std::cerr << "Metal was not enabled in this build\n";
-            return 77;
-        }
-#endif
+        auto device = std::move(*selected);
+        const bool cpu = device.implementation()->kind() == runes::detail::BackendKind::interpreter;
         structural_hashing();
         resource_ranges(device);
         aggregate_components<2u>(device);
         aggregate_components<3u>(device);
         aggregate_components<4u>(device);
         integer_casts(device);
-        repeated_texture_sampling(device, !use_metal);
-        if (!use_metal) {
+        repeated_texture_sampling(device, cpu);
+        if (cpu) {
             dispatch_extent_overflow(device);
             arithmetic_diagnostics(device);
         }

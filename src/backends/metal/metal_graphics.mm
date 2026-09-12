@@ -425,21 +425,15 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
 
 } // namespace
 
-std::expected<Device, Error> create_device(const runes::Device &device) {
-    if (!device.valid() || device.implementation()->kind() != runes::detail::BackendKind::metal ||
-        !device.capabilities().native_graphics) {
+std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
+create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &device) {
+    if (!device || device->kind() != runes::detail::BackendKind::metal ||
+        !device->capabilities().native_graphics) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "this device has no supported raster extension"});
     }
-    return Device{std::make_shared<MetalGraphicsDevice>(device.implementation())};
+    return std::make_shared<MetalGraphicsDevice>(device);
 }
 
-std::expected<Device, Error> create_device() {
-    auto device = runes::metal::create_device();
-    if (!device) {
-        return std::unexpected(device.error());
-    }
-    return create_device(*device);
-}
 
 } // namespace runes::graphics

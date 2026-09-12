@@ -1,8 +1,7 @@
 #include <runes/codegen/msl.hpp>
+#include "msl_expression.hpp"
 
 #include <algorithm>
-#include <bit>
-#include <iomanip>
 #include <optional>
 #include <sstream>
 #include <string_view>
@@ -10,46 +9,7 @@
 namespace runes::codegen {
 namespace {
 
-[[nodiscard]] std::string msl_type(ir::Type type) {
-    std::string name;
-    switch (type.scalar) {
-        case ir::ScalarKind::void_: return "void";
-        case ir::ScalarKind::bool_: name = "bool"; break;
-        case ir::ScalarKind::i32: name = "int"; break;
-        case ir::ScalarKind::u32: name = "uint"; break;
-        case ir::ScalarKind::f32: name = "float"; break;
-    }
-    if (type.lanes > 1u) { name += std::to_string(type.lanes); }
-    if (type.columns > 1u) { name += 'x' + std::to_string(type.columns); }
-    return name;
-}
-
-[[nodiscard]] std::string binary_symbol(ir::BinaryOp op) {
-    switch (op) {
-        case ir::BinaryOp::add: return "+";
-        case ir::BinaryOp::subtract: return "-";
-        case ir::BinaryOp::multiply: return "*";
-        case ir::BinaryOp::divide: return "/";
-        case ir::BinaryOp::modulo: return "%";
-        case ir::BinaryOp::equal: return "==";
-        case ir::BinaryOp::not_equal: return "!=";
-        case ir::BinaryOp::less: return "<";
-        case ir::BinaryOp::less_equal: return "<=";
-        case ir::BinaryOp::greater: return ">";
-        case ir::BinaryOp::greater_equal: return ">=";
-        case ir::BinaryOp::bit_and: return "&";
-        case ir::BinaryOp::bit_or: return "|";
-        case ir::BinaryOp::bit_xor: return "^";
-        case ir::BinaryOp::logical_and: return "&&";
-        case ir::BinaryOp::logical_or: return "||";
-    }
-    return "?";
-}
-
-[[nodiscard]] std::string component_name(std::uint32_t component) {
-    constexpr std::string_view names = "xyzw";
-    return std::string{names.substr(component < 4u ? component : 0u, 1u)};
-}
+using detail::msl_type;
 
 class Generator {
 private:
@@ -57,6 +17,7 @@ private:
     const BindingLayout &_layout;
     std::ostringstream _out;
     std::optional<Error> _error;
+    detail::MslExpressions _expressions;
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -68,113 +29,8 @@ private:
         _out << "// " << location.file << ':' << location.line << '\n';
     }
 
-    [[nodiscard]] std::string constant(const ir::Node &node) {
-        auto scalar = [&](std::uint32_t word) {
-            std::ostringstream value;
-            switch (node.type.scalar) {
-                case ir::ScalarKind::bool_: value << (word != 0u ? "true" : "false"); break;
-                case ir::ScalarKind::i32:
-                    value << std::bit_cast<std::int32_t>(word); break;
-                case ir::ScalarKind::u32: value << word << 'u'; break;
-                case ir::ScalarKind::f32:
-                    value << "as_type<float>(0x" << std::hex << std::setw(8)
-                          << std::setfill('0') << word << "u)";
-                    break;
-                case ir::ScalarKind::void_: value << "0"; break;
-            }
-            return value.str();
-        };
-        if (node.type.lanes == 1u) { return scalar(node.immediate[0]); }
-        std::ostringstream value;
-        value << msl_type(node.type) << '(';
-        for (std::uint8_t i = 0; i < node.type.lanes; ++i) {
-            if (i != 0u) { value << ", "; }
-            value << scalar(node.immediate[i]);
-        }
-        value << ')';
-        return value.str();
-    }
-
     [[nodiscard]] std::string expression(ir::NodeId id) {
-        const auto &node = _function.node(id);
-        switch (node.kind) {
-            case ir::NodeKind::constant: return constant(node);
-            case ir::NodeKind::local: return "v" + std::to_string(node.id);
-            case ir::NodeKind::unary: {
-                std::string op;
-                switch (node.unary) {
-                    case ir::UnaryOp::negate: op = "-"; break;
-                    case ir::UnaryOp::logical_not: op = "!"; break;
-                    case ir::UnaryOp::bit_not: op = "~"; break;
-                }
-                return '(' + op + expression(node.operands[0]) + ')';
-            }
-            case ir::NodeKind::binary:
-                return '(' + expression(node.operands[0]) + ' ' +
-                       binary_symbol(node.binary) + ' ' + expression(node.operands[1]) + ')';
-            case ir::NodeKind::construct: {
-                std::ostringstream value;
-                value << msl_type(node.type) << '(';
-                for (std::uint32_t i = 0; i < node.immediate[0]; ++i) {
-                    if (i != 0u) { value << ", "; }
-                    value << expression(node.operands[i]);
-                }
-                value << ')';
-                return value.str();
-            }
-            case ir::NodeKind::extract:
-                if (_function.node(node.operands[0]).type.is_matrix()) {
-                    return expression(node.operands[0]) + '[' + std::to_string(node.index) + ']';
-                }
-                return expression(node.operands[0]) + '.' + component_name(node.index);
-            case ir::NodeKind::dispatch_id:
-                return "runes_dispatch_id." + component_name(node.index);
-            case ir::NodeKind::dispatch_size:
-                return "runes_params.dispatch_size." + component_name(node.index);
-            case ir::NodeKind::thread_id:
-                return "runes_thread_id." + component_name(node.index);
-            case ir::NodeKind::threadgroup_id:
-                return "runes_threadgroup_id." + component_name(node.index);
-            case ir::NodeKind::threadgroup_size:
-                return "runes_threadgroup_size." + component_name(node.index);
-            case ir::NodeKind::stage_input:
-            case ir::NodeKind::vertex_id:
-            case ir::NodeKind::instance_id:
-                _error = Error{.code = ErrorCode::unsupported,
-                               .message = "graphics IR node reached the compute MSL generator",
-                               .location = node.location,
-                               .node_id = node.id};
-                return "/* graphics-only */ 0";
-            case ir::NodeKind::buffer_size:
-                return "runes_params.buffer_sizes[" + std::to_string(node.index) + "]";
-            case ir::NodeKind::buffer_read:
-                return "arg" + std::to_string(node.index) + '[' +
-                       expression(node.operands[0]) + ']';
-            case ir::NodeKind::uniform_read:
-                return "arg" + std::to_string(node.index);
-            case ir::NodeKind::texture_size:
-                return "arg" + std::to_string(node.index) +
-                       (node.immediate[0] == 0u ? ".get_width()" : ".get_height()");
-            case ir::NodeKind::texture_read:
-                return "arg" + std::to_string(node.index) + ".read(" +
-                       expression(node.operands[0]) + ')';
-            case ir::NodeKind::texture_sample_level:
-                return "arg" + std::to_string(node.index) + ".sample(arg" +
-                       std::to_string(node.immediate[0]) + ", " +
-                       expression(node.operands[0]) + ", level(" +
-                       expression(node.operands[1]) + "))";
-            case ir::NodeKind::private_read:
-                return "private" + std::to_string(node.index) + '[' +
-                       expression(node.operands[0]) + ']';
-            case ir::NodeKind::shared_read:
-                return "shared" + std::to_string(node.index) + '[' +
-                       expression(node.operands[0]) + ']';
-            case ir::NodeKind::atomic_fetch_add:
-                return "v" + std::to_string(node.id);
-            case ir::NodeKind::cast:
-                return msl_type(node.type) + '(' + expression(node.operands[0]) + ')';
-        }
-        return "0";
+        return _expressions.expression(id);
     }
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
@@ -311,7 +167,7 @@ private:
 
 public:
     Generator(const ir::Function &function, const BindingLayout &layout)
-        : _function{function}, _layout{layout} {}
+        : _function{function}, _layout{layout}, _expressions{function, _error} {}
 
     [[nodiscard]] std::expected<std::string, Error> run() {
         _out << "#include <metal_stdlib>\n"
@@ -377,10 +233,13 @@ public:
             _out << "threadgroup " << msl_type(allocation.element_type)
                  << " shared" << i << '[' << allocation.count << "];\n";
         }
+        auto prefix = _out.str();
+        _out.str({});
+        _out.clear();
         emit_block(_function.entry_block, 1u);
         _out << "}\n";
         if (_error) { return std::unexpected(*_error); }
-        return _out.str();
+        return prefix + _expressions.declarations(1u) + _out.str();
     }
 };
 

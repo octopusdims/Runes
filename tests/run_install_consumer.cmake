@@ -6,8 +6,14 @@ foreach(variable RUNES_SOURCE_DIR RUNES_BINARY_DIR RUNES_CXX_COMPILER
 endforeach()
 
 set(consumer_root "${RUNES_BINARY_DIR}/external-consumer-test")
+# Keep recursive cleanup inside the resolved build directory, including on Windows.
+file(REAL_PATH "${RUNES_BINARY_DIR}" resolved_build)
+file(REAL_PATH "${consumer_root}" resolved_consumer)
+cmake_path(IS_PREFIX resolved_build "${resolved_consumer}" NORMALIZE consumer_is_child)
+if(NOT consumer_is_child OR resolved_consumer STREQUAL resolved_build)
+    message(FATAL_ERROR "Unsafe external consumer cleanup path: ${resolved_consumer}")
+endif()
 set(install_root "${consumer_root}/install")
-set(consumer_build "${consumer_root}/build")
 file(REMOVE_RECURSE "${consumer_root}")
 file(MAKE_DIRECTORY "${consumer_root}")
 
@@ -33,40 +39,47 @@ if(NOT install_result EQUAL 0)
         "Runes install failed (${install_result})\n${install_output}\n${install_error}")
 endif()
 
-execute_process(
-    COMMAND "${CMAKE_COMMAND}"
-            -S "${RUNES_SOURCE_DIR}/tests/consumer"
-            -B "${consumer_build}"
-            -G "${RUNES_GENERATOR}"
-            "-DCMAKE_PREFIX_PATH=${install_root}"
-            "-DCMAKE_CXX_COMPILER=${RUNES_CXX_COMPILER}"
-            "-DRUNES_TEST_DOLLAR_SYNTAX=${RUNES_TEST_DOLLAR_SYNTAX}"
-            ${configure_options}
-    RESULT_VARIABLE configure_result
-    OUTPUT_VARIABLE configure_output
-    ERROR_VARIABLE configure_error)
-if(NOT configure_result EQUAL 0)
-    message(FATAL_ERROR
-        "external consumer configure failed (${configure_result})\n${configure_output}\n${configure_error}")
-endif()
+function(runes_test_consumer name source)
+    set(consumer_build "${consumer_root}/${name}")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+                -S "${source}"
+                -B "${consumer_build}"
+                -G "${RUNES_GENERATOR}"
+                "-DCMAKE_PREFIX_PATH=${install_root};${RUNES_DEPENDENCY_PREFIX_PATH}"
+                "-DCMAKE_CXX_COMPILER=${RUNES_CXX_COMPILER}"
+                "-DCMAKE_MAKE_PROGRAM=${RUNES_MAKE_PROGRAM}"
+                "-DRUNES_TEST_DOLLAR_SYNTAX=${RUNES_TEST_DOLLAR_SYNTAX}"
+                ${configure_options}
+        RESULT_VARIABLE configure_result
+        OUTPUT_VARIABLE configure_output
+        ERROR_VARIABLE configure_error)
+    if(NOT configure_result EQUAL 0)
+        message(FATAL_ERROR
+            "${name} consumer configure failed (${configure_result})\n${configure_output}\n${configure_error}")
+    endif()
 
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${consumer_build}" ${config_options}
-    RESULT_VARIABLE build_result
-    OUTPUT_VARIABLE build_output
-    ERROR_VARIABLE build_error)
-if(NOT build_result EQUAL 0)
-    message(FATAL_ERROR
-        "external consumer build failed (${build_result})\n${build_output}\n${build_error}")
-endif()
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${consumer_build}" ${config_options}
+        RESULT_VARIABLE build_result
+        OUTPUT_VARIABLE build_output
+        ERROR_VARIABLE build_error)
+    if(NOT build_result EQUAL 0)
+        message(FATAL_ERROR
+            "${name} consumer build failed (${build_result})\n${build_output}\n${build_error}")
+    endif()
 
-execute_process(
-    COMMAND "${RUNES_CTEST}" --test-dir "${consumer_build}"
-            --output-on-failure ${ctest_config_options}
-    RESULT_VARIABLE test_result
-    OUTPUT_VARIABLE test_output
-    ERROR_VARIABLE test_error)
-if(NOT test_result EQUAL 0)
-    message(FATAL_ERROR
-        "external consumer tests failed (${test_result})\n${test_output}\n${test_error}")
-endif()
+    execute_process(
+        COMMAND "${RUNES_CTEST}" --test-dir "${consumer_build}"
+                --output-on-failure ${ctest_config_options}
+        RESULT_VARIABLE test_result
+        OUTPUT_VARIABLE test_output
+        ERROR_VARIABLE test_error)
+    if(NOT test_result EQUAL 0)
+        message(FATAL_ERROR
+            "${name} consumer tests failed (${test_result})\n${test_output}\n${test_error}")
+    endif()
+endfunction()
+
+runes_test_consumer(standard "${RUNES_SOURCE_DIR}/tests/consumer")
+runes_test_consumer(isolation "${RUNES_SOURCE_DIR}/tests/consumer/isolation")

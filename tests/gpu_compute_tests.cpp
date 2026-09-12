@@ -1,4 +1,4 @@
-#include <runes/metal.hpp>
+#include "backend_device.hpp"
 
 #include <array>
 #include <cmath>
@@ -38,16 +38,16 @@ void run_1d(Device &device, Pipeline &pipeline, std::uint32_t count,
 
 } // namespace
 
-int main() {
-    auto maybe_device = metal::create_device();
+int main(int argc, char **argv) {
+    auto maybe_device = tests::create_device(argc > 1 ? argv[1] : "--metal");
     if (!maybe_device) {
-        std::cerr << "Metal unavailable: " << maybe_device.error().describe() << '\n';
-        return 77;
+        std::cerr << "GPU unavailable: " << maybe_device.error().describe() << '\n';
+        return maybe_device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
     }
     auto device = std::move(*maybe_device);
 
     // One resource needs 32 bytes of RunesParams, not its 20 bytes of field payload.
-    // Explicitly read both metadata fields so Metal API Validation checks the binding size.
+    // Explicitly read both metadata fields so GPU API Validation checks the binding size.
     Kernel2D metadata = [](BufferWrite<std::uint32_t> result) {
         const auto id = dispatch_id();
         const auto size = dispatch_size();
@@ -62,7 +62,7 @@ int main() {
             "wait metadata regression");
     if (require(metadata_output.download(), "download metadata regression") !=
         std::vector<std::uint32_t>(35u, 47u)) {
-        std::cerr << "Metal metadata layout mismatch\n";
+        std::cerr << "GPU metadata layout mismatch\n";
         return 1;
     }
 
@@ -83,14 +83,15 @@ int main() {
     auto fast_add_pipeline = require(
         device.compile(add, CompileOptions{.fast_math = true}),
         "compile fast-math add variant");
-    if (fast_add_pipeline.generated_source() != add_pipeline.generated_source()) {
+    if (device.implementation()->kind() == detail::BackendKind::metal &&
+        fast_add_pipeline.generated_source() != add_pipeline.generated_source()) {
         std::cerr << "compile options unexpectedly changed structural MSL\n";
         return 1;
     }
     run_1d(device, add_pipeline, 4u, 4u, a, b, scale, output);
     if (require(output.download(), "download add") !=
         std::vector<float>({5.5f, 11.0f, 16.5f, 22.0f})) {
-        std::cerr << "Metal vector add mismatch\n";
+        std::cerr << "GPU vector add mismatch\n";
         return 1;
     }
 
@@ -113,7 +114,7 @@ int main() {
     run_1d(device, reduction_pipeline, 8u, 4u, reduction_input, reduction_output);
     if (require(reduction_output.download(), "download reduction") !=
         std::vector<std::uint32_t>({10u, 26u})) {
-        std::cerr << "Metal reduction mismatch\n";
+        std::cerr << "GPU reduction mismatch\n";
         return 1;
     }
 
@@ -129,7 +130,7 @@ int main() {
     run_1d(device, histogram_pipeline, 8u, 4u, histogram_input, bins);
     if (require(bins.download(), "download histogram") !=
         std::vector<std::uint32_t>({2u, 3u, 1u, 2u})) {
-        std::cerr << "Metal histogram mismatch\n";
+        std::cerr << "GPU histogram mismatch\n";
         return 1;
     }
 
@@ -155,13 +156,13 @@ int main() {
                 transpose_pipeline(matrix_input, matrix_width, matrix_height,
                                    matrix_output),
                 DispatchSize::two(3u, 2u), ThreadgroupSize::two(2u, 2u)),
-            "record Metal transpose");
+            "record GPU transpose");
     auto transpose_submission = require(device.submit(std::move(transpose_encoder)),
-                                        "submit Metal transpose");
-    require(transpose_submission.wait(), "wait Metal transpose");
-    if (require(matrix_output.download(), "download Metal transpose") !=
+                                        "submit GPU transpose");
+    require(transpose_submission.wait(), "wait GPU transpose");
+    if (require(matrix_output.download(), "download GPU transpose") !=
         std::vector<float>({1.0f, 4.0f, 2.0f, 5.0f, 3.0f, 6.0f})) {
-        std::cerr << "Metal matrix transpose mismatch\n";
+        std::cerr << "GPU matrix transpose mismatch\n";
         return 1;
     }
 
@@ -185,7 +186,7 @@ int main() {
     require(submission.wait(), "wait texture copy");
     if (require(target.download(), "download texture") !=
         std::vector<float4>(pixels.begin(), pixels.end())) {
-        std::cerr << "Metal texture mismatch\n";
+        std::cerr << "GPU texture mismatch\n";
         return 1;
     }
 
@@ -196,11 +197,11 @@ int main() {
     };
     auto texture_sampler = device.create_sampler();
     auto sample_output = device.create_buffer<float4>(1u);
-    auto sample_pipeline = require(device.compile(sample), "compile Metal sampling");
+    auto sample_pipeline = require(device.compile(sample), "compile GPU sampling");
     run_1d(device, sample_pipeline, 1u, 1u,
            source, texture_sampler, sample_output);
-    if (require(sample_output.download(), "download Metal sample")[0] != pixels[0]) {
-        std::cerr << "Metal explicit-LOD sampling mismatch\n";
+    if (require(sample_output.download(), "download GPU sample")[0] != pixels[0]) {
+        std::cerr << "GPU explicit-LOD sampling mismatch\n";
         return 1;
     }
 
@@ -232,19 +233,19 @@ int main() {
     blur_pixels[4] = float4{1.0f, 1.0f, 1.0f, 1.0f};
     auto blur_source = device.create_texture2d<float4>(3u, 3u);
     auto blur_target = device.create_texture2d<float4>(3u, 3u);
-    require(blur_source.upload(std::span{blur_pixels}), "upload Metal blur source");
-    auto blur_pipeline = require(device.compile(blur), "compile Metal convolution");
+    require(blur_source.upload(std::span{blur_pixels}), "upload GPU blur source");
+    auto blur_pipeline = require(device.compile(blur), "compile GPU convolution");
     CommandEncoder blur_encoder;
     require(blur_encoder.dispatch(blur_pipeline(blur_source, blur_target),
                                   DispatchSize::two(3u, 3u),
                                   ThreadgroupSize::two(2u, 2u)),
-            "record Metal convolution");
+            "record GPU convolution");
     auto blur_submission = require(device.submit(std::move(blur_encoder)),
-                                   "submit Metal convolution");
-    require(blur_submission.wait(), "wait Metal convolution");
-    for (const auto &pixel : require(blur_target.download(), "download Metal blur")) {
+                                   "submit GPU convolution");
+    require(blur_submission.wait(), "wait GPU convolution");
+    for (const auto &pixel : require(blur_target.download(), "download GPU blur")) {
         if (std::abs(pixel[0] - 1.0f / 9.0f) > 1e-5f) {
-            std::cerr << "Metal convolution mismatch\n";
+            std::cerr << "GPU convolution mismatch\n";
             return 1;
         }
     }
@@ -254,15 +255,15 @@ int main() {
         device.create_buffer<std::uint32_t>(std::span{copy_values}), "create copy source");
     auto copy_target = device.create_buffer<std::uint32_t>(3u);
     CommandEncoder copy_encoder;
-    require(copy_encoder.copy(copy_source, copy_target, 3u), "record Metal copy");
-    auto copy_submission = require(device.submit(std::move(copy_encoder)), "submit Metal copy");
-    require(copy_submission.wait(), "wait Metal copy");
-    if (require(copy_target.download(), "download Metal copy") !=
+    require(copy_encoder.copy(copy_source, copy_target, 3u), "record GPU copy");
+    auto copy_submission = require(device.submit(std::move(copy_encoder)), "submit GPU copy");
+    require(copy_submission.wait(), "wait GPU copy");
+    if (require(copy_target.download(), "download GPU copy") !=
         std::vector<std::uint32_t>(copy_values.begin(), copy_values.end())) {
-        std::cerr << "Metal buffer copy mismatch\n";
+        std::cerr << "GPU buffer copy mismatch\n";
         return 1;
     }
 
-    std::cout << "All Runes Metal tests passed on " << device.name() << ".\n";
+    std::cout << "All Runes GPU tests passed on " << device.name() << ".\n";
     return 0;
 }

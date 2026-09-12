@@ -1,8 +1,7 @@
 #include <runes/graphics.hpp>
+#include "../codegen/msl_expression.hpp"
 
-#include <bit>
 #include <cmath>
-#include <iomanip>
 #include <limits>
 #include <map>
 #include <optional>
@@ -12,46 +11,7 @@ namespace runes::graphics {
 namespace detail {
 namespace {
 
-[[nodiscard]] std::string msl_type(ir::Type type) {
-    std::string name;
-    switch (type.scalar) {
-        case ir::ScalarKind::void_: return "void";
-        case ir::ScalarKind::bool_: name = "bool"; break;
-        case ir::ScalarKind::i32: name = "int"; break;
-        case ir::ScalarKind::u32: name = "uint"; break;
-        case ir::ScalarKind::f32: name = "float"; break;
-    }
-    if (type.lanes > 1u) { name += std::to_string(type.lanes); }
-    if (type.columns > 1u) { name += 'x' + std::to_string(type.columns); }
-    return name;
-}
-
-[[nodiscard]] std::string binary_symbol(ir::BinaryOp op) {
-    switch (op) {
-        case ir::BinaryOp::add: return "+";
-        case ir::BinaryOp::subtract: return "-";
-        case ir::BinaryOp::multiply: return "*";
-        case ir::BinaryOp::divide: return "/";
-        case ir::BinaryOp::modulo: return "%";
-        case ir::BinaryOp::equal: return "==";
-        case ir::BinaryOp::not_equal: return "!=";
-        case ir::BinaryOp::less: return "<";
-        case ir::BinaryOp::less_equal: return "<=";
-        case ir::BinaryOp::greater: return ">";
-        case ir::BinaryOp::greater_equal: return ">=";
-        case ir::BinaryOp::bit_and: return "&";
-        case ir::BinaryOp::bit_or: return "|";
-        case ir::BinaryOp::bit_xor: return "^";
-        case ir::BinaryOp::logical_and: return "&&";
-        case ir::BinaryOp::logical_or: return "||";
-    }
-    return "?";
-}
-
-[[nodiscard]] std::string component(std::uint32_t index) {
-    constexpr std::string_view names = "xyzw";
-    return std::string{names.substr(index < 4u ? index : 0u, 1u)};
-}
+using codegen::detail::msl_type;
 
 void visit_statements(const ir::Function &function, ir::BlockId block,
                       const std::function<void(const ir::Statement &)> &visitor) {
@@ -80,128 +40,28 @@ private:
     const VertexLayout &_layout;
     std::ostringstream &_out;
     std::optional<Error> &_error;
+    codegen::detail::MslExpressions _expressions;
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
     }
 
-    [[nodiscard]] std::string constant(const ir::Node &node) {
-        auto scalar = [&](std::uint32_t word) {
-            std::ostringstream value;
-            switch (node.type.scalar) {
-                case ir::ScalarKind::bool_: value << (word == 0u ? "false" : "true"); break;
-                case ir::ScalarKind::i32: value << std::bit_cast<std::int32_t>(word); break;
-                case ir::ScalarKind::u32: value << word << 'u'; break;
-                case ir::ScalarKind::f32:
-                    value << "as_type<float>(0x" << std::hex << std::setw(8)
-                          << std::setfill('0') << word << "u)";
-                    break;
-                case ir::ScalarKind::void_: value << '0'; break;
-            }
-            return value.str();
-        };
-        if (node.type.is_scalar()) { return scalar(node.immediate[0]); }
-        std::ostringstream value;
-        value << msl_type(node.type) << '(';
-        for (std::uint32_t i = 0; i < node.type.lanes; ++i) {
-            if (i != 0u) { value << ", "; }
-            value << scalar(node.immediate[i]);
+    [[nodiscard]] std::string stage_input(const ir::Node &node) {
+        if (_function.entry == ir::EntryKind::fragment) {
+            return "runes_in.varying" + std::to_string(node.index);
         }
-        value << ')';
-        return value.str();
-    }
-
-    [[nodiscard]] std::string expression(ir::NodeId id) {
-        const auto &node = _function.node(id);
-        switch (node.kind) {
-            case ir::NodeKind::constant: return constant(node);
-            case ir::NodeKind::local: return "v" + std::to_string(id);
-            case ir::NodeKind::unary: {
-                std::string op;
-                switch (node.unary) {
-                    case ir::UnaryOp::negate: op = "-"; break;
-                    case ir::UnaryOp::logical_not: op = "!"; break;
-                    case ir::UnaryOp::bit_not: op = "~"; break;
-                }
-                return '(' + op + expression(node.operands[0]) + ')';
-            }
-            case ir::NodeKind::binary:
-                return '(' + expression(node.operands[0]) + ' ' +
-                       binary_symbol(node.binary) + ' ' + expression(node.operands[1]) + ')';
-            case ir::NodeKind::construct: {
-                std::ostringstream value;
-                value << msl_type(node.type) << '(';
-                for (std::uint32_t i = 0; i < node.immediate[0]; ++i) {
-                    if (i != 0u) { value << ", "; }
-                    value << expression(node.operands[i]);
-                }
-                value << ')';
-                return value.str();
-            }
-            case ir::NodeKind::extract:
-                if (_function.node(node.operands[0]).type.is_matrix()) {
-                    return expression(node.operands[0]) + '[' + std::to_string(node.index) + ']';
-                }
-                return expression(node.operands[0]) + '.' + component(node.index);
-            case ir::NodeKind::stage_input:
-                if (_function.entry == ir::EntryKind::fragment) {
-                    return "runes_in.varying" + std::to_string(node.index);
-                } else {
-                    const auto attribute = find_attribute(_layout, node.index);
-                    if (!attribute) {
-                        _error = Error{.code = ErrorCode::invalid_binding,
-                                       .message = "vertex layout is missing location " +
-                                                  std::to_string(node.index),
-                                       .location = node.location,
-                                       .node_id = node.id};
-                        return "/* missing attribute */ float4(0.0f)";
-                    }
-                    return "(*((const device " + msl_type(node.type) +
-                           " *)(runes_vertices + runes_vertex_id * " +
-                           std::to_string(_layout.stride()) + "u + " +
-                           std::to_string(attribute->offset) + "u)))";
-                }
-            case ir::NodeKind::vertex_id: return "runes_vertex_id";
-            case ir::NodeKind::instance_id: return "runes_instance_id";
-            case ir::NodeKind::buffer_size:
-                return "runes_params.buffer_sizes[" + std::to_string(node.index) + ']';
-            case ir::NodeKind::buffer_read:
-                return "arg" + std::to_string(node.index) + '[' +
-                       expression(node.operands[0]) + ']';
-            case ir::NodeKind::uniform_read:
-                return "arg" + std::to_string(node.index);
-            case ir::NodeKind::texture_size:
-                return "arg" + std::to_string(node.index) +
-                       (node.immediate[0] == 0u ? ".get_width()" : ".get_height()");
-            case ir::NodeKind::texture_read:
-                return "arg" + std::to_string(node.index) + ".read(" +
-                       expression(node.operands[0]) + ')';
-            case ir::NodeKind::texture_sample_level:
-                return "arg" + std::to_string(node.index) + ".sample(arg" +
-                       std::to_string(node.immediate[0]) + ", " +
-                       expression(node.operands[0]) + ", level(" +
-                       expression(node.operands[1]) + "))";
-            case ir::NodeKind::private_read:
-                return "private" + std::to_string(node.index) + '[' +
-                       expression(node.operands[0]) + ']';
-            case ir::NodeKind::cast:
-                return msl_type(node.type) + '(' + expression(node.operands[0]) + ')';
-            case ir::NodeKind::atomic_fetch_add:
-                return "v" + std::to_string(node.id);
-            case ir::NodeKind::dispatch_id:
-            case ir::NodeKind::dispatch_size:
-            case ir::NodeKind::thread_id:
-            case ir::NodeKind::threadgroup_id:
-            case ir::NodeKind::threadgroup_size:
-            case ir::NodeKind::shared_read:
-                _error = Error{.code = ErrorCode::unsupported,
-                               .message = "node is not supported in a raster stage",
-                               .location = node.location,
-                               .node_id = node.id};
-                return "/* unsupported */ 0";
+        const auto attribute = find_attribute(_layout, node.index);
+        if (!attribute) {
+            _error = Error{.code = ErrorCode::invalid_binding,
+                           .message = "vertex layout is missing location " + std::to_string(node.index),
+                           .location = node.location, .node_id = node.id};
+            return "0";
         }
-        return "0";
+        return "(*((const device " + msl_type(node.type) +
+               " *)(runes_vertices + runes_vertex_id * " + std::to_string(_layout.stride()) +
+               "u + " + std::to_string(attribute->offset) + "u)))";
     }
+    [[nodiscard]] std::string expression(ir::NodeId id) { return _expressions.expression(id); }
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
         indent(depth);
@@ -217,7 +77,10 @@ private:
 public:
     StageGenerator(const ir::Function &function, const VertexLayout &layout,
                    std::ostringstream &out, std::optional<Error> &error)
-        : _function{function}, _layout{layout}, _out{out}, _error{error} {}
+        : _function{function}, _layout{layout}, _out{out}, _error{error},
+          _expressions{function, error, [this](const auto &node) { return stage_input(node); }} {}
+
+    std::string declarations(std::size_t depth) const { return _expressions.declarations(depth); }
 
     void emit_block(ir::BlockId block, std::size_t depth) {
         for (const auto &statement : _function.block(block).statements) {
@@ -389,29 +252,48 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function,
 
 } // namespace
 
+std::expected<void, Error> validate_graphics_pipeline(
+    const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout) {
+    if (vertex.entry != ir::EntryKind::vertex || fragment.entry != ir::EntryKind::fragment)
+        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "graphics pipeline requires vertex and fragment entries"});
+    if (auto r = ir::validate(vertex); !r) return r;
+    if (auto r = ir::validate(fragment); !r) return r;
+    if (!layout.stride()) return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "vertex layout stride must be positive"});
+    std::map<unsigned, ir::Type> varyings;
+    bool position = false, color = false;
+    visit_statements(vertex, vertex.entry_block, [&](const auto &s) {
+        position |= s.kind == ir::StatementKind::set_position;
+        if (s.kind == ir::StatementKind::set_varying) varyings[s.index] = vertex.node(s.operands[0]).type;
+    });
+    visit_statements(fragment, fragment.entry_block, [&](const auto &s) { color |= s.kind == ir::StatementKind::set_color && s.index == 0; });
+    if (!position || !color) return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "graphics stages must write Position and color attachment 0"});
+    std::map<unsigned, VertexAttributeDesc> attributes;
+    for (auto &a : layout.attributes()) {
+        if (!attributes.emplace(a.location, a).second) return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "vertex layout contains a duplicate location"});
+    }
+    for (auto &n : vertex.nodes) if (n.kind == ir::NodeKind::stage_input) {
+        auto a = attributes.find(n.index);
+        if (a == attributes.end() || a->second.type != n.type) return std::unexpected(Error{.code = ErrorCode::type_mismatch, .message = "vertex attribute location/type mismatch", .location = n.location});
+        const auto host_size = n.type.storage_scalar_count() * (n.type.is_bool() ? 1u : 4u);
+        if (a->second.offset > layout.stride() || host_size > layout.stride() - a->second.offset)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "vertex attribute exceeds the declared stride", .location = n.location});
+    }
+    for (auto &n : fragment.nodes) if (n.kind == ir::NodeKind::stage_input) {
+        auto v = varyings.find(n.index);
+        if (v == varyings.end() || v->second != n.type) return std::unexpected(Error{.code = ErrorCode::type_mismatch, .message = "fragment varying is not produced with the same type by the vertex stage", .location = n.location});
+    }
+    return {};
+}
+
 std::expected<GraphicsMslArtifact, Error>
 compile_graphics_msl(const ir::Function &vertex,
                       const ir::Function &fragment,
                       const VertexLayout &layout) {
-    if (vertex.entry != ir::EntryKind::vertex ||
-        fragment.entry != ir::EntryKind::fragment) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                     .message = "graphics pipeline requires vertex and fragment entries"});
-    }
-    if (auto valid = ir::validate(vertex); !valid) {
-        return std::unexpected(valid.error());
-    }
-    if (auto valid = ir::validate(fragment); !valid) {
-        return std::unexpected(valid.error());
-    }
+    if (auto valid = validate_graphics_pipeline(vertex, fragment, layout); !valid) return std::unexpected(valid.error());
     auto vertex_bindings = codegen::msl_binding_layout(vertex);
     auto fragment_bindings = codegen::msl_binding_layout(fragment);
     if (!vertex_bindings) { return std::unexpected(vertex_bindings.error()); }
     if (!fragment_bindings) { return std::unexpected(fragment_bindings.error()); }
-    if (layout.stride() == 0u) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "vertex layout stride must be positive"});
-    }
     const auto check_resource_limits = [](const ir::Function &function, bool vertex_stage)
         -> std::expected<void, Error> {
         std::size_t buffer_count = 0u;
@@ -454,73 +336,10 @@ compile_graphics_msl(const ir::Function &vertex,
     }
 
     std::map<std::uint32_t, ir::Type> varyings;
-    bool writes_position = false;
     visit_statements(vertex, vertex.entry_block, [&](const ir::Statement &statement) {
-        if (statement.kind == ir::StatementKind::set_position) {
-            writes_position = true;
-        }
-        if (statement.kind == ir::StatementKind::set_varying) {
+        if (statement.kind == ir::StatementKind::set_varying)
             varyings[statement.index] = vertex.node(statement.operands[0]).type;
-        }
     });
-    bool writes_color = false;
-    visit_statements(fragment, fragment.entry_block, [&](const ir::Statement &statement) {
-        if (statement.kind == ir::StatementKind::set_color && statement.index == 0u) {
-            writes_color = true;
-        }
-    });
-    if (!writes_position || !writes_color) {
-        return std::unexpected(Error{
-            .code = ErrorCode::invalid_program,
-            .message = !writes_position
-                           ? "vertex shader never writes Position"
-                           : "fragment shader never writes color attachment 0",
-        });
-    }
-
-    for (std::size_t i = 0; i < layout.attributes().size(); ++i) {
-        for (std::size_t j = i + 1u; j < layout.attributes().size(); ++j) {
-            if (layout.attributes()[i].location == layout.attributes()[j].location) {
-                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "vertex layout contains a duplicate location"});
-            }
-        }
-    }
-    for (const auto &node : fragment.nodes) {
-        if (node.kind != ir::NodeKind::stage_input) { continue; }
-        const auto found = varyings.find(node.index);
-        if (found == varyings.end() || found->second != node.type) {
-            return std::unexpected(Error{
-                .code = ErrorCode::type_mismatch,
-                .message = "fragment varying location " + std::to_string(node.index) +
-                           " is not produced with the same type by the vertex stage",
-                .location = node.location,
-                .node_id = node.id,
-            });
-        }
-    }
-
-    for (const auto &node : vertex.nodes) {
-        if (node.kind != ir::NodeKind::stage_input) { continue; }
-        const auto attribute = find_attribute(layout, node.index);
-        if (!attribute || attribute->type != node.type) {
-            return std::unexpected(Error{
-                .code = ErrorCode::type_mismatch,
-                .message = "vertex layout does not match attribute location " +
-                           std::to_string(node.index),
-                .location = node.location,
-                .node_id = node.id,
-            });
-        }
-        if (attribute->offset + attribute->type.size_bytes() > layout.stride()) {
-            return std::unexpected(Error{
-                .code = ErrorCode::invalid_binding,
-                .message = "vertex attribute exceeds the declared stride",
-                .location = node.location,
-                .node_id = node.id,
-            });
-        }
-    }
 
     std::ostringstream out;
     out << "#include <metal_stdlib>\nusing namespace metal;\n\n"
@@ -539,26 +358,30 @@ compile_graphics_msl(const ir::Function &vertex,
            "    uint runes_instance_id [[instance_id]]) {\n"
            "    RunesRasterOut runes_out{};\n";
     std::optional<Error> error;
-    StageGenerator vertex_generator{vertex, layout, out, error};
+    std::ostringstream vertex_body;
+    StageGenerator vertex_generator{vertex, layout, vertex_body, error};
     for (std::size_t i = 0; i < vertex.private_allocations.size(); ++i) {
         const auto &allocation = vertex.private_allocations[i];
         out << "    thread " << msl_type(allocation.element_type) << " private"
             << i << '[' << allocation.count << "]{};\n";
     }
     vertex_generator.emit_block(vertex.entry_block, 1u);
+    out << vertex_generator.declarations(1u) << vertex_body.str();
     out << "    return runes_out;\n}\n\n"
            "fragment float4 runes_fragment_main(\n"
            "    RunesRasterOut runes_in [[stage_in]],\n";
     emit_parameters(out, fragment, *fragment_bindings);
     out << "    constant RunesGraphicsParams &runes_params [[buffer(" << fragment_bindings->metadata_buffer_slot << ")]]) {\n" <<
            "    float4 runes_color{};\n";
-    StageGenerator fragment_generator{fragment, layout, out, error};
+    std::ostringstream fragment_body;
+    StageGenerator fragment_generator{fragment, layout, fragment_body, error};
     for (std::size_t i = 0; i < fragment.private_allocations.size(); ++i) {
         const auto &allocation = fragment.private_allocations[i];
         out << "    thread " << msl_type(allocation.element_type) << " private"
             << i << '[' << allocation.count << "]{};\n";
     }
     fragment_generator.emit_block(fragment.entry_block, 1u);
+    out << fragment_generator.declarations(1u) << fragment_body.str();
     out << "    return runes_color;\n}\n";
     if (error) {
         error->generated_source = out.str();
@@ -848,15 +671,18 @@ std::expected<Submission, Error> Device::submit(const Stream &stream, RenderEnco
     return stream.submit(std::move(commands));
 }
 
-#if !defined(RUNES_GRAPHICS_METAL)
-std::expected<Device, Error> create_device() {
-    return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
-                                 .message = "no graphics backend was built"});
+std::expected<Device, Error> create_device(const runes::Device &device) {
+    if (!device.valid()) {
+        return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid compute device"});
+    }
+    auto extension = device.implementation()->extension(detail::GraphicsDeviceImpl::extension_name);
+    if (!extension) { return std::unexpected(extension.error()); }
+    auto graphics = std::dynamic_pointer_cast<detail::GraphicsDeviceImpl>(*extension);
+    if (!graphics || graphics->device() != device.implementation()) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                     .message = "raster extension does not belong to the requested device"});
+    }
+    return Device{std::move(graphics)};
 }
-std::expected<Device, Error> create_device(const runes::Device &) {
-    return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
-                                 .message = "no graphics backend was built"});
-}
-#endif
 
 } // namespace runes::graphics

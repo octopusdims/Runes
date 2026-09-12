@@ -1,4 +1,5 @@
 #include <runes/interpreter.hpp>
+#include "../ir/evaluation_cache.hpp"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,7 @@ struct LaneContext {
     std::vector<std::vector<Value>> private_memory;
     std::vector<std::optional<Value>> locals;
     std::vector<std::optional<Value>> effects;
+    ir::detail::EvaluationCache<std::expected<Value, Error>> expressions;
     std::uint64_t loop_iterations{0};
 };
 
@@ -60,6 +62,7 @@ struct LaneContext {
 }
 
 [[nodiscard]] std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context);
+[[nodiscard]] std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context);
 
 [[nodiscard]] std::expected<std::size_t, Error>
 checked_index(const Value &index, const detail::BufferState &buffer,
@@ -203,6 +206,12 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
 }
 
 std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context) {
+    return context.expressions.evaluate(id, [&]() -> std::expected<Value, Error> {
+        return evaluate_node(id, context);
+    });
+}
+
+std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
     const auto &node = context.function->node(id);
     switch (node.kind) {
         case ir::NodeKind::constant: {

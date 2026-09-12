@@ -15,6 +15,9 @@ a Metal device is unavailable. `Device::valid()`, `id()`, `name()`, and
 threadgroup dimensions, total threads, shared memory, partial groups, native
 graphics, presentation and GPU timing.
 
+`vulkan::create_device()` returns `std::expected<Device, Error>`; see
+[device selection](backends.md#vulkan-device-creation) for feature requirements.
+
 `Context` is an explicit registry of already-linked factories. Its
 `DeviceFactory` type is `std::function<std::expected<Device, Error>()>`.
 `register_backend(name, factory)` rejects empty names, missing factories and
@@ -204,8 +207,9 @@ profile and callback results. Backend completion joining is specified in
 ## Presentation
 
 Presentation is a Runtime capability and does not require the Graphics module.
-`NativeSurface` is an opaque tagged handle: the current native path uses
-`SurfaceKind::cocoa_view` and an application-owned Cocoa view. Window creation,
+`NativeSurface` is an opaque tagged bridge for Cocoa, Win32, Xlib and Wayland.
+The Vulkan [surface table](runtime.md#vulkan-surfaces) specifies the
+handle, display connection and integer window-ID fields. Window creation,
 input and view lifetime belong to the application. Keep the view alive and
 attached while presenting, and serialize swapchain configuration and present
 recording on its UI thread.
@@ -229,6 +233,30 @@ Present declares a texture read in the same dependency graph as compute and
 transfers. Metal samples the image into its native drawable; differing image
 and drawable extents are allowed. There is no implicit host readback. A backend
 without presentation returns `unsupported` for a valid request.
+
+### Vulkan surfaces
+
+Public headers contain no Win32, Xlib, Wayland or Vulkan native API types:
+
+| SurfaceKind | NativeSurface fields |
+| --- | --- |
+| `win32_window` | `handle = HWND` |
+| `xlib_window` | `display = Display*`, `window_id = X11 Window` |
+| `wayland_surface` | `display = wl_display*`, `handle = wl_surface*` |
+| `cocoa_view` | Metal view in `handle` |
+
+The window/display connection must outlive its swapchain and retained commands.
+The example adapter in `examples/platform/glfw_window.*` only owns the window and
+translates handles. The backend owns surface negotiation, display conversion and
+presentation; it does not require Graphics to be linked.
+
+Acquisition uses timeout zero; `CommandEncoder::present` returns false when no image
+is immediately available. Abandoned encoders return acquired images to the generation
+for reuse. Acquired images survive resize until their commands retire. Out-of-date
+and suboptimal generations are recreated; minimized windows skip work. Presentation
+wait semaphores belong to swapchain images. Queue-family sharing is concurrent when
+presentation uses a different family. VSync chooses FIFO; uncapped mode prefers
+MAILBOX, then IMMEDIATE, then FIFO.
 
 ## Errors and diagnostics
 

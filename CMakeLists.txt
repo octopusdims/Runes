@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(Runes VERSION 0.1.0 LANGUAGES CXX)
+project(Runes VERSION 0.1.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -10,12 +10,15 @@ find_package(Threads REQUIRED)
 option(RUNES_BUILD_TESTS "Build Runes tests" ON)
 option(RUNES_BUILD_EXAMPLES "Build Runes examples" ON)
 option(RUNES_BUILD_BENCHMARKS "Build Runes microbenchmarks" OFF)
-option(RUNES_BUILD_WINDOW_EXAMPLE "Build the real-time fractal and CAMetalLayer examples" OFF)
+option(RUNES_BUILD_WINDOW_EXAMPLE "Build real-time fractal and native window examples" OFF)
 option(RUNES_ENABLE_METAL "Build the Metal backend" ${APPLE})
 option(RUNES_ENABLE_GRAPHICS "Build the optional graphics layer" ON)
+option(RUNES_ENABLE_VULKAN "Build the Vulkan 1.3 backend and native SPIR-V generator" OFF)
+option(RUNES_FETCH_DEPENDENCIES "Download pinned missing optional dependencies" OFF)
 
 add_library(runes_core
     src/ir.cpp
+    src/ir/validation.cpp
     src/dsl/builder.cpp)
 add_library(Runes::Core ALIAS runes_core)
 target_compile_features(runes_core PUBLIC cxx_std_23)
@@ -34,7 +37,7 @@ add_library(Runes::Runtime ALIAS runes_runtime)
 target_link_libraries(runes_runtime PUBLIC Runes::Core Threads::Threads)
 set_target_properties(runes_runtime PROPERTIES OUTPUT_NAME runes-runtime EXPORT_NAME Runtime)
 
-add_library(runes_codegen_msl src/codegen/msl.cpp)
+add_library(runes_codegen_msl src/codegen/msl.cpp src/codegen/msl_expression.cpp)
 add_library(Runes::CodegenMSL ALIAS runes_codegen_msl)
 target_link_libraries(runes_codegen_msl PUBLIC Runes::Core)
 set_target_properties(runes_codegen_msl PROPERTIES OUTPUT_NAME runes-codegen-msl EXPORT_NAME CodegenMSL)
@@ -71,6 +74,38 @@ set_target_properties(runes_dollar_syntax PROPERTIES EXPORT_NAME DollarSyntax)
 
 set(_runes_install_targets runes_core runes_runtime runes_codegen_msl runes_interpreter runes_dollar_syntax)
 
+if(RUNES_ENABLE_VULKAN)
+    include(cmake/RunesVulkanDependencies.cmake)
+    add_library(runes_codegen_spirv src/codegen/spirv.cpp)
+    add_library(Runes::CodegenSPIRV ALIAS runes_codegen_spirv)
+    target_link_libraries(runes_codegen_spirv PUBLIC Runes::Core PRIVATE SPIRV-Tools-static)
+    set_target_properties(runes_codegen_spirv PROPERTIES OUTPUT_NAME runes-codegen-spirv EXPORT_NAME CodegenSPIRV)
+    add_library(runes_vulkan
+        src/backends/vulkan/vulkan_device.cpp
+        src/backends/vulkan/vulkan_resource.cpp
+        src/backends/vulkan/vulkan_resource_state.cpp
+        src/backends/vulkan/vulkan_compiler.cpp
+        src/backends/vulkan/vulkan_command_encoder.cpp
+        src/backends/vulkan/vulkan_stream.cpp
+        src/backends/vulkan/vulkan_swapchain.cpp)
+    add_library(Runes::Vulkan ALIAS runes_vulkan)
+    target_link_libraries(runes_vulkan PUBLIC Runes::Runtime PRIVATE Runes::CodegenSPIRV volk::volk GPUOpen::VulkanMemoryAllocator)
+    target_compile_definitions(runes_vulkan PRIVATE VK_NO_PROTOTYPES NOMINMAX)
+    if(WIN32)
+        target_compile_definitions(runes_vulkan PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    elseif(UNIX AND NOT APPLE)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(RUNES_X11 REQUIRED x11)
+        pkg_check_modules(RUNES_WAYLAND REQUIRED wayland-client)
+        target_include_directories(runes_vulkan PRIVATE ${RUNES_X11_INCLUDE_DIRS} ${RUNES_WAYLAND_INCLUDE_DIRS})
+        target_compile_definitions(runes_vulkan PRIVATE VK_USE_PLATFORM_XLIB_KHR VK_USE_PLATFORM_WAYLAND_KHR)
+    else()
+        message(FATAL_ERROR "Runes Vulkan currently supports Windows and Linux")
+    endif()
+    set_target_properties(runes_vulkan PROPERTIES OUTPUT_NAME runes-vulkan EXPORT_NAME Vulkan)
+    list(APPEND _runes_install_targets runes_codegen_spirv runes_vulkan)
+endif()
+
 if(RUNES_ENABLE_METAL)
     if(NOT APPLE)
         message(FATAL_ERROR "RUNES_ENABLE_METAL requires Apple platforms")
@@ -97,24 +132,32 @@ if(RUNES_ENABLE_METAL)
 endif()
 
 if(RUNES_ENABLE_GRAPHICS)
-    add_library(runes_graphics src/graphics/raster.cpp)
+    # Portable contracts and recording have no dependency on a native backend.
+    add_library(runes_graphics_core src/graphics/raster.cpp)
+    add_library(Runes::GraphicsCore ALIAS runes_graphics_core)
+    target_link_libraries(runes_graphics_core PUBLIC Runes::Runtime PRIVATE Runes::CodegenMSL)
+    set_target_properties(runes_graphics_core PROPERTIES OUTPUT_NAME runes-graphics-core EXPORT_NAME GraphicsCore)
+
+    # The compatibility facade only supplies default-device selection.
+    add_library(runes_graphics src/graphics/device.cpp)
     add_library(Runes::Graphics ALIAS runes_graphics)
-    target_link_libraries(runes_graphics PUBLIC Runes::Runtime PRIVATE Runes::CodegenMSL)
-    if(RUNES_ENABLE_METAL)
-        enable_language(OBJCXX)
-        target_sources(runes_graphics PRIVATE src/graphics/metal.mm)
-        target_link_libraries(runes_graphics PRIVATE
-            Runes::Metal
-            "-framework Foundation" "-framework Metal")
-        target_compile_definitions(runes_graphics PRIVATE RUNES_GRAPHICS_METAL=1)
-        target_compile_options(runes_graphics PRIVATE
-            $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_link_libraries(runes_graphics PUBLIC Runes::GraphicsCore)
+    set_target_properties(runes_graphics PROPERTIES OUTPUT_NAME runes-graphics EXPORT_NAME Graphics)
+    if(RUNES_ENABLE_VULKAN)
+        target_sources(runes_vulkan PRIVATE src/backends/vulkan/vulkan_graphics.cpp)
+        target_link_libraries(runes_vulkan PRIVATE Runes::GraphicsCore)
+        target_compile_definitions(runes_vulkan PRIVATE RUNES_BACKEND_GRAPHICS=1)
+        target_link_libraries(runes_graphics PRIVATE Runes::Vulkan)
+        target_compile_definitions(runes_graphics PRIVATE RUNES_GRAPHICS_VULKAN=1)
     endif()
-    target_compile_features(runes_graphics PUBLIC cxx_std_23)
-    set_target_properties(runes_graphics PROPERTIES
-        OUTPUT_NAME runes-graphics
-        EXPORT_NAME Graphics)
-    list(APPEND _runes_install_targets runes_graphics)
+    if(RUNES_ENABLE_METAL)
+        target_sources(runes_metal PRIVATE src/backends/metal/metal_graphics.mm)
+        target_link_libraries(runes_metal PRIVATE Runes::GraphicsCore)
+        target_compile_definitions(runes_metal PRIVATE RUNES_BACKEND_GRAPHICS=1)
+        target_link_libraries(runes_graphics PRIVATE Runes::Metal)
+        target_compile_definitions(runes_graphics PRIVATE RUNES_GRAPHICS_METAL=1)
+    endif()
+    list(APPEND _runes_install_targets runes_graphics_core runes_graphics)
 endif()
 
 if(RUNES_BUILD_TESTS)
@@ -131,14 +174,24 @@ if(RUNES_BUILD_BENCHMARKS)
     target_link_libraries(runes-hash-benchmark PRIVATE Runes::Core)
 endif()
 
-install(TARGETS ${_runes_install_targets}
-    EXPORT RunesTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+set(RUNES_AVAILABLE_COMPONENTS)
+foreach(_runes_target IN LISTS _runes_install_targets)
+    get_target_property(_runes_component ${_runes_target} EXPORT_NAME)
+    list(APPEND RUNES_AVAILABLE_COMPONENTS ${_runes_component})
+    install(TARGETS ${_runes_target}
+        EXPORT Runes${_runes_component}Targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(EXPORT Runes${_runes_component}Targets
+        FILE Runes${_runes_component}Targets.cmake
+        NAMESPACE Runes::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Runes)
+endforeach()
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES LICENSE README.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes)
+install(DIRECTORY third_party/licenses/ DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes/licenses)
 install(FILES
     docs/README.md
     docs/build.md
@@ -150,10 +203,6 @@ install(FILES
     docs/backends.md
     docs/examples.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes/docs)
-install(EXPORT RunesTargets
-    FILE RunesTargets.cmake
-    NAMESPACE Runes::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Runes)
 
 configure_package_config_file(
     cmake/RunesConfig.cmake.in

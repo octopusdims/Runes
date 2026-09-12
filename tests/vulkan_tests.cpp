@@ -1,0 +1,330 @@
+#include "backend_device.hpp"
+#include "../src/backends/vulkan/vulkan_common.hpp"
+#include <runes/graphics/raster_shader.hpp>
+#include <bit>
+#include <iostream>
+#include <set>
+
+using namespace runes;
+namespace {
+template <class T> T require(std::expected<T, Error> r) {
+    if (!r)
+        throw std::runtime_error{r.error().describe() + '\n' + r.error().generated_source};
+    return std::move(*r);
+}
+void require(std::expected<void, Error> r) {
+    if (!r)
+        throw std::runtime_error{r.error().describe()};
+}
+void check(bool ok, const char *message) {
+    if (!ok)
+        throw std::runtime_error{message};
+}
+bool same_history(const vulkan::ResourceHistory &a, const vulkan::ResourceHistory &b) {
+    return a.writer.stages == b.writer.stages && a.writer.access == b.writer.access &&
+           a.readers.stages == b.readers.stages && a.readers.access == b.readers.access;
+}
+
+struct BarrierProbe {
+    inline static BarrierProbe *active{};
+    vulkan::NativeDevice &native;
+    PFN_vkCmdPipelineBarrier2 original;
+    VkBuffer buffer;
+    unsigned barriers{};
+    BarrierProbe(vulkan::NativeDevice &device, VkBuffer tracked)
+        : native{device}, original{device.vk.vkCmdPipelineBarrier2}, buffer{tracked} {
+        active = this;
+        native.vk.vkCmdPipelineBarrier2 = record;
+    }
+    ~BarrierProbe() {
+        native.vk.vkCmdPipelineBarrier2 = original;
+        active = nullptr;
+    }
+    static VKAPI_ATTR void VKAPI_CALL record(VkCommandBuffer commands, const VkDependencyInfo *dependency) {
+        for (unsigned i = 0; i < dependency->bufferMemoryBarrierCount; ++i) {
+            if (dependency->pBufferMemoryBarriers[i].buffer == active->buffer) { ++active->barriers; }
+        }
+        active->original(commands, dependency);
+    }
+};
+
+void read_only_dependencies(Device device) {
+    Kernel1D copy = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        output.write(def(0u), input.read(0u) + 1u);
+    };
+    auto input = device.create_buffer<std::uint32_t>(1);
+    auto first = device.create_buffer<std::uint32_t>(1), second = device.create_buffer<std::uint32_t>(1);
+    auto pipeline = require(device.compile(copy));
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto buffer = std::dynamic_pointer_cast<vulkan::VulkanBuffer>(input.binding().buffer);
+    {
+        BarrierProbe probe{*native, buffer->buffer};
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, first), 1u));
+        require(commands.dispatch(pipeline(input, second), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        check(probe.barriers == 1, "read-only input needs one upload dependency, not a read/read barrier");
+
+        auto other_stream = require(device.create_stream());
+        CommandEncoder next;
+        require(next.dispatch(pipeline(input, first), 1u));
+        require(require(other_stream.submit(std::move(next))).wait());
+        check(probe.barriers == 1, "read-only visibility was lost across submissions/streams");
+    }
+    check(require(first.download())[0] == 1u && require(second.download())[0] == 1u,
+          "read-only dependency tracking changed results");
+}
+
+void empty_texture_transfers(Device device) {
+    for (auto extent : {std::array{0u, 0u}, std::array{0u, 7u}, std::array{9u, 0u}}) {
+        auto texture = device.create_texture2d<float4>(extent[0], extent[1]);
+        auto native = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+        const auto layout = native->layout;
+        const auto history = native->history;
+        require(texture.upload(std::span<const float4>{}));
+        check(require(texture.download()).empty(), "empty synchronous texture readback failed");
+
+        CommandEncoder commands;
+        require(commands.upload(texture, std::span<const float4>{}));
+        auto result = require(commands.download(texture));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(result.wait()).empty(), "empty recorded texture readback failed");
+        check(native->layout == layout && same_history(native->history, history),
+              "empty texture transfer changed native resource state");
+    }
+}
+
+void staging_padding(Device device) {
+    vulkan::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    vulkan::VulkanCommandEncoder encoder{work};
+    for (std::size_t size = 0; size <= 9; ++size) {
+        const std::vector<std::byte> bytes(size, std::byte{0xa5});
+        auto staging = encoder.staging(bytes);
+        auto *mapped = static_cast<const std::byte *>(staging->mapped);
+        for (std::size_t i = 0; i < staging->allocation_size; ++i)
+            check(mapped[i] == (i < size ? std::byte{0xa5} : std::byte{0}),
+                  "staging payload or transfer padding was not initialized");
+    }
+}
+
+std::vector<std::uint32_t> partial_groups(Device device) {
+    Kernel3D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 64> shared;
+        const auto d = dispatch_id(), t = thread_id(), g = threadgroup_id(), size = threadgroup_size(),
+                   extent = dispatch_size();
+        const auto local = (t.z * size.y + t.y) * size.x + t.x;
+        const auto index = (d.z * extent.y + d.y) * extent.x + d.x;
+        shared.write(local, index + 1u);
+        threadgroup_barrier();
+        UInt sum = 0u;
+        for_(size.x * size.y * size.z, [&](auto i) {
+            const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
+            if_((g.x * size.x + x < extent.x) && (g.y * size.y + y < extent.y) &&
+                    (g.z * size.z + z < extent.z),
+                [&] { sum += shared.read(i); });
+        });
+        threadgroup_barrier();
+        shared.write(local, sum + local);
+        threadgroup_barrier();
+        out.write(index, shared.read(local) + size.x * 1000u + size.y * 100u + size.z * 10u);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto result = device.create_buffer<std::uint32_t>(7 * 5 * 3);
+    for (auto group : {ThreadgroupSize{4, 3, 2}, ThreadgroupSize{2, 2, 2}, ThreadgroupSize{4, 3, 2}}) {
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(result), {7, 5, 3}, group));
+        require(require(device.submit(std::move(commands))).wait());
+    }
+    return require(result.download());
+}
+void constants_and_layout(Device device) {
+    constexpr std::array<std::uint32_t, 7> bits{0x80000000u, 1u,          0x7f800000u, 0xff800000u,
+                                                0x7fc01234u, 0xffc54321u, 0x3f800001u};
+    Kernel1D constants = [bits](BufferWrite<float> out) {
+        for (unsigned i = 0; i < bits.size(); ++i)
+            out.write(def(i), std::bit_cast<float>(bits[i]));
+    };
+    auto artifact = require(codegen::compile_spirv(constants.ir_function()));
+    check(artifact.entry == ir::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
+              artifact.assembly.find("LocalSizeId") != std::string::npos,
+          "missing SPIR-V reflection");
+    auto buffer = device.create_buffer<float>(bits.size());
+    auto pipeline = require(device.compile(constants));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(buffer), 1, 1));
+    require(require(device.submit(std::move(commands))).wait());
+    auto result = require(buffer.download());
+    for (unsigned i = 0; i < bits.size(); ++i)
+        check(std::bit_cast<std::uint32_t>(result[i]) == bits[i], "float constant bit pattern changed");
+
+    Kernel1D boolean_layout = [](Uniform<bool> a, Uniform<bool2> b, Uniform<bool3> c, Uniform<bool4> d,
+                                 BufferRead<float> empty, BufferWrite<std::uint32_t> out) {
+        out.write(def(0u), cast<std::uint32_t>(a.value()) + cast<std::uint32_t>(extract<1>(b.value())) * 2u +
+                               cast<std::uint32_t>(extract<2>(c.value())) * 4u +
+                               cast<std::uint32_t>(extract<3>(d.value())) * 8u + empty.size());
+    };
+    auto a = device.create_uniform(true);
+    auto b = device.create_uniform(bool2{false, true});
+    auto c = device.create_uniform(bool3{false, false, true});
+    auto d = device.create_uniform(bool4{false, false, false, true});
+    auto empty = device.create_buffer<float>(0);
+    auto out = device.create_buffer<std::uint32_t>(1);
+    auto bool_pipeline = require(device.compile(boolean_layout));
+    CommandEncoder bool_commands;
+    require(bool_commands.dispatch(bool_pipeline(a, b, c, d, empty, out), 1, 8));
+    require(require(device.submit(std::move(bool_commands))).wait());
+    check(require(out.download())[0] == 15 && empty.size() == 0, "byte bool or empty buffer layout mismatch");
+}
+void atomic_effects(Device device) {
+    Kernel1D kernel = [](BufferReadWrite<std::int32_t> counter, BufferWrite<std::int32_t> out) {
+        auto prior = counter.atomic_fetch_add(def(0u), -3);
+        out.write(dispatch_id().x, prior + prior);
+    };
+    auto counter = device.create_buffer<std::int32_t>(1), result = device.create_buffer<std::int32_t>(67);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(counter, result), 67, 16));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(counter.download())[0] == -201, "atomic expression was evaluated more than once");
+    auto values = require(result.download());
+    std::set<std::int32_t> distinct(values.begin(), values.end());
+    check(distinct.size() == 67 && *distinct.begin() == -396 && *distinct.rbegin() == 0,
+          "atomic prior values were not retained");
+}
+struct EncodingFailure : detail::ExtensionCommand {
+    std::vector<detail::ResourceUsage> resource_usages() const override { return {}; }
+    std::expected<void, Error> validate(DeviceId) const override { return {}; }
+    std::expected<void, Error> encode(const detail::NativeCommandContext &) const override {
+        return std::unexpected(
+            Error{.code = ErrorCode::execution_failed, .message = "intentional encoding failure"});
+    }
+};
+void rollback_and_reentrancy(Device device) {
+    auto stream = require(device.create_stream());
+    auto texture = device.create_texture2d<float4>(2, 2);
+    auto native_texture = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+    const auto layout = native_texture->layout;
+    const auto history = native_texture->history;
+    detail::CommandList failed;
+    failed.commands.push_back(
+        detail::TextureDownloadCommand{native_texture, std::make_shared<detail::ReadbackState>()});
+    std::get<detail::TextureDownloadCommand>(failed.commands[0]).result->bytes.resize(64);
+    failed.commands.push_back(std::make_shared<EncodingFailure>());
+    auto native_stream = require(device.implementation()->create_stream());
+    check(!native_stream->enqueue(std::move(failed)), "encoding failure was lost");
+    check(native_texture->layout == layout, "failed encoding committed image layout");
+    check(same_history(native_texture->history, history), "failed encoding committed resource history");
+    check(require(texture.download()).size() == 4, "stream did not recover after failed encoding");
+
+    std::promise<bool> finished;
+    auto future = finished.get_future();
+    auto submission = require(stream.wait(require(stream.signal())));
+    require(submission.on_complete([stream, &finished](auto status) mutable {
+        if (!status) {
+            finished.set_value(false);
+            return;
+        }
+        // Reenter the stream from its completion thread without blocking that thread.
+        auto point = stream.signal();
+        if (!point) {
+            finished.set_value(false);
+            return;
+        }
+        auto nested = stream.wait(*point);
+        if (!nested) {
+            finished.set_value(false);
+            return;
+        }
+        (void)nested->on_complete(
+            [&finished](auto nested_status) { finished.set_value(nested_status.has_value()); });
+    }));
+    check(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready && future.get(),
+          "callback reentrancy stalled");
+    require(stream.synchronize());
+}
+VKAPI_ATTR VkResult VKAPI_CALL fail_submit(VkQueue, std::uint32_t, const VkSubmitInfo2 *, VkFence) {
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+VKAPI_ATTR VkResult VKAPI_CALL lost_submit(VkQueue, std::uint32_t, const VkSubmitInfo2 *, VkFence) {
+    return VK_ERROR_DEVICE_LOST;
+}
+void pipeline_resource_limits(Device device) {
+    using namespace graphics;
+    auto vertex = make_vertex_shader<EmptyIO, StageIO<Position>>(
+        [](VertexInput<EmptyIO>, VertexOutput<StageIO<Position>> out) {
+            out.position(dsl::make_float4(0.f, 0.f, 0.f, 1.f));
+        });
+    using Output = StageIO<Color<0, float4>>;
+    auto fragment = make_fragment_shader<EmptyIO, Output>(
+        [](FragmentInput<EmptyIO>, FragmentOutput<Output> out) {
+            out.color(dsl::make_float4(1.f, 1.f, 1.f, 1.f));
+        });
+    auto va = require(codegen::compile_spirv(vertex.ir_function()));
+    auto fa = require(codegen::compile_spirv(fragment.ir_function()));
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto &limit = native->properties.limits.maxDescriptorSetStorageBuffers;
+    const auto previous = limit;
+    // Each stage fits alone, but together their metadata/vertex buffers exceed this limit.
+    limit = 2;
+    bool rejected = false;
+    try {
+        (void)vulkan::create_raster_pipeline(native, va, fa);
+    } catch (const vulkan::Failure &failure) {
+        rejected = failure.error.message.find("pipeline descriptor limits") != std::string::npos;
+    }
+    limit = previous;
+    check(rejected, "combined graphics descriptor limit was not checked before pipeline creation");
+    (void)vulkan::create_raster_pipeline(native, std::move(va), std::move(fa));
+}
+void submission_failures(Device device) {
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto stream = require(device.create_stream());
+    auto texture = device.create_texture2d<float4>(2, 2);
+    auto resource = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+    const auto layout = resource->layout;
+    const auto history = resource->history;
+    CommandEncoder commands;
+    auto readback = require(commands.download(texture));
+    auto original = native->vk.vkQueueSubmit2;
+    native->vk.vkQueueSubmit2 = fail_submit;
+    auto failed = stream.submit(std::move(commands));
+    native->vk.vkQueueSubmit2 = original;
+    check(!failed, "failed queue submission was accepted");
+    check(resource->layout == layout && same_history(resource->history, history),
+          "failed queue submission committed resource state");
+    require(stream.synchronize());
+    native->vk.vkQueueSubmit2 = lost_submit;
+    auto lost = stream.signal();
+    native->vk.vkQueueSubmit2 = original;
+    check(!lost && !stream.signal(), "device loss did not reject later submissions");
+}
+} // namespace
+int main() {
+    try {
+        auto selected = tests::create_device("--vulkan");
+        if (!selected) {
+            std::cerr << selected.error().describe() << '\n';
+            return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
+        }
+        auto device = std::move(*selected);
+        empty_texture_transfers(device);
+        staging_padding(device);
+        check(partial_groups(device) == partial_groups(interpreter::create_device()),
+              "3D partial workgroups or multiple barriers differ from Interpreter");
+        constants_and_layout(device);
+        atomic_effects(device);
+        read_only_dependencies(device);
+        rollback_and_reentrancy(device);
+        pipeline_resource_limits(device);
+        auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+        require(require(device.default_stream()).synchronize());
+        check(native->validation_errors == 0, "Vulkan validation errors were reported");
+        submission_failures(device);
+        std::cout << "Vulkan layout, barriers, atomics, rollback, callbacks and failure recovery passed\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

@@ -10,9 +10,15 @@ if(result EQUAL 0)
 endif()
 
 string(CONCAT diagnostics "${output}" "${error}")
+if(CXX_ID STREQUAL "GNU")
+    if(EXPECTED STREQUAL "no matching member function for call to 'read'")
+        set(EXPECTED "no matching function for call to")
+    elseif(EXPECTED STREQUAL "no matching function for call to object")
+        set(EXPECTED "no match for call to")
+    endif()
+endif()
 string(FIND "${diagnostics}" "${EXPECTED}" match)
 if(match EQUAL -1)
     message(FATAL_ERROR
         "Compilation failed, but not with the expected diagnostic '${EXPECTED}':\n${diagnostics}")
 endif()
-

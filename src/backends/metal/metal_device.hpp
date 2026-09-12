@@ -15,6 +15,8 @@ class MetalDevice final : public detail::DeviceImpl {
     std::string name() const override;
     void *native_handle() const noexcept override { return (__bridge void *)_device; }
     DeviceCapabilities capabilities() const noexcept override;
+    std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
+    extension(std::string_view name) override;
     std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override;
     std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override;
     std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter filter, detail::AddressMode u,

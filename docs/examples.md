@@ -17,10 +17,10 @@ created under the build directory's `examples` subdirectory.
 | `runes-simt` | `examples/03_simt.cpp` | Interpreter histogram with shared memory/barrier and atomic operations |
 | `runes-metal-compute` | `examples/04_metal_compute.cpp` | Metal target enabled and a native device available |
 | `runes-command-system` | `examples/05_command_system.cpp` | Interpreter dispatch/copy dependencies and asynchronous submission |
-| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics target; native execution needs Metal; write `triangle.ppm` in the working directory |
+| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics and Metal/Vulkan; write `triangle.ppm` in the working directory |
 | `runes-cametal-layer` | `examples/06_cametal_layer.mm` | Apple, Graphics and window option; native execution needs Metal |
 | `runes-streams` | `examples/07_streams.cpp` | Explicit backend selection, streams/events and readback; defaults to Interpreter |
-| `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter or Metal; optional Metal/Cocoa window |
+| `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; independent of the examples option, built at build root |
 
 With tests and examples enabled, the build also produces
@@ -37,6 +37,10 @@ Common invocations after building:
 ```
 
 Use `./build/examples/runes-streams metal` when Metal is enabled and available.
+With Vulkan enabled, use `runes-streams vulkan`, `runes-offscreen-triangle vulkan`,
+or `runes-fractal --backend vulkan`. The window option builds the GLFW 3.4 adapter
+on Windows/Linux; `RUNES_GLFW_PLATFORM=x11` or `wayland` selects a Linux platform.
+See [Vulkan dependencies](build.md#vulkan-dependencies) for build requirements.
 The source examples illustrate local error handling; they do not all use the
 same exit code for an unavailable GPU. Follow CTest's skip reporting when
 interpreting automated checks.

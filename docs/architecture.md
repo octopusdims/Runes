@@ -9,19 +9,50 @@ Each layer corresponds to a [CMake component](build.md#components).
 
 | Layer | Responsibility | Source locations |
 | --- | --- | --- |
-| Core / DSL | Types, recording, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `src/dsl/builder.cpp`, `src/ir.cpp` |
+| Core / DSL | Types, recording, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `src/dsl/builder.cpp`, `src/ir.cpp`, `src/ir/validation.cpp` |
 | Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
-| CodegenMSL | Compute MSL and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp` |
+| CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
+| CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp` |
 | Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter.cpp` |
 | Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
-| Graphics | Raster contracts, stage code generation, draw recording and native raster extension | `include/runes/graphics`, `src/graphics` |
+| Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
+| GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp` |
+| Graphics | Default native device selection and compatibility facade | `src/graphics/device.cpp` |
 
 Core has no dependency on Runtime, Metal or Graphics. Runtime depends on Core
 and Threads and expresses backend interfaces without native graphics types.
 Metal depends on Runtime and MSL lowering, independently of Interpreter.
-Graphics reuses Runtime/Core and adds an optional native Metal implementation.
+Vulkan depends on Runtime and SPIR-V lowering, independently of Interpreter.
+GraphicsCore depends on Runtime and MSL lowering, with no native backend dependency.
+When graphics is enabled, each native backend implements its raster extension in
+its own source directory and links GraphicsCore. Graphics adds default-device
+selection and links the enabled native backends. Existing Graphics consumers keep
+the same API; custom backends and offline tools can link GraphicsCore directly.
 Presentation is implemented under Runtime/backend contracts and can operate
 with Graphics disabled.
+
+```mermaid
+graph TD
+    Graphics --> GraphicsCore
+    Graphics --> Metal
+    Graphics --> Vulkan
+    Metal --> GraphicsCore
+    Vulkan --> GraphicsCore
+    GraphicsCore --> Runtime
+    GraphicsCore --> CodegenMSL
+    Metal --> Runtime
+    Metal --> CodegenMSL
+    Vulkan --> Runtime
+    Vulkan --> CodegenSPIRV
+    Interpreter --> Runtime
+    Runtime --> Core
+    CodegenMSL --> Core
+    CodegenSPIRV --> Core
+```
+
+The native-backend edges to GraphicsCore exist only with graphics enabled.
+Named device extensions expose optional capabilities through the runtime interfaces.
+Runes uses explicit CMake linking and a shared structured IR.
 
 ## Recording and execution flow
 
@@ -30,11 +61,12 @@ Host C++ definition
         |
         v
 FunctionBuilder -> typed nodes + structured statements -> ir::Function
-                                                        |          |
-                                                 Interpreter    MSL lowering
-                                                        |          |
-                                                  CPU pipeline  Metal pipeline
-                                                        \          /
+                                            +-----------+------------+
+                                            |           |            |
+                                       Interpreter     MSL         SPIR-V
+                                            |           |            |
+                                       CPU pipeline   Metal        Vulkan
+                                            +-----------+------------+
 Resources + typed pipeline bindings -> CommandEncoder -> CommandList
                                                         |
                                 ownership/capability validation + dependencies
@@ -91,8 +123,12 @@ buffer/texture/sampler slot numbers or native resource handles.
 construction invokes it, and compilation/lowering also validates its input.
 Validation checks IDs and references, node/statement operand types, resource
 kind/access, allocation references, structured block validity and stage rules.
-It rejects cycles in structured block traversal, illegal loop exits and
-unsupported operations such as matrix division or nonzero/dynamic sample LOD.
+The implementation lives in `src/ir/validation.cpp`, separate from dump/hash/type
+utilities. It rejects cycles in both block traversal and expression operands,
+illegal loop exits, duplicate local/effect declarations, and use before declaration
+or outside lexical scope. Loop induction values belong to their loop; branch-local
+variables and atomic results cannot escape. Unsupported operations such as matrix
+division or nonzero/dynamic sample LOD are rejected before target lowering.
 
 Barriers require compute entry and top-level placement. A function containing
 a barrier cannot also contain an explicit return statement. This restricts
@@ -102,8 +138,8 @@ Shared runtime validation separately checks device ownership, buffer address
 limits, group capabilities, transfer shapes and extension contracts. Native
 backends validate their concrete pipeline/device limits. Static IR validation
 cannot prove every runtime array index safe. Interpreter execution adds
-source-located bounds and numeric checks; Metal execution has its own failure
-model.
+source-located bounds and numeric checks; native GPU execution has its own
+failure model.
 
 `SourceLocation` carries file, line, column and function. `Error` can also carry
 an IR node ID and generated source. `ir::dump` and kernel `dump_ir` provide a
@@ -151,8 +187,10 @@ function changes its hash. The hash is an implementation cache key, not a
 serialized-program format, a cryptographic identity or a cross-version cache
 compatibility promise.
 
-The Metal compute compiler combines this hash with `CompileOptions::fast_math`
-and keeps weak pipeline references within its device. Graphics caches use both
+The Metal and Vulkan compute compilers combine this hash with
+`CompileOptions::fast_math` and keep weak pipeline references within each device.
+Vulkan additionally caches native pipelines specialized for each workgroup size.
+Graphics caches use both
 stage hashes, the vertex layout and pipeline state. Expired pipelines can be
 compiled again. There is no process-independent disk cache or cache sharing
 between device instances. The interpreter creates a pipeline containing the
@@ -182,14 +220,30 @@ Graphics lowering in `src/graphics/raster.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its
 internal `GraphicsMslArtifact` contains both layouts. Vertex geometry and
 metadata reserve slots; the generator validates resource counts and stage
-interfaces. Compute and graphics have distinct expression emitters, so changes
-to a shared node kind must be checked in both emitters and the interpreter.
+interfaces. Compute and graphics retain separate statement generators for their
+stage structure, while both use
+`src/codegen/msl_expression.*` for expression semantics.
+
+Shared expression nodes are evaluated once per expression use. MSL emits typed
+temporaries and sequenced comma expressions; assignments remain at the use site,
+so loop conditions still run after `continue`. SPIR-V and Interpreter use the
+private `src/ir/evaluation_cache.hpp` helper for the same DAG traversal contract.
+Separate uses reset the cache: a deferred buffer read observes intervening writes,
+and each loop iteration recomputes mutable expressions. Atomic effects retain their
+explicit statement/result model. The cost of one expression use is proportional to
+the reachable graph, rather than the size of its recursively expanded tree.
+
+`runes.ir_contracts` exercises scope/cycle rejection, deferred reads, loop conditions
+and graph growth. For its 12-doubling, 15-node kernel, the new emitters produce
+1,462 MSL bytes and 452 SPIR-V words; the previous recursive emitters produced
+53,819 bytes and 131,396 words on the same checkout. These are code-size checks,
+not GPU timing measurements.
 
 ## Extending the implementation
 
 For a new language operation, update the public recording interface, builder,
 IR representation and validation, textual dump/hash coverage where fields
-change, interpreter evaluation and applicable MSL emitters. Preserve explicit
+change, interpreter evaluation and applicable MSL/SPIR-V emitters. Preserve explicit
 resource access information so runtime synchronization sees new side effects.
 Add behavioral and invalid-program cases to the existing suites as appropriate.
 

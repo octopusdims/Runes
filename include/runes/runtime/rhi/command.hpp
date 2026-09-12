@@ -75,6 +75,8 @@ struct NativeCommandContext {
     void *command_buffer{nullptr};
     std::span<void *const> wait_fences;
     void *signal_fence{nullptr};
+    // Private encoder services for native extensions; never owned by the extension.
+    void *backend_context{nullptr};
 };
 
 class ExtensionCommand {

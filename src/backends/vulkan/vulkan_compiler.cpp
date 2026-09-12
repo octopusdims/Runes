@@ -1,0 +1,259 @@
+#include "vulkan_common.hpp"
+
+namespace runes::vulkan {
+namespace {
+void validate_pipeline_resources(const NativeDevice &native,
+                                 std::initializer_list<const codegen::SpirvArtifact *> stages) {
+    std::map<VkDescriptorType, std::size_t> counts;
+    for (const auto *stage : stages) {
+        for (const auto &binding : stage->parameters)
+            ++counts[descriptor_type(binding.kind)];
+        counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] += 1 + stage->vertices_binding.has_value();
+    }
+    const auto &limits = native.properties.limits;
+    if (stages.size() > limits.maxBoundDescriptorSets ||
+        counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] > limits.maxDescriptorSetStorageBuffers ||
+        counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] > limits.maxDescriptorSetStorageImages ||
+        counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] > limits.maxDescriptorSetSampledImages ||
+        counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxDescriptorSetSamplers)
+        throw Failure{
+            error("shader resources exceed Vulkan pipeline descriptor limits", ErrorCode::unsupported)};
+}
+} // namespace
+
+NativeRasterPipeline::~NativeRasterPipeline() {
+    if (pipeline_with_depth)
+        native->vk.vkDestroyPipeline(native->device, pipeline_with_depth, nullptr);
+    if (pipeline)
+        native->vk.vkDestroyPipeline(native->device, pipeline, nullptr);
+    if (layout)
+        native->vk.vkDestroyPipelineLayout(native->device, layout, nullptr);
+}
+std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<NativeDevice> native,
+                                                             codegen::SpirvArtifact vertex,
+                                                             codegen::SpirvArtifact fragment,
+                                                             RasterOptions options) {
+    validate_pipeline_resources(*native, {&vertex, &fragment});
+    auto p = std::make_shared<NativeRasterPipeline>();
+    p->native = std::move(native);
+    p->vertex = create_module(p->native, std::move(vertex));
+    p->fragment = create_module(p->native, std::move(fragment));
+    VkDescriptorSetLayout sets[]{p->vertex->set_layout, p->fragment->set_layout};
+    VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout.setLayoutCount = 2;
+    layout.pSetLayouts = sets;
+    check(p->native->vk.vkCreatePipelineLayout(p->native->device, &layout, nullptr, &p->layout),
+          "create raster layout");
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    for (auto &s : stages) {
+        s.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        s.pName = "main";
+    }
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = p->vertex->module;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = p->fragment->module;
+    VkPipelineVertexInputStateCreateInfo vertices{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly{
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    viewport.viewportCount = viewport.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.lineWidth = 1;
+    raster.cullMode = options.cull;
+    raster.frontFace = options.front;
+    VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    depth.depthTestEnable = options.depth;
+    depth.depthWriteEnable = options.depth && options.depth_write;
+    depth.depthCompareOp = options.compare;
+    VkPipelineColorBlendAttachmentState blend{};
+    blend.colorWriteMask = 15;
+    blend.blendEnable = options.blend;
+    blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    VkPipelineColorBlendStateCreateInfo colors{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    colors.attachmentCount = 1;
+    colors.pAttachments = &blend;
+    VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = states;
+    VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &options.color;
+    if (options.depth)
+        rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    create.pNext = &rendering;
+    create.stageCount = 2;
+    create.pStages = stages;
+    create.pVertexInputState = &vertices;
+    create.pInputAssemblyState = &assembly;
+    create.pViewportState = &viewport;
+    create.pRasterizationState = &raster;
+    create.pMultisampleState = &samples;
+    create.pDepthStencilState = &depth;
+    create.pColorBlendState = &colors;
+    create.pDynamicState = &dynamic;
+    create.layout = p->layout;
+    check(p->native->vk.vkCreateGraphicsPipelines(p->native->device, VK_NULL_HANDLE, 1, &create, nullptr,
+                                                  &p->pipeline),
+          "create raster pipeline");
+    if (options.allow_depth_attachment && !options.depth) {
+        rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+        check(p->native->vk.vkCreateGraphicsPipelines(p->native->device, VK_NULL_HANDLE, 1, &create, nullptr,
+                                                      &p->pipeline_with_depth),
+              "create raster pipeline with depth attachment");
+    }
+    return p;
+}
+VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind) {
+    using K = codegen::SpirvResourceKind;
+    switch (kind) {
+    case K::storage_buffer:
+        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    case K::sampled_image:
+        return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    case K::storage_image:
+        return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    case K::sampler:
+        return VK_DESCRIPTOR_TYPE_SAMPLER;
+    }
+    return VK_DESCRIPTOR_TYPE_MAX_ENUM;
+}
+ShaderModule::~ShaderModule() {
+    if (module)
+        native->vk.vkDestroyShaderModule(native->device, module, nullptr);
+    if (set_layout)
+        native->vk.vkDestroyDescriptorSetLayout(native->device, set_layout, nullptr);
+}
+std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native,
+                                            codegen::SpirvArtifact artifact) {
+    auto m = std::make_shared<ShaderModule>();
+    m->native = std::move(native);
+    m->artifact = std::move(artifact);
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    const auto stage = m->artifact.entry == ir::EntryKind::compute  ? VK_SHADER_STAGE_COMPUTE_BIT
+                       : m->artifact.entry == ir::EntryKind::vertex ? VK_SHADER_STAGE_VERTEX_BIT
+                                                                    : VK_SHADER_STAGE_FRAGMENT_BIT;
+    auto append = [&](std::uint32_t slot, VkDescriptorType type) {
+        bindings.push_back({slot, type, 1, static_cast<VkShaderStageFlags>(stage), nullptr});
+    };
+    for (auto &b : m->artifact.parameters)
+        append(b.binding, descriptor_type(b.kind));
+    append(m->artifact.metadata_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    if (m->artifact.vertices_binding)
+        append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    std::map<VkDescriptorType, unsigned> counts;
+    for (const auto &b : bindings)
+        ++counts[b.descriptorType];
+    const auto &limits = m->native->properties.limits;
+    for (const auto &b : m->artifact.parameters) {
+        const bool writable =
+            b.access != ir::Access::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
+                                             b.kind == codegen::SpirvResourceKind::storage_image);
+        if (writable && ((m->artifact.entry == ir::EntryKind::vertex && !m->native->vertex_stores) ||
+                         (m->artifact.entry == ir::EntryKind::fragment && !m->native->fragment_stores)))
+            throw Failure{error("device does not support storage writes in this graphics stage",
+                                ErrorCode::unsupported)};
+    }
+    if (counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] > limits.maxPerStageDescriptorStorageBuffers ||
+        counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] > limits.maxPerStageDescriptorStorageImages ||
+        counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] > limits.maxPerStageDescriptorSampledImages ||
+        counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxPerStageDescriptorSamplers ||
+        bindings.size() - counts[VK_DESCRIPTOR_TYPE_SAMPLER] +
+                (m->artifact.entry == ir::EntryKind::fragment ? 1u : 0u) >
+            limits.maxPerStageResources)
+        throw Failure{
+            error("shader resources exceed Vulkan per-stage descriptor limits", ErrorCode::unsupported)};
+    VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    set.bindingCount = static_cast<unsigned>(bindings.size());
+    set.pBindings = bindings.data();
+    check(m->native->vk.vkCreateDescriptorSetLayout(m->native->device, &set, nullptr, &m->set_layout),
+          "create descriptor layout");
+    VkShaderModuleCreateInfo create{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    create.codeSize = m->artifact.words.size() * 4;
+    create.pCode = m->artifact.words.data();
+    check(m->native->vk.vkCreateShaderModule(m->native->device, &create, nullptr, &m->module),
+          "create shader module");
+    return m;
+}
+VulkanPipeline::~VulkanPipeline() {
+    for (auto &[key, p] : variants)
+        shader->native->vk.vkDestroyPipeline(shader->native->device, p, nullptr);
+    if (layout)
+        shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
+}
+VkPipeline VulkanPipeline::specialize(ThreadgroupSize group) {
+    std::scoped_lock lock{mutex};
+    std::array<std::uint32_t, 3> key{group.x, group.y, group.z};
+    if (auto it = variants.find(key); it != variants.end())
+        return it->second;
+    const auto &ids = shader->artifact.local_size_specialization_ids;
+    VkSpecializationMapEntry entries[]{{ids[0], 0, 4}, {ids[1], 4, 4}, {ids[2], 8, 4}};
+    VkSpecializationInfo info{3, entries, sizeof(key), key.data()};
+    VkComputePipelineCreateInfo create{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    create.layout = layout;
+    create.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    create.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    create.stage.module = shader->module;
+    create.stage.pName = "main";
+    create.stage.pSpecializationInfo = &info;
+    auto [entry, inserted] = variants.emplace(key, VK_NULL_HANDLE);
+    auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1,
+                                                              &create, nullptr, &entry->second);
+    if (status != VK_SUCCESS) {
+        if (entry->second)
+            shader->native->vk.vkDestroyPipeline(shader->native->device, entry->second, nullptr);
+        variants.erase(entry);
+        check(status, "create compute pipeline");
+    }
+    return entry->second;
+}
+std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+VulkanDevice::compile(std::shared_ptr<const ir::Function> f, CompileOptions options) {
+    if (auto r = ir::validate(*f); !r)
+        return std::unexpected(r.error());
+    if (f->entry != ir::EntryKind::compute)
+        return std::unexpected(
+            error("compute compilation requires a compute entry", ErrorCode::invalid_program));
+    const auto key = std::pair{ir::stable_hash(*f), options.fast_math};
+    std::scoped_lock lock{_cache_mutex};
+    if (auto it = _cache.find(key); it != _cache.end())
+        if (auto p = it->second.lock())
+            return p;
+    auto a = codegen::compile_spirv(*f, {.fast_math = options.fast_math});
+    if (!a)
+        return std::unexpected(a.error());
+    auto diagnostic_source = a->assembly;
+    try {
+        validate_pipeline_resources(*native, {&*a});
+        auto p = std::make_shared<VulkanPipeline>();
+        p->owner = shared_from_this();
+        p->device_id = device_id();
+        p->backend = kind();
+        p->function = std::move(f);
+        p->generated_source = a->assembly;
+        p->shader = create_module(native, std::move(*a));
+        VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        create.setLayoutCount = 1;
+        create.pSetLayouts = &p->shader->set_layout;
+        check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout),
+              "create compute layout");
+        p->specialize({1, 1, 1});
+        _cache[key] = p;
+        return p;
+    } catch (const Failure &e) {
+        auto diagnostic = e.error;
+        diagnostic.code = ErrorCode::compilation_failed;
+        diagnostic.generated_source = std::move(diagnostic_source);
+        return std::unexpected(diagnostic);
+    }
+}
+} // namespace runes::vulkan

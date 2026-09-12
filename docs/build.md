@@ -14,8 +14,9 @@
   Metal-capable device for execution. The current native window integration is
   macOS Cocoa.
 
-No third-party library is fetched during configuration. Metal and the
-interpreter are independently linked backends. MSL text generation can be used
+No third-party library is fetched unless `RUNES_FETCH_DEPENDENCIES=ON` is explicit.
+Vulkan requires Vulkan-Headers, volk, VMA and SPIRV-Tools; see [Vulkan dependencies](build.md#vulkan-dependencies).
+Backends are independently linked. MSL text generation can be used
 without an Apple SDK or an active GPU.
 
 ## Configure and build
@@ -42,6 +43,42 @@ multi-configuration generator, select a configuration with `--config Release`
 for build/install and `-C Release` for CTest instead of relying on
 `CMAKE_BUILD_TYPE`.
 
+## Vulkan dependencies
+
+Vulkan and automatic dependency downloads are both disabled by default:
+
+```sh
+cmake -S . -B build-vk -DRUNES_ENABLE_VULKAN=ON
+cmake --build build-vk --parallel 2
+```
+
+This configuration finds installed CMake packages `VulkanHeaders`, `volk`,
+`VulkanMemoryAllocator`, and `SPIRV-Tools`. Add their prefixes to `CMAKE_PREFIX_PATH`
+when necessary. SPIRV-Tools must provide `SPIRV-Tools-static`. A Vulkan loader and
+driver are required at runtime, rather than a link-time dependency on a loader library.
+Linux development builds also need the X11 and Wayland client headers and pkg-config.
+
+With `-DRUNES_FETCH_DEPENDENCIES=ON`, missing packages are downloaded from immutable
+upstream revisions. Building SPIRV-Tools also needs Python 3 and SPIRV-Headers.
+Installed packages take precedence over downloads. Window examples and window tests
+require `-DRUNES_BUILD_WINDOW_EXAMPLE=ON` and GLFW 3.4; GLFW is only an example dependency.
+On Linux, its X11/Wayland builds additionally need xrandr, xinerama, xcursor, xi,
+xkbcommon, wayland-protocols and wayland-scanner development packages.
+
+| Dependency | Release | Pinned commit | License |
+| --- | --- | --- | --- |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | vulkan-sdk-1.4.341.0 | `b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2` | Apache-2.0 / MIT |
+| [volk](https://github.com/zeux/volk) | vulkan-sdk-1.4.341.0 | `d979819fd03de3a7606d6e23d6ff4968942599da` | MIT |
+| [VMA](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.3.0 | `1d8f600fd424278486eade7ed3e877c99f0846b1` | MIT |
+| [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) | vulkan-sdk-1.4.341.0 | `04f10f650d514df88b76d25e83db360142c7b174` | MIT |
+| [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) | vulkan-sdk-1.4.341.0 | `fbe4f3ad913c44fe8700545f8ffe35d1382b7093` | Apache-2.0 |
+| [GLFW](https://github.com/glfw/glfw) | 3.4 | `7b6aead9fb88b3623e3b3725ebb42670cbe4c579` | zlib/libpng |
+
+License notices are retained in `third_party/licenses` and installed under
+`share/doc/Runes/licenses`. Vulkan-disabled configurations do not discover or fetch
+any Vulkan dependencies. Graphics can be disabled independently, including when
+building Vulkan presentation and the fractal window.
+
 ## CMake options
 
 These are the project-defined build options:
@@ -49,16 +86,18 @@ These are the project-defined build options:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
-| `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native raster execution also needs Metal |
+| `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
+| `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
+| `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
 | `RUNES_BUILD_BENCHMARKS` | `OFF` | Build `runes-hash-benchmark`, independently of examples |
 | `RUNES_BUILD_WINDOW_EXAMPLE` | `OFF` | Enable native window examples when examples and their platform/module requirements are enabled |
 
-Graphics can be enabled with Metal disabled: shader recording and offline MSL
-emission remain available, but the bundled native raster implementation is
-unavailable. The fractal window requires Metal and the window option; it does
-not require Graphics. See [example target conditions](examples.md#targets).
+Graphics can be enabled without a native backend for shader recording and offline
+MSL emission. Native raster needs Metal or Vulkan. The fractal window requires a
+native backend and the window option, independently of Graphics.
+See [example target conditions](examples.md#targets).
 
 CMake probes `$` identifier support in
 `RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS`. This is a detected compiler
@@ -77,9 +116,12 @@ with `find_package`. The matching build option controls optional components.
 | `Core` | `runes/dsl.hpp`, `runes/ir.hpp` | DSL recording, IR, diagnostics, validation and hashing |
 | `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
+| `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
 | `Interpreter` | `runes/interpreter.hpp` | Runtime; CPU execution |
-| `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL and Apple frameworks |
-| `Graphics` | `runes/graphics.hpp` | Runtime; internally CodegenMSL and, when enabled, Metal |
+| `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL, Apple frameworks and GraphicsCore when graphics is built |
+| `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA and GraphicsCore when graphics is built |
+| `GraphicsCore` | `runes/graphics.hpp` | Runtime and CodegenMSL; portable raster contracts, recording and device extension discovery |
+| `Graphics` | `runes/graphics.hpp` | GraphicsCore and enabled native backends; also supplies the default graphics device factory |
 | `DollarSyntax` | `runes/dsl/sugar.hpp` | Interface target over Core; enables optional `$` macros |
 
 Linking Metal does not link Interpreter. Standard DSL and runtime entry points
@@ -127,7 +169,18 @@ from that install makes `find_package` fail. To use optional sugar, request and
 link `Runes::DollarSyntax` as well as the execution backend, and explicitly
 include `runes/dsl/sugar.hpp`.
 
-`RunesConfig.cmake` discovers Threads and imports the installed targets. Version
+`RunesConfig.cmake` imports one export file per requested component, followed by
+its transitive dependencies. `COMPONENTS Core` does not discover Threads or GPU
+packages, even when the installation includes Vulkan. Interpreter and GraphicsCore
+also work without a GPU SDK. Use `OPTIONAL_COMPONENTS Vulkan` to probe native support
+without failing an otherwise usable portable package. Omitting the component list
+preserves the original behavior of requesting every installed component.
+
+For a custom graphics backend, request GraphicsCore and the backend's own target,
+then call `graphics::create_device(compute_device)`. The no-argument overload needs
+Graphics because that facade supplies default-backend selection.
+
+Version
 compatibility follows CMake's `SameMajorVersion` rule for the package version
 0.1.0. This package lookup rule does not establish a stable RHI plugin ABI.
 
@@ -139,12 +192,14 @@ The suite covers the following contracts:
 | Test group | Coverage |
 | --- | --- |
 | `runes.core`, `runes.regressions`, `runes.dollar_syntax` | Recording, interpreter semantics, numeric/layout regressions and optional syntax |
+| `runes.ir_contracts`, backend variants | Lexical scope and cycle rejection, shared DAG growth, lazy reads and loop recomputation |
+| `runes.extensions` | Custom backend raster discovery, device identity and extension lifetime through GraphicsCore alone |
 | `runes.runtime`, `runes.submission`, `runes.presentation` | Ownership, dependencies, transfers, completion, timing and mock presentation |
 | `runes.metal`, `.metal` variants, `runes.graphics` | Native compute, runtime/completion behavior and raster execution |
 | `runes.compile_fail.*` | Programs that must fail to compile with the expected diagnostic |
 | `runes.backend_boundaries` | Separation between portable code, Cocoa adaptation and native backend code |
 | `runes.public_headers` | Independent syntax compilation of public headers |
-| `runes.install_consumer` | Install, configure, build and run independent consumers against the installed package |
+| `runes.install_consumer` | Installed consumers, component isolation with GPU packages disabled, optional/missing components and repeated package lookup |
 | `runes.fractal.*` | Shared renderer, scalar-reference comparison, backend execution and CLI validation |
 
 Enabled tests depend on the build options and compiler probe. GPU tests that
@@ -163,3 +218,18 @@ env MTL_DEBUG_LAYER=1 ctest --test-dir build --output-on-failure \
 directory. To keep an existing build and its install staging untouched, perform
 verification in a new build directory. Window checks and benchmark commands are
 in [examples and benchmarks](examples.md).
+
+### Vulkan validation
+
+The Vulkan test suite covers numeric/layout parity with Interpreter, partial 3D
+groups with multiple barriers, atomic side effects, cross-stream events, resource
+lifetime, callback reentry, failed encoding/submission, device-loss rejection,
+compute→raster→compute sharing, depth/blend/culling, packed and matrix vertices,
+matrix/integer/bool varyings, instancing, viewport/scissor and window lifecycle.
+CTest fails on validation error output. Set `RUNES_VULKAN_VALIDATION=1` for backend
+tests and `VK_LAYER_VALIDATE_SYNC=1` for recent validation layers (older layers use
+`VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`).
+Use `VK_LAYER_PATH` when the layer is not installed in a default search location.
+
+Native GPU/window tests require a suitable device and desktop session.
+CTest return code 77 reports unavailable hardware as a skip, not a pass.

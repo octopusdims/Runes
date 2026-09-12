@@ -1,6 +1,6 @@
 #pragma once
 
-// Optional raster graphics interfaces.
+// Optional raster graphics umbrella.
 #include <runes/graphics/buffer.hpp>
 #include <runes/graphics/command_encoder.hpp>
 #include <runes/graphics/device.hpp>

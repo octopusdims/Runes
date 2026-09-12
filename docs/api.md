@@ -14,8 +14,10 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/interpreter.hpp` | Runtime and CPU device factory | `Runes::Interpreter` |
 | `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
+| `runes/vulkan.hpp` | `vulkan::create_device(DeviceOptions = {})`; GPU index and validation options | `Runes::Vulkan` |
+| `runes/codegen/spirv.hpp` | `compile_spirv`, `SpirvArtifact`, descriptor/host layout and specialization reflection | `Runes::CodegenSPIRV` |
 | `runes/codegen.hpp`, `runes/codegen/msl.hpp` | Compute MSL generation and reflection | `Runes::CodegenMSL` |
-| `runes/graphics.hpp` | Raster stage/resource contracts, buffers, shaders, pipelines, encoders and device | `Runes::Graphics` |
+| `runes/graphics.hpp` | Raster contracts, shaders, pipelines, encoders and device extensions | `Runes::GraphicsCore`; `Runes::Graphics` also supplies default-device selection |
 | `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
 | `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
 
@@ -67,9 +69,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
 | `rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
 
-Backend factories are `interpreter::create_device()` from
-`runes/interpreter.hpp` and `metal::create_device()` from `runes/metal.hpp`.
-Their return types differ: `Device` versus `expected<Device, Error>`.
+The Interpreter factory returns `Device` directly. Native backend factories
+return `expected<Device, Error>`; see [device creation](runtime.md#devices-and-backends).
 
 ## Graphics
 
@@ -107,6 +108,7 @@ Avoid using them for ordinary application resource access.
 | --- | --- | --- |
 | `runes/dsl/detail/function_builder.hpp` | `FunctionBuilder`, `BuilderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
 | `runes/runtime/rhi/device_interface.hpp` | `DeviceImpl`, `submit_commands` | [Device/backend contracts](backends.md#devices-resources-and-pipelines) |
+| `runes/runtime/rhi/device_extension.hpp` | `DeviceExtension`, base interface for named optional device capabilities | [Commands and extensions](backends.md#commands-and-extensions) |
 | `runes/runtime/rhi/resource.hpp`, `pipeline.hpp` | Resource states/descriptors/bindings, `PipelineImpl` | [Ownership and storage](backends.md#devices-resources-and-pipelines) |
 | `runes/runtime/rhi/command.hpp`, `stream_interface.hpp` | `CommandList`, resource usage/dependencies, validation, `StreamImpl`, `ExtensionCommand`, `NativeCommandContext` | [Commands and extensions](backends.md#commands-and-extensions) |
 | `runes/runtime/rhi/completion.hpp` | `Completion`, `ReadbackState` | [Completion and threading](backends.md#completion-and-threading) |

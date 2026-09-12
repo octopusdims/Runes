@@ -1,4 +1,7 @@
 #include <runes/interpreter.hpp>
+#ifdef RUNES_EXAMPLE_VULKAN
+#include <runes/vulkan.hpp>
+#endif
 #ifdef RUNES_EXAMPLE_METAL
 #include <runes/metal.hpp>
 #endif
@@ -27,6 +30,9 @@ int main(int argc, char **argv) {
         require(context.register_backend("interpreter", interpreter::create_device));
 #ifdef RUNES_EXAMPLE_METAL
         require(context.register_backend("metal", metal::create_device));
+#endif
+#ifdef RUNES_EXAMPLE_VULKAN
+        require(context.register_backend("vulkan", [] { return vulkan::create_device(); }));
 #endif
         auto device = require(context.create_device(argc > 1 ? argv[1] : "interpreter"));
         auto producer = require(device.create_stream());

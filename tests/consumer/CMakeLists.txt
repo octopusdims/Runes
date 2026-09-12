@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(RunesConsumer LANGUAGES CXX)
 
-find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax)
+find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax
+    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV)
 
 enable_testing()
 option(RUNES_TEST_DOLLAR_SYNTAX "Test the optional dollar syntax consumer" ON)
@@ -16,6 +17,16 @@ endif()
 add_executable(runes-portable-consumer portable.cpp)
 target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
 add_test(NAME external.portable_consumer COMMAND runes-portable-consumer)
+
+if(TARGET Runes::Vulkan)
+    add_executable(runes-vulkan-only-consumer vulkan.cpp)
+    target_link_libraries(runes-vulkan-only-consumer PRIVATE Runes::Vulkan)
+    add_test(NAME external.vulkan_only_consumer COMMAND runes-vulkan-only-consumer)
+    set_tests_properties(external.vulkan_only_consumer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    add_executable(runes-spirv-only-consumer spirv.cpp)
+    target_link_libraries(runes-spirv-only-consumer PRIVATE Runes::CodegenSPIRV)
+    add_test(NAME external.spirv_only_consumer COMMAND runes-spirv-only-consumer)
+endif()
 
 if(TARGET Runes::Metal)
     add_executable(runes-metal-only-consumer metal.cpp)

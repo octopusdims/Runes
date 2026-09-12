@@ -1,9 +1,13 @@
 #include "fractal/fractal.hpp"
 #include <runes/interpreter.hpp>
+#ifdef RUNES_EXAMPLE_VULKAN
+#include <runes/vulkan.hpp>
+#endif
 #ifdef RUNES_EXAMPLE_METAL
 #include <runes/metal.hpp>
 #endif
 #include <charconv>
+#include <cstdlib>
 #include <iostream>
 #include <string_view>
 
@@ -13,8 +17,11 @@ using namespace runes::examples::fractal;
 namespace {
 Options parse_options(int argc, char **argv) {
     Options result;
+    result.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr;
 #ifdef RUNES_EXAMPLE_METAL
     result.backend = "metal";
+#elif defined(RUNES_EXAMPLE_VULKAN)
+    result.backend = "vulkan";
 #else
     result.backend = "interpreter";
 #endif
@@ -28,6 +35,7 @@ Options parse_options(int argc, char **argv) {
             result.benchmark = true;
             continue;
         }
+        if (arg == "--validation") { result.validation = true; continue; }
         if (arg == "--vsync") {
             result.vsync = true;
             continue;
@@ -80,10 +88,11 @@ int main(int argc, char **argv) {
         const auto options = parse_options(argc, argv);
         if (options.help) {
             std::cout << "Runes Mandelbrot (backend-independent compute)\n"
-                         "  --backend NAME        metal or interpreter (Interpreter is headless only)\n"
+                         "  --backend NAME        vulkan, metal or interpreter (Interpreter is headless only)\n"
                          "  --width N --height N   Window points, or benchmark pixels (default 960x640)\n"
                          "  --iterations N        Maximum iterations, 1..4096 (default 256)\n"
                          "  --benchmark           Headless, no VSync; prints GPU/wall median and P95\n"
+                         "  --validation          Enable the Vulkan validation layer\n"
                          "  --frames N            Measured frames; default unlimited window / 120 benchmark\n"
                          "  --warmup N            Warmup frames (default 10)\n"
                          "  --uncapped            Disable VSync and frame-rate pacing (default)\n"
@@ -99,6 +108,9 @@ int main(int argc, char **argv) {
             "interpreter", [] { return std::expected<Device, Error>{interpreter::create_device()}; }));
 #ifdef RUNES_EXAMPLE_METAL
         require(context.register_backend("metal", metal::create_device));
+#endif
+#ifdef RUNES_EXAMPLE_VULKAN
+        require(context.register_backend("vulkan", [validation = options.validation] { return vulkan::create_device({.validation = validation}); }));
 #endif
         auto device = context.create_device(options.backend);
         if (!device) {

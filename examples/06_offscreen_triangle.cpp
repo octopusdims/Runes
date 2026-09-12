@@ -1,4 +1,7 @@
 #include <runes/graphics.hpp>
+#ifdef RUNES_EXAMPLE_VULKAN
+#include <runes/vulkan.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -22,7 +25,7 @@ using VOut = StageIO<Position, Varying<"color", float4, 0u>>;
 using FIn = StageIO<Varying<"color", float4, 0u>>;
 using FOut = StageIO<Color<0u, float4>>;
 
-int main() {
+int main(int argc, char **argv) {
     auto vertex = make_vertex_shader<VIn, VOut>(
         [](VertexInput<VIn> input, VertexOutput<VOut> output) {
             const auto p = input.get<0u>();
@@ -35,6 +38,12 @@ int main() {
             output.color(input.get<0u>());
         });
     auto device_result = graphics::create_device();
+#ifdef RUNES_EXAMPLE_VULKAN
+    if (argc > 1 && std::string_view{argv[1]} == "vulkan") {
+        auto compute = vulkan::create_device();
+        device_result = compute ? graphics::create_device(*compute) : std::expected<graphics::Device, Error>{std::unexpected(compute.error())};
+    }
+#endif
     if (!device_result) {
         std::cerr << device_result.error().describe() << '\n';
         return 1;
@@ -81,4 +90,3 @@ int main() {
     std::cout << "wrote triangle.ppm\n\n--- graphics MSL ---\n"
               << pipeline->generated_source();
 }
-

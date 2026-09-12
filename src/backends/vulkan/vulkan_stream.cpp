@@ -1,0 +1,198 @@
+#include "vulkan_common.hpp"
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace runes::vulkan {
+namespace {
+void complete(const std::shared_ptr<NativeSubmission> &work) {
+    auto &n = *work->native;
+    auto &c = *work->completion;
+    VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wait.semaphoreCount = 1;
+    wait.pSemaphores = &c.timeline->semaphore;
+    wait.pValues = &c.value;
+    VkResult status = VK_TIMEOUT;
+    while (status == VK_TIMEOUT && !n.lost.load())
+        status = n.vk.vkWaitSemaphores(n.device, &wait, 50'000'000);
+    if (status != VK_SUCCESS || n.lost.load()) {
+        n.lost = true;
+        c.finish(std::unexpected(error("Vulkan completion failed or device was lost")));
+        return;
+    }
+    for (auto &readback : work->readbacks) {
+        check(vmaInvalidateAllocation(n.allocator, readback.staging->allocation, 0, VK_WHOLE_SIZE),
+              "invalidate readback");
+        std::memcpy(readback.result->bytes.data(), readback.staging->mapped, readback.result->bytes.size());
+    }
+    std::optional<double> gpu;
+    if (work->queries) {
+        std::uint64_t stamps[2]{};
+        if (n.vk.vkGetQueryPoolResults(n.device, work->queries, 0, 2, sizeof(stamps), stamps, 8,
+                                       VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            const auto bits = n.families[n.family].timestampValidBits;
+            const auto mask = bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
+            double ms = static_cast<double>((stamps[1] - stamps[0]) & mask) *
+                        n.properties.limits.timestampPeriod / 1e6;
+            if (std::isfinite(ms) && ms > 0)
+                gpu = ms;
+        }
+    }
+    if (work->failure)
+        c.finish(std::unexpected(*work->failure), gpu);
+    else
+        c.finish({}, gpu);
+}
+} // namespace
+
+VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device)
+    : _native{std::move(native)}, _device{device} {
+    _timeline = std::make_shared<Timeline>();
+    _timeline->native = _native;
+    VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo create{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    create.pNext = &type;
+    check(_native->vk.vkCreateSemaphore(_native->device, &create, nullptr, &_timeline->semaphore),
+          "create stream timeline");
+    _worker = std::thread{[queue = _queue] {
+        for (;;) {
+            std::shared_ptr<NativeSubmission> work;
+            {
+                std::unique_lock lock{queue->mutex};
+                queue->changed.wait(lock, [&] { return queue->stopping || !queue->pending.empty(); });
+                if (queue->pending.empty())
+                    return;
+                work = std::move(queue->pending.front());
+                queue->pending.pop_front();
+            }
+            try {
+                complete(work);
+            } catch (const Failure &e) {
+                work->completion->finish(std::unexpected(e.error));
+            } catch (const std::exception &e) {
+                work->completion->finish(std::unexpected(error(e.what())));
+            }
+        }
+    }};
+}
+VulkanStream::~VulkanStream() {
+    {
+        std::scoped_lock lock{_queue->mutex};
+        _queue->stopping = true;
+    }
+    _queue->changed.notify_all();
+    if (_worker.get_id() == std::this_thread::get_id())
+        _worker.detach();
+    else
+        _worker.join();
+}
+
+std::expected<std::shared_ptr<detail::Completion>, Error>
+VulkanStream::enqueue(detail::CommandList commands) {
+    try {
+        auto work = std::make_shared<NativeSubmission>();
+        work->native = _native;
+        work->commands = std::move(commands);
+        work->completion = std::make_shared<VulkanCompletion>();
+        auto &c = *work->completion;
+        c.device_id = _device;
+        c.dependencies = work->commands.waits;
+        c.timeline = _timeline;
+        std::scoped_lock lock{_native->submit_mutex};
+        if (_native->lost.load())
+            throw Failure{error("Vulkan device is lost")};
+        if (_value == std::numeric_limits<std::uint64_t>::max())
+            throw Failure{error("Vulkan timeline exhausted")};
+        c.value = _value + 1;
+        for (auto &dependency : c.dependencies) {
+            auto point = std::dynamic_pointer_cast<VulkanCompletion>(dependency);
+            if (!point || point->timeline->native != _native)
+                throw Failure{error("foreign Vulkan event", ErrorCode::invalid_binding)};
+            VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+            wait.semaphore = point->timeline->semaphore;
+            wait.value = point->value;
+            wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            auto found = std::find_if(work->waits.begin(), work->waits.end(),
+                                      [&](auto &w) { return w.semaphore == wait.semaphore; });
+            if (found == work->waits.end())
+                work->waits.push_back(wait);
+            else
+                found->value = std::max(found->value, wait.value);
+        }
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool.queueFamilyIndex = _native->family;
+        pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        check(_native->vk.vkCreateCommandPool(_native->device, &pool, nullptr, &work->pool),
+              "create command pool");
+        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        alloc.commandPool = work->pool;
+        alloc.commandBufferCount = 1;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        check(_native->vk.vkAllocateCommandBuffers(_native->device, &alloc, &work->command_buffer),
+              "allocate command buffer");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(_native->vk.vkBeginCommandBuffer(work->command_buffer, &begin), "begin command buffer");
+        if (_native->capabilities.gpu_timing) {
+            VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            query.queryCount = 2;
+            check(_native->vk.vkCreateQueryPool(_native->device, &query, nullptr, &work->queries),
+                  "create timestamp queries");
+            _native->vk.vkCmdResetQueryPool(work->command_buffer, work->queries, 0, 2);
+            _native->vk.vkCmdWriteTimestamp2(work->command_buffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                                             work->queries, 0);
+        }
+        VulkanCommandEncoder encoder{*work};
+        for (auto &command : work->commands.commands)
+            encoder.encode(command, _device);
+        if (work->queries)
+            _native->vk.vkCmdWriteTimestamp2(work->command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                             work->queries, 1);
+        check(_native->vk.vkEndCommandBuffer(work->command_buffer), "end command buffer");
+        VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+        signal.semaphore = _timeline->semaphore;
+        signal.value = c.value;
+        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        work->signals.push_back(signal);
+        VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+        command.commandBuffer = work->command_buffer;
+        VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+        submit.commandBufferInfoCount = 1;
+        submit.pCommandBufferInfos = &command;
+        submit.waitSemaphoreInfoCount = static_cast<unsigned>(work->waits.size());
+        submit.pWaitSemaphoreInfos = work->waits.data();
+        submit.signalSemaphoreInfoCount = static_cast<unsigned>(work->signals.size());
+        submit.pSignalSemaphoreInfos = work->signals.data();
+        // Allocate the worker queue node before native submission. Nothing may
+        // throw away in-flight native resources after vkQueueSubmit2 succeeds.
+        std::unique_lock queue_lock{_queue->mutex};
+        _queue->pending.push_back(work);
+        auto submitted =
+            _native->vk.vkQueueSubmit2(_native->queues[_native->family], 1, &submit, VK_NULL_HANDLE);
+        if (submitted != VK_SUCCESS) {
+            _queue->pending.pop_back();
+            if (submitted == VK_ERROR_DEVICE_LOST)
+                _native->lost = true;
+            check(submitted, "submit command buffer");
+        }
+        _value = c.value;
+        encoder.commit();
+        for (auto &present : work->after_submit) {
+            try {
+                present();
+            } catch (const Failure &e) {
+                work->failure = e.error;
+            }
+        }
+        queue_lock.unlock();
+        _queue->changed.notify_one();
+        return work->completion;
+    } catch (const Failure &f) {
+        return std::unexpected(f.error);
+    } catch (const std::exception &e) {
+        return std::unexpected(error(e.what()));
+    }
+}
+} // namespace runes::vulkan

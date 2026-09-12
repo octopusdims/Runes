@@ -4,15 +4,15 @@
 
 ## Capability matrix
 
-| Capability | Interpreter | Metal |
-| --- | --- | --- |
-| Compute DSL execution | Deterministic host evaluation | Generated MSL and native compute pipeline |
-| Device-owned resources | Host byte storage | Persistent native buffers, textures and samplers |
-| Ordered streams / events | Worker queue and completion points | Command queue, shared-event timeline and completion callbacks |
-| Partial threadgroups | Supported; only active lanes are materialized | Queried from the native device family |
-| Raster execution | Unsupported | Available through the optional Graphics module |
-| Native presentation | Unsupported | Cocoa view / CAMetalLayer through Runtime |
-| GPU timestamps | Absent | Optional whole-command-buffer measurement |
+| Capability | Interpreter | Metal | Vulkan |
+| --- | --- | --- | --- |
+| Compute DSL execution | Deterministic host evaluation | Generated MSL | Native SPIR-V, specialized workgroups |
+| Device-owned resources | Host bytes | Native buffers, images, samplers | VMA buffers/images, native samplers |
+| Ordered streams / events | Worker queue | Shared-event timeline | Per-stream timeline semaphores |
+| Partial threadgroups | Active lanes | Device dependent | Barrier-separated active-lane segments |
+| Raster execution | Unsupported | Optional Graphics module | Optional Graphics module, dynamic rendering |
+| Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime |
+| GPU timestamps | Absent | Optional command-buffer timing | Optional command-buffer timing |
 
 `DeviceCapabilities` is authoritative for group/shared-memory limits and
 backend capabilities. Metal's `native_graphics` capability describes backend
@@ -104,6 +104,103 @@ A missing drawable is a successful null internal command, mapped to public
 must not spin indefinitely while recording. Window/input logic remains in the
 application; the shared fractal renderer contains no native Metal objects.
 
+## Vulkan implementation
+
+The Vulkan backend generates native SPIR-V and separates device/resources,
+compilation, encoding, submission, and presentation. See
+[build dependencies](build.md#vulkan-dependencies) and
+[validation setup](build.md#vulkan-validation).
+
+### Vulkan device creation
+
+```cpp
+#include <runes/vulkan.hpp>
+
+runes::Context context;
+auto registered = context.register_backend("vulkan", [] {
+    return runes::vulkan::create_device({.validation = true});
+});
+auto device = context.create_device("vulkan");
+// Check both expected results before using the device.
+```
+
+Link `Runes::Vulkan`. Registration is explicit; merely linking does not modify a
+global backend registry. `DeviceOptions::device_index` is an optional index into
+Vulkan physical-device enumeration order. Without an index, suitable discrete GPUs
+are preferred, followed by integrated and other devices, including software Vulkan.
+Requesting validation requires the installed `VK_LAYER_KHRONOS_validation` layer.
+
+The loader and physical device must support Vulkan 1.3. Device selection queries
+and requires `timelineSemaphore`, `synchronization2`, `dynamicRendering`, and
+`maintenance4` (for `LocalSizeId`), plus a graphics/compute queue family. Raster
+storage-write features are queried and enabled when available; shaders needing an
+unavailable feature receive an error. Resource formats and descriptor, dispatch,
+shared-memory and workgroup limits are checked against the selected device,
+including the [combined descriptor limits](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceLimits.html)
+across both graphics stages.
+RGBA32F linear filtering is checked before a linear sampler is created.
+
+### SPIR-V and host layout
+
+`Runes::CodegenSPIRV` links independently of Runtime and the Vulkan device backend.
+Its public entry point is `codegen::compile_spirv` in `<runes/codegen/spirv.hpp>`.
+It produces binary words, disassembly, descriptor set/binding reflection, access
+and host layout information, and the three workgroup specialization IDs. Modules
+are assembled and validated by SPIRV-Tools for the Vulkan 1.3 environment.
+
+Buffers, uniforms, metadata and vertex data use word-addressed storage buffers.
+The generator adapts padded float3 values, matrix column strides and byte-sized
+bool uniforms to the C++ host representation. Packed vertex fields can cross word
+boundaries. Empty buffers have a minimal native allocation while retaining a logical
+length of zero; 16-bit index uploads retain their exact logical byte length.
+Compute and vertex resources use set 0; fragment resources use set 1. The graphics
+linker assigns matrix-aware physical varying locations to both stages.
+
+Scalar/vector/matrix operations, structured control flow, private/shared arrays,
+integer atomic addition, direct image access and explicit-level sampling follow
+the existing DSL. A single texture parameter cannot mix sampling with direct access.
+Workgroup sizes specialize and cache compute pipelines. Partial groups execute
+each top-level code segment only on valid lanes, while every physical lane executes
+the separating barriers. Requested threadgroup dimensions remain visible to builtins.
+As with Metal, shader out-of-bounds access and invalid arithmetic are not Interpreter
+diagnostics; callers must keep shader accesses within resource bounds.
+
+`ComputePipeline::generated_source()` and raster generated source contain SPIR-V
+disassembly. Validation errors retain the emitted instructions in
+`Error::generated_source`. `fast_math=false` preserves floating constant bits and
+disables contraction on emitted arithmetic; enabling it permits contraction.
+There is no bindless, ray tracing, LLVM path or on-disk shader cache.
+
+### Vulkan submission and graphics
+
+Volk supplies per-device function tables; VMA owns allocations. Each Stream has an
+independent timeline and a long-lived completion worker. Compute, transfer and
+raster share one native queue. `vulkan_resource_state.*` tracks each allocation's
+last writer, reader scopes and image layout across command lists and streams.
+Shader reflection supplies access modes and stages. Aliases within a dispatch/draw
+are merged before emitting Synchronization2 barriers. Repeated reads in an already
+visible scope need no additional barrier; writes and layout changes wait for prior
+writers/readers. Tracking currently covers whole allocations and image subresources.
+Histories and layouts commit only after successful queue submission, so failed
+encoding or submission leaves persistent state unchanged. Commands retain resources, pipelines,
+descriptors and staging until their native work completes.
+
+Completion publishes readbacks before callbacks, joins host-side event dependencies,
+and propagates failures. Callbacks may reenter a stream to enqueue work, but must
+remain nonblocking as specified by `Submission::on_complete`. Normal submissions do
+not call `vkDeviceWaitIdle`; device teardown and retiring swapchain generations may
+wait for native work. Failed queue submissions do not advance the stream timeline,
+and device loss rejects subsequent work rather than creating unsignaled wait points.
+
+Link `Runes::Graphics` and call `graphics::create_device(compute_device)` to obtain a
+view sharing the Vulkan device through its named raster extension. The native
+implementation lives in `src/backends/vulkan/vulkan_graphics.cpp`. Applications
+with an explicit Vulkan device can instead link GraphicsCore and Vulkan; only the
+no-argument factory requires the Graphics facade. The default graphics factory selects Vulkan on
+Windows/Linux when built. Indexed/instanced triangles support depth, alpha blending,
+culling, viewport and scissor. Vertex pulling and a negative-height viewport retain
+the existing host layouts, clip-space winding and top-left framebuffer convention.
+
 ## Backend contracts
 
 RHI declarations live in `include/runes/runtime/rhi`. They use the
@@ -123,6 +220,7 @@ Implement `DeviceImpl` with these obligations:
 | `create_sampler(filter, u, v)` | Preserve filter/addressing semantics |
 | `create_stream()` | Return `expected<shared_ptr<StreamImpl>, Error>` with independent ordered execution |
 | `compile(function, options)` | Return an owned `PipelineImpl` retaining the function and all executable state |
+| `extension(name)` | Return an optional `DeviceExtension`; the base implementation returns `unsupported` |
 | `create_swapchain(surface, options)` | Implement supported presentation; the base implementation returns `unsupported` |
 
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
@@ -166,9 +264,19 @@ an error instead of silently disappearing.
 - `validate(device_id)` checks command-specific requirements and ownership.
 - `encode(NativeCommandContext)` uses the supplied backend/device, native command
   buffer and wait/signal fences within the current synchronization scope.
+  `backend_context` optionally exposes the backend's private encoder for resource
+  transitions and submission retention; extensions do not own this pointer.
 
 A Graphics extension implements `GraphicsDeviceImpl` and returns extension
-commands sharing the same compute device. A presentation extension implements
+commands sharing the same compute device. Override `DeviceImpl::extension` for
+`GraphicsDeviceImpl::extension_name` (`runes.graphics.raster`). The public factory
+queries this interface and verifies its type and device identity, without switching
+on `BackendKind`. Link the backend to GraphicsCore and keep native raster sources
+under `src/backends/<backend>/`. Extensions may own their device; the device must
+not keep an owning reference back to such an extension. `runes.extensions` provides
+a minimal custom backend and verifies this lifetime contract.
+
+A presentation extension implements
 `SwapchainImpl::configure` and `prepare_present`: the latter returns an expected
 owned command, or successful null when no drawable is available. Presentation
 must declare a read of the source texture and retain native display state.
@@ -219,5 +327,5 @@ families as the reference:
 Use the new backend's actual execution path in these scenarios; a mock
 presentation test or skipped GPU case does not establish native correctness.
 Compiler/frontend limits apply across backends. The current implementation has
-no CUDA/Vulkan backend, dynamic plugins, inter-device copy, memory pool,
+no CUDA backend, dynamic plugins, inter-device copy, public memory-pool API,
 asynchronous compiler service or persistent pipeline cache.

@@ -2,6 +2,29 @@ add_executable(runes-core-tests core_tests.cpp)
 target_link_libraries(runes-core-tests PRIVATE
     Runes::Interpreter Runes::CodegenMSL)
 add_test(NAME runes.core COMMAND runes-core-tests)
+add_executable(runes-ir-contract-tests ir_contract_tests.cpp)
+target_link_libraries(runes-ir-contract-tests PRIVATE Runes::Interpreter Runes::CodegenMSL)
+add_test(NAME runes.ir_contracts COMMAND runes-ir-contract-tests)
+set_tests_properties(runes.ir_contracts PROPERTIES TIMEOUT 30)
+if(TARGET Runes::Vulkan)
+    target_link_libraries(runes-ir-contract-tests PRIVATE Runes::Vulkan Runes::CodegenSPIRV)
+    target_compile_definitions(runes-ir-contract-tests PRIVATE RUNES_TEST_VULKAN=1)
+    add_test(NAME runes.ir_contracts.vulkan COMMAND runes-ir-contract-tests --vulkan)
+    set_tests_properties(runes.ir_contracts.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+endif()
+if(TARGET Runes::Metal)
+    target_link_libraries(runes-ir-contract-tests PRIVATE Runes::Metal)
+    target_compile_definitions(runes-ir-contract-tests PRIVATE RUNES_TEST_METAL=1)
+    add_test(NAME runes.ir_contracts.metal COMMAND runes-ir-contract-tests --metal)
+    set_tests_properties(runes.ir_contracts.metal PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+endif()
+if(TARGET Runes::GraphicsCore)
+    target_link_libraries(runes-ir-contract-tests PRIVATE Runes::GraphicsCore)
+    target_compile_definitions(runes-ir-contract-tests PRIVATE RUNES_TEST_GRAPHICS=1)
+    add_executable(runes-extension-tests extensions_tests.cpp)
+    target_link_libraries(runes-extension-tests PRIVATE Runes::GraphicsCore)
+    add_test(NAME runes.extensions COMMAND runes-extension-tests)
+endif()
 add_test(NAME runes.backend_boundaries
     COMMAND ${CMAKE_COMMAND} -DRUNES_SOURCE_DIR=${PROJECT_SOURCE_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_backend_boundary_tests.cmake)
@@ -59,11 +82,32 @@ if(RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
 endif()
 
 if(TARGET Runes::Metal)
-    add_executable(runes-metal-tests metal_tests.cpp)
+    add_executable(runes-metal-tests gpu_compute_tests.cpp)
     target_link_libraries(runes-metal-tests PRIVATE
-        Runes::Metal)
+        Runes::Metal Runes::Interpreter)
+    target_compile_definitions(runes-metal-tests PRIVATE RUNES_TEST_METAL=1)
     add_test(NAME runes.metal COMMAND runes-metal-tests)
     set_tests_properties(runes.metal PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+if(TARGET Runes::Vulkan)
+    foreach(suite IN ITEMS runtime submission regression)
+        target_link_libraries(runes-${suite}-tests PRIVATE Runes::Vulkan)
+        target_compile_definitions(runes-${suite}-tests PRIVATE RUNES_TEST_VULKAN=1)
+        add_test(NAME runes.${suite}.vulkan COMMAND runes-${suite}-tests --vulkan)
+        set_tests_properties(runes.${suite}.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endforeach()
+    add_executable(runes-vulkan-compute-tests gpu_compute_tests.cpp)
+    target_link_libraries(runes-vulkan-compute-tests PRIVATE Runes::Vulkan Runes::Interpreter)
+    target_compile_definitions(runes-vulkan-compute-tests PRIVATE RUNES_TEST_VULKAN=1)
+    add_test(NAME runes.compute.vulkan COMMAND runes-vulkan-compute-tests --vulkan)
+    set_tests_properties(runes.compute.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    add_executable(runes-vulkan-tests vulkan_tests.cpp)
+    target_link_libraries(runes-vulkan-tests PRIVATE Runes::Vulkan Runes::CodegenSPIRV Runes::Interpreter volk::volk GPUOpen::VulkanMemoryAllocator)
+    target_compile_definitions(runes-vulkan-tests PRIVATE RUNES_TEST_VULKAN=1 $<TARGET_PROPERTY:runes_vulkan,COMPILE_DEFINITIONS>)
+    target_include_directories(runes-vulkan-tests PRIVATE ${RUNES_X11_INCLUDE_DIRS} ${RUNES_WAYLAND_INCLUDE_DIRS})
+    add_test(NAME runes.native.vulkan COMMAND runes-vulkan-tests)
+    set_tests_properties(runes.native.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
 
 if(TARGET Runes::Graphics)
@@ -71,7 +115,18 @@ if(TARGET Runes::Graphics)
     add_executable(runes-graphics-validation-tests graphics_validation_tests.cpp)
     target_link_libraries(runes-graphics-validation-tests PRIVATE Runes::Graphics Runes::Interpreter)
     add_test(NAME runes.graphics_validation COMMAND runes-graphics-validation-tests)
-    target_link_libraries(runes-graphics-tests PRIVATE Runes::Graphics)
+    target_link_libraries(runes-graphics-tests PRIVATE Runes::Graphics Runes::Interpreter)
+    if(TARGET Runes::Vulkan)
+        target_link_libraries(runes-graphics-tests PRIVATE Runes::Vulkan)
+        target_compile_definitions(runes-graphics-tests PRIVATE RUNES_TEST_VULKAN=1)
+        add_test(NAME runes.graphics.vulkan COMMAND runes-graphics-tests --vulkan)
+        set_tests_properties(runes.graphics.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+        add_executable(runes-vulkan-graphics-tests vulkan_graphics_tests.cpp)
+        target_link_libraries(runes-vulkan-graphics-tests PRIVATE Runes::Graphics Runes::Vulkan Runes::Interpreter)
+        target_compile_definitions(runes-vulkan-graphics-tests PRIVATE RUNES_TEST_VULKAN=1)
+        add_test(NAME runes.graphics_state.vulkan COMMAND runes-vulkan-graphics-tests)
+        set_tests_properties(runes.graphics_state.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+    endif()
     add_test(NAME runes.graphics COMMAND runes-graphics-tests)
     set_tests_properties(runes.graphics PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
@@ -80,6 +135,7 @@ function(runes_add_compile_fail_test name source expected)
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
             -DCXX=${CMAKE_CXX_COMPILER}
+            -DCXX_ID=${CMAKE_CXX_COMPILER_ID}
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
             -DINCLUDE_DIR=${PROJECT_SOURCE_DIR}/include
             -DEXPECTED=${expected}
@@ -112,6 +168,8 @@ add_test(NAME runes.install_consumer
         -DRUNES_SOURCE_DIR=${PROJECT_SOURCE_DIR}
         -DRUNES_BINARY_DIR=${PROJECT_BINARY_DIR}
         -DRUNES_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DRUNES_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        "-DRUNES_DEPENDENCY_PREFIX_PATH=${CMAKE_PREFIX_PATH}"
         -DRUNES_GENERATOR=${CMAKE_GENERATOR}
         -DRUNES_BUILD_TYPE=${CMAKE_BUILD_TYPE}
         -DRUNES_CONFIG=$<CONFIG>
@@ -127,3 +185,8 @@ add_test(NAME runes.public_headers
         -DRUNES_BINARY_DIR=${PROJECT_BINARY_DIR}
         -DRUNES_DOLLAR_SYNTAX_SUPPORTED=${RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_public_header_tests.cmake)
+
+get_property(_runes_tests DIRECTORY PROPERTY TESTS)
+foreach(test IN LISTS _runes_tests)
+    set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan validation error:")
+endforeach()

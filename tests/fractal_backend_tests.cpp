@@ -1,5 +1,5 @@
 #include "../examples/fractal/fractal.hpp"
-#include <runes/interpreter.hpp>
+#include "backend_device.hpp"
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
 #endif
@@ -61,15 +61,14 @@ void compare(const std::vector<float4> &a, const std::vector<float4> &b) {
     }
 }
 } // namespace
-int main() {
+int main(int argc, char **argv) {
     try {
         auto cpu = interpreter::create_device();
-#ifdef RUNES_TEST_METAL
-        auto gpu = metal::create_device();
+        auto gpu = tests::create_device(argc > 1 ? argv[1] : "");
         if (!gpu) {
-            return 77;
+            std::cerr << gpu.error().describe() << '\n';
+            return gpu.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
-#endif
         const std::array<std::array<double, 3>, 3> views{{{-.75, 0, 3.5}, {.32, .04, .3}, {-1.1, .2, .6}}};
         for (const auto &view : views) {
             auto pixels = render(cpu, view[0], view[1], view[2]);
@@ -80,9 +79,7 @@ int main() {
                 }
             }
             compare(pixels, expected);
-#ifdef RUNES_TEST_METAL
             compare(render(*gpu, view[0], view[1], view[2]), pixels);
-#endif
         }
         std::cout << "fractal reference/backend parity passed for three FP32 views\n";
         return 0;

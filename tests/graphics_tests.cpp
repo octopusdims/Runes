@@ -1,4 +1,5 @@
 #include <runes/graphics.hpp>
+#include "backend_device.hpp"
 
 #include <array>
 #include <cmath>
@@ -57,11 +58,17 @@ void require(std::expected<void, Error> result, const char *operation) {
 
 } // namespace
 
-int main() {
-    auto maybe_device = graphics::create_device();
+int main(int argc, char **argv) {
+    auto make_device = [&]() -> std::expected<graphics::Device, Error> {
+        if (argc == 1) return graphics::create_device();
+        auto compute = tests::create_device(argv[1]);
+        if (!compute) return std::unexpected(compute.error());
+        return graphics::create_device(*compute);
+    };
+    auto maybe_device = make_device();
     if (!maybe_device) {
         std::cerr << "Graphics unavailable: " << maybe_device.error().describe() << '\n';
-        return 77;
+        return maybe_device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
     }
     auto device = std::move(*maybe_device);
 
@@ -251,7 +258,7 @@ int main() {
         return 1;
     }
 
-    auto other_device = require(graphics::create_device(), "create foreign graphics device");
+    auto other_device = require(make_device(), "create foreign graphics device");
     auto foreign_target = other_device.create_render_target(32, 32);
     RenderEncoder foreign;
     require(foreign.begin_pass(foreign_target), "begin foreign-device diagnostic");
