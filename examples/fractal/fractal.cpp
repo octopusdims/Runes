@@ -1,4 +1,5 @@
 #include "fractal.hpp"
+#include "../common/compute_workloads.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -7,42 +8,6 @@
 namespace runes::examples::fractal {
 
 namespace {
-// All fractal arithmetic is recorded by Runes and compiled through its selected backend.
-// Arithmetic results are snapshots; the loop updates only its explicit state variables.
-auto fractal_kernel() {
-    return Kernel2D{
-        [](TextureWrite<float4> image, Uniform<float4> camera, Uniform<std::uint32_t> max_iterations) {
-            const auto id = dispatch_id();
-            const auto size = dispatch_size();
-            const auto view = camera.value();
-            Float cx = (cast<float>(id.x) + 0.5f - cast<float>(size.x) * 0.5f) * dsl::extract<2>(view) +
-                       dsl::extract<0>(view);
-            Float cy = (cast<float>(id.y) + 0.5f - cast<float>(size.y) * 0.5f) * dsl::extract<2>(view) +
-                       dsl::extract<1>(view);
-            Float x = 0.0f, y = 0.0f, xx = 0.0f, yy = 0.0f;
-            runes::UInt count = 0u;
-            while_([&] { return (count < max_iterations.value()) & (xx + yy <= 4.0f); }, [&] {
-                const auto next_y = 2.0f * x * y + cy;
-                x = xx - yy + cx;
-                y = next_y;
-                xx = x * x;
-                yy = y * y;
-                count += 1u;
-            });
-            const auto pixel = dsl::make_uint2(id.x, id.y);
-            if_else(
-                count == max_iterations.value(),
-                [&] { image.write(pixel, dsl::make_float4(0.005f, 0.008f, 0.018f, 1.0f)); },
-                [&] {
-                    Float t = cast<float>(count % 64u) / 64.0f + dsl::extract<3>(view);
-                    if_(t >= 1.0f, [&] { t -= 1.0f; });
-                    Float s = 1.0f - t;
-                    image.write(pixel, dsl::make_float4(9.0f * s * t * t * t, 15.0f * s * s * t * t,
-                                                        8.5f * s * s * s * t, 1.0f));
-                });
-        }};
-}
-
 double percentile(std::vector<double> values, double q) {
     std::sort(values.begin(), values.end());
     return values[std::min(values.size() - 1, static_cast<std::size_t>(std::ceil(q * values.size())) - 1)];
@@ -82,7 +47,9 @@ void Metrics::wait_idle() {
 }
 
 struct Renderer::Impl {
-    using Pipeline = decltype(require(std::declval<Device>().compile(fractal_kernel())));
+    using Pipeline = decltype(require(std::declval<Device>().compile(
+        workloads::make_fractal_kernel(std::declval<UniformValue<float4>>(),
+                                       std::declval<UniformValue<std::uint32_t>>()))));
     Pipeline pipeline;
     UniformValue<float4> camera;
     UniformValue<std::uint32_t> limit;
@@ -90,7 +57,7 @@ struct Renderer::Impl {
     Impl(Device &device, const Options &options)
         : camera{device.create_uniform(float4{})}, limit{device.create_uniform(options.iterations)} {
         const auto start = Clock::now();
-        pipeline = require(device.compile(fractal_kernel()));
+        pipeline = require(device.compile(workloads::make_fractal_kernel(camera, limit)));
         compile_ms = milliseconds(Clock::now() - start);
     }
 };
@@ -113,7 +80,7 @@ std::optional<Submission> Renderer::draw(const Swapchain *swapchain, bool measur
     require(encoder.update(_impl->camera, float4{static_cast<float>(center_x), static_cast<float>(center_y),
                                                  static_cast<float>(span / texture.width()), palette_phase}));
     require(encoder.update(_impl->limit, iterations));
-    require(encoder.dispatch(_impl->pipeline(texture, _impl->camera, _impl->limit),
+    require(encoder.dispatch(_impl->pipeline(texture),
                              DispatchSize::two(texture.width(), texture.height()),
                              ThreadgroupSize::two(16, 8)));
     if (swapchain && !require(encoder.present(*swapchain, texture))) {

@@ -204,6 +204,7 @@ The suite covers the following contracts:
 | `runes.public_headers` | Independent syntax compilation of public headers |
 | `runes.install_consumer` | Installed consumers, component isolation with GPU packages disabled, optional/missing components and repeated package lookup |
 | `runes.fractal.*` | Shared renderer, scalar-reference comparison, backend execution and CLI validation |
+| `runes.example_workloads`, backend variants | Shared fractal/reduction/shader factories, exact partial sums, scalar pixels, generated MSL/SPIR-V and native textured pixels |
 
 Enabled tests depend on the build options and compiler probe. GPU tests that
 use skip return code 77 are reported as skipped when a native device is

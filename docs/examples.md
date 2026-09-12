@@ -17,10 +17,11 @@ created under the build directory's `examples` subdirectory.
 | `runes-simt` | `examples/03_simt.cpp` | Interpreter histogram with shared memory/barrier and atomic operations |
 | `runes-metal-compute` | `examples/04_metal_compute.cpp` | Metal target enabled and a native device available |
 | `runes-command-system` | `examples/05_command_system.cpp` | Interpreter dispatch/copy dependencies and asynchronous submission |
-| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics and Metal/Vulkan; independently recorded color callable with a captured tint uniform; write `triangle.ppm` |
+| `runes-offscreen-triangle` | `examples/06_offscreen_triangle.cpp` | Graphics and Metal/Vulkan; UV interpolation and a sample callable capturing a checker texture, sampler and tint; write `triangle.ppm` |
 | `runes-cametal-layer` | `examples/06_cametal_layer.mm` | Apple, Graphics and window option; native execution needs Metal |
 | `runes-streams` | `examples/07_streams.cpp` | Explicit backend selection, streams/events and readback; defaults to Interpreter |
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
+| `runes-reduction` | `examples/09_reduction.cpp` | Interpreter/Metal/Vulkan; exact integer group partials with host aggregation |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; independent of the examples option, built at build root |
 
 With tests and examples enabled, the build also produces
@@ -45,21 +46,48 @@ The source examples illustrate local error handling; they do not all use the
 same exit code for an unavailable GPU. Follow CTest's skip reporting when
 interpreting automated checks.
 
-The triangle example records its color callable once and captures a device
-uniform through `tint->value()`. Its fragment shader calls that function, and
-the pipeline binds the retained uniform automatically with `bind(vb, ib)`.
-The default white tint preserves the interpolated vertex colors. Run the
-example from a writable directory; it writes `triangle.ppm` there.
+The triangle example interpolates UV coordinates and records a sampling Callable
+that captures an 8x8 checker texture, sampler and tint uniform. The fragment
+calls it with the interpolated coordinates. `bind(vb, ib)` automatically binds
+those retained resources. The default white tint preserves the checker colors.
+Run the example from a writable directory; it writes `triangle.ppm` there.
 
-The fractal example uses a predicate lambda for its device `while_` loop. Its
-`next_y` snapshot retains the old x/y values while the iteration assigns the
-new x, preserving the complex-number recurrence.
+The fractal factory records separate escape-count and palette Callables. Its
+predicate-lambda `while_` updates explicit state variables; `next_y` remains a
+snapshot of the old x/y values. Captured camera/iteration uniforms are read
+once per pixel. Their contents can change per frame, while the output texture
+remains an explicit argument so resizing does not require recording a new kernel.
+
+The renderer, semantic tests and cost benchmark use the same internal factories
+in `examples/common/compute_workloads.hpp` and `graphics_workloads.hpp`. These
+headers are source-checkout example helpers, not installed public APIs.
+
+## Integer reduction
+
+```sh
+./build/examples/runes-reduction --backend interpreter --count 4097
+./build/examples/runes-reduction --backend vulkan --count 4097
+./build/examples/runes-reduction --backend metal --count 4097
+```
+
+`runes-reduction` defaults to Interpreter and 4097 values; `--count 0` returns
+zero without a dispatch. A captured-input Callable reads each `u32` value or
+returns zero for a tail lane. All 64 lanes write their value to threadgroup
+memory and reach one top-level barrier. Lane zero then adds the 64 shared
+values and writes one `u32` partial. After readback the host combines the
+partials into a `uint64_t` result and checks a scalar reference.
+
+The helper rejects a group whose sum exceeds `u32` capacity before dispatch;
+it does not silently wrap. The host total can exceed 32 bits. This example
+illustrates capture ownership, bounds handling and group synchronization; its
+serial per-group sum is not intended as a tuned parallel reduction.
 
 ## Fractal configuration
 
 The fractal executable renders an FP32 Mandelbrot kernel with a 16x8
-threadgroup. Shared compute/rendering code lives in
-`examples/fractal/fractal.cpp`; Cocoa window/input adaptation lives in
+threadgroup. Renderer state and submission code live in
+`examples/fractal/fractal.cpp`; the kernel factory is in
+`examples/common/compute_workloads.hpp`; Cocoa window/input adaptation lives in
 `examples/platform/cocoa_fractal_window.mm`. The renderer depends on Runtime;
 window display uses the public swapchain API and does not require Graphics.
 
@@ -197,6 +225,14 @@ the environment being evaluated rather than treating a previous run as a
 project performance guarantee.
 
 ## Verification coverage
+
+`runes.example_workloads` checks the shared fractal factory against independent
+FP32 scalar pixels across changing uniforms and output extents. It checks exact
+reduction totals and each group partial for empty, singleton, 63/64/65-element,
+multi-group and tail inputs, including a host total above 32 bits. Native
+`.vulkan`/`.metal` variants render the same textured shaders and verify two
+interior texels multiplied by tint, plus an untouched background pixel.
+The portable variant validates the graphics recording when Graphics is built.
 
 `runes.fractal.interpreter` exercises the portable path;
 `runes.fractal.metal` checks a non-divisible dispatch, timestamps and pixel
