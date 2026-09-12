@@ -1,5 +1,6 @@
 #include <runes/graphics.hpp>
 #include <runes/interpreter.hpp>
+#include <runes/codegen/msl.hpp>
 
 #include <array>
 #include <chrono>
@@ -56,10 +57,71 @@ void require_error(std::expected<void, Error> result, ErrorCode code, const char
     if (result || result.error().code != code) { throw std::runtime_error{message}; }
 }
 
+void branch_condition_codegen() {
+    const auto record = [] {
+        UInt value = 1u, result = 0u;
+        if_else(value == 1u, [&] { result = 1u; }, [&] { result = 2u; });
+        auto assigned = def(true);
+        if_(assigned, [&] { assigned = false; });
+        return result;
+    };
+    const auto check_source = [](const ir::Function &function, std::string_view source) {
+        std::vector<ir::NodeId> conditions;
+        for (const auto &statement : function.block(function.entry_block).statements) {
+            if (statement.kind == ir::StatementKind::if_) {
+                conditions.push_back(statement.operands[0]);
+            }
+        }
+        if (conditions.size() != 2u) { throw std::runtime_error{"missing recorded branch conditions"}; }
+        // Check the generated workaround itself even on hosts without Metal.
+        // The second declaration must survive: its branch assigns to it.
+        const auto fused = "v" + std::to_string(conditions[0]);
+        const auto retained = "v" + std::to_string(conditions[1]);
+        if (source.contains("bool " + fused + " =") || source.contains("if (" + fused + ")") ||
+            !source.contains("bool " + retained + " =") || !source.contains("if (" + retained + ")")) {
+            throw std::runtime_error{"MSL did not fuse the single-use condition or lost an assigned local"};
+        }
+    };
+    Kernel1D compute = [record](BufferWrite<std::uint32_t> output) { output.write(0u, record()); };
+    check_source(compute.ir_function(), require(codegen::compile_msl(compute.ir_function())).source);
+
+    // Validation and emission ignore unreachable statements. Counting their
+    // references must not index past the node array (empty in this example).
+    Kernel1D empty = [] {};
+    auto unreachable = empty.ir_function();
+    unreachable.blocks.push_back(ir::Block{
+        .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
+        .statements = {ir::Statement{.kind = ir::StatementKind::expression,
+            .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
+    require(ir::validate(unreachable));
+    (void)require(codegen::compile_msl(unreachable));
+
+    using Positions = StageIO<Position>;
+    using Colors = StageIO<Color<0, float4>>;
+    auto vertex = make_vertex_shader<EmptyIO, Positions>(
+        [record](VertexInput<EmptyIO>, VertexOutput<Positions> output) {
+            const auto value = cast<float>(record());
+            output.position(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
+        });
+    auto fragment = make_fragment_shader<EmptyIO, Colors>(
+        [record](FragmentInput<EmptyIO>, FragmentOutput<Colors> output) {
+            const auto value = cast<float>(record());
+            output.color(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
+        });
+    const auto msl = require(graphics::detail::compile_graphics_msl(
+        vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    const auto fragment_start = msl.source.find("fragment float4 runes_fragment_main(");
+    if (fragment_start == std::string::npos) { throw std::runtime_error{"missing MSL fragment stage"}; }
+    const std::string_view source{msl.source};
+    check_source(vertex.ir_function(), source.substr(0u, fragment_start));
+    check_source(fragment.ir_function(), source.substr(fragment_start));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     try {
+        branch_condition_codegen();
         auto compute = interpreter::create_device();
         graphics::Device device{std::make_shared<RecordingDevice>(compute)};
         using Inputs = StageIO<Attribute<"position", float4, 0>>;

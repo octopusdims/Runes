@@ -2,12 +2,30 @@
 
 #include <array>
 #include <iostream>
+#include <sstream>
 
 using namespace runes;
 
 namespace {
 void check(bool condition, const char *message) {
     if (!condition) { throw std::runtime_error{message}; }
+}
+void check_values(const std::vector<std::uint32_t> &actual,
+                  const std::vector<std::uint32_t> &expected, const char *message) {
+    if (actual == expected) { return; }
+    std::ostringstream detail;
+    detail << message << "; actual={";
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        if (i != 0u) { detail << ", "; }
+        detail << actual[i];
+    }
+    detail << "}, expected={";
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        if (i != 0u) { detail << ", "; }
+        detail << expected[i];
+    }
+    detail << '}';
+    throw std::runtime_error{detail.str()};
 }
 template<typename T> T require(std::expected<T, Error> result) {
     if (!result) { throw std::runtime_error{result.error().describe()}; }
@@ -94,8 +112,73 @@ void nested_continue_and_break(Device &device) {
         output.write(def(1u), inner_tests);
         output.write(def(2u), sum);
     };
-    check(run(device, kernel, 3) == std::vector<std::uint32_t>{4u, 12u, 332u},
-          "continue did not refresh the predicate or nested break escaped its own loop");
+    check_values(run(device, kernel, 3), {4u, 12u, 332u},
+                 "continue did not refresh the predicate or nested break escaped its own loop");
+}
+
+void branch_condition_values(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        UInt source = 1u, reused_hits = 0u;
+        const auto reused = source == 1u;
+        if_(reused, [&] { reused_hits += 1u; });
+        source = 2u;
+        if_(reused, [&] { reused_hits += 2u; });
+        output.write(0u, reused_hits);
+
+        UInt snapshot_source = 1u, snapshot_hits = 0u;
+        const auto snapshot = snapshot_source == 1u;
+        snapshot_source = 2u;
+        if_(snapshot, [&] { snapshot_hits += 1u; });
+        output.write(1u, snapshot_hits);
+
+        UInt then_read = 0u;
+        const auto then_condition = def(true);
+        if_else(then_condition, [&] {
+            then_read = cast<std::uint32_t>(then_condition);
+        }, [&] { then_read = 100u; });
+        output.write(2u, then_read);
+
+        UInt else_read = 0u;
+        const auto else_condition = def(false);
+        if_else(else_condition, [&] { else_read = 100u; }, [&] {
+            else_read = cast<std::uint32_t>(else_condition) + 10u;
+        });
+        output.write(3u, else_read);
+
+        // The assignment targets are the only uses besides the if conditions.
+        // They still require each condition's local declaration to survive.
+        UInt then_assignment = 0u;
+        auto assigned_in_then = def(true);
+        if_else(assigned_in_then, [&] {
+            assigned_in_then = false;
+            then_assignment = 7u;
+        }, [&] { then_assignment = 100u; });
+        output.write(4u, then_assignment);
+
+        UInt else_assignment = 0u;
+        auto assigned_in_else = def(false);
+        if_else(assigned_in_else, [&] { else_assignment = 100u; }, [&] {
+            assigned_in_else = true;
+            else_assignment = 9u;
+        });
+        output.write(5u, else_assignment);
+    };
+    check_values(run(device, kernel, 6), {3u, 1u, 1u, 10u, 7u, 9u},
+                 "branch conditions lost reuse, snapshot, or branch-local read/write semantics");
+}
+
+void branch_predicate_effects(Device &device) {
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> output) {
+        output.write(0u, 0u);
+        UInt selected = 0u;
+        if_else(output.atomic_fetch_add(0u, 1u) == 0u,
+                [&] { selected += 1u; }, [&] { selected += 100u; });
+        if_else(output.atomic_fetch_add(0u, 1u) == 0u,
+                [&] { selected += 1000u; }, [&] { selected += 10u; });
+        output.write(1u, selected);
+    };
+    check_values(run(device, kernel, 2), {2u, 11u},
+                 "each branch predicate must evaluate its atomic effect exactly once");
 }
 
 void for_bounds_are_snapshots(Device &device) {
@@ -156,6 +239,8 @@ int main(int argc, char **argv) {
         }
         predicate_recording_and_execution(*selected);
         nested_continue_and_break(*selected);
+        branch_condition_values(*selected);
+        branch_predicate_effects(*selected);
         for_bounds_are_snapshots(*selected);
         eager_boolean_values(*selected);
         std::cout << "DSL predicate, snapshot bounds and nested control flow passed\n";

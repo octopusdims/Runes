@@ -41,6 +41,7 @@ private:
     std::ostringstream &_out;
     std::optional<Error> &_error;
     codegen::detail::MslExpressions _expressions;
+    codegen::detail::MslIfFusion _if_fusion{_function};
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -83,7 +84,15 @@ public:
     std::string declarations(std::size_t depth) const { return _expressions.declarations(depth); }
 
     void emit_block(ir::BlockId block, std::size_t depth) {
-        for (const auto &statement : _function.block(block).statements) {
+        const auto &statements = _function.block(block).statements;
+        for (std::size_t i = 0; i < statements.size(); ++i) {
+            const auto &statement = statements[i];
+            if (i + 1u < statements.size() &&
+                _if_fusion.initializer(statement, statements[i + 1u]) != ir::invalid_node) {
+                continue;
+            }
+            const auto fused = i == 0u ? ir::invalid_node
+                : _if_fusion.initializer(statements[i - 1u], statement);
             if (!statement.location.file.empty()) {
                 indent(depth);
                 _out << "// " << statement.location.file << ':'
@@ -140,7 +149,8 @@ public:
                     break;
                 case ir::StatementKind::if_:
                     indent(depth);
-                    _out << "if (" << expression(statement.operands[0]) << ") {\n";
+                    _out << "if (" << expression(fused != ir::invalid_node
+                        ? fused : statement.operands[0]) << ") {\n";
                     emit_block(statement.body, depth + 1u);
                     indent(depth);
                     _out << '}';

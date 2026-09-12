@@ -10,6 +10,19 @@ namespace runes::codegen::detail {
 
 [[nodiscard]] std::string msl_type(ir::Type type);
 
+// Fuse only an adjacent, single-use bool declaration into its if condition.
+// This avoids a suspected Metal compiler miscompilation of nested loop exits
+// without moving snapshots across statements or changing repeated loop tests.
+class MslIfFusion {
+    const ir::Function &_function;
+    std::vector<std::size_t> _references;
+
+public:
+    explicit MslIfFusion(const ir::Function &function);
+    [[nodiscard]] ir::NodeId initializer(const ir::Statement &declaration,
+                                         const ir::Statement &next) const;
+};
+
 // Shared by compute and raster. Each use emits a sequenced comma expression,
 // so loop conditions are recomputed on every iteration, including continue.
 // Every use has distinct temporaries to avoid unsequenced writes in arguments.
