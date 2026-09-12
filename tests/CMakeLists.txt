@@ -24,6 +24,7 @@ runes_add_dsl_suite(dsl_value)
 runes_add_dsl_suite(dsl_control_flow)
 runes_add_dsl_suite(callable)
 runes_add_dsl_suite(capture)
+runes_add_dsl_suite(resource_arguments)
 if(TARGET Runes::GraphicsCore)
     foreach(suite IN ITEMS callable capture)
         target_link_libraries(runes-${suite}-tests PRIVATE Runes::GraphicsCore)
@@ -192,6 +193,14 @@ runes_add_compile_fail_test(runes.compile_fail.callable_reference_return
     compile_fail/callable_reference_return.cpp "Callable cannot return a device reference")
 runes_add_compile_fail_test(runes.compile_fail.callable_const_reference
     compile_fail/callable_const_reference.cpp "Callable references require mutable primitive T& signatures")
+foreach(argument IN ITEMS float bool enum signed_dsl)
+    runes_add_compile_fail_test(runes.compile_fail.resource_argument_${argument}
+        compile_fail/resource_argument_${argument}.cpp "ResourceIndexArgument")
+endforeach()
+foreach(argument IN ITEMS coordinate sample_uv)
+    runes_add_compile_fail_test(runes.compile_fail.resource_argument_${argument}
+        compile_fail/resource_argument_${argument}.cpp "ResourceValueArgument")
+endforeach()
 runes_add_compile_fail_test(
     runes.compile_fail.graphics_missing_resource
     compile_fail/graphics_missing_resource.cpp

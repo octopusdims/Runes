@@ -9,7 +9,7 @@
 #include <utility>
 
 #include <runes/dsl/builtin.hpp>
-#include <runes/dsl/var.hpp>
+#include <runes/dsl/detail/resource_argument.hpp>
 
 namespace runes::dsl {
 
@@ -58,46 +58,45 @@ public:
             builder(), builder().buffer_size(_parameter, location), location);
     }
 
+    template<detail::ResourceIndexArgument I>
+        requires(Access != ir::Access::write)
     [[nodiscard]] Var<T> read(
-        const Expr<std::uint32_t> &index,
-        const std::source_location &where = std::source_location::current()) const
-        requires(Access != ir::Access::write) {
+        I &&index,
+        const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto offset = detail::resource_index(std::forward<I>(index), location);
         return detail::materialize<T>(
-            builder(), builder().buffer_read(_parameter, index.node(), ir::type_of<T>(), location),
+            owner, owner.buffer_read(_parameter, offset.node(), ir::type_of<T>(), location),
             location);
     }
 
-    template<typename I>
-        requires(!detail::is_dsl_value_v<I> && std::convertible_to<I, std::uint32_t> &&
-                 Access != ir::Access::write)
-    [[nodiscard]] Var<T> read(I index,
-                               const std::source_location &where = std::source_location::current()) const {
-        return read(detail::literal_expr<std::uint32_t>(static_cast<std::uint32_t>(index)), where);
-    }
-
-    template<typename V>
+    template<detail::ResourceIndexArgument I, typename V>
         requires(Access != ir::Access::read &&
                  (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
-    void write(const Expr<std::uint32_t> &index, V &&value,
+    void write(I &&index, V &&value,
                const std::source_location &where = std::source_location::current()) const {
+        const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto offset = detail::resource_index(std::forward<I>(index), location);
         auto expression = detail::as_expr<T>(std::forward<V>(value));
-        builder().buffer_write(_parameter, index.node(), expression.node(),
-                               SourceLocation::current(where));
+        owner.buffer_write(_parameter, offset.node(), expression.node(), location);
     }
 
-    template<typename V>
+    template<detail::ResourceIndexArgument I, typename V>
         requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
                  Access == ir::Access::read_write &&
                  (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] Var<T> atomic_fetch_add(
-        const Expr<std::uint32_t> &index, V &&value,
+        I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
-        auto expression = detail::as_expr<T>(std::forward<V>(value));
         const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto offset = detail::resource_index(std::forward<I>(index), location);
+        auto expression = detail::as_expr<T>(std::forward<V>(value));
         return detail::materialize<T>(
-            builder(), builder().atomic_fetch_add(_parameter, index.node(), expression.node(),
-                                                  ir::type_of<T>(), location), location);
+            owner, owner.atomic_fetch_add(_parameter, offset.node(), expression.node(),
+                                          ir::type_of<T>(), location), location);
     }
 
 public:
@@ -240,43 +239,51 @@ public:
         };
     }
 
+    template<detail::ResourceValueArgument<uint2> C>
+        requires(Access != ir::Access::write)
     [[nodiscard]] Var<T> read(
-        const Expr<uint2> &coordinate,
-        const std::source_location &where = std::source_location::current()) const
-        requires(Access != ir::Access::write) {
+        C &&coordinate,
+        const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
         return detail::materialize<T>(
-            builder(), builder().texture_read(_parameter, coordinate.node(),
-                                              ir::type_of<T>(), location), location);
+            owner, owner.texture_read(_parameter, position.node(),
+                                       ir::type_of<T>(), location), location);
     }
 
-    template<typename V>
+    template<detail::ResourceValueArgument<uint2> C, typename V>
         requires(Access != ir::Access::read &&
                  (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
-    void write(const Expr<uint2> &coordinate, V &&value,
+    void write(C &&coordinate, V &&value,
                const std::source_location &where = std::source_location::current()) const {
+        const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
         auto expression = detail::as_expr<T>(std::forward<V>(value));
-        builder().texture_write(_parameter, coordinate.node(), expression.node(),
-                                SourceLocation::current(where));
+        owner.texture_write(_parameter, position.node(), expression.node(), location);
     }
 
-    template<typename L>
+    template<detail::ResourceValueArgument<float2> UV, typename L>
         requires(Access != ir::Access::write &&
                  (detail::is_dsl_value_v<L> || std::convertible_to<L, float>))
     [[nodiscard]] Var<T> sample_level(
-        const SamplerRef &sampler, const Expr<float2> &uv, L &&lod,
+        const SamplerRef &sampler, UV &&uv, L &&lod,
         const std::source_location &where = std::source_location::current()) const {
-        if (&sampler.builder() != &builder()) {
+        auto &owner = builder();
+        if (&sampler.builder() != &owner) {
             throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
                                               .message = "texture and sampler belong to different kernels"}};
         }
-        auto level = detail::as_expr<float>(std::forward<L>(lod));
         const auto location = SourceLocation::current(where);
+        auto position = detail::resource_value<float2>(std::forward<UV>(uv), location);
+        auto level = detail::as_expr<float>(std::forward<L>(lod));
         return detail::materialize<T>(
-            builder(), builder().texture_sample_level(
-                           _parameter, sampler.parameter(), uv.node(), level.node(),
-                           ir::type_of<T>(), location), location);
+            owner, owner.texture_sample_level(
+                       _parameter, sampler.parameter(), position.node(), level.node(),
+                       ir::type_of<T>(), location), location);
     }
+
 };
 
 template<typename T>

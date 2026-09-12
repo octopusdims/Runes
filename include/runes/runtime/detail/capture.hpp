@@ -81,25 +81,27 @@ public:
     explicit CapturedBuffer(ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedBuffer *operator->() const noexcept { return this; }
 
-    template<typename I>
+    template<dsl::detail::ResourceIndexArgument I>
     [[nodiscard]] auto read(I &&index,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::read>(_binding, SourceLocation::current(where));
-        return proxy.read(dsl::detail::as_expr<std::uint32_t>(std::forward<I>(index)), where);
+        return proxy.read(std::forward<I>(index), where);
     }
-    template<typename I, typename V>
+    template<dsl::detail::ResourceIndexArgument I, typename V>
+        requires(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
     void write(I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::write>(_binding, SourceLocation::current(where));
-        proxy.write(dsl::detail::as_expr<std::uint32_t>(std::forward<I>(index)),
+        proxy.write(std::forward<I>(index),
                     std::forward<V>(value), where);
     }
-    template<typename I, typename V>
-        requires(std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>)
+    template<dsl::detail::ResourceIndexArgument I, typename V>
+        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
+                 (dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::read_write>(_binding, SourceLocation::current(where));
-        return proxy.atomic_fetch_add(dsl::detail::as_expr<std::uint32_t>(std::forward<I>(index)),
+        return proxy.atomic_fetch_add(std::forward<I>(index),
                                        std::forward<V>(value), where);
     }
     [[nodiscard]] auto size(
@@ -116,24 +118,26 @@ public:
     explicit CapturedTexture(ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedTexture *operator->() const noexcept { return this; }
 
-    template<typename C>
+    template<dsl::detail::ResourceValueArgument<uint2> C>
     [[nodiscard]] auto read(C &&coordinate,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_texture<T, ir::Access::read>(_binding, SourceLocation::current(where));
-        return proxy.read(dsl::detail::as_expr<uint2>(std::forward<C>(coordinate)), where);
+        return proxy.read(std::forward<C>(coordinate), where);
     }
-    template<typename C, typename V>
+    template<dsl::detail::ResourceValueArgument<uint2> C, typename V>
+        requires(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
     void write(C &&coordinate, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_texture<T, ir::Access::write>(_binding, SourceLocation::current(where));
-        proxy.write(dsl::detail::as_expr<uint2>(std::forward<C>(coordinate)),
+        proxy.write(std::forward<C>(coordinate),
                     std::forward<V>(value), where);
     }
-    template<typename UV, typename L>
+    template<dsl::detail::ResourceValueArgument<float2> UV, typename L>
+        requires(dsl::detail::is_dsl_value_v<L> || std::convertible_to<L, float>)
     [[nodiscard]] auto sample_level(const dsl::SamplerRef &sampler, UV &&uv, L &&lod,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_texture<T, ir::Access::read>(_binding, SourceLocation::current(where));
-        return proxy.sample_level(sampler, dsl::detail::as_expr<float2>(std::forward<UV>(uv)),
+        return proxy.sample_level(sampler, std::forward<UV>(uv),
                                    std::forward<L>(lod), where);
     }
     [[nodiscard]] auto size(

@@ -123,16 +123,40 @@ see [resource creation](runtime.md#resource-creation).
 | `TextureReadWrite<float4>` | `Texture2D<float4>` | `size`, `read`, `write`, subject to backend sampling restrictions |
 | `SamplerRef` | `Sampler` | Passed to a texture sampling operation |
 
-Buffer indices accept unsigned DSL values through `Expr<std::uint32_t>`;
-`read` also accepts convertible host integer indices. `size()` and `read()`
-return device value snapshots. Boolean buffer elements are
+The following argument rules apply equally to explicit proxies (`.` or `->`)
+and captured runtime handles (`->`):
+
+| Operation argument | Host values | DSL values |
+| --- | --- | --- |
+| Buffer `read`, `write`, `atomic_fetch_add` index | Integral types except `bool`, in `[0, UINT32_MAX]` | `UInt`, `Expr<std::uint32_t>` |
+| Private/shared array `read`, `write` index | Same checked integers as buffers | `UInt`, `Expr<std::uint32_t>` |
+| Texture `read`, `write` coordinate | `uint2` | `Var<uint2>`, `Expr<uint2>` |
+| Texture `sample_level` UV | `float2` | `Var<float2>`, `Expr<float2>` |
+| Texture `sample_level` LOD | Literal zero (normally `0.0f`) | Only an expression referring directly to literal zero |
+
+Floating-point indices, `bool`, enums, and other DSL integer types are rejected
+at compile time; use an explicit DSL `cast<std::uint32_t>` when required.
+Negative or overflowing host integers report `invalid_binding` while recording,
+with the resource operation's source location. This checks representability, not
+the allocation's extent: callers must still ensure every executed access is in
+bounds. Host indices and vector coordinates become constant nodes without extra
+local declarations. Write values retain the existing DSL type and host value
+conversion rules.
+
+```cpp
+buffer.write(0, value);
+buffer->atomic_fetch_add(0u, 1u);
+shared.write(0, shared.read(index));
+texture.read(uint2{0u, 0u});
+```
+
+`size()` and `read()` return device value snapshots. Boolean buffer elements are
 unsupported, including boolean vectors. Uniforms support the primitive types,
 including booleans. The public texture format is RGBA32F with `float4` pixels.
-Texture coordinates for read/write accept `Expr<uint2>` or `Var<uint2>`;
-texture `size()` returns x/y extent snapshots and z equal to one.
+Texture `size()` returns x/y extent snapshots and z equal to one.
 
-`texture.sample_level(sampler, uv, lod)` takes `Expr<float2>` normalized
-coordinates and a float LOD. IR validation requires the LOD to be a literal
+`texture.sample_level(sampler, uv, lod)` takes normalized coordinates and a float
+LOD. IR validation requires the LOD to be a literal
 constant equal to `0.0f`; there are no mip chains. Samplers select nearest or
 linear filtering and clamp-to-edge or repeat addressing independently in u/v.
 The backend's texture access rules also apply; see

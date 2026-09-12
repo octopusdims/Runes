@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <runes/dsl/var.hpp>
+#include <runes/dsl/detail/resource_argument.hpp>
 
 namespace runes::dsl {
 
@@ -37,31 +37,28 @@ public:
                                             static_cast<std::uint32_t>(N),
                                             std::move(name))}, _context{_builder->function_ptr()} {}
 
+    template<detail::ResourceIndexArgument I>
     [[nodiscard]] Var<T> read(
-        const Expr<std::uint32_t> &index,
+        I &&index,
         const std::source_location &where = std::source_location::current()) const {
-        if (&index.builder() != &builder()) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                .message = "array belongs to a different recording context"}};
-        }
-        return detail::materialize<T>(*_builder,
-                       _builder->private_read(_allocation, index.node(),
-                                              ir::type_of<T>(),
-                                              SourceLocation::current(where)));
+        const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto offset = detail::resource_index(std::forward<I>(index), location);
+        return detail::materialize<T>(owner,
+            owner.private_read(_allocation, offset.node(), ir::type_of<T>(), location), location);
     }
 
-    template<typename V>
+    template<detail::ResourceIndexArgument I, typename V>
         requires(detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
-    void write(const Expr<std::uint32_t> &index, V &&value,
+    void write(I &&index, V &&value,
                const std::source_location &where = std::source_location::current()) const {
-        if (&index.builder() != &builder()) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                .message = "array belongs to a different recording context"}};
-        }
+        const auto location = SourceLocation::current(where);
+        auto &owner = builder();
+        auto offset = detail::resource_index(std::forward<I>(index), location);
         auto expression = detail::as_expr<T>(std::forward<V>(value));
-        _builder->private_write(_allocation, index.node(), expression.node(),
-                                SourceLocation::current(where));
+        owner.private_write(_allocation, offset.node(), expression.node(), location);
     }
+
 };
 
 
