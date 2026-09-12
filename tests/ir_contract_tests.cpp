@@ -42,18 +42,54 @@ void invalid_scopes() {
         output.write(def(0u), *escaped);
     };
     check(loop.build_error().has_value(), "loop induction escaped its scope");
-    Kernel1D valid = [](BufferWrite<std::uint32_t> output) {
-        UInt value = 1u;
-        output.write(def(0u), value + 2u);
-    };
-    auto early = valid.ir_function();
-    std::swap(early.blocks[0].statements[0], early.blocks[0].statements[1]);
-    check(!ir::validate(early), "use before declaration escaped validation");
-    auto cycle = valid.ir_function();
-    for (auto &node : cycle.nodes) {
-        if (node.kind == ir::NodeKind::binary) { node.operands[0] = node.id; break; }
+    // Both arguments in output.write(def(0u), value + 2u) record declarations.
+    // Exercise both orders explicitly instead of relying on C++ argument evaluation order.
+    for (bool index_first : {true, false}) {
+        Kernel1D valid = [index_first](BufferWrite<std::uint32_t> output) {
+            UInt value = 1u;
+            if (index_first) {
+                auto index = def(0u);
+                auto result = value + 2u;
+                output.write(index, result);
+            } else {
+                auto result = value + 2u;
+                auto index = def(0u);
+                output.write(index, result);
+            }
+        };
+        check(!valid.build_error(), "use-before-declaration source kernel is invalid");
+        require(ir::validate(valid.ir_function()));
+        auto early = valid.ir_function();
+        const auto addition = std::find_if(early.nodes.begin(), early.nodes.end(), [](const auto &node) {
+            return node.kind == ir::NodeKind::binary && node.binary == ir::BinaryOp::add;
+        });
+        check(addition != early.nodes.end(), "source kernel did not record the addition");
+        const auto addition_id = addition->id;
+        const auto value_id = addition->operands[0];
+        check(early.node(value_id).kind == ir::NodeKind::local,
+              "addition does not depend on the source local");
+        auto &statements = early.block(early.entry_block).statements;
+        const auto declaration = std::find_if(statements.begin(), statements.end(), [value_id](const auto &statement) {
+            return statement.kind == ir::StatementKind::declare_local && statement.operands[0] == value_id;
+        });
+        const auto use = std::find_if(statements.begin(), statements.end(), [addition_id](const auto &statement) {
+            return statement.kind == ir::StatementKind::declare_local && statement.operands[1] == addition_id;
+        });
+        check(declaration != statements.end() && use != statements.end() && declaration < use,
+              "source kernel did not declare the local before its dependent initializer");
+        std::iter_swap(declaration, use);
+        const auto invalid = ir::validate(early);
+        check(!invalid && invalid.error().code == ErrorCode::invalid_program &&
+                  invalid.error().node_id == value_id,
+              "use before declaration did not reject the expected local");
+        check(!codegen::compile_msl(early), "MSL accepted a use before declaration");
+#ifdef RUNES_TEST_VULKAN
+        check(!codegen::compile_spirv(early), "SPIR-V accepted a use before declaration");
+#endif
+        auto cycle = valid.ir_function();
+        cycle.node(addition_id).operands[0] = addition_id;
+        check(!ir::validate(cycle), "expression cycle escaped validation");
     }
-    check(!ir::validate(cycle), "expression cycle escaped validation");
 }
 
 void entry_returns() {
