@@ -1,18 +1,33 @@
 #include "msl_expression.hpp"
+#include <algorithm>
 #include <bit>
+#include <charconv>
 #include <iomanip>
+#include <limits>
 
 namespace runes::codegen::detail {
 
 std::string MslLocals::declarations(std::size_t depth) const {
-    std::ostringstream out;
+    const auto count = std::count(_used.begin(), _used.end(), true);
+    if (count == 0) { return {}; }
+    const std::string indent(depth * 4u, ' ');
+    constexpr auto id_digits = std::numeric_limits<ir::NodeId>::digits10 + 1u;
+    std::string out;
+    // A value type is at most "float4x4", followed by " v", the id and "{};\n".
+    out.reserve(static_cast<std::size_t>(count) * (indent.size() + 14u + id_digits));
     for (std::size_t id = 0; id < _used.size(); ++id) {
         if (_used[id]) {
-            out << std::string(depth * 4u, ' ') << msl_type(_function.nodes[id].type)
-                << " v" << id << "{};\n";
+            char digits[id_digits];
+            const auto number = std::to_chars(digits, digits + id_digits,
+                                              static_cast<ir::NodeId>(id));
+            out.append(indent);
+            out.append(msl_type(_function.nodes[id].type));
+            out.append(" v");
+            out.append(digits, number.ptr);
+            out.append("{};\n");
         }
     }
-    return out.str();
+    return out;
 }
 
 [[nodiscard]] std::string msl_type(ir::Type type) {
