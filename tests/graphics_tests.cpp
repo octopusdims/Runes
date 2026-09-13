@@ -1,5 +1,6 @@
 #include <runes/graphics.hpp>
 #include "backend_device.hpp"
+#include "msl_local_cases.hpp"
 
 #include <array>
 #include <cmath>
@@ -193,41 +194,50 @@ int main(int argc, char **argv) {
     }
 
     // Test both raster stages independently; the other stage only passes color through.
-    for (bool in_vertex : {true, false}) {
-        auto control_vertex = make_vertex_shader<VertexInputs, VertexOutputs>(
-            [in_vertex](VertexInput<VertexInputs> input, VertexOutput<VertexOutputs> output) {
-                const auto position = input.get<0u>();
-                output.position(dsl::make_float4(dsl::extract<0u>(position),
-                                                 dsl::extract<1u>(position), 0.0f, 1.0f));
-                if (in_vertex) { output.set<0u>(control_flow_color()); }
-                else { output.set<0u>(input.get<1u>()); }
-            });
-        auto control_fragment = make_fragment_shader<FragmentInputs, FragmentOutputs>(
-            [in_vertex](FragmentInput<FragmentInputs> input, FragmentOutput<FragmentOutputs> output) {
-                if (in_vertex) { output.color(input.get<0u>()); }
-                else { output.color(control_flow_color()); }
-            });
-        auto control_pipeline = require(device.compile<Vertex>(
-            control_vertex, control_fragment, layout,
-            PipelineDesc{.cull = CullMode::none, .blend = BlendState{.enabled = false}}),
-            "compile raster control-flow pipeline");
-        auto control_target = device.create_render_target(32u, 32u);
-        RenderEncoder control_encoder;
-        require(control_encoder.begin_pass(control_target), "begin raster control-flow pass");
-        require(control_encoder.draw_indexed(
-            control_pipeline.bind(vertex_buffer, index_buffer), 3u), "draw raster control-flow triangle");
-        require(control_encoder.end_pass(), "end raster control-flow pass");
-        require(require(device.submit(std::move(control_encoder)),
-                        "submit raster control-flow pass").wait(), "wait raster control-flow pass");
-        const auto control_pixels = require(control_target.download(), "read raster control-flow target");
-        const auto actual = control_pixels[16u * 32u + 16u];
-        const float4 expected{4.0f, 12.0f, 332.0f, 31.0f};
-        for (std::size_t channel = 0; channel < 4u; ++channel) {
-            if (!(std::abs(actual[channel] - expected[channel]) < 0.001f)) {
-                std::cerr << (in_vertex ? "vertex" : "fragment")
-                          << " control-flow readback was {" << actual[0] << ',' << actual[1]
-                          << ',' << actual[2] << ',' << actual[3] << "}, expected {4,12,332,31}\n";
-                return 1;
+    for (bool lifetimes : {false, true}) {
+        for (bool in_vertex : {true, false}) {
+            auto control_vertex = make_vertex_shader<VertexInputs, VertexOutputs>(
+                [in_vertex, lifetimes](VertexInput<VertexInputs> input, VertexOutput<VertexOutputs> output) {
+                    const auto position = input.get<0u>();
+                    output.position(dsl::make_float4(dsl::extract<0u>(position),
+                                                     dsl::extract<1u>(position), 0.0f, 1.0f));
+                    if (in_vertex) {
+                        if (lifetimes) { output.set<0u>(tests::local_lifetime_values()); }
+                        else { output.set<0u>(control_flow_color()); }
+                    }
+                    else { output.set<0u>(input.get<1u>()); }
+                });
+            auto control_fragment = make_fragment_shader<FragmentInputs, FragmentOutputs>(
+                [in_vertex, lifetimes](FragmentInput<FragmentInputs> input, FragmentOutput<FragmentOutputs> output) {
+                    if (in_vertex) { output.color(input.get<0u>()); }
+                    else if (lifetimes) { output.color(tests::local_lifetime_values()); }
+                    else { output.color(control_flow_color()); }
+                });
+            auto control_pipeline = require(device.compile<Vertex>(
+                control_vertex, control_fragment, layout,
+                PipelineDesc{.cull = CullMode::none, .blend = BlendState{.enabled = false}}),
+                "compile raster control-flow pipeline");
+            auto control_target = device.create_render_target(32u, 32u);
+            RenderEncoder control_encoder;
+            require(control_encoder.begin_pass(control_target), "begin raster control-flow pass");
+            require(control_encoder.draw_indexed(
+                control_pipeline.bind(vertex_buffer, index_buffer), 3u), "draw raster control-flow triangle");
+            require(control_encoder.end_pass(), "end raster control-flow pass");
+            require(require(device.submit(std::move(control_encoder)),
+                            "submit raster control-flow pass").wait(), "wait raster control-flow pass");
+            const auto control_pixels = require(control_target.download(), "read raster control-flow target");
+            const auto actual = control_pixels[16u * 32u + 16u];
+            const auto expected = lifetimes ? float4{0.0f, 12.0f, 18.0f, 4.0f}
+                                            : float4{4.0f, 12.0f, 332.0f, 31.0f};
+            for (std::size_t channel = 0; channel < 4u; ++channel) {
+                if (!(std::abs(actual[channel] - expected[channel]) < 0.001f)) {
+                    std::cerr << (in_vertex ? "vertex" : "fragment")
+                              << " control-flow readback was {" << actual[0] << ',' << actual[1]
+                              << ',' << actual[2] << ',' << actual[3] << "}, expected {"
+                              << expected[0] << ',' << expected[1] << ',' << expected[2]
+                              << ',' << expected[3] << "}\n";
+                    return 1;
+                }
             }
         }
     }

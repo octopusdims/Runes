@@ -299,6 +299,16 @@ and graph growth. `runes.dsl_value`, `runes.dsl_control_flow`, `runes.callable`,
 and `runes.capture` cover the higher-level value, return and ownership contracts;
 enabled backend variants run the same behavior through native lowering.
 
+### Numeric local declarations
+
+MSL declares ordinary numeric locals at function entry to work around a
+suspected Metal compiler miscompilation of loop exits across declarations.
+Only declarations move: initialization, zero resets on loop reentry, loop
+indices and atomic effects stay at their recorded execution points. Compute,
+vertex and fragment emission share this policy. The native compiler cause
+is not established; the control-flow and local-lifetime regression tests
+preserve the required behavior independently of that diagnosis.
+
 ## Extending the implementation
 
 For a new language operation, update the public recording interface, builder,

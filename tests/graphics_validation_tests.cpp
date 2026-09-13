@@ -2,6 +2,7 @@
 #include <runes/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <iostream>
@@ -58,11 +59,19 @@ void require_error(std::expected<void, Error> result, ErrorCode code, const char
 }
 
 void branch_condition_codegen() {
-    const auto record = [] {
+    const auto record = [](auto buffer) {
         UInt value = 1u, result = 0u;
         if_else(value == 1u, [&] { result = 1u; }, [&] { result = 2u; });
         auto assigned = def(true);
         if_(assigned, [&] { assigned = false; });
+        for_(2u, [&](auto index) {
+            UInt reset;
+            result += reset;
+            reset = 17u;
+            if_(index == 0u, [&] { continue_(); });
+            const auto previous = buffer.atomic_fetch_add(0u, 1u);
+            result += previous;
+        });
         return result;
     };
     const auto check_source = [](const ir::Function &function, std::string_view source) {
@@ -73,39 +82,99 @@ void branch_condition_codegen() {
             }
         }
         if (conditions.size() != 2u) { throw std::runtime_error{"missing recorded branch conditions"}; }
-        // Check the generated workaround itself even on hosts without Metal.
-        // The second declaration must survive: its branch assigns to it.
-        const auto fused = "v" + std::to_string(conditions[0]);
-        const auto retained = "v" + std::to_string(conditions[1]);
-        if (source.contains("bool " + fused + " =") || source.contains("if (" + fused + ")") ||
-            !source.contains("bool " + retained + " =") || !source.contains("if (" + retained + ")")) {
-            throw std::runtime_error{"MSL did not fuse the single-use condition or lost an assigned local"};
+        // Both the single-use and assigned conditions retain their snapshots.
+        for (auto condition : conditions) {
+            const auto name = "v" + std::to_string(condition);
+            if (!source.contains("bool " + name + "{};") ||
+                !source.contains(name + " = ") || !source.contains("if (" + name + ")")) {
+                throw std::runtime_error{"MSL lost a condition declaration, assignment, or snapshot read"};
+            }
+        }
+
+        std::vector<ir::NodeId> locals;
+        std::vector<ir::NodeId> zero_initialized;
+        unsigned for_count = 0u, atomic_count = 0u;
+        const auto visit = [&](auto &&self, ir::BlockId id) -> void {
+            for (const auto &statement : function.block(id).statements) {
+                if (statement.kind == ir::StatementKind::declare_local) {
+                    locals.push_back(statement.operands[0]);
+                    if (statement.operands[1] == ir::invalid_node) {
+                        zero_initialized.push_back(statement.operands[0]);
+                    }
+                } else if (statement.kind == ir::StatementKind::for_) {
+                    ++for_count;
+                    locals.push_back(statement.operands[0]);
+                } else if (statement.kind == ir::StatementKind::expression &&
+                           function.node(statement.operands[0]).kind == ir::NodeKind::atomic_fetch_add) {
+                    ++atomic_count;
+                    locals.push_back(statement.operands[0]);
+                }
+                if (statement.body != ir::invalid_block) { self(self, statement.body); }
+                if (statement.else_body != ir::invalid_block) { self(self, statement.else_body); }
+            }
+        };
+        visit(visit, function.entry_block);
+        if (!for_count || !atomic_count || zero_initialized.empty()) {
+            throw std::runtime_error{"declaration regression did not record all declaration paths"};
+        }
+        auto first_assignment = source.size();
+        for (auto local : locals) {
+            const auto name = "v" + std::to_string(local);
+            const auto assignment = source.find(name + " = ");
+            if (assignment == std::string_view::npos) {
+                throw std::runtime_error{"MSL lost a local's original initialization or atomic operation"};
+            }
+            first_assignment = std::min(first_assignment, assignment);
+        }
+        for (auto local : locals) {
+            const auto declaration = " v" + std::to_string(local) + "{};";
+            const auto position = source.find(declaration);
+            if (position == std::string_view::npos || position >= first_assignment ||
+                source.find(declaration, position + declaration.size()) != std::string_view::npos) {
+                throw std::runtime_error{"MSL local was not declared exactly once before function statements"};
+            }
+        }
+        for (auto local : zero_initialized) {
+            const auto assignment = source.find("v" + std::to_string(local) + " = ");
+            const auto line = source.substr(assignment, source.find('\n', assignment) - assignment);
+            if (!line.contains("{};")) {
+                throw std::runtime_error{"MSL default initialization did not reset at its original statement"};
+            }
+        }
+        if (source.contains("for (uint v") || source.contains("auto v")) {
+            throw std::runtime_error{"MSL still declares induction or atomic values inside control flow"};
         }
     };
-    Kernel1D compute = [record](BufferWrite<std::uint32_t> output) { output.write(0u, record()); };
+    Kernel1D compute = [record](BufferReadWrite<std::uint32_t> output) { output.write(0u, record(output)); };
     check_source(compute.ir_function(), require(codegen::compile_msl(compute.ir_function())).source);
 
-    // Validation and emission ignore unreachable statements. Counting their
-    // references must not index past the node array (empty in this example).
+    // Collect only emitted declarations: unreachable statements may contain
+    // operands that validation deliberately does not inspect.
     Kernel1D empty = [] {};
     auto unreachable = empty.ir_function();
     unreachable.blocks.push_back(ir::Block{
         .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
-        .statements = {ir::Statement{.kind = ir::StatementKind::expression,
-            .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
+        .statements = {
+            ir::Statement{.kind = ir::StatementKind::expression,
+                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
+            ir::Statement{.kind = ir::StatementKind::declare_local,
+                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
+            ir::Statement{.kind = ir::StatementKind::for_,
+                .operands = {0u, 0u, 0u, 0u}}}});
     require(ir::validate(unreachable));
     (void)require(codegen::compile_msl(unreachable));
 
     using Positions = StageIO<Position>;
     using Colors = StageIO<Color<0, float4>>;
-    auto vertex = make_vertex_shader<EmptyIO, Positions>(
-        [record](VertexInput<EmptyIO>, VertexOutput<Positions> output) {
-            const auto value = cast<float>(record());
+    using LocalResources = ResourceContract<Resource<"data", BufferReadWrite<std::uint32_t>>>;
+    auto vertex = make_vertex_shader<EmptyIO, Positions, LocalResources>(
+        [record](VertexInput<EmptyIO>, VertexOutput<Positions> output, auto resources) {
+            const auto value = cast<float>(record(resources.template get<"data">()));
             output.position(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
         });
-    auto fragment = make_fragment_shader<EmptyIO, Colors>(
-        [record](FragmentInput<EmptyIO>, FragmentOutput<Colors> output) {
-            const auto value = cast<float>(record());
+    auto fragment = make_fragment_shader<EmptyIO, Colors, LocalResources>(
+        [record](FragmentInput<EmptyIO>, FragmentOutput<Colors> output, auto resources) {
+            const auto value = cast<float>(record(resources.template get<"data">()));
             output.color(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
         });
     const auto msl = require(graphics::detail::compile_graphics_msl(

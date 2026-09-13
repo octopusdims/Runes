@@ -4,42 +4,15 @@
 
 namespace runes::codegen::detail {
 
-MslIfFusion::MslIfFusion(const ir::Function &function)
-    : _function{function}, _references(function.nodes.size()) {
-    const auto count = [&](ir::NodeId id) {
-        // Unreachable blocks need not have validated statement operands.
-        if (id < _references.size()) { ++_references[id]; }
-    };
-    // Count the whole graph conservatively, including unreachable references.
-    // Assignment targets count too: removing their declaration would be invalid.
-    for (const auto &node : function.nodes) {
-        for (auto operand : node.operands) { count(operand); }
-    }
-    for (const auto &block : function.blocks) {
-        for (const auto &statement : block.statements) {
-            for (std::size_t i = 0; i < statement.operands.size(); ++i) {
-                if (statement.kind == ir::StatementKind::declare_local && i == 0u) {
-                    continue;
-                }
-                count(statement.operands[i]);
-            }
+std::string MslLocals::declarations(std::size_t depth) const {
+    std::ostringstream out;
+    for (std::size_t id = 0; id < _used.size(); ++id) {
+        if (_used[id]) {
+            out << std::string(depth * 4u, ' ') << msl_type(_function.nodes[id].type)
+                << " v" << id << "{};\n";
         }
     }
-}
-
-ir::NodeId MslIfFusion::initializer(const ir::Statement &declaration,
-                                   const ir::Statement &next) const {
-    if (declaration.kind != ir::StatementKind::declare_local ||
-        next.kind != ir::StatementKind::if_ ||
-        declaration.operands[1] == ir::invalid_node) {
-        return ir::invalid_node;
-    }
-    const auto local = declaration.operands[0];
-    if (next.operands[0] != local || _references[local] != 1u ||
-        _function.node(local).type != ir::type_of<bool>()) {
-        return ir::invalid_node;
-    }
-    return declaration.operands[1];
+    return out.str();
 }
 
 [[nodiscard]] std::string msl_type(ir::Type type) {

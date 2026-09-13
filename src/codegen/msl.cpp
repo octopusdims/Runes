@@ -18,7 +18,7 @@ private:
     std::ostringstream _out;
     std::optional<Error> _error;
     detail::MslExpressions _expressions;
-    detail::MslIfFusion _if_fusion{_function};
+    detail::MslLocals _locals{_function};
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -35,11 +35,12 @@ private:
     }
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
+        _locals.add(node.id);
         const auto atomic_type = node.type.scalar == ir::ScalarKind::i32
                                      ? "atomic_int"
                                      : "atomic_uint";
         indent(depth);
-        _out << "auto v" << node.id << " = atomic_fetch_add_explicit((device "
+        _out << "v" << node.id << " = atomic_fetch_add_explicit((device "
              << atomic_type << " *)(arg" << node.index << " + "
              << expression(node.operands[0]) << "), "
              << expression(node.operands[1]) << ", memory_order_relaxed);\n";
@@ -47,24 +48,17 @@ private:
 
     void emit_block(ir::BlockId id, std::size_t depth) {
         const auto &statements = _function.block(id).statements;
-        for (std::size_t i = 0; i < statements.size(); ++i) {
-            const auto &statement = statements[i];
-            if (i + 1u < statements.size() &&
-                _if_fusion.initializer(statement, statements[i + 1u]) != ir::invalid_node) {
-                continue;
-            }
-            const auto fused = i == 0u ? ir::invalid_node
-                : _if_fusion.initializer(statements[i - 1u], statement);
+        for (const auto &statement : statements) {
             source_comment(statement.location, depth);
             switch (statement.kind) {
                 case ir::StatementKind::declare_local:
+                    _locals.add(statement.operands[0]);
                     indent(depth);
-                    _out << msl_type(_function.node(statement.operands[0]).type)
-                         << " v" << statement.operands[0];
+                    _out << "v" << statement.operands[0] << " = ";
                     if (statement.operands[1] != ir::invalid_node) {
-                        _out << " = " << expression(statement.operands[1]);
+                        _out << expression(statement.operands[1]);
                     } else {
-                        _out << "{}";
+                        _out << msl_type(_function.node(statement.operands[0]).type) << "{}";
                     }
                     _out << ";\n";
                     break;
@@ -106,8 +100,7 @@ private:
                     break;
                 case ir::StatementKind::if_:
                     indent(depth);
-                    _out << "if (" << expression(fused != ir::invalid_node
-                        ? fused : statement.operands[0]) << ") {\n";
+                    _out << "if (" << expression(statement.operands[0]) << ") {\n";
                     emit_block(statement.body, depth + 1u);
                     indent(depth);
                     _out << '}';
@@ -120,8 +113,9 @@ private:
                     _out << '\n';
                     break;
                 case ir::StatementKind::for_:
+                    _locals.add(statement.operands[0]);
                     indent(depth);
-                    _out << "for (uint v" << statement.operands[0] << " = "
+                    _out << "for (v" << statement.operands[0] << " = "
                          << expression(statement.operands[1]) << "; v"
                          << statement.operands[0] << " < "
                          << expression(statement.operands[2]) << "; v"
@@ -249,7 +243,7 @@ public:
         emit_block(_function.entry_block, 1u);
         _out << "}\n";
         if (_error) { return std::unexpected(*_error); }
-        return prefix + _expressions.declarations(1u) + _out.str();
+        return prefix + _locals.declarations(1u) + _expressions.declarations(1u) + _out.str();
     }
 };
 

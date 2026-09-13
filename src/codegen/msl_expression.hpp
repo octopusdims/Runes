@@ -10,17 +10,19 @@ namespace runes::codegen::detail {
 
 [[nodiscard]] std::string msl_type(ir::Type type);
 
-// Fuse only an adjacent, single-use bool declaration into its if condition.
-// This avoids a suspected Metal compiler miscompilation of nested loop exits
-// without moving snapshots across statements or changing repeated loop tests.
-class MslIfFusion {
+// Declare ordinary numeric locals at function entry to avoid a suspected Metal
+// compiler miscompilation of loop exits across declarations. Register only locals
+// encountered during emission: unreachable statement operands may be unvalidated.
+// Initialization, including zero initialization on loop reentry, stays in place.
+class MslLocals {
     const ir::Function &_function;
-    std::vector<std::size_t> _references;
+    std::vector<bool> _used;
 
 public:
-    explicit MslIfFusion(const ir::Function &function);
-    [[nodiscard]] ir::NodeId initializer(const ir::Statement &declaration,
-                                         const ir::Statement &next) const;
+    explicit MslLocals(const ir::Function &function)
+        : _function{function}, _used(function.nodes.size()) {}
+    void add(ir::NodeId id) { _used[id] = true; }
+    [[nodiscard]] std::string declarations(std::size_t depth) const;
 };
 
 // Shared by compute and raster. Each use emits a sequenced comma expression,

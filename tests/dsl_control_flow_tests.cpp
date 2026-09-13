@@ -1,4 +1,5 @@
 #include "backend_device.hpp"
+#include "msl_local_cases.hpp"
 
 #include <array>
 #include <iostream>
@@ -181,6 +182,44 @@ void branch_predicate_effects(Device &device) {
                  "each branch predicate must evaluate its atomic effect exactly once");
 }
 
+void local_lifetimes(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        const auto values = tests::local_lifetime_values();
+        output.write(0u, cast<std::uint32_t>(dsl::extract<0u>(values)));
+        output.write(1u, cast<std::uint32_t>(dsl::extract<1u>(values)));
+        output.write(2u, cast<std::uint32_t>(dsl::extract<2u>(values)));
+        output.write(3u, cast<std::uint32_t>(dsl::extract<3u>(values)));
+    };
+    check_values(run(device, kernel, 4), {0u, 12u, 18u, 4u},
+                 "local initialization or integer-condition loop changed across iterations");
+}
+
+void snapshots_and_atomic_lifetimes(Device &device) {
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> output) {
+        output.write(0u, 7u);
+        const auto snapshot = output.read(0u);
+        output.write(0u, 99u);
+        output.write(1u, snapshot);
+        output.write(2u, 0u);
+        UInt old_sum = 0u, reused_sum = 0u;
+        for_(4u, [&](auto iteration) {
+            if_(iteration == 1u, [&] { continue_(); });
+            const auto previous = output.atomic_fetch_add(2u, 1u);
+            old_sum += previous;
+            reused_sum += previous + previous;
+        });
+        // A declaration at function entry must not execute this skipped effect.
+        if_(def(false), [&] {
+            const auto skipped = output.atomic_fetch_add(2u, 100u);
+            old_sum += skipped;
+        });
+        output.write(3u, old_sum);
+        output.write(4u, reused_sum);
+    };
+    check_values(run(device, kernel, 5), {99u, 7u, 3u, 3u, 6u},
+                 "buffer snapshots or atomic execution counts changed when declarations moved");
+}
+
 void for_bounds_are_snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
         UInt begin = 2u, end = 5u, iterations = 0u, sum = 0u;
@@ -241,6 +280,8 @@ int main(int argc, char **argv) {
         nested_continue_and_break(*selected);
         branch_condition_values(*selected);
         branch_predicate_effects(*selected);
+        local_lifetimes(*selected);
+        snapshots_and_atomic_lifetimes(*selected);
         for_bounds_are_snapshots(*selected);
         eager_boolean_values(*selected);
         std::cout << "DSL predicate, snapshot bounds and nested control flow passed\n";

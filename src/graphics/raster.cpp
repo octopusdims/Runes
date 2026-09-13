@@ -41,7 +41,7 @@ private:
     std::ostringstream &_out;
     std::optional<Error> &_error;
     codegen::detail::MslExpressions _expressions;
-    codegen::detail::MslIfFusion _if_fusion{_function};
+    codegen::detail::MslLocals _locals{_function};
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -65,10 +65,11 @@ private:
     [[nodiscard]] std::string expression(ir::NodeId id) { return _expressions.expression(id); }
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
+        _locals.add(node.id);
         indent(depth);
         const auto type = node.type.scalar == ir::ScalarKind::i32
                               ? "atomic_int" : "atomic_uint";
-        _out << "auto v" << node.id
+        _out << "v" << node.id
              << " = atomic_fetch_add_explicit((device " << type << " *)(arg"
              << node.index << " + " << expression(node.operands[0]) << "), "
              << expression(node.operands[1])
@@ -81,18 +82,13 @@ public:
         : _function{function}, _layout{layout}, _out{out}, _error{error},
           _expressions{function, error, [this](const auto &node) { return stage_input(node); }} {}
 
-    std::string declarations(std::size_t depth) const { return _expressions.declarations(depth); }
+    std::string declarations(std::size_t depth) const {
+        return _locals.declarations(depth) + _expressions.declarations(depth);
+    }
 
     void emit_block(ir::BlockId block, std::size_t depth) {
         const auto &statements = _function.block(block).statements;
-        for (std::size_t i = 0; i < statements.size(); ++i) {
-            const auto &statement = statements[i];
-            if (i + 1u < statements.size() &&
-                _if_fusion.initializer(statement, statements[i + 1u]) != ir::invalid_node) {
-                continue;
-            }
-            const auto fused = i == 0u ? ir::invalid_node
-                : _if_fusion.initializer(statements[i - 1u], statement);
+        for (const auto &statement : statements) {
             if (!statement.location.file.empty()) {
                 indent(depth);
                 _out << "// " << statement.location.file << ':'
@@ -100,13 +96,13 @@ public:
             }
             switch (statement.kind) {
                 case ir::StatementKind::declare_local:
+                    _locals.add(statement.operands[0]);
                     indent(depth);
-                    _out << msl_type(_function.node(statement.operands[0]).type)
-                         << " v" << statement.operands[0];
-                    if (statement.operands[1] == ir::invalid_node) {
-                        _out << "{}";
+                    _out << "v" << statement.operands[0] << " = ";
+                    if (statement.operands[1] != ir::invalid_node) {
+                        _out << expression(statement.operands[1]);
                     } else {
-                        _out << " = " << expression(statement.operands[1]);
+                        _out << msl_type(_function.node(statement.operands[0]).type) << "{}";
                     }
                     _out << ";\n";
                     break;
@@ -149,8 +145,7 @@ public:
                     break;
                 case ir::StatementKind::if_:
                     indent(depth);
-                    _out << "if (" << expression(fused != ir::invalid_node
-                        ? fused : statement.operands[0]) << ") {\n";
+                    _out << "if (" << expression(statement.operands[0]) << ") {\n";
                     emit_block(statement.body, depth + 1u);
                     indent(depth);
                     _out << '}';
@@ -163,8 +158,9 @@ public:
                     _out << '\n';
                     break;
                 case ir::StatementKind::for_:
+                    _locals.add(statement.operands[0]);
                     indent(depth);
-                    _out << "for (uint v" << statement.operands[0] << " = "
+                    _out << "for (v" << statement.operands[0] << " = "
                          << expression(statement.operands[1]) << "; v"
                          << statement.operands[0] << " < "
                          << expression(statement.operands[2]) << "; v"
