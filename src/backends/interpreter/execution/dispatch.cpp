@@ -5,8 +5,8 @@
 namespace runes::interpreter::internal {
 
 [[nodiscard]] std::expected<void, Error>
-execute_group(const detail::DispatchCommand &command, DispatchSize group_id) {
-    const auto &function = *command.pipeline->function;
+execute_group(const ExecutionRequest &command, DispatchSize group_id) {
+    const auto &function = command.function;
     GroupMemory shared;
     for (const auto &allocation : function.shared_allocations) {
         shared.allocations.emplace_back(allocation.count, zero(allocation.element_type));
@@ -68,11 +68,7 @@ execute_group(const detail::DispatchCommand &command, DispatchSize group_id) {
 }
 
 [[nodiscard]] std::expected<void, Error>
-execute_dispatch(const detail::DispatchCommand &command) {
-    if (command.pipeline->backend != detail::BackendKind::interpreter) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "pipeline belongs to a different backend"});
-    }
+execute_dispatch(const ExecutionRequest &command) {
     const DispatchSize groups{
         1u + (command.dispatch.x - 1u) / command.threadgroup.x,
         1u + (command.dispatch.y - 1u) / command.threadgroup.y,

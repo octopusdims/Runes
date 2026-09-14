@@ -2,7 +2,8 @@
 
 #include "value.hpp"
 #include "../../../ir/evaluation_cache.hpp"
-#include <runes/runtime/rhi/command.hpp>
+#include "bindings.hpp"
+#include <runes/runtime/rhi/pipeline.hpp>
 #include <optional>
 
 namespace runes::interpreter::internal {
@@ -13,7 +14,7 @@ struct GroupMemory {
 
 struct LaneContext {
     const ir::Function *function{nullptr};
-    const std::vector<detail::ResourceBinding> *bindings{nullptr};
+    const std::vector<BindingView> *bindings{nullptr};
     DispatchSize dispatch{};
     ThreadgroupSize group_size{};
     DispatchSize global_id{};

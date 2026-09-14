@@ -28,7 +28,9 @@ subclasses, `InterpreterPipeline`, and `InterpreterStream`. A compiled pipeline
 retains validated semantic IR and a textual dump. It does not generate native
 CPU code and ignores `CompileOptions::fast_math`.
 
-`CpuBuffer` and `CpuTexture` own byte vectors exposed through `host_bytes()`.
+`CpuBuffer` and `CpuTexture` own private byte vectors. Commands validate concrete
+CPU resource types and resolve borrowed storage views before evaluation; RHI
+resource states do not expose CPU storage methods.
 Evaluation uses typed internal values, separate local/effect state, per-lane
 private arrays and per-group shared arrays. Storage reads/writes adapt host
 vector, matrix and bool-uniform layout to internal components.
@@ -229,7 +231,7 @@ Implement `DeviceImpl` with these obligations:
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
 Every allocated `ResourceState` must set `owner` and `device_id` consistently.
 `BufferState` additionally needs type/element size/count; textures need extent,
-format and semantic type. Host-only implementations may expose `host_bytes()`;
+format and semantic type. Host-only implementations keep byte storage private;
 GPU implementations keep native storage in subclasses. `PipelineImpl` must
 retain its owner, device ID, backend kind, function and generated representation;
 backends using physical reflection must store their compile result's layout.

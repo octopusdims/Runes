@@ -51,6 +51,7 @@ add_library(runes_interpreter
     src/backends/interpreter/execution/value.cpp
     src/backends/interpreter/runtime/command.cpp
     src/backends/interpreter/runtime/device.cpp
+    src/backends/interpreter/runtime/resource.cpp
     src/backends/interpreter/runtime/stream.cpp)
 add_library(Runes::Interpreter ALIAS runes_interpreter)
 target_link_libraries(runes_interpreter PUBLIC Runes::Runtime)

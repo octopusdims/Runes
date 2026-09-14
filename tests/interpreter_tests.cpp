@@ -1,4 +1,5 @@
 #include <runes/interpreter.hpp>
+#include "../src/backends/interpreter/runtime/command.hpp"
 #include <array>
 #include <iostream>
 #include <limits>
@@ -14,6 +15,22 @@ void require(std::expected<void, Error> r) {
     if (!r) throw std::runtime_error(r.error().describe());
 }
 void check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
+
+void reject_non_cpu_storage() {
+    auto buffer = std::make_shared<detail::BufferState>();
+    auto texture = std::make_shared<detail::TextureState>();
+    auto readback = std::make_shared<detail::ReadbackState>();
+    for (detail::RecordedCommand command : {
+            detail::RecordedCommand{detail::BufferUploadCommand{buffer,0,{std::byte{1}}}},
+            detail::RecordedCommand{detail::BufferDownloadCommand{buffer,0,readback}},
+            detail::RecordedCommand{detail::BufferCopyCommand{buffer,buffer,0,0,0}},
+            detail::RecordedCommand{detail::TextureUploadCommand{texture,{std::byte{1}}}},
+            detail::RecordedCommand{detail::TextureDownloadCommand{texture,readback}}}) {
+        auto result = interpreter::internal::execute_command(command);
+        check(!result && result.error().code == ErrorCode::invalid_binding,
+              "non-CPU storage was accepted by the interpreter");
+    }
+}
 
 void empty_segments(Device &device) {
     Kernel1D empty = [] {};
@@ -111,7 +128,7 @@ void storage_isolation(Device &device) {
 int main() {
     try {
         auto device = interpreter::create_device();
-        empty_segments(device); partial_groups(device); storage_isolation(device);
+        reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
         std::cout << "interpreter execution contracts passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

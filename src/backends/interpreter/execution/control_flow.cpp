@@ -35,8 +35,8 @@ execute_statement(const ir::Statement &statement, LaneContext &context) {
             ir::Node synthetic{.id = statement.operands[1], .location = statement.location};
             auto index = checked_index(*index_value, buffer.count, synthetic);
             if (!index) { return std::unexpected(index.error()); }
-            std::scoped_lock lock{buffer.mutex};
-            std::memcpy(buffer.host_bytes().data() + *index * buffer.element_size,
+            std::scoped_lock lock{*buffer.mutex};
+            std::memcpy(buffer.storage.data() + *index * buffer.element_size,
                         value->words.data(), buffer.element_size);
             return Signal::none;
         }
@@ -54,8 +54,8 @@ execute_statement(const ir::Statement &statement, LaneContext &context) {
                                              .location = statement.location});
             }
             const auto offset = (static_cast<std::size_t>(y) * texture.width + x) * sizeof(float4);
-            std::scoped_lock lock{texture.mutex};
-            std::memcpy(texture.host_bytes().data() + offset, value->words.data(), sizeof(float4));
+            std::scoped_lock lock{*texture.mutex};
+            std::memcpy(texture.storage.data() + offset, value->words.data(), sizeof(float4));
             return Signal::none;
         }
         case ir::StatementKind::private_write: {

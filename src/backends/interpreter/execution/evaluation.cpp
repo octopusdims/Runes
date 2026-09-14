@@ -164,23 +164,23 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             auto index = checked_index(*index_value, buffer.count, node);
             if (!index) { return std::unexpected(index.error()); }
             Value result{.type = node.type};
-            std::scoped_lock lock{buffer.mutex};
+            std::scoped_lock lock{*buffer.mutex};
             std::memcpy(result.words.data(),
-                        buffer.host_bytes().data() + *index * buffer.element_size,
+                        buffer.storage.data() + *index * buffer.element_size,
                         std::min(buffer.element_size, sizeof(result.words)));
             return result;
         }
         case ir::NodeKind::uniform_read: {
             auto &uniform = *context.bindings->at(node.index).buffer;
             Value result{.type = node.type};
-            std::scoped_lock lock{uniform.mutex};
+            std::scoped_lock lock{*uniform.mutex};
             if (node.type.is_bool()) {
                 // Host/MSL bools occupy bytes; interpreter components occupy words.
                 for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
-                    result.words[lane] = uniform.host_bytes()[lane] != std::byte{0} ? 1u : 0u;
+                    result.words[lane] = uniform.storage[lane] != std::byte{0} ? 1u : 0u;
                 }
             } else {
-                std::memcpy(result.words.data(), uniform.host_bytes().data(),
+                std::memcpy(result.words.data(), uniform.storage.data(),
                             std::min(uniform.element_size, sizeof(result.words)));
             }
             return result;
@@ -202,8 +202,8 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             }
             Value result{.type = node.type};
             const auto offset = (static_cast<std::size_t>(y) * texture.width + x) * sizeof(float4);
-            std::scoped_lock lock{texture.mutex};
-            std::memcpy(result.words.data(), texture.host_bytes().data() + offset, sizeof(float4));
+            std::scoped_lock lock{*texture.mutex};
+            std::memcpy(result.words.data(), texture.storage.data() + offset, sizeof(float4));
             return result;
         }
         case ir::NodeKind::texture_sample_level: {
@@ -248,10 +248,10 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                 const auto ix = texel_index(x, texture.width, sampler.address_u);
                 const auto iy = texel_index(y, texture.height, sampler.address_v);
                 const auto offset = (static_cast<std::size_t>(iy) * texture.width + ix) * sizeof(float4);
-                std::memcpy(value.words.data(), texture.host_bytes().data() + offset, sizeof(float4));
+                std::memcpy(value.words.data(), texture.storage.data() + offset, sizeof(float4));
                 return value;
             };
-            std::scoped_lock lock{texture.mutex};
+            std::scoped_lock lock{*texture.mutex};
             if (sampler.filter == detail::Filter::nearest) {
                 return load(static_cast<std::int64_t>(static_cast<double>(u) * texture.width),
                             static_cast<std::int64_t>(static_cast<double>(v) * texture.height));
@@ -311,8 +311,8 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             auto index = checked_index(*index_value, buffer.count, node);
             if (!index) { return std::unexpected(index.error()); }
             Value previous{.type = node.type};
-            std::scoped_lock lock{buffer.mutex};
-            auto *address = buffer.host_bytes().data() + *index * buffer.element_size;
+            std::scoped_lock lock{*buffer.mutex};
+            auto *address = buffer.storage.data() + *index * buffer.element_size;
             std::memcpy(previous.words.data(), address, buffer.element_size);
             const auto next = previous.words[0] + increment->words[0];
             std::memcpy(address, &next, sizeof(next));

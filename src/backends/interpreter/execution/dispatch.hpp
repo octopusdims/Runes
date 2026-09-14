@@ -1,9 +1,16 @@
 #pragma once
 
-#include <runes/runtime/rhi/command.hpp>
+#include "bindings.hpp"
+#include <runes/runtime/rhi/pipeline.hpp>
 
 namespace runes::interpreter::internal {
 
-[[nodiscard]] std::expected<void, Error> execute_dispatch(const detail::DispatchCommand &command);
+struct ExecutionRequest {
+    const ir::Function &function;
+    const std::vector<BindingView> &bindings;
+    DispatchSize dispatch;
+    ThreadgroupSize threadgroup;
+};
+[[nodiscard]] std::expected<void, Error> execute_dispatch(const ExecutionRequest &command);
 
 } // namespace runes::interpreter::internal

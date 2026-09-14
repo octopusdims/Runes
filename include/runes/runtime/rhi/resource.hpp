@@ -62,8 +62,6 @@ struct BufferState : ResourceState {
     std::size_t count{0};
     BufferUsage usage{BufferUsage::ordinary};
     [[nodiscard]] std::size_t size_bytes() const noexcept { return element_size * count; }
-    // Only host backends expose storage here. GPU storage lives in the backend subclass.
-    [[nodiscard]] virtual std::span<std::byte> host_bytes() noexcept { return {}; }
 };
 
 struct TextureState : ResourceState {
@@ -75,7 +73,6 @@ struct TextureState : ResourceState {
         return static_cast<std::size_t>(width) * height *
                (format == TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
     }
-    [[nodiscard]] virtual std::span<std::byte> host_bytes() noexcept { return {}; }
 };
 
 enum class Filter : std::uint8_t { nearest, linear };
