@@ -229,6 +229,46 @@ text hash is a benchmark reference implementation. Record fresh results for
 the environment being evaluated rather than treating a previous run as a
 project performance guarantee.
 
+## Interpreter dispatch
+
+`runes-interpreter-benchmark`, built from `benchmarks/interpreter_dispatch.cpp`,
+measures CPU execution from `Stream::submit` through successful completion of
+`Submission::wait`. Kernel compilation, resource preparation, command recording
+and readback verification are outside the timer. Every warmup and measured
+dispatch is checked against an independent host reference.
+
+```sh
+cmake -S . -B build-dispatch -DCMAKE_BUILD_TYPE=Release -DRUNES_BUILD_BENCHMARKS=ON
+cmake --build build-dispatch --config Release --target runes-interpreter-benchmark
+cmake -E make_directory out/benchmarks
+build-dispatch/runes-interpreter-benchmark > out/benchmarks/dispatch.jsonl
+```
+
+The executable is at the build root, or its `Release/` subdirectory for
+multi-configuration generators; Windows adds `.exe`. Use the platform compiler
+and dependency setup in [Build](build.md).
+
+The default is three warmups and thirty samples per case: one-lane and
+4,096-lane arithmetic/DAG evaluation, fractal, shared-memory reduction and
+linear/repeating texture sampling. JSONL contains the configure-time Git
+revision and dirty state, compiler/configuration, dispatch/group dimensions,
+all raw microsecond samples, median, nearest-rank P95 and verification status.
+Record the machine and operating system alongside the output when the CPU
+environment variable is unavailable.
+
+`--smoke` uses smaller workloads, one warmup and two samples. `--filter TEXT`
+selects case names. `--warmup N` and `--samples N` override the counts; for
+example, `--filter arithmetic_1 --warmup 100 --samples 10000` helps distinguish
+short-dispatch effects from host scheduling noise. These diagnostic settings
+must be applied equally to both versions and reported separately from default
+measurements.
+
+Compare baseline and candidate on the same device/compiler in alternating
+pairs. Keep raw samples and same-binary controls, verify output equivalence,
+and report distributions across repeated runs. Prepare both executables
+before timing, reconfigure after commits to refresh provenance, and avoid
+concurrent builds during measurements.
+
 ## DSL recording and compilation
 
 `runes-dsl-benchmark` measures the current DSL and shader compilation APIs. It does not optimize IR, change backends, measure GPU throughput, or estimate native machine-code size.

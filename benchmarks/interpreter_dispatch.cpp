@@ -1,12 +1,15 @@
 #include <runes/interpreter.hpp>
 #include "../examples/common/compute_workloads.hpp"
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -144,9 +147,26 @@ Case sampling(Device &device, bool smoke) {
 int main(int argc, char **argv) {
     try {
         bool smoke = false;
-        if (argc == 2 && std::string_view(argv[1]) == "--smoke") smoke = true;
-        else if (argc != 1) throw std::runtime_error("usage: runes-interpreter-benchmark [--smoke]");
-        const unsigned warmup = smoke ? 1 : 3, samples = smoke ? 2 : 30;
+        std::optional<unsigned> requested_warmup, requested_samples;
+        std::string filter;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option = argv[i];
+            if (option == "--smoke") { smoke = true; continue; }
+            if ((option != "--warmup" && option != "--samples" && option != "--filter") || i + 1 == argc)
+                throw std::runtime_error("usage: runes-interpreter-benchmark [--smoke] [--warmup N] [--samples N] [--filter TEXT]");
+            const std::string_view argument = argv[++i];
+            if (option == "--filter") { filter = argument; continue; }
+            unsigned value{};
+            const auto [end, error] = std::from_chars(argument.data(), argument.data() + argument.size(), value);
+            if (error != std::errc{} || end != argument.data() + argument.size() ||
+                (option == "--samples" && value == 0))
+                throw std::runtime_error("invalid benchmark sample count");
+            (option == "--warmup" ? requested_warmup : requested_samples) = value;
+        }
+        const unsigned warmup = requested_warmup.value_or(smoke ? 1 : 3);
+        const unsigned samples = requested_samples.value_or(smoke ? 2 : 30);
+        if (warmup > std::numeric_limits<unsigned>::max() - samples)
+            throw std::runtime_error("benchmark sample count overflows");
         auto device = interpreter::create_device();
         auto stream = require(device.create_stream());
         const auto cpu = std::getenv("PROCESSOR_IDENTIFIER");
@@ -158,6 +178,8 @@ int main(int argc, char **argv) {
         std::vector<Case> cases;
         cases.push_back(arithmetic(device,1)); cases.push_back(arithmetic(device,smoke ? 129 : 4096));
         cases.push_back(fractal(device,smoke)); cases.push_back(reduction(device,smoke)); cases.push_back(sampling(device,smoke));
+        std::erase_if(cases, [&](const Case &c) { return c.name.find(filter) == std::string::npos; });
+        if (cases.empty()) throw std::runtime_error("no benchmark cases match the filter");
         for (const auto &c : cases) {
             std::vector<double> times;
             for (unsigned i = 0; i < warmup+samples; ++i) {
