@@ -51,11 +51,7 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
                                                 detail::TextureDesc desc) {
     auto t = std::make_shared<VulkanTexture>();
     t->native = std::move(native);
-    t->width = desc.width;
-    t->height = desc.height;
-    t->format = desc.format;
-    t->type =
-        desc.format == detail::TextureFormat::rgba32float ? ir::type_of<float4>() : ir::type_of<float>();
+    detail::initialize_resource(*t, desc);
     t->vk_format = desc.format == detail::TextureFormat::rgba32float ? VK_FORMAT_R32G32B32A32_SFLOAT
                                                                      : VK_FORMAT_D32_SFLOAT;
     t->aspect = desc.format == detail::TextureFormat::rgba32float ? VK_IMAGE_ASPECT_COLOR_BIT
@@ -106,12 +102,7 @@ std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferD
         extra = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     auto b = allocate_buffer(native, d.element_size * d.count, false, extra);
-    b->owner = shared_from_this();
-    b->device_id = device_id();
-    b->type = d.type;
-    b->element_size = d.element_size;
-    b->count = d.count;
-    b->usage = d.usage;
+    detail::initialize_resource(*b, d, shared_from_this());
     std::vector<std::byte> zeros(b->size_bytes());
     if (!zeros.empty())
         if (auto r = detail::upload_buffer(b, zeros); !r)
@@ -120,8 +111,7 @@ std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferD
 }
 std::shared_ptr<detail::TextureState> VulkanDevice::create_texture(detail::TextureDesc d) {
     auto t = allocate_texture(native, d);
-    t->owner = shared_from_this();
-    t->device_id = device_id();
+    detail::initialize_resource(*t, d, shared_from_this());
     if (d.width && d.height && d.format == detail::TextureFormat::rgba32float) {
         std::vector<std::byte> zeros(t->size_bytes());
         if (auto r = detail::upload_texture(t, zeros); !r)
@@ -135,11 +125,7 @@ std::shared_ptr<detail::SamplerState> VulkanDevice::create_sampler(detail::Filte
         throw Failure{error("RGBA32F linear filtering is unsupported", ErrorCode::unsupported)};
     auto s = std::make_shared<VulkanSampler>();
     s->native = native;
-    s->owner = shared_from_this();
-    s->device_id = device_id();
-    s->filter = f;
-    s->address_u = u;
-    s->address_v = v;
+    detail::initialize_resource(*s, f, u, v, shared_from_this());
     VkSamplerCreateInfo create{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     create.magFilter = create.minFilter = f == detail::Filter::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     create.addressModeU = u == detail::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT

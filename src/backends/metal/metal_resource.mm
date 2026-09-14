@@ -10,12 +10,7 @@ std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDe
             throw std::length_error{"buffer exceeds the Metal device allocation limit"};
         }
         auto state = std::make_shared<MetalBuffer>();
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->type = desc.type;
-        state->element_size = desc.element_size;
-        state->count = desc.count;
-        state->usage = desc.usage;
+        detail::initialize_resource(*state, desc, shared_from_this());
         state->handle = [_device newBufferWithLength:std::max<std::size_t>(1, state->size_bytes())
                                              options:MTLResourceStorageModeShared];
         if (state->handle == nil) {
@@ -29,12 +24,7 @@ std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDe
 std::shared_ptr<detail::TextureState> MetalDevice::create_texture(detail::TextureDesc desc) {
     @autoreleasepool {
         auto state = std::make_shared<MetalTexture>();
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->type = ir::type_of<float4>();
-        state->width = desc.width;
-        state->height = desc.height;
-        state->format = desc.format;
+        detail::initialize_resource(*state, desc, shared_from_this());
         if (desc.width == 0 || desc.height == 0) {
             return state;
         }
@@ -68,11 +58,7 @@ std::shared_ptr<detail::SamplerState>
 MetalDevice::create_sampler(detail::Filter filter, detail::AddressMode u, detail::AddressMode v) {
     @autoreleasepool {
         auto state = std::make_shared<MetalSampler>();
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->filter = filter;
-        state->address_u = u;
-        state->address_v = v;
+        detail::initialize_resource(*state, filter, u, v, shared_from_this());
         auto desc = [[MTLSamplerDescriptor alloc] init];
         desc.minFilter = desc.magFilter =
             filter == detail::Filter::linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;

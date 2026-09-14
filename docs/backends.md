@@ -230,6 +230,9 @@ Implement `DeviceImpl` with these obligations:
 
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
 Every allocated `ResourceState` must set `owner` and `device_id` consistently.
+The `initialize_resource` overloads apply buffer/texture/sampler descriptors and
+device ownership before publication; use them in backend allocation paths.
+Internal native staging allocations may omit the owner until attached to a device.
 `BufferState` additionally needs type/element size/count; textures need extent,
 format and semantic type. Host-only implementations keep byte storage private;
 GPU implementations keep native storage in subclasses. `PipelineImpl` must

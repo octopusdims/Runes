@@ -20,33 +20,20 @@ public:
 
     std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override {
         auto state = std::make_shared<CpuBuffer>(desc.element_size * desc.count);
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->type = desc.type;
-        state->element_size = desc.element_size;
-        state->count = desc.count;
+        detail::initialize_resource(*state, desc, shared_from_this());
         return state;
     }
     std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override {
         auto size = static_cast<std::size_t>(desc.width) * desc.height *
                     (desc.format == detail::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
         auto state = std::make_shared<CpuTexture>(size);
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->type = ir::type_of<float4>();
-        state->width = desc.width;
-        state->height = desc.height;
-        state->format = desc.format;
+        detail::initialize_resource(*state, desc, shared_from_this());
         return state;
     }
     std::shared_ptr<detail::SamplerState> create_sampler(
         detail::Filter filter, detail::AddressMode u, detail::AddressMode v) override {
         auto state = std::make_shared<detail::SamplerState>();
-        state->owner = shared_from_this();
-        state->device_id = device_id();
-        state->filter = filter;
-        state->address_u = u;
-        state->address_v = v;
+        detail::initialize_resource(*state, filter, u, v, shared_from_this());
         return state;
     }
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {

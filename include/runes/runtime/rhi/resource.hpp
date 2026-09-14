@@ -70,6 +70,13 @@ struct SamplerState : ResourceState {
     AddressMode address_v{AddressMode::clamp_to_edge};
 };
 
+// Initialize semantic descriptors and ownership before exposing a resource.
+// Internal native allocations may omit an owner until attached to a device.
+void initialize_resource(BufferState &, BufferDesc, std::shared_ptr<DeviceImpl> owner = {});
+void initialize_resource(TextureState &, TextureDesc, std::shared_ptr<DeviceImpl> owner = {});
+void initialize_resource(SamplerState &, Filter, AddressMode u, AddressMode v,
+                         std::shared_ptr<DeviceImpl> owner = {});
+
 struct AccelerationStructureState : ResourceState {
     enum class Kind : std::uint8_t { triangles, instances };
     Kind kind{Kind::triangles};

@@ -34,7 +34,7 @@ set_target_properties(runes_core PROPERTIES
 
 add_library(runes_runtime
     src/runtime/command.cpp src/runtime/device.cpp
-    src/runtime/completion.cpp src/runtime/swapchain.cpp)
+    src/runtime/completion.cpp src/runtime/swapchain.cpp src/runtime/resource.cpp)
 add_library(Runes::Runtime ALIAS runes_runtime)
 target_link_libraries(runes_runtime PUBLIC Runes::Core Threads::Threads)
 set_target_properties(runes_runtime PROPERTIES OUTPUT_NAME runes-runtime EXPORT_NAME Runtime)

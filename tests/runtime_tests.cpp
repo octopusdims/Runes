@@ -105,7 +105,32 @@ void ownership(Device &a, Device &b) {
     check(!Stream{}.signal(), "invalid stream signaled an event");
 }
 
+void resource_descriptors(Device &device) {
+    const auto &impl = device.implementation();
+    for (auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
+        auto buffer = impl->create_buffer({ir::type_of<float3>(), sizeof(float3), 3u, usage});
+        check(buffer->owner == impl && buffer->device_id == device.id(), "buffer ownership differs");
+        check(buffer->usage == usage && buffer->type == ir::type_of<float3>() &&
+              buffer->element_size == sizeof(float3) && buffer->count == 3u,
+              "backend lost its buffer descriptor");
+    }
+    for (auto format : {detail::TextureFormat::rgba32float, detail::TextureFormat::depth32float}) {
+        auto texture = impl->create_texture({3u, 2u, format});
+        auto type = format == detail::TextureFormat::rgba32float ? ir::type_of<float4>() : ir::type_of<float>();
+        check(texture->owner == impl && texture->device_id == device.id(), "texture ownership differs");
+        check(texture->type == type && texture->format == format && texture->width == 3 &&
+              texture->height == 2 && texture->size_bytes() == 6 * type.size_bytes(),
+              "backend lost its texture descriptor");
+    }
+    auto sampler = impl->create_sampler(detail::Filter::linear, detail::AddressMode::repeat,
+                                       detail::AddressMode::clamp_to_edge);
+    check(sampler->owner == impl && sampler->device_id == device.id() &&
+          sampler->filter == detail::Filter::linear && sampler->address_u == detail::AddressMode::repeat &&
+          sampler->address_v == detail::AddressMode::clamp_to_edge, "backend lost its sampler descriptor");
+}
+
 void transfers_and_streams(Device &device) {
+    resource_descriptors(device);
     if (device.implementation()->kind() == detail::BackendKind::metal) {
         for (const auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
             const auto buffer = device.implementation()->create_buffer(

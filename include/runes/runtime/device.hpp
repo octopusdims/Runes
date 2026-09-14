@@ -59,7 +59,6 @@ public:
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         }
         auto state = impl.create_buffer({ir::type_of<T>(), sizeof(T), count, usage});
-        state->usage = usage;
         return Buffer<T>{std::move(state)};
     }
 
