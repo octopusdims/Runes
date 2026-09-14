@@ -176,6 +176,15 @@ if(RUNES_ENABLE_RAYTRACING)
         target_link_libraries(runes_vulkan PRIVATE Runes::RayTracing)
         target_compile_definitions(runes_vulkan PRIVATE RUNES_BACKEND_RAYTRACING=1)
     endif()
+    if(RUNES_ENABLE_METAL)
+        target_sources(runes_metal PRIVATE
+            src/backends/metal/raytracing/mesh.mm
+            src/backends/metal/raytracing/accel.mm
+            src/backends/metal/raytracing/build.mm
+            src/backends/metal/raytracing/device.mm)
+        target_link_libraries(runes_metal PRIVATE Runes::RayTracing)
+        target_compile_definitions(runes_metal PRIVATE RUNES_BACKEND_RAYTRACING=1)
+    endif()
     list(APPEND _runes_install_targets runes_raytracing)
 endif()
 
