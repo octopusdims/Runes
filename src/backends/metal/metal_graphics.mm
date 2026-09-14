@@ -174,6 +174,9 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                         }
                         break;
                     }
+                    case ir::ParameterKind::acceleration_structure:
+                        return std::unexpected(Error{.code = ErrorCode::unsupported,
+                            .message = "Metal acceleration structures require a compute kernel"});
                     }
                 }
                 auto params = [device newBufferWithBytes:sizes.data()

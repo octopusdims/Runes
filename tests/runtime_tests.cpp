@@ -106,6 +106,13 @@ void ownership(Device &a, Device &b) {
 }
 
 void transfers_and_streams(Device &device) {
+    if (device.implementation()->kind() == detail::BackendKind::metal) {
+        for (const auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
+            const auto buffer = device.implementation()->create_buffer(
+                {ir::type_of<float3>(), sizeof(float3), 3u, usage});
+            check(buffer->usage == usage, "Metal allocation lost its buffer usage");
+        }
+    }
     Kernel1D increment = [](BufferReadWrite<std::uint32_t> value) {
         const auto i = dispatch_id().x;
         value.write(i, value.read(i) + 1u);

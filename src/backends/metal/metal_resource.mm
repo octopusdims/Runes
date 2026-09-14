@@ -15,6 +15,7 @@ std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDe
         state->type = desc.type;
         state->element_size = desc.element_size;
         state->count = desc.count;
+        state->usage = desc.usage;
         state->handle = [_device newBufferWithLength:std::max<std::size_t>(1, state->size_bytes())
                                              options:MTLResourceStorageModeShared];
         if (state->handle == nil) {
