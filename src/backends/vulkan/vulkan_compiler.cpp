@@ -231,12 +231,7 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group) {
     return entry->second;
 }
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-VulkanDevice::compile(std::shared_ptr<const ir::Function> f, CompileOptions options) {
-    if (auto r = ir::validate(*f); !r)
-        return std::unexpected(r.error());
-    if (f->entry != ir::EntryKind::compute)
-        return std::unexpected(
-            error("compute compilation requires a compute entry", ErrorCode::invalid_program));
+VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
     const auto key = std::pair{ir::stable_hash(*f), options.fast_math};
     std::scoped_lock lock{_cache_mutex};
     if (auto it = _cache.find(key); it != _cache.end())

@@ -112,7 +112,7 @@ class MockDevice final : public detail::DeviceImpl {
         return std::make_shared<MockStream>(device_id(), _probe);
     }
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> function, CompileOptions) override {
+    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions) override {
         auto pipeline = std::make_shared<detail::PipelineImpl>();
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();

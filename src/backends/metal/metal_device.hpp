@@ -25,8 +25,9 @@ class MetalDevice final : public detail::DeviceImpl {
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
     std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options) override;
+protected:
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
+    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
         return _compiler.compile(shared_from_this(), _device, std::move(function), options);
     }
 };

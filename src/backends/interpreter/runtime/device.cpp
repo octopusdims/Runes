@@ -39,10 +39,10 @@ public:
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
         return internal::create_stream(device_id());
     }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile(
+protected:
+    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(
         std::shared_ptr<const ir::Function> function, CompileOptions options) override {
         (void)options;
-        if (auto result = ir::validate(*function); !result) { return std::unexpected(result.error()); }
         for (const auto &node : function->nodes) {
             if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
                 return std::unexpected(node_error(ErrorCode::unsupported,

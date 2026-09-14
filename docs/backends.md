@@ -224,11 +224,16 @@ Implement `DeviceImpl` with these obligations:
 | `create_texture(TextureDesc)` | Honor extent and format, including formats needed by any supported raster extension |
 | `create_sampler(filter, u, v)` | Preserve filter/addressing semantics |
 | `create_stream()` | Return `expected<shared_ptr<StreamImpl>, Error>` with independent ordered execution |
-| `compile(function, options)` | Return an owned `PipelineImpl` retaining the function and all executable state |
+| `compile_impl(function, options)` | Implement the protected compile hook and return an owned `PipelineImpl` retaining the function and all executable state |
 | `extension(name)` | Return an optional `DeviceExtension`; the base implementation returns `unsupported` |
 | `create_swapchain(surface, options)` | Implement supported presentation; the base implementation returns `unsupported` |
 
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
+Its non-virtual `compile` entry rejects null functions, non-compute entries and
+invalid IR before calling `compile_impl`, including before backend cache lookup.
+Custom compute backends override `compile_impl` rather than `compile`. Capability
+limits, cache policy and native compilation remain backend responsibilities;
+standalone Codegen APIs continue to validate their own inputs.
 Every allocated `ResourceState` must set `owner` and `device_id` consistently.
 The `initialize_resource` overloads apply buffer/texture/sampler descriptors and
 device ownership before publication; use them in backend allocation paths.

@@ -39,9 +39,14 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<StreamImpl>, Error> default_stream();
     [[nodiscard]] virtual std::expected<std::shared_ptr<SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options);
-    [[nodiscard]] virtual std::expected<std::shared_ptr<PipelineImpl>, Error>
+    [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> function,
-            CompileOptions options) = 0;
+            CompileOptions options);
+
+protected:
+    // Receives a non-null, validated compute entry before any backend cache lookup.
+    [[nodiscard]] virtual std::expected<std::shared_ptr<PipelineImpl>, Error>
+    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) = 0;
 };
 
 [[nodiscard]] std::expected<std::shared_ptr<Completion>, Error> submit_commands(

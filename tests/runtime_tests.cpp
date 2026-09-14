@@ -105,6 +105,24 @@ void ownership(Device &a, Device &b) {
     check(!Stream{}.signal(), "invalid stream signaled an event");
 }
 
+void compilation_contract(Device &device) {
+    const auto &impl = device.implementation();
+    auto null = impl->compile({}, {});
+    check(!null && null.error().code == ErrorCode::invalid_program, "null IR reached backend compiler");
+    Kernel1D empty = [] {};
+    require(impl->compile(empty.ir_ptr(), {}));
+    for (auto entry : {ir::EntryKind::vertex, ir::EntryKind::fragment}) {
+        auto function = std::make_shared<ir::Function>(empty.ir_function());
+        function->entry = entry;
+        auto result = impl->compile(function, {});
+        check(!result && result.error().code == ErrorCode::invalid_program, "non-compute IR reached backend compiler");
+    }
+    auto malformed = std::make_shared<ir::Function>(empty.ir_function());
+    malformed->entry_block = ir::invalid_block;
+    auto result = impl->compile(malformed, {});
+    check(!result && result.error().code == ErrorCode::invalid_program, "malformed IR reached backend compiler");
+}
+
 void resource_descriptors(Device &device) {
     const auto &impl = device.implementation();
     for (auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
@@ -310,6 +328,7 @@ int main(int argc, char **argv) {
         auto a = require(factory());
         auto b = require(factory());
         ownership(a, b);
+        compilation_contract(a);
         transfers_and_streams(a);
         dependency_graph(a);
         texture_transfers(a);

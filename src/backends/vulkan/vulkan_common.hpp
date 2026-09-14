@@ -159,10 +159,12 @@ class VulkanDevice final : public detail::DeviceImpl {
     std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter f, detail::AddressMode u,
                                                          detail::AddressMode v) override;
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile(std::shared_ptr<const ir::Function> f,
-                                                                        CompileOptions options) override;
+
     std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options) override;
+protected:
+    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> f,
+                                                                        CompileOptions options) override;
 };
 
 struct Timeline {

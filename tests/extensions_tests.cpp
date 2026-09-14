@@ -24,7 +24,7 @@ struct CustomDevice final : detail::DeviceImpl {
     create_sampler(detail::Filter, detail::AddressMode, detail::AddressMode) override { return {}; }
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override { return nullptr; }
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function>, CompileOptions) override { return nullptr; }
+    compile_impl(std::shared_ptr<const ir::Function>, CompileOptions) override { return nullptr; }
     std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override {
         if (name == RasterExtension::extension_name) {
             return std::make_shared<RasterExtension>(shared_from_this());
