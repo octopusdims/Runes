@@ -46,14 +46,14 @@ target_link_libraries(runes_codegen_msl PUBLIC Runes::Core)
 set_target_properties(runes_codegen_msl PROPERTIES OUTPUT_NAME runes-codegen-msl EXPORT_NAME CodegenMSL)
 
 add_library(runes_interpreter
-    src/backends/interpreter/execution/control_flow.cpp
-    src/backends/interpreter/execution/dispatch.cpp
-    src/backends/interpreter/execution/evaluation.cpp
-    src/backends/interpreter/execution/value.cpp
-    src/backends/interpreter/runtime/command.cpp
-    src/backends/interpreter/runtime/device.cpp
-    src/backends/interpreter/runtime/resource.cpp
-    src/backends/interpreter/runtime/stream.cpp)
+    src/execution/control_flow.cpp
+    src/execution/dispatch.cpp
+    src/execution/evaluation.cpp
+    src/execution/value.cpp
+    src/backends/interpreter/command.cpp
+    src/backends/interpreter/device.cpp
+    src/backends/interpreter/resource.cpp
+    src/backends/interpreter/stream.cpp)
 add_library(Runes::Interpreter ALIAS runes_interpreter)
 target_link_libraries(runes_interpreter PUBLIC Runes::Runtime)
 target_compile_features(runes_interpreter PUBLIC cxx_std_23)

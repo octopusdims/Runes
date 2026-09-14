@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/runtime/rhi/resource.hpp>
-#include "../execution/bindings.hpp"
+#include "../../execution/bindings.hpp"
 
 namespace runes::interpreter::internal {
 

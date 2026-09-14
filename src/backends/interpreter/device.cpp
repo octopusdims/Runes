@@ -2,7 +2,7 @@
 #include "pipeline.hpp"
 #include "resource.hpp"
 #include "stream.hpp"
-#include "../execution/value.hpp"
+#include "../../execution/value.hpp"
 #include <limits>
 
 namespace runes::interpreter::internal {

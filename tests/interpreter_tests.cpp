@@ -1,5 +1,5 @@
 #include <runes/interpreter.hpp>
-#include "../src/backends/interpreter/runtime/command.hpp"
+#include "../src/backends/interpreter/command.hpp"
 #include <array>
 #include <iostream>
 #include <limits>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/runtime/rhi/pipeline.hpp>
-#include "../execution/program.hpp"
+#include "../../execution/program.hpp"
 
 namespace runes::interpreter::internal {
 
