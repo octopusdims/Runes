@@ -37,7 +37,8 @@ vector, matrix and bool-uniform layout to internal components.
 
 A dispatch visits groups in a fixed z/y/x traversal. Each group materializes
 only the active x/y/z lanes, including partial final groups. Its top-level
-statement list is partitioned at barriers, and all lanes execute each segment
+statement list is partitioned at compile time into immutable barrier segments,
+and all lanes execute each segment
 before the next segment begins. Validation excludes nested barriers and kernels
 combining early return with barriers. Atomics consequently have a deterministic
 group/lane order, useful for reproducible diagnostics but not representative of

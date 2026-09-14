@@ -61,6 +61,7 @@ protected:
         pipeline->backend = kind();
         pipeline->function = std::move(function);
         pipeline->generated_source = ir::dump(*pipeline->function);
+        pipeline->segments = execution_segments(*pipeline->function);
         return pipeline;
     }
 };

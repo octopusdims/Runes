@@ -53,16 +53,11 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id) {
         }
     }
 
-    const auto &top = function.block(function.entry_block).statements;
-    std::size_t segment_begin = 0u;
-    for (std::size_t i = 0; i <= top.size(); ++i) {
-        const bool barrier = i < top.size() && top[i].kind == ir::StatementKind::barrier;
-        if (i != top.size() && !barrier) { continue; }
+    for (const auto segment : command.segments) {
         for (auto &lane : lanes) {
-            auto signal = execute_block(function.entry_block, lane, segment_begin, i);
-            if (!signal) { return std::unexpected(signal.error()); }
+            auto signal = execute_block(function.entry_block, lane, segment.begin, segment.end);
+            if (!signal) return std::unexpected(signal.error());
         }
-        segment_begin = i + 1u;
     }
     return {};
 }

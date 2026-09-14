@@ -1,12 +1,14 @@
 #pragma once
 
 #include "bindings.hpp"
+#include "program.hpp"
 #include <runes/runtime/rhi/pipeline.hpp>
 
 namespace runes::interpreter::internal {
 
 struct ExecutionRequest {
     const ir::Function &function;
+    std::span<const StatementRange> segments;
     const std::vector<BindingView> &bindings;
     DispatchSize dispatch;
     ThreadgroupSize threadgroup;
