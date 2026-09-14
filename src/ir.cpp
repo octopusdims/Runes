@@ -94,6 +94,7 @@ namespace {
         case NodeKind::private_read: return "private_read";
         case NodeKind::shared_read: return "shared_read";
         case NodeKind::atomic_fetch_add: return "atomic_fetch_add";
+        case NodeKind::intrinsic: return "intrinsic";
     }
     return "unknown";
 }
@@ -172,6 +173,11 @@ std::string dump(const Function &f) {
         }
         if (node.kind == NodeKind::binary) {
             out << " [op=" << static_cast<unsigned>(node.binary) << ']';
+        }
+        if (node.kind == NodeKind::intrinsic) {
+            constexpr std::array names{"sqrt", "sin", "cos", "floor", "atan2", "acos", "exp", "isfinite"};
+            const auto op = static_cast<std::size_t>(node.intrinsic);
+            out << " [op=" << (op < names.size() ? names[op] : "unknown") << ']';
         }
         if (node.kind == NodeKind::construct) {
             out << " [count=" << node.immediate[0] << ']';
@@ -272,6 +278,7 @@ std::uint64_t stable_hash(const Function &f) {
         integer(node.index);
         byte(static_cast<std::uint8_t>(node.unary));
         byte(static_cast<std::uint8_t>(node.binary));
+        if (node.kind == NodeKind::intrinsic) { byte(static_cast<std::uint8_t>(node.intrinsic)); }
     }
     integer(static_cast<std::uint64_t>(f.blocks.size()));
     for (const auto &block : f.blocks) {

@@ -31,6 +31,7 @@ class Generator {
     std::string global_id, local_id, group_id, vertex_id, instance_id, position, color, active;
     std::uint32_t next{0};
     bool terminated{false};
+    bool uses_math{false};
     ir::detail::EvaluationCache<std::string> expression_cache;
 
     std::string id() { return "%r" + std::to_string(++next); }
@@ -363,6 +364,19 @@ class Generator {
         case N::binary: {
             auto x = expression(n.operands[0]), y = expression(n.operands[1]);
             return binary(n.binary, f.node(n.operands[0]).type, f.node(n.operands[1]).type, n.type, x, y);
+        }
+        case N::intrinsic: {
+            const auto x = expression(n.operands[0]);
+            if (n.intrinsic == ir::IntrinsicOp::isfinite) {
+                const auto nan = value("OpIsNan", n.type, x);
+                const auto inf = value("OpIsInf", n.type, x);
+                return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
+            }
+            uses_math = true;
+            constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp"};
+            std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
+            if (n.intrinsic == ir::IntrinsicOp::atan2) { operands += ' ' + expression(n.operands[1]); }
+            return value("OpExtInst", n.type, operands);
         }
         case N::cast:
             return cast(f.node(n.operands[0]).type, n.type, expression(n.operands[0]));
@@ -720,7 +734,9 @@ class Generator {
             body << "OpReturn\n";
         body << "OpFunctionEnd\n";
         std::ostringstream module;
-        module << "OpCapability Shader\nOpCapability ImageQuery\nOpMemoryModel Logical GLSL450\nOpEntryPoint "
+        module << "OpCapability Shader\nOpCapability ImageQuery\n";
+        if (uses_math) { module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n"; }
+        module << "OpMemoryModel Logical GLSL450\nOpEntryPoint "
                << (f.entry == ir::EntryKind::compute  ? "GLCompute"
                    : f.entry == ir::EntryKind::vertex ? "Vertex"
                                                       : "Fragment")

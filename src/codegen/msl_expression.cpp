@@ -180,6 +180,11 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return "v" + std::to_string(node.id);
         case ir::NodeKind::cast:
             return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
+        case ir::NodeKind::intrinsic:
+            _error = Error{.code = ErrorCode::unsupported,
+                           .message = "math intrinsics are not yet supported by the MSL backend",
+                           .location = node.location, .node_id = node.id};
+            return "0";
     }
     return "0";
 }

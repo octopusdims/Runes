@@ -90,6 +90,7 @@ struct Parameter {
 };
 
 enum class UnaryOp : std::uint8_t { negate, logical_not, bit_not };
+enum class IntrinsicOp : std::uint8_t { sqrt, sin, cos, floor, atan2, acos, exp, isfinite };
 enum class BinaryOp : std::uint8_t {
     add,
     subtract,
@@ -134,6 +135,7 @@ enum class NodeKind : std::uint8_t {
     private_read,
     shared_read,
     atomic_fetch_add,
+    intrinsic,
 };
 
 struct Node {
@@ -145,6 +147,7 @@ struct Node {
     std::uint32_t index{0};
     UnaryOp unary{UnaryOp::negate};
     BinaryOp binary{BinaryOp::add};
+    IntrinsicOp intrinsic{IntrinsicOp::sqrt};
     SourceLocation location{};
 };
 

@@ -256,6 +256,35 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             if (!rhs) { return std::unexpected(rhs.error()); }
             return apply_binary(node, *lhs, *rhs);
         }
+        case ir::NodeKind::intrinsic: {
+            auto lhs = evaluate(node.operands[0], context);
+            if (!lhs) { return std::unexpected(lhs.error()); }
+            Value rhs;
+            if (node.intrinsic == ir::IntrinsicOp::atan2) {
+                auto value = evaluate(node.operands[1], context);
+                if (!value) { return std::unexpected(value.error()); }
+                rhs = *value;
+            }
+            Value result{.type = node.type};
+            for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
+                const auto x = std::bit_cast<float>(lhs->words[lane]);
+                float value{};
+                switch (node.intrinsic) {
+                    case ir::IntrinsicOp::sqrt: value = std::sqrt(x); break;
+                    case ir::IntrinsicOp::sin: value = std::sin(x); break;
+                    case ir::IntrinsicOp::cos: value = std::cos(x); break;
+                    case ir::IntrinsicOp::floor: value = std::floor(x); break;
+                    case ir::IntrinsicOp::atan2:
+                        value = std::atan2(x, std::bit_cast<float>(rhs.words[lane])); break;
+                    case ir::IntrinsicOp::acos: value = std::acos(x); break;
+                    case ir::IntrinsicOp::exp: value = std::exp(x); break;
+                    case ir::IntrinsicOp::isfinite:
+                        result.words[lane] = std::isfinite(x) ? 1u : 0u; continue;
+                }
+                result.words[lane] = std::bit_cast<std::uint32_t>(value);
+            }
+            return result;
+        }
         case ir::NodeKind::construct: {
             Value result{.type = node.type};
             std::size_t destination = 0u;

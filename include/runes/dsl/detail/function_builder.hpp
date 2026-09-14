@@ -80,6 +80,8 @@ public:
                                     ir::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId cast(ir::NodeId value, ir::Type type,
                                   SourceLocation location = {});
+    [[nodiscard]] ir::NodeId intrinsic(ir::IntrinsicOp op, ir::NodeId lhs, ir::NodeId rhs,
+                                      ir::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId construct(ir::Type type,
                                        std::array<ir::NodeId, 4> components,
                                        std::uint32_t count,

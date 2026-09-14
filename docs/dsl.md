@@ -107,6 +107,24 @@ Vector and matrix helpers are in `runes::dsl`:
 See [data layout](architecture.md#data-layout) before sharing host memory with a
 backend. In particular, `float3` occupies 16 bytes in host storage.
 
+## Device math
+
+`runes/math/functions.hpp` provides `sqrt`, `sin`, `cos`, `floor`, `atan2(y, x)`,
+`acos`, `exp`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
+Inputs are f32 DSL scalars or vectors; vector operations are componentwise and
+preserve shape. `isfinite` returns the matching bool scalar/vector. As with
+ordinary arithmetic, the result is a value snapshot. Unary functions require a
+DSL value; `atan2` also accepts a matching host value when the other operand is
+a DSL value. Matrices and integer inputs are rejected.
+
+Interpreter and Vulkan implement these intrinsics. MSL compilation currently
+returns `unsupported` with the intrinsic's source location. Portable numerical
+results require valid finite inputs: `sqrt` takes nonnegative values, `acos`
+takes values in [-1, 1], and `atan2` requires its operands not both zero. Avoid
+overflowing `exp`. Transcendentals follow backend accuracy and floating-point
+rules, so compare numerical results with a tolerance. `isfinite` explicitly
+classifies infinities and NaNs as false.
+
 ## Resource parameters
 
 Explicit resource proxies describe device access. Runtime allocations are bound later;

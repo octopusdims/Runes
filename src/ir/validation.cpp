@@ -223,6 +223,15 @@ validate_node_types(const Function &f, const Node &node) {
 
     std::uint32_t required_operands = 0u;
     switch (node.kind) {
+        case NodeKind::intrinsic:
+            if (node.intrinsic > IntrinsicOp::isfinite) { return fail("unknown math intrinsic"); }
+            required_operands = node.intrinsic == IntrinsicOp::atan2 ? 2u : 1u;
+            for (std::size_t i = required_operands; i < node.operands.size(); ++i) {
+                if (node.operands[i] != invalid_node) {
+                    return fail("math intrinsic has unexpected operands");
+                }
+            }
+            break;
         case NodeKind::unary:
         case NodeKind::cast:
         case NodeKind::extract:
@@ -322,6 +331,21 @@ validate_node_types(const Function &f, const Node &node) {
                 if (node.binary == BinaryOp::divide && lhs.is_matrix()) {
                     return fail("v0.1 does not define matrix division");
                 }
+            }
+            break;
+        }
+        case NodeKind::intrinsic: {
+            const auto input = type_of_operand(0u);
+            if (input.scalar != ScalarKind::f32 || input.is_matrix()) {
+                return fail("math intrinsics require f32 scalar or vector operands");
+            }
+            if (node.intrinsic == IntrinsicOp::atan2 && input != type_of_operand(1u)) {
+                return fail("atan2 operands must have identical types");
+            }
+            auto result = input;
+            if (node.intrinsic == IntrinsicOp::isfinite) { result.scalar = ScalarKind::bool_; }
+            if (node.type != result) {
+                return fail("math intrinsic result type does not match its operation and operand shape");
             }
             break;
         }
