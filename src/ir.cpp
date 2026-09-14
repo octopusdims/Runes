@@ -95,6 +95,7 @@ namespace {
         case NodeKind::shared_read: return "shared_read";
         case NodeKind::atomic_fetch_add: return "atomic_fetch_add";
         case NodeKind::intrinsic: return "intrinsic";
+        case NodeKind::bitcast: return "bitcast";
     }
     return "unknown";
 }

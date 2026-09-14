@@ -269,6 +269,11 @@ class Generator {
         const bool fp = a.scalar == S::f32, signed_ = a.scalar == S::i32;
         std::string instruction;
         switch (op) {
+        case B::shift_left:
+        case B::shift_right:
+            y = value("OpBitwiseAnd", u32, y + ' ' + constant(31));
+            instruction = op == B::shift_left ? "OpShiftLeftLogical" : "OpShiftRightLogical";
+            break;
         case B::add:
             instruction = fp ? "OpFAdd" : "OpIAdd";
             break;
@@ -378,6 +383,8 @@ class Generator {
             if (n.intrinsic == ir::IntrinsicOp::atan2) { operands += ' ' + expression(n.operands[1]); }
             return value("OpExtInst", n.type, operands);
         }
+        case N::bitcast:
+            return value("OpBitcast", n.type, expression(n.operands[0]));
         case N::cast:
             return cast(f.node(n.operands[0]).type, n.type, expression(n.operands[0]));
         case N::construct: {

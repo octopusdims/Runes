@@ -126,6 +126,8 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
                 ErrorCode::execution_failed, "signed integer division or modulo overflows i32", node));
         }
         switch (node.binary) {
+            case ir::BinaryOp::shift_left: result.words[lane] = a << (b & 31u); break;
+            case ir::BinaryOp::shift_right: result.words[lane] = a >> (b & 31u); break;
             case ir::BinaryOp::add:
                 if (input_type.scalar == ir::ScalarKind::f32) {
                     result.words[lane] = std::bit_cast<std::uint32_t>(
@@ -255,6 +257,12 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             auto rhs = evaluate(node.operands[1], context);
             if (!rhs) { return std::unexpected(rhs.error()); }
             return apply_binary(node, *lhs, *rhs);
+        }
+        case ir::NodeKind::bitcast: {
+            auto source = evaluate(node.operands[0], context);
+            if (!source) { return std::unexpected(source.error()); }
+            source->type = node.type;
+            return *source;
         }
         case ir::NodeKind::intrinsic: {
             auto lhs = evaluate(node.operands[0], context);

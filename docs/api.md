@@ -52,8 +52,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | --- | --- | --- |
 | `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/expr.hpp`, `runes/dsl/var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
-| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, `cast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
-| `runes/math/functions.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite` | [Device math](dsl.md#device-math) |
+| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
 | `runes/buffer/access.hpp`, `runes/texture/access.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |

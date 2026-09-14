@@ -232,6 +232,12 @@ validate_node_types(const Function &f, const Node &node) {
                 }
             }
             break;
+        case NodeKind::bitcast:
+            required_operands = 1u;
+            for (std::size_t i = 1; i < node.operands.size(); ++i) {
+                if (node.operands[i] != invalid_node) { return fail("bitcast has unexpected operands"); }
+            }
+            break;
         case NodeKind::unary:
         case NodeKind::cast:
         case NodeKind::extract:
@@ -297,6 +303,10 @@ validate_node_types(const Function &f, const Node &node) {
             const auto lhs = type_of_operand(0u);
             const auto rhs = type_of_operand(1u);
             if (lhs != rhs) { return fail("binary operands must have identical types"); }
+            if ((node.binary == BinaryOp::shift_left || node.binary == BinaryOp::shift_right) &&
+                !is_scalar(lhs, ScalarKind::u32)) {
+                return fail("masked shifts require u32 scalar operands");
+            }
             const auto comparison = node.binary == BinaryOp::equal ||
                                     node.binary == BinaryOp::not_equal ||
                                     node.binary == BinaryOp::less ||
@@ -346,6 +356,14 @@ validate_node_types(const Function &f, const Node &node) {
             if (node.intrinsic == IntrinsicOp::isfinite) { result.scalar = ScalarKind::bool_; }
             if (node.type != result) {
                 return fail("math intrinsic result type does not match its operation and operand shape");
+            }
+            break;
+        }
+        case NodeKind::bitcast: {
+            const auto source = type_of_operand(0u);
+            if (source.is_bool() || node.type.is_bool() || source.is_matrix() ||
+                node.type.is_matrix() || source.lanes != node.type.lanes) {
+                return fail("bitcasts preserve shape and require f32/i32/u32 scalar or vector types");
             }
             break;
         }

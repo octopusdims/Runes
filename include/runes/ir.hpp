@@ -108,6 +108,8 @@ enum class BinaryOp : std::uint8_t {
     bit_xor,
     logical_and,
     logical_or,
+    shift_left,
+    shift_right,
 };
 
 enum class NodeKind : std::uint8_t {
@@ -136,6 +138,7 @@ enum class NodeKind : std::uint8_t {
     shared_read,
     atomic_fetch_add,
     intrinsic,
+    bitcast,
 };
 
 struct Node {

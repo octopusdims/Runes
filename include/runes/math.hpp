@@ -2,6 +2,7 @@
 
 #include <runes/math/types.hpp>
 #include <runes/math/functions.hpp>
+#include <runes/math/floating_point.hpp>
 
 namespace runes {
 using dsl::sqrt;
@@ -12,4 +13,7 @@ using dsl::atan2;
 using dsl::acos;
 using dsl::exp;
 using dsl::isfinite;
+using dsl::next_float_up;
+using dsl::next_float_down;
+using dsl::nextafter;
 } // namespace runes

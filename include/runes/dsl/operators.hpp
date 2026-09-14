@@ -74,6 +74,21 @@ template<typename L, typename R> requires detail::BinaryOperands<L, R>
     return detail::arithmetic(ir::BinaryOp::bit_xor, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
+// Shift counts are reduced modulo 32 on every backend, including the interpreter.
+template<typename L, typename R>
+    requires detail::BinaryOperands<L, R> &&
+             std::same_as<detail::binary_value_t<L, R>, std::uint32_t>
+[[nodiscard]] auto operator<<(L &&lhs, R &&rhs) {
+    return detail::arithmetic(ir::BinaryOp::shift_left, std::forward<L>(lhs), std::forward<R>(rhs));
+}
+
+template<typename L, typename R>
+    requires detail::BinaryOperands<L, R> &&
+             std::same_as<detail::binary_value_t<L, R>, std::uint32_t>
+[[nodiscard]] auto operator>>(L &&lhs, R &&rhs) {
+    return detail::arithmetic(ir::BinaryOp::shift_right, std::forward<L>(lhs), std::forward<R>(rhs));
+}
+
 [[nodiscard]] inline Var<bool> logical_and(const Expr<bool> &lhs,
                                             const Expr<bool> &rhs) {
     return detail::arithmetic(ir::BinaryOp::logical_and, lhs, rhs);
@@ -155,6 +170,21 @@ template<DslPrimitive To, typename From>
     return detail::materialize<To>(expression.builder(),
                     expression.builder().cast(expression.node(), target_type,
                                               SourceLocation::current(where)));
+}
+
+template<DslPrimitive To, typename From>
+    requires detail::is_dsl_value_v<From> &&
+             (!ir::type_of<To>().is_bool()) && (!ir::type_of<To>().is_matrix()) &&
+             (!ir::type_of<detail::dsl_value_type_t<From>>().is_bool()) &&
+             (!ir::type_of<detail::dsl_value_type_t<From>>().is_matrix()) &&
+             (ir::type_of<To>().lanes == ir::type_of<detail::dsl_value_type_t<From>>().lanes)
+[[nodiscard]] Var<To> bitcast(
+    From &&value, const std::source_location &where = std::source_location::current()) {
+    using Source = detail::dsl_value_type_t<From>;
+    auto expression = detail::as_expr<Source>(std::forward<From>(value));
+    const auto location = SourceLocation::current(where);
+    return detail::materialize<To>(expression.builder(),
+        expression.builder().bitcast(expression.node(), ir::type_of<To>(), location), location);
 }
 
 [[nodiscard]] inline Var<bool> operator!(const Expr<bool> &value) {

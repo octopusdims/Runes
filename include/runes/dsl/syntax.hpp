@@ -8,6 +8,7 @@
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
 #include <runes/math/functions.hpp>
+#include <runes/math/floating_point.hpp>
 #include <runes/dsl/operators.hpp>
 #include <runes/buffer/access.hpp>
 #include <runes/texture/access.hpp>
@@ -51,6 +52,7 @@ using dsl::UInt4;
 using dsl::Uniform;
 using dsl::def;
 using dsl::cast;
+using dsl::bitcast;
 using dsl::sqrt;
 using dsl::sin;
 using dsl::cos;
@@ -59,6 +61,9 @@ using dsl::atan2;
 using dsl::acos;
 using dsl::exp;
 using dsl::isfinite;
+using dsl::next_float_up;
+using dsl::next_float_down;
+using dsl::nextafter;
 using dsl::break_;
 using dsl::continue_;
 using dsl::dispatch_id;

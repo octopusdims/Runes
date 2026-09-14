@@ -109,6 +109,13 @@ backend. In particular, `float3` occupies 16 bytes in host storage.
 
 ## Device math
 
+`UInt` supports `<<` and `>>` with the shift count masked by `31u`, including
+counts of 32 or greater. Right shift is logical. `bitcast<To>(value)` preserves
+each 32-bit component between f32/i32/u32 scalars or vectors of the same shape;
+it does not numerically convert the value. Bool and matrices are excluded.
+Both operations produce value snapshots and support Interpreter and Vulkan;
+MSL compilation currently reports `unsupported`.
+
 `runes/math/functions.hpp` provides `sqrt`, `sin`, `cos`, `floor`, `atan2(y, x)`,
 `acos`, `exp`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
 Inputs are f32 DSL scalars or vectors; vector operations are componentwise and
@@ -124,6 +131,19 @@ takes values in [-1, 1], and `atan2` requires its operands not both zero. Avoid
 overflowing `exp`. Transcendentals follow backend accuracy and floating-point
 rules, so compare numerical results with a tolerance. `isfinite` explicitly
 classifies infinities and NaNs as false.
+
+For scalar Float values, `next_float_up(x)` and `next_float_down(x)` return the
+adjacent representable f32 toward positive or negative infinity. `nextafter(x,
+toward)` steps toward another scalar (which may be a matching host value when
+the other input is a DSL value). These helpers compose integer operations and
+bitcasts, preserving subnormal values without floating-point arithmetic. Both
+signed zeros step to the corresponding signed smallest subnormal; stepping
+toward an equal value returns `toward`, including its zero sign. Infinities
+stay fixed when stepping outward and step to the largest finite value inward.
+A NaN source is returned unchanged; otherwise a NaN direction is returned
+unchanged, preserving its payload. These are value-bit semantics and do not
+model host floating-point exceptions or errno. Interpreter and Vulkan support
+the helpers; MSL returns `unsupported` through the bitcast operation.
 
 ## Resource parameters
 

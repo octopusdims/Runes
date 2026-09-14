@@ -12,4 +12,7 @@ void use_math_umbrella(const runes::dsl::Float &x) {
     (void)runes::acos(x);
     (void)runes::exp(x);
     (void)runes::isfinite(x);
+    (void)runes::next_float_up(x);
+    (void)runes::next_float_down(x);
+    (void)runes::nextafter(x, x);
 }

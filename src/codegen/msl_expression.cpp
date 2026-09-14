@@ -64,6 +64,8 @@ namespace {
         case ir::BinaryOp::bit_xor: return "^";
         case ir::BinaryOp::logical_and: return "&&";
         case ir::BinaryOp::logical_or: return "||";
+        case ir::BinaryOp::shift_left: return "<<";
+        case ir::BinaryOp::shift_right: return ">>";
     }
     return "?";
 }
@@ -117,6 +119,12 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return '(' + op + reference(node.operands[0]) + ')';
         }
         case ir::NodeKind::binary:
+            if (node.binary == ir::BinaryOp::shift_left || node.binary == ir::BinaryOp::shift_right) {
+                _error = Error{.code = ErrorCode::unsupported,
+                               .message = "masked shifts are not yet supported by the MSL backend",
+                               .location = node.location, .node_id = node.id};
+                return "0";
+            }
             return '(' + reference(node.operands[0]) + ' ' +
                    binary_symbol(node.binary) + ' ' + reference(node.operands[1]) + ')';
         case ir::NodeKind::construct: {
@@ -180,6 +188,11 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return "v" + std::to_string(node.id);
         case ir::NodeKind::cast:
             return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
+        case ir::NodeKind::bitcast:
+            _error = Error{.code = ErrorCode::unsupported,
+                           .message = "bitcast is not yet supported by the MSL backend",
+                           .location = node.location, .node_id = node.id};
+            return "0";
         case ir::NodeKind::intrinsic:
             _error = Error{.code = ErrorCode::unsupported,
                            .message = "math intrinsics are not yet supported by the MSL backend",

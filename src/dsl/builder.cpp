@@ -198,6 +198,13 @@ ir::NodeId FunctionBuilder::intrinsic(ir::IntrinsicOp op, ir::NodeId lhs, ir::No
                                .location = std::move(location)});
 }
 
+ir::NodeId FunctionBuilder::bitcast(ir::NodeId value, ir::Type type, SourceLocation location) {
+    return append_node(ir::Node{.kind = ir::NodeKind::bitcast,
+                               .type = type,
+                               .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                               .location = std::move(location)});
+}
+
 ir::NodeId FunctionBuilder::cast(ir::NodeId value, ir::Type type,
                                  SourceLocation location) {
     if (location.file.empty() && value < _function->nodes.size()) {
