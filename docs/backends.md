@@ -23,7 +23,7 @@ remain distinguishable from a successful empty result.
 
 ## Interpreter execution
 
-`src/backends/interpreter.cpp` implements `InterpreterDevice`, resource
+`src/backends/interpreter/runtime` implements `InterpreterDevice`, resource
 subclasses, `InterpreterPipeline`, and `InterpreterStream`. A compiled pipeline
 retains validated semantic IR and a textual dump. It does not generate native
 CPU code and ignores `CompileOptions::fast_math`.

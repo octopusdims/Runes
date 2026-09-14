@@ -13,7 +13,7 @@ Each layer corresponds to a [CMake component](build.md#components).
 | Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
 | CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
 | CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp` |
-| Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter.cpp` |
+| Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter/runtime`, `src/backends/interpreter/execution` |
 | Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
 | Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
 | GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp` |
