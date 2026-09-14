@@ -87,7 +87,7 @@ These are the project-defined build options:
 | --- | --- | --- |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
-| `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution currently requires Vulkan ray queries |
+| `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
@@ -119,8 +119,8 @@ with `find_package`. The matching build option controls optional components.
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
 | `Interpreter` | `runes/interpreter.hpp` | Runtime; CPU execution |
-| `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL, Apple frameworks and GraphicsCore when graphics is built |
-| `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA and GraphicsCore when graphics is built |
+| `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL, Apple frameworks, GraphicsCore and RayTracing when their modules are built |
+| `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA, GraphicsCore and RayTracing when their modules are built |
 | `GraphicsCore` | `runes/graphics.hpp` | Runtime and CodegenMSL; portable raster contracts, recording and device extension discovery |
 | `Graphics` | `runes/graphics.hpp` | GraphicsCore and enabled native backends; also supplies the default graphics device factory |
 | `RayTracing` | `runes/raytracing.hpp` | Runtime; immutable triangle meshes and instance structures on an existing device |
@@ -195,6 +195,9 @@ The suite covers the following contracts:
 | --- | --- |
 | `runes.core`, `runes.regressions`, `runes.dollar_syntax` | Recording, interpreter semantics, numeric/layout regressions and optional syntax |
 | `runes.dsl_value`, `runes.dsl_control_flow`, backend variants | Value snapshots, independent variable copies, predicate execution and frozen loop bounds |
+| `runes.math`, `runes.bit`, backend variants | Scalar/vector math, bitcasts, masked shifts and exact IEEE float stepping |
+| `runes.ray_ir`, `runes.ray.metal`, `runes.ray.vulkan` | Query recording/lowering, shared ray scenes, hit snapshots, masks, IDs, barycentrics, clipping and resource lifetime |
+| `runes.ray.metal.build` | Native BLAS/TLAS construction, transforms, limits and input lifetime, checked with an independent native shader |
 | `runes.callable`, `runes.capture`, backend variants | Independent function recording, scoped returns, value/reference arguments and captured resource ownership/binding |
 | `runes.resource_arguments`, backend variants | Resource argument acceptance, checked host indices, literal lowering, saved reads and atomic effects |
 | `runes.ir_contracts`, backend variants | Lexical scope and cycle rejection, shared DAG growth, saved reads and loop predicate recomputation |
@@ -218,14 +221,20 @@ To run the DSL semantics suites on all enabled backends:
 
 ```sh
 ctest --test-dir build --output-on-failure \
-  -R '^runes\.(dsl_value|dsl_control_flow|callable|capture|resource_arguments)(\.|$)'
+  -R '^runes\.(dsl_value|math|bit|dsl_control_flow|callable|capture|resource_arguments)(\.|$)'
 ```
 
-For Metal API Validation on a system with a usable device:
+Metal and Vulkan run the same ray-query scenarios and expected results, including
+asymmetric barycentrics, instance and primitive ordering, query snapshots and
+cross-stream events. Interval bounds straddle exact plane-hit distances by one
+representable float without specifying behavior exactly on an endpoint. Metal
+ray queries require macOS 12 or later and `supportsRaytracing`.
+
+For Metal API and GPU Validation on a system with a usable device:
 
 ```sh
-env MTL_DEBUG_LAYER=1 ctest --test-dir build --output-on-failure \
-  -R '^runes\.(metal|runtime\.metal|submission\.metal|regressions\.metal|graphics|fractal\.)'
+env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 ctest --test-dir build --output-on-failure \
+  -R '(^runes\.(metal|graphics|graphics_validation|ray_ir)$|\.metal($|\.))'
 ```
 
 `runes.install_consumer` recreates `external-consumer-test` inside its build

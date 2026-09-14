@@ -268,6 +268,113 @@ void invalid_resources(Device &device, const raytracing::Accel &accel, DeviceFac
     check(!foreign.submit(std::move(cross_device)), "foreign acceleration binding accepted at submission");
 }
 
+inline void semantic_edges(Device &device) {
+    const std::array vertices{float3{0.f, 0.f, 0.f}, float3{1.f, 0.f, 0.f}, float3{0.f, 1.f, 0.f},
+                             float3{2.f, 0.f, 0.f}, float3{3.f, 0.f, 0.f}, float3{2.f, 1.f, 0.f}};
+    const std::array indices{0u, 1u, 2u, 3u, 4u, 5u};
+    const std::array reversed{3u, 4u, 5u, 0u, 1u, 2u};
+    auto v = require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input));
+    auto i = require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input));
+    auto r = require(device.create_buffer<std::uint32_t>(std::span{reversed}, BufferUsage::acceleration_build_input));
+    auto rt = require(raytracing::create_device(device));
+    auto mesh = require(rt.create_mesh(v, i));
+    auto reordered = require(rt.create_mesh(v, r));
+    std::array instances{raytracing::Instance{.mesh = mesh, .mask = 0u},
+                         raytracing::Instance{.mesh = mesh, .mask = 0xffu},
+                         raytracing::Instance{.mesh = reordered, .mask = 0x80u}};
+    // The nearest geometry is invisible. The two visible BLAS disagree on primitive order.
+    instances[0].object_to_world.columns[3][2] = 2.f;
+    instances[2].object_to_world.columns[3][2] = 1.f;
+    auto accel = require(rt.create_accel(instances));
+    const float before_near = std::nextafter(1.f, 0.f), after_near = std::nextafter(1.f, 2.f);
+    const float before_far = std::nextafter(1.5f, 0.f), after_far = std::nextafter(1.5f, 2.f);
+    const std::array<float4, 16> origins{
+        float4{.2f, .3f, 3.f, 0.f}, float4{.2f, .3f, 3.f, 0.f},
+        float4{.2f, .3f, 3.f, 0.f}, float4{.2f, .3f, 3.f, 0.f},
+        float4{.2f, .3f, 3.f, 0.f}, float4{.2f, .3f, 3.f, 0.f},
+        float4{2.2f, .3f, 3.f, 0.f}, float4{2.2f, .3f, 3.f, 0.f},
+        float4{.2f, .3f, 3.f, after_near}, float4{.2f, .3f, 3.f, after_far},
+        float4{.2f, .3f, 3.f, 0.f}, float4{.2f, .3f, 3.f, 0.f},
+        float4{.2f, .3f, 3.f, before_near}, float4{.2f, .3f, 3.f, before_far},
+        float4{.2f, .3f, 3.f, 0.f}, float4{.2f, .3f, 3.f, 0.f}};
+    const std::array<float, 16> limits{10.f, 10.f, 10.f, 10.f, 10.f, 10.f, 10.f, 10.f,
+                                      10.f, 10.f, before_near, after_near, 10.f, 10.f, before_far, after_far};
+    std::array<float4, 16> directions;
+    for (std::size_t j = 0; j < directions.size(); ++j) { directions[j] = float4{0.f, 0.f, -2.f, limits[j]}; }
+    const std::array masks{255u, 1u, 128u, 0u, 256u, 0xffffff80u, 255u, 1u,
+                          128u, 255u, 255u, 255u, 255u, 1u, 1u, 1u};
+    const std::array expected_t{1.f, 1.5f, 1.f, 10.f, 10.f, 1.f, 1.f, 1.5f,
+                               1.5f, 10.f, before_near, 1.f, 1.f, 1.5f, before_far, 1.5f};
+    constexpr auto miss = 0xffffffffu;
+    const std::array expected_ids{uint3{1u, 2u, 1u}, uint3{1u, 1u, 0u}, uint3{1u, 2u, 1u},
+        uint3{0u, miss, miss}, uint3{0u, miss, miss}, uint3{1u, 2u, 1u}, uint3{1u, 2u, 0u},
+        uint3{1u, 1u, 1u}, uint3{1u, 1u, 0u}, uint3{0u, miss, miss}, uint3{0u, miss, miss},
+        uint3{1u, 2u, 1u}, uint3{1u, 2u, 1u}, uint3{1u, 1u, 0u}, uint3{0u, miss, miss}, uint3{1u, 1u, 0u}};
+    auto o = require(device.create_buffer<float4>(std::span{origins}));
+    auto d = require(device.create_buffer<float4>(std::span{directions}));
+    auto m = require(device.create_buffer<std::uint32_t>(std::span{masks}));
+    auto values = device.create_buffer<float4>(origins.size());
+    auto ids = device.create_buffer<uint3>(origins.size());
+    Kernel1D kernel = [](AccelRef scene, BufferRead<float4> origin, BufferRead<float4> direction,
+                         BufferRead<std::uint32_t> mask, BufferWrite<float4> out, BufferWrite<uint3> ids) {
+        const auto index = dispatch_id().x;
+        const auto ray = unpack(origin.read(index), direction.read(index));
+        const auto hit = scene.trace_closest(ray, mask.read(index));
+        write_hit(hit, scene.occluded(ray, mask.read(index)), index, out, ids);
+    };
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual_values = require(values.download());
+    const auto actual_ids = require(ids.download());
+    for (std::size_t j = 0; j < origins.size(); ++j) {
+        if (actual_ids[j] != expected_ids[j]) {
+            throw std::runtime_error{"semantic edge IDs mismatch at ray " + std::to_string(j)};
+        }
+        near(actual_values[j][0], expected_t[j], "interval edge hit distance");
+        if (!expected_ids[j][0]) {
+            check(actual_values[j][0] == limits[j], "miss did not preserve the exact input t_max");
+        }
+        near(actual_values[j][1], expected_ids[j][0] ? .2f : 0.f, "asymmetric barycentric vertex 1");
+        near(actual_values[j][2], expected_ids[j][0] ? .3f : 0.f, "asymmetric barycentric vertex 2");
+        near(actual_values[j][3], static_cast<float>(expected_ids[j][0]), "masked interval occlusion");
+    }
+}
+
+inline void loop_result_reset(Device &device, const raytracing::Accel &accel) {
+    Kernel1D kernel = [](AccelRef scene, BufferWrite<float4> values, BufferWrite<uint3> ids) {
+        Ray ray{float3{.2f, .3f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
+        const auto saved = scene.trace_closest(ray);
+        for_(6u, [&](UInt i) {
+            // A single query anchor alternates hits and misses with a fresh interval each iteration.
+            ray.t_max = cast<float>(i + 2u);
+            if_else((i & 1u) == 0u, [&] { ray.origin = float3{.2f, .3f, 3.f}; },
+                                      [&] { ray.origin = float3{4.f, .3f, 3.f}; });
+            const auto hit = scene.trace_closest(ray);
+            write_hit(hit, scene.occluded(ray), i, values, ids);
+        });
+        write_hit(saved, saved.hit, def(6u), values, ids);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto values = device.create_buffer<float4>(7u);
+    auto ids = device.create_buffer<uint3>(7u);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(accel, values, ids), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual_values = require(values.download());
+    const auto actual_ids = require(ids.download());
+    for (std::size_t i = 0; i < actual_values.size(); ++i) {
+        const bool hit = (i & 1u) == 0u;
+        const auto expected_ids = hit ? uint3{1u, 1u, 0u} : uint3{0u, 0xffffffffu, 0xffffffffu};
+        check(actual_ids[i] == expected_ids, "loop query did not reset hit IDs");
+        near(actual_values[i][0], hit ? 1.f : static_cast<float>(i + 2u), "loop query did not reset miss t_max");
+        near(actual_values[i][1], hit ? .2f : 0.f, "loop query did not reset first barycentric");
+        near(actual_values[i][2], hit ? .3f : 0.f, "loop query did not reset second barycentric");
+        near(actual_values[i][3], hit ? 1.f : 0.f, "loop query did not reset occlusion");
+    }
+}
+
 template<typename DeviceFactory>
 int run(const char *backend, DeviceFactory create_device) {
     try {
@@ -284,6 +391,8 @@ int run(const char *backend, DeviceFactory create_device) {
         numeric_queries(*device, accel);
         snapshots(*device, accel);
         loop_exits(*device, accel);
+        semantic_edges(*device);
+        loop_result_reset(*device, accel);
         streams_and_lifetime(*device);
         invalid_resources(*device, accel, create_device);
         std::cout << backend << " hardware ray query tests passed\n";
