@@ -195,11 +195,24 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return "0";
         case ir::NodeKind::bitcast:
             return "as_type<" + msl_type(node.type) + ">(" + reference(node.operands[0]) + ')';
-        case ir::NodeKind::intrinsic:
-            _error = Error{.code = ErrorCode::unsupported,
-                           .message = "math intrinsics are not yet supported by the MSL backend",
-                           .location = node.location, .node_id = node.id};
-            return "0";
+        case ir::NodeKind::intrinsic: {
+            std::string name;
+            switch (node.intrinsic) {
+                case ir::IntrinsicOp::sqrt: name = "sqrt"; break;
+                case ir::IntrinsicOp::sin: name = "sin"; break;
+                case ir::IntrinsicOp::cos: name = "cos"; break;
+                case ir::IntrinsicOp::floor: name = "floor"; break;
+                case ir::IntrinsicOp::atan2: name = "atan2"; break;
+                case ir::IntrinsicOp::acos: name = "acos"; break;
+                case ir::IntrinsicOp::exp: name = "exp"; break;
+                case ir::IntrinsicOp::isfinite: name = "isfinite"; break;
+            }
+            auto value = name + '(' + reference(node.operands[0]);
+            if (node.intrinsic == ir::IntrinsicOp::atan2) {
+                value += ", " + reference(node.operands[1]);
+            }
+            return value + ')';
+        }
     }
     return "0";
 }

@@ -123,8 +123,7 @@ ordinary arithmetic, the result is a value snapshot. Unary functions require a
 DSL value; `atan2` also accepts a matching host value when the other operand is
 a DSL value. Matrices and integer inputs are rejected.
 
-Interpreter and Vulkan implement these intrinsics. MSL compilation currently
-returns `unsupported` with the intrinsic's source location. Portable numerical
+Interpreter, Vulkan and Metal implement these intrinsics. Portable numerical
 results require valid finite inputs: `sqrt` takes nonnegative values, `acos`
 takes values in [-1, 1], and `atan2` requires its operands not both zero. Avoid
 overflowing `exp`. Transcendentals follow backend accuracy and floating-point

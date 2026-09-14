@@ -67,9 +67,8 @@ void contracts() {
     auto &statements = invalid.block(invalid.entry_block).statements;
     std::swap(statements[0], statements[1]);
     check(!ir::validate(invalid), "math accepted a source local before its declaration");
-    const auto msl = codegen::compile_msl(function);
-    check(!msl && msl.error().code == ErrorCode::unsupported && msl.error().node_id == id &&
-          !msl.error().location.file.empty(), "MSL did not explicitly reject math with source context");
+    const auto msl = require(codegen::compile_msl(function));
+    check(msl.source.find("sqrt(") != std::string::npos, "MSL math lowering missing");
 #ifdef RUNES_TEST_VULKAN
     auto spirv = require(codegen::compile_spirv(function));
     check(spirv.assembly.find("GLSL.std.450") != std::string::npos, "SPIR-V math import missing");
@@ -110,9 +109,9 @@ void scalar_values(Device &device) {
     }
 }
 
-void vector_values(Device &device) {
-    const std::array<float4, 2> inputs{float4{.125f, .5f, 1.f, 2.f}, float4{3.f, 4.f, 6.f, 8.f}};
-    Kernel1D kernel = [](BufferRead<float4> in, BufferWrite<float4> out) {
+template<typename V>
+void vector_math(Device &device, const std::array<V, 2> &inputs) {
+    Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
         const auto base = i * 7u;
@@ -120,25 +119,37 @@ void vector_values(Device &device) {
         out.write(base + 1u, sin(x));
         out.write(base + 2u, cos(x));
         out.write(base + 3u, floor(-x));
-        out.write(base + 4u, atan2(x, float4{-1.f, 1.f, -1.f, 1.f}));
-        out.write(base + 5u, acos(x / float4{8.f, 8.f, 8.f, 8.f}));
-        out.write(base + 6u, exp(x / float4{4.f, 4.f, 4.f, 4.f}));
+        V signs{}, divisor{}, scale{};
+        for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
+            signs[c] = c % 2 ? 1.f : -1.f;
+            divisor[c] = 8.f;
+            scale[c] = 4.f;
+        }
+        out.write(base + 4u, atan2(x, signs));
+        out.write(base + 5u, acos(x / divisor));
+        out.write(base + 6u, exp(x / scale));
     };
-    auto input = require(device.create_buffer<float4>(std::span{inputs}));
-    auto output = device.create_buffer<float4>(inputs.size() * 7);
+    auto input = require(device.create_buffer<V>(std::span{inputs}));
+    auto output = device.create_buffer<V>(inputs.size() * 7);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), 2u, 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        for (std::size_t c = 0; c < 4; ++c) {
+        for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
             const auto x = inputs[i][c];
             const std::array expected{std::sqrt(x), std::sin(x), std::cos(x), std::floor(-x),
                 std::atan2(x, c % 2 ? 1.f : -1.f), std::acos(x / 8.f), std::exp(x / 4.f)};
             for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 7 + k][c], expected[k], "vector math"); }
         }
     }
+}
+
+void vector_values(Device &device) {
+    vector_math<float2>(device, {float2{.125f, .5f}, float2{4.f, 8.f}});
+    vector_math<float3>(device, {float3{.125f, .5f, 1.f}, float3{3.f, 6.f, 8.f}});
+    vector_math<float4>(device, {float4{.125f, .5f, 1.f, 2.f}, float4{3.f, 4.f, 6.f, 8.f}});
     const auto inf = std::numeric_limits<float>::infinity();
     const auto nan = std::numeric_limits<float>::quiet_NaN();
     const std::array<float3, 2> special{float3{inf, -inf, nan}, float3{-0.f, 1.f, std::numeric_limits<float>::max()}};
