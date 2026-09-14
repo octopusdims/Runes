@@ -10,7 +10,6 @@
 #include <string_view>
 #include <vector>
 
-#include <runes/dsl/detail/function_builder.hpp>
 #include <runes/ir.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
@@ -19,19 +18,6 @@ namespace runes {
 enum class BufferUsage : std::uint8_t { ordinary, acceleration_build_input };
 
 namespace detail {
-
-inline void reject_host_access_during_recording(
-    std::string_view resource,
-    const std::source_location &where = std::source_location::current()) {
-    if (dsl::detail::FunctionBuilder::try_current() != nullptr) {
-        throw dsl::detail::BuildFailure{Error{
-            .code = ErrorCode::invalid_binding,
-            .message = "host " + std::string{resource} +
-                       " access is unavailable during DSL recording; use resource-> for device operations",
-            .location = SourceLocation::current(where),
-        }};
-    }
-}
 
 struct ResourceState {
     std::shared_ptr<DeviceImpl> owner;

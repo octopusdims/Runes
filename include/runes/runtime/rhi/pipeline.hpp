@@ -6,7 +6,6 @@
 #include <string>
 
 #include <runes/ir.hpp>
-#include <runes/codegen/binding_layout.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
 namespace runes {
@@ -48,7 +47,6 @@ struct PipelineImpl {
     BackendKind backend{BackendKind::interpreter};
     std::shared_ptr<const ir::Function> function;
     std::string generated_source;
-    codegen::BindingLayout binding_layout;
     virtual ~PipelineImpl() = default;
 };
 

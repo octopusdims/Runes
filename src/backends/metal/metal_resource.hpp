@@ -1,6 +1,7 @@
 #pragma once
 
 #include "metal_common.hpp"
+#include <runes/codegen/binding_layout.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 #include <runes/runtime/rhi/resource.hpp>
 #include <runes/runtime/rhi/completion.hpp>
@@ -9,6 +10,7 @@ namespace runes::metal {
 
 class MetalPipeline final : public detail::PipelineImpl {
   public:
+    codegen::BindingLayout binding_layout;
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLComputePipelineState> state{nil};
 };

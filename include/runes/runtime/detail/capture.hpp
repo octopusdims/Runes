@@ -10,6 +10,21 @@
 
 namespace runes::detail {
 
+inline void reject_host_access_during_recording(
+    std::string_view resource,
+    const std::source_location &where = std::source_location::current()) {
+    if (dsl::detail::FunctionBuilder::try_current() != nullptr) {
+        throw dsl::detail::BuildFailure{Error{
+            .code = ErrorCode::invalid_binding,
+            .message = "host " + std::string{resource} +
+                       " access is unavailable during DSL recording; use resource-> for device operations",
+            .location = SourceLocation::current(where),
+        }};
+    }
+}
+
+
+
 [[nodiscard]] inline std::uint32_t capture_parameter(
     const ResourceBinding &binding, ir::ParameterKind kind, ir::Type type,
     ir::Access access, SourceLocation location) {

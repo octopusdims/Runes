@@ -1,4 +1,5 @@
 #pragma once
+#include <runes/codegen/binding_layout.hpp>
 
 #include <cstddef>
 #include <cstdint>

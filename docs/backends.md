@@ -234,7 +234,10 @@ Every allocated `ResourceState` must set `owner` and `device_id` consistently.
 format and semantic type. Host-only implementations keep byte storage private;
 GPU implementations keep native storage in subclasses. `PipelineImpl` must
 retain its owner, device ID, backend kind, function and generated representation;
-backends using physical reflection must store their compile result's layout.
+backends using physical reflection must store their compile result's layout in
+their own pipeline subclass (for example, `MetalPipeline::binding_layout`). RHI
+headers do not include DSL recording or target Codegen headers. Host-access
+recording guards belong to the Runtime–DSL capture bridge.
 
 The public DSL finalizes independent callable graphs before the backend compile
 entry is reached. Backends consume the same call-free `ir::Function` for compute

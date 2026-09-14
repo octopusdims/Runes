@@ -1,5 +1,6 @@
 #pragma once
 
+#include <runes/runtime/detail/capture.hpp>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
