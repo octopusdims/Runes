@@ -252,6 +252,9 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function,
                 out << "    sampler arg" << i << " [[sampler("
                     << bindings.parameters[i].slot << ")]],\n";
                 break;
+            case ir::ParameterKind::acceleration_structure:
+                // Shared IR validation and msl_binding_layout reject compute-only resources.
+                break;
         }
     }
 }

@@ -80,7 +80,7 @@ template<typename T>
 }
 
 enum class Access : std::uint8_t { read, write, read_write };
-enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler };
+enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler, acceleration_structure };
 
 struct Parameter {
     std::string name;
@@ -139,7 +139,12 @@ enum class NodeKind : std::uint8_t {
     atomic_fetch_add,
     intrinsic,
     bitcast,
+    trace_closest,
+    trace_occluded,
+    trace_result,
 };
+
+enum class TraceResultKind : std::uint8_t { distance, instance_id, primitive_id, barycentric };
 
 struct Node {
     NodeId id{invalid_node};

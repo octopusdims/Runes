@@ -27,7 +27,7 @@ Timeline::~Timeline() {
 }
 
 std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> native, std::size_t size,
-                                              bool host) {
+                                              bool host, VkBufferUsageFlags extra_usage) {
     if (size > std::numeric_limits<std::size_t>::max() - 3)
         throw Failure{error("buffer size overflows", ErrorCode::invalid_binding)};
     auto b = std::make_shared<VulkanBuffer>();
@@ -36,7 +36,7 @@ std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> nati
     VkBufferCreateInfo create{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     create.size = b->allocation_size;
     create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                   VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+                   VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | extra_usage;
     VmaAllocationCreateInfo alloc{};
     alloc.usage = host ? VMA_MEMORY_USAGE_AUTO_PREFER_HOST : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     if (host)
@@ -101,12 +101,17 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
 std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferDesc d) {
     if (d.element_size && d.count > native->properties.limits.maxStorageBufferRange / d.element_size)
         throw std::length_error{"buffer exceeds Vulkan storage buffer range"};
-    auto b = allocate_buffer(native, d.element_size * d.count);
+    VkBufferUsageFlags extra = 0;
+    if (d.usage == BufferUsage::acceleration_build_input && native->ray_tracing)
+        extra = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    auto b = allocate_buffer(native, d.element_size * d.count, false, extra);
     b->owner = shared_from_this();
     b->device_id = device_id();
     b->type = d.type;
     b->element_size = d.element_size;
     b->count = d.count;
+    b->usage = d.usage;
     std::vector<std::byte> zeros(b->size_bytes());
     if (!zeros.empty())
         if (auto r = detail::upload_buffer(b, zeros); !r)

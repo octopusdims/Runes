@@ -65,6 +65,12 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "empty sampler bound to kernel parameter " + std::to_string(i)});
         }
+        if (parameter.kind == ir::ParameterKind::acceleration_structure &&
+            (!binding.acceleration_structure ||
+             binding.acceleration_structure->kind != detail::AccelerationStructureState::Kind::instances)) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "kernel parameter " + std::to_string(i) + " requires a nonempty instance acceleration structure"});
+        }
     }
     record(detail::DispatchCommand{
         .pipeline = std::move(kernel._pipeline),

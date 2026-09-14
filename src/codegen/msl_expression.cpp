@@ -188,6 +188,13 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return "v" + std::to_string(node.id);
         case ir::NodeKind::cast:
             return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
+        case ir::NodeKind::trace_closest:
+        case ir::NodeKind::trace_occluded:
+        case ir::NodeKind::trace_result:
+            _error = Error{.code = ErrorCode::unsupported,
+                           .message = "hardware ray tracing is not yet supported by the MSL backend",
+                           .location = node.location, .node_id = node.id};
+            return "0";
         case ir::NodeKind::bitcast:
             _error = Error{.code = ErrorCode::unsupported,
                            .message = "bitcast is not yet supported by the MSL backend",

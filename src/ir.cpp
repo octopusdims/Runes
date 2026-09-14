@@ -96,6 +96,9 @@ namespace {
         case NodeKind::atomic_fetch_add: return "atomic_fetch_add";
         case NodeKind::intrinsic: return "intrinsic";
         case NodeKind::bitcast: return "bitcast";
+        case NodeKind::trace_closest: return "trace_closest";
+        case NodeKind::trace_occluded: return "trace_occluded";
+        case NodeKind::trace_result: return "trace_result";
     }
     return "unknown";
 }
@@ -139,7 +142,8 @@ std::string dump(const Function &f) {
         if (i != 0u) { out << ", "; }
         const auto kind = f.parameters[i].kind == ParameterKind::buffer ? "buffer" :
                           f.parameters[i].kind == ParameterKind::texture ? "texture" :
-                          f.parameters[i].kind == ParameterKind::sampler ? "sampler" : "uniform";
+                          f.parameters[i].kind == ParameterKind::sampler ? "sampler" :
+                          f.parameters[i].kind == ParameterKind::acceleration_structure ? "accel" : "uniform";
         const auto access = f.parameters[i].access == Access::read ? "read" :
                             f.parameters[i].access == Access::write ? "write" : "read_write";
         out << '%' << i << ": " << kind << '<' << f.parameters[i].element_type.to_string()
@@ -183,6 +187,10 @@ std::string dump(const Function &f) {
         if (node.kind == NodeKind::construct) {
             out << " [count=" << node.immediate[0] << ']';
         }
+        if (node.kind == NodeKind::trace_result) {
+            constexpr std::array names{"distance", "instance_id", "primitive_id", "barycentric"};
+            out << " [field=" << (node.index < names.size() ? names[node.index] : "unknown") << ']';
+        }
         if (node.kind == NodeKind::extract || node.kind == NodeKind::dispatch_id ||
             node.kind == NodeKind::dispatch_size || node.kind == NodeKind::thread_id ||
             node.kind == NodeKind::threadgroup_id || node.kind == NodeKind::threadgroup_size ||
@@ -193,7 +201,8 @@ std::string dump(const Function &f) {
             node.kind == NodeKind::uniform_read ||
             node.kind == NodeKind::texture_read || node.kind == NodeKind::texture_size ||
             node.kind == NodeKind::texture_sample_level ||
-            node.kind == NodeKind::atomic_fetch_add) {
+            node.kind == NodeKind::atomic_fetch_add || node.kind == NodeKind::trace_closest ||
+            node.kind == NodeKind::trace_occluded) {
             out << " [arg=" << node.index << ']';
         }
         if (node.kind == NodeKind::private_read) { out << " [private=" << node.index << ']'; }

@@ -31,22 +31,29 @@ namespace {
 validate_resource_metadata(const Function &f) {
     for (std::size_t i = 0; i < f.parameters.size(); ++i) {
         const auto &parameter = f.parameters[i];
-        if ((parameter.kind == ParameterKind::sampler &&
+        const auto opaque = parameter.kind == ParameterKind::sampler ||
+                            parameter.kind == ParameterKind::acceleration_structure;
+        if ((opaque &&
              !parameter.element_type.is_void()) ||
-            (parameter.kind != ParameterKind::sampler &&
+            (!opaque &&
              !valid_value_type(parameter.element_type))) {
             return std::unexpected(Error{.code = ErrorCode::type_mismatch,
                                          .message = "resource parameter has an invalid element type"});
         }
-        if (parameter.kind == ParameterKind::sampler &&
+        if (opaque &&
             parameter.access != Access::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "sampler parameters are read-only"});
+                .message = parameter.kind == ParameterKind::sampler ? "sampler parameters are read-only" :
+                                                                    "acceleration structure parameters are read-only"});
         }
         if (parameter.kind == ParameterKind::uniform &&
             parameter.access != Access::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "uniform parameters are read-only"});
+        }
+        if (parameter.kind == ParameterKind::acceleration_structure && f.entry != EntryKind::compute) {
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                .message = "acceleration structures currently require a compute entry"});
         }
         if (parameter.kind == ParameterKind::buffer &&
             parameter.element_type.is_bool()) {
@@ -92,6 +99,14 @@ validate_node_resources(const Function &f, const Node &node) {
         return {};
     };
     switch (node.kind) {
+        case NodeKind::trace_closest:
+        case NodeKind::trace_occluded:
+            if (f.entry != EntryKind::compute) {
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                    .message = "ray tracing currently requires a compute entry",
+                    .location = node.location, .node_id = node.id});
+            }
+            return require_parameter(ParameterKind::acceleration_structure, Access::write, "ray trace");
         case NodeKind::buffer_size:
             if (node.index >= f.parameters.size() ||
                 f.parameters[node.index].kind != ParameterKind::buffer) {
@@ -223,6 +238,17 @@ validate_node_types(const Function &f, const Node &node) {
 
     std::uint32_t required_operands = 0u;
     switch (node.kind) {
+        case NodeKind::trace_closest:
+        case NodeKind::trace_occluded:
+            required_operands = 3u;
+            if (node.operands[3] != invalid_node) { return fail("ray trace has unexpected operands"); }
+            break;
+        case NodeKind::trace_result:
+            required_operands = 1u;
+            for (std::size_t i = 1; i < node.operands.size(); ++i) {
+                if (node.operands[i] != invalid_node) { return fail("trace projection has unexpected operands"); }
+            }
+            break;
         case NodeKind::intrinsic:
             if (node.intrinsic > IntrinsicOp::isfinite) { return fail("unknown math intrinsic"); }
             required_operands = node.intrinsic == IntrinsicOp::atan2 ? 2u : 1u;
@@ -342,6 +368,24 @@ validate_node_types(const Function &f, const Node &node) {
                     return fail("v0.1 does not define matrix division");
                 }
             }
+            break;
+        }
+        case NodeKind::trace_closest:
+        case NodeKind::trace_occluded:
+            if (node.type != type_of<bool>() || type_of_operand(0u) != type_of<float4>() ||
+                type_of_operand(1u) != type_of<float4>() || type_of_operand(2u) != type_of<std::uint32_t>()) {
+                return fail("ray trace requires packed float4 origin/direction, u32 mask and bool result");
+            }
+            break;
+        case NodeKind::trace_result: {
+            if (f.node(node.operands[0]).kind != NodeKind::trace_closest ||
+                node.index > static_cast<std::uint32_t>(TraceResultKind::barycentric)) {
+                return fail("trace projection requires a closest trace and a valid field");
+            }
+            const auto field = static_cast<TraceResultKind>(node.index);
+            const auto expected = field == TraceResultKind::distance ? type_of<float>() :
+                field == TraceResultKind::barycentric ? type_of<float2>() : type_of<std::uint32_t>();
+            if (node.type != expected) { return fail("trace projection result type does not match its field"); }
             break;
         }
         case NodeKind::intrinsic: {
@@ -808,7 +852,8 @@ class ScopeValidator {
         if (id == invalid_node || _visited[id] == _epoch) { return {}; }
         _visited[id] = _epoch;
         const auto &node = _function.node(id);
-        if (node.kind == NodeKind::local || node.kind == NodeKind::atomic_fetch_add) {
+        if (node.kind == NodeKind::local || node.kind == NodeKind::atomic_fetch_add ||
+            node.kind == NodeKind::trace_closest || node.kind == NodeKind::trace_occluded) {
             if (!_available[id]) {
                 return fail(id, "value is used before its declaration or outside its scope");
             }
@@ -839,7 +884,9 @@ class ScopeValidator {
                 continue;
             }
             if (statement.kind == StatementKind::expression &&
-                _function.node(operands[0]).kind == NodeKind::atomic_fetch_add) {
+                (_function.node(operands[0]).kind == NodeKind::atomic_fetch_add ||
+                 _function.node(operands[0]).kind == NodeKind::trace_closest ||
+                 _function.node(operands[0]).kind == NodeKind::trace_occluded)) {
                 for (auto operand : _function.node(operands[0]).operands) {
                     if (auto result = use(operand); !result) { return result; }
                 }

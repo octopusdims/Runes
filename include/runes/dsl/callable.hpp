@@ -12,6 +12,7 @@
 #include <runes/dsl/detail/resource_parameter.hpp>
 #include <runes/dsl/detail/callable_struct.hpp>
 #include <runes/dsl/stmt.hpp>
+#include <runes/raytracing/detail/callable.hpp>
 
 namespace runes::dsl {
 
@@ -26,7 +27,7 @@ template<typename T> using native_callable_type_t = typename native_callable_typ
 template<typename T>
 inline constexpr bool callable_resource_v = is_buffer_arg<std::remove_cvref_t<T>>::value ||
     is_texture_arg<std::remove_cvref_t<T>>::value || is_uniform_arg<std::remove_cvref_t<T>>::value ||
-    std::same_as<std::remove_cvref_t<T>, SamplerRef>;
+    std::same_as<std::remove_cvref_t<T>, SamplerRef> || std::same_as<std::remove_cvref_t<T>, AccelRef>;
 
 template<typename R> std::vector<ir::Type> callable_return_types() {
     using T = native_callable_type_t<R>;

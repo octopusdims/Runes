@@ -1,4 +1,5 @@
 #include "vulkan_common.hpp"
+#include "raytracing/resource.hpp"
 #include <cstring>
 
 namespace runes::vulkan {
@@ -68,6 +69,8 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
     buffers.reserve(count);
     std::vector<VkDescriptorImageInfo> images;
     images.reserve(count);
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelerations;
+    accelerations.reserve(count);
     std::vector<std::uint32_t> metadata(4 + resources.size());
     metadata[0] = dispatch.x;
     metadata[1] = dispatch.y;
@@ -97,6 +100,23 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
         if (r.buffer) {
             write_buffer(b.binding, dynamic_cast<VulkanBuffer &>(*r.buffer), b.access);
             metadata[4 + k] = static_cast<unsigned>(r.buffer->count);
+        } else if (r.acceleration_structure) {
+            auto &a = dynamic_cast<VulkanAccelerationStructure &>(*r.acceleration_structure);
+            if (a.kind != detail::AccelerationStructureState::Kind::instances)
+                throw Failure{error("ray queries require an instance structure", ErrorCode::invalid_binding)};
+            buffer(*a.storage, stage, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            for (const auto &child : a.children)
+                buffer(*dynamic_cast<VulkanAccelerationStructure &>(*child).storage, stage,
+                       VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            VkWriteDescriptorSetAccelerationStructureKHR info{
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            info.accelerationStructureCount = 1; info.pAccelerationStructures = &a.handle;
+            accelerations.push_back(info);
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.pNext = &accelerations.back();
+            w.dstSet = set; w.dstBinding = b.binding; w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+            writes.push_back(w);
         } else {
             VkDescriptorImageInfo info{};
             if (r.texture) {

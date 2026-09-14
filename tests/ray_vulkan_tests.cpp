@@ -1,0 +1,292 @@
+#include <runes/dsl.hpp>
+#include <runes/raytracing.hpp>
+#include <runes/vulkan.hpp>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace runes;
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) { throw std::runtime_error{message}; }
+}
+template<typename T> T require(std::expected<T, Error> value) {
+    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    return std::move(*value);
+}
+void require(std::expected<void, Error> value) {
+    if (!value) { throw std::runtime_error{value.error().describe()}; }
+}
+void near(float actual, float expected, const char *message) {
+    if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-5f) {
+        throw std::runtime_error{std::string{message} + ": actual=" + std::to_string(actual) +
+                                 ", expected=" + std::to_string(expected)};
+    }
+}
+
+raytracing::Accel scene(Device &device) {
+    const std::array vertices{float3{0.f, 0.f, 0.f}, float3{1.f, 0.f, 0.f}, float3{0.f, 1.f, 0.f},
+                             float3{2.f, 0.f, 0.f}, float3{3.f, 0.f, 0.f}, float3{2.f, 1.f, 0.f}};
+    const std::array indices{0u, 1u, 2u, 3u, 4u, 5u};
+    auto v = require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input));
+    auto i = require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input));
+    auto rt = require(raytracing::create_device(device));
+    auto mesh = require(rt.create_mesh(v, i));
+    std::array<raytracing::Instance, 4> instances;
+    for (auto &instance : instances) { instance.mesh = mesh; }
+    instances[0].mask = 1u;
+    instances[1].mask = 2u;
+    instances[1].object_to_world.columns[3][2] = 1.f;
+    instances[2].mask = 4u;
+    instances[2].object_to_world.columns[0][0] = 2.f;
+    instances[2].object_to_world.columns[1][1] = 3.f;
+    instances[2].object_to_world.columns[3] = float4{5.f, 0.f, -1.f, 1.f};
+    instances[3].mask = 8u;
+    // Rotate 90 degrees around Y, then translate along X.
+    instances[3].object_to_world = float4x4{{float4{0.f, 0.f, -1.f, 0.f},
+        float4{0.f, 1.f, 0.f, 0.f}, float4{1.f, 0.f, 0.f, 0.f}, float4{-5.f, 0.f, 0.f, 1.f}}};
+    return require(rt.create_accel(instances));
+    // Vertex/index buffers and mesh handles die here; the immutable TLAS retains its BLAS.
+}
+
+Ray unpack(const Float4 &origin, const Float4 &direction) {
+    const Expr<float4> o = origin, d = direction;
+    return {dsl::make_float3(dsl::extract<0>(o), dsl::extract<1>(o), dsl::extract<2>(o)),
+            dsl::make_float3(dsl::extract<0>(d), dsl::extract<1>(d), dsl::extract<2>(d)),
+            dsl::extract<3>(o), dsl::extract<3>(d)};
+}
+void write_hit(const Hit &hit, const Bool &blocked, const UInt &index,
+               const BufferWrite<float4> &values, const BufferWrite<uint3> &ids) {
+    const Expr<float2> b = hit.barycentrics;
+    values.write(index, dsl::make_float4(hit.t, dsl::extract<0>(b), dsl::extract<1>(b), cast<float>(blocked)));
+    ids.write(index, dsl::make_uint3(cast<std::uint32_t>(hit.hit), hit.instance_index, hit.primitive_index));
+}
+
+void numeric_queries(Device &device, const raytracing::Accel &accel) {
+    const std::array<float4, 11> origins{
+        float4{.25f, .25f, 3.f, 0.f}, float4{.25f, .25f, 3.f, 0.f},
+        float4{.25f, .25f, 3.f, 0.f}, float4{4.f, .25f, 3.f, 0.f},
+        float4{.25f, .25f, 3.f, 0.f}, float4{.25f, .25f, 3.f, 1.1f},
+        float4{.25f, .25f, 3.f, 0.f}, float4{2.25f, .25f, 3.f, 0.f},
+        float4{.25f, .25f, -1.f, 0.f}, float4{5.5f, .75f, 3.f, 0.f},
+        float4{-2.f, .25f, -.25f, 0.f}};
+    const std::array<float4, 11> directions{
+        float4{0.f, 0.f, -2.f, 10.f}, float4{0.f, 0.f, -2.f, 10.f},
+        float4{0.f, 0.f, -2.f, 10.f}, float4{0.f, 0.f, -2.f, 10.f},
+        float4{0.f, 0.f, -2.f, 10.f}, float4{0.f, 0.f, -2.f, 10.f},
+        float4{0.f, 0.f, -2.f, .75f}, float4{0.f, 0.f, -2.f, 10.f},
+        float4{0.f, 0.f, 2.f, 10.f}, float4{0.f, 0.f, -2.f, 10.f}, float4{-2.f, 0.f, 0.f, 10.f}};
+    const std::array masks{255u, 1u, 0u, 255u, 0xffff0101u, 255u, 255u, 255u, 255u, 255u, 255u};
+    const std::array expected_t{1.f, 1.5f, 10.f, 10.f, 1.5f, 1.5f, .75f, 1.f, .5f, 2.f, 1.5f};
+    constexpr auto miss = 0xffffffffu;
+    const std::array expected_ids{uint3{1u, 1u, 0u}, uint3{1u, 0u, 0u}, uint3{0u, miss, miss},
+        uint3{0u, miss, miss}, uint3{1u, 0u, 0u}, uint3{1u, 0u, 0u}, uint3{0u, miss, miss},
+        uint3{1u, 1u, 1u}, uint3{1u, 0u, 0u}, uint3{1u, 2u, 0u}, uint3{1u, 3u, 0u}};
+    auto o = require(device.create_buffer<float4>(std::span{origins}));
+    auto d = require(device.create_buffer<float4>(std::span{directions}));
+    auto m = require(device.create_buffer<std::uint32_t>(std::span{masks}));
+    auto values = device.create_buffer<float4>(origins.size());
+    auto ids = device.create_buffer<uint3>(origins.size());
+    Kernel1D kernel = [](AccelRef scene, BufferRead<float4> origin, BufferRead<float4> direction,
+                         BufferRead<std::uint32_t> mask, BufferWrite<float4> out, BufferWrite<uint3> ids) {
+        const auto index = dispatch_id().x;
+        const auto ray = unpack(origin.read(index), direction.read(index));
+        const auto hit = scene.trace_closest(ray, mask.read(index));
+        write_hit(hit, occluded(scene, ray, mask.read(index)), index, out, ids);
+    };
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual_values = require(values.download());
+    const auto actual_ids = require(ids.download());
+    for (std::size_t index = 0; index < origins.size(); ++index) {
+        if (actual_ids[index] != expected_ids[index]) {
+            throw std::runtime_error{"hit IDs mismatch at ray " + std::to_string(index) +
+                ": actual=" + std::to_string(actual_ids[index][0]) + "," + std::to_string(actual_ids[index][1]) +
+                "," + std::to_string(actual_ids[index][2])};
+        }
+        near(actual_values[index][0], expected_t[index], "parametric hit distance");
+        near(actual_values[index][1], expected_ids[index][0] ? .25f : 0.f, "barycentric vertex 1");
+        near(actual_values[index][2], expected_ids[index][0] ? .25f : 0.f, "barycentric vertex 2");
+        near(actual_values[index][3], static_cast<float>(expected_ids[index][0]), "occlusion result");
+    }
+}
+
+void snapshots(Device &device, const raytracing::Accel &accel) {
+    Callable<Hit(Ray)> closest = [accel](Ray ray) { return accel->trace_closest(ray); };
+    Callable<Hit(AccelRef, Ray)> resource_closest = [](AccelRef scene, Ray ray) {
+        return scene.trace_closest(ray);
+    };
+    Kernel1D kernel = [accel, closest, resource_closest](BufferWrite<float4> values, BufferWrite<uint3> ids) {
+        Ray ray{float3{.25f, .25f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
+        const auto saved = closest(ray);
+        ray.origin = float3{4.f, .25f, 3.f};
+        const auto miss = resource_closest(accel, ray);
+        write_hit(saved, accel->occluded(ray), def(0u), values, ids);
+        write_hit(miss, saved.hit, def(1u), values, ids);
+        for_(4u, [&](UInt i) {
+            if_else((i & 1u) == 0u, [&] { ray.origin = float3{.25f, .25f, 3.f}; },
+                                      [&] { ray.origin = float3{4.f, .25f, 3.f}; });
+            const auto hit = closest(ray);
+            write_hit(hit, accel->occluded(ray), i + 2u, values, ids);
+        });
+        if_(def(false), [&] { write_hit(closest(ray), def(true), def(0u), values, ids); });
+        write_hit(saved, saved.hit, def(6u), values, ids);
+    };
+    check(!kernel.build_error() && kernel.captures().size() == 1u, "captured trace recording/dedup failed");
+    auto pipeline = require(device.compile(kernel));
+    auto values = device.create_buffer<float4>(7u);
+    auto ids = device.create_buffer<uint3>(7u);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(values, ids), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(values.download());
+    const auto indices = require(ids.download());
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const bool hit = i == 0u || i == 2u || i == 4u || i == 6u;
+        near(result[i][0], hit ? 1.f : 10.f, "query snapshot/loop hit distance");
+        near(result[i][1], hit ? .25f : 0.f, "query snapshot/loop barycentric");
+        check(indices[i] == (hit ? uint3{1u, 1u, 0u} : uint3{0u, 0xffffffffu, 0xffffffffu}),
+              "query snapshot/loop IDs did not reset on miss");
+    }
+    near(result[0][3], 0.f, "later occlusion changed saved hit");
+    near(result[1][3], 1.f, "saved hit flag was not retained");
+}
+
+void streams_and_lifetime(Device &device) {
+    auto producer = require(device.create_stream());
+    auto consumer = require(device.create_stream());
+    auto intermediate = device.create_buffer<float>(1u);
+    auto output = device.create_buffer<float>(1u);
+    CommandEncoder query;
+    {
+        auto accel = scene(device);
+        Kernel1D trace = [](AccelRef scene, BufferWrite<float> out) {
+            out.write(0u, scene.trace_closest(Ray{float3{.25f, .25f, 3.f},
+                float3{0.f, 0.f, -2.f}, 0.f, 10.f}).t);
+        };
+        auto pipeline = require(device.compile(trace));
+        require(query.dispatch(pipeline(accel, intermediate), 1u, 1u));
+    }
+    // Encoded bindings retain both the pipeline and the TLAS after host handles die.
+    const auto produced = require(producer.submit(std::move(query)));
+    (void)require(consumer.wait(produced.event()));
+    Kernel1D read = [](BufferRead<float> input, BufferWrite<float> out) { out.write(0u, input.read(0u) + 2.f); };
+    auto pipeline = require(device.compile(read));
+    CommandEncoder read_commands;
+    require(read_commands.dispatch(pipeline(intermediate, output), 1u, 1u));
+    auto result = require(read_commands.download(output));
+    require(require(consumer.submit(std::move(read_commands))).wait());
+    near(require(result.wait())[0], 3.f, "cross-stream event query visibility");
+    require(produced.wait());
+}
+
+void loop_exits(Device &device, const raytracing::Accel &accel) {
+    Kernel1D kernel = [](AccelRef scene, BufferWrite<float4> out) {
+        UInt hits = 0u, blocked = 0u, iterations = 0u;
+        Float distance = 0.f;
+        for_(3u, [&](UInt) {
+            for_(6u, [&](UInt inner) {
+                if_(inner == 0u, [&] { continue_(); });
+                const auto hit = scene.trace_closest(Ray{float3{.25f, .25f, 3.f},
+                    float3{0.f, 0.f, -2.f}, 0.f, 10.f});
+                hits += cast<std::uint32_t>(hit.hit);
+                if_(inner == 1u, [&] { continue_(); });
+                if_(inner == 3u, [&] { break_(); });
+                blocked += cast<std::uint32_t>(scene.occluded(Ray{float3{.25f, .25f, 3.f},
+                    float3{0.f, 0.f, -2.f}, 0.f, 10.f}));
+                distance += hit.t;
+            });
+            iterations += 1u;
+        });
+        out.write(0u, dsl::make_float4(cast<float>(hits), distance, cast<float>(blocked), cast<float>(iterations)));
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<float4>(1u);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(accel, out), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(out.download())[0];
+    check(result == float4{9.f, 3.f, 3.f, 3.f}, "trace continue/break/reentered loop results changed");
+}
+
+void invalid_resources(Device &device, const raytracing::Accel &accel) {
+    auto rt = require(raytracing::create_device(device));
+    auto ordinary_vertices = device.create_buffer<float3>(3u);
+    auto ordinary_indices = device.create_buffer<std::uint32_t>(3u);
+    check(!rt.create_mesh(ordinary_vertices, ordinary_indices), "ordinary buffers accepted as build inputs");
+    auto vertices = device.create_buffer<float3>(3u, BufferUsage::acceleration_build_input);
+    auto indices = device.create_buffer<std::uint32_t>(3u, BufferUsage::acceleration_build_input);
+    check(!rt.create_mesh(Buffer<float3>{}, indices), "empty vertex handle accepted");
+    check(!rt.create_mesh(vertices, Buffer<std::uint32_t>{}), "empty index handle accepted");
+    check(!rt.create_mesh(device.create_buffer<float3>(0u, BufferUsage::acceleration_build_input), indices),
+          "zero vertices accepted");
+    check(!rt.create_mesh(vertices, device.create_buffer<std::uint32_t>(0u, BufferUsage::acceleration_build_input)),
+          "zero indices accepted");
+    check(!rt.create_mesh(vertices, device.create_buffer<std::uint32_t>(4u, BufferUsage::acceleration_build_input)),
+          "incomplete triangle index triple accepted");
+    check(!rt.create_accel({}), "empty TLAS accepted");
+    std::array<raytracing::Instance, 1> empty_mesh{};
+    check(!rt.create_accel(empty_mesh), "empty instance mesh accepted");
+    std::array<raytracing::Instance, 1> instance{raytracing::Instance{
+        .mesh = raytracing::TriangleMesh{accel.state()->children[0]}}};
+    instance[0].mask = 256u;
+    check(!rt.create_accel(instance), "instance visibility mask larger than eight bits accepted");
+    instance[0].mask = 255u;
+    instance[0].object_to_world.columns[0][0] = 0.f;
+    check(!rt.create_accel(instance), "singular instance transform accepted");
+    instance[0].object_to_world.columns[0][0] = 1.f;
+    instance[0].object_to_world.columns[3][0] = std::numeric_limits<float>::infinity();
+    check(!rt.create_accel(instance), "non-finite instance transform accepted");
+    instance[0].object_to_world.columns[3][0] = 0.f;
+    instance[0].object_to_world.columns[3][3] = 0.f;
+    check(!rt.create_accel(instance), "non-affine instance transform accepted");
+    Kernel1D kernel = [](AccelRef scene, BufferWrite<float> out) {
+        out.write(0u, scene.trace_closest(Ray{float3{.25f, .25f, 3.f},
+            float3{0.f, 0.f, -2.f}, 0.f, 10.f}).t);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<float>(1u);
+    CommandEncoder invalid;
+    check(!invalid.dispatch(pipeline(raytracing::Accel{}, out), 1u), "empty acceleration binding accepted");
+    CommandEncoder invalid_blas;
+    check(!invalid_blas.dispatch(pipeline(raytracing::Accel{accel.state()->children[0]}, out), 1u),
+          "triangle BLAS accepted as a query acceleration binding");
+    auto foreign = require(vulkan::create_device());
+    check(!rt.create_mesh(foreign.create_buffer<float3>(3u, BufferUsage::acceleration_build_input), indices),
+          "foreign vertex buffer accepted");
+    check(!rt.create_mesh(vertices, foreign.create_buffer<std::uint32_t>(3u, BufferUsage::acceleration_build_input)),
+          "foreign index buffer accepted");
+    auto foreign_out = foreign.create_buffer<float>(1u);
+    auto foreign_pipeline = require(foreign.compile(kernel));
+    CommandEncoder cross_device;
+    require(cross_device.dispatch(foreign_pipeline(accel, foreign_out), 1u));
+    check(!foreign.submit(std::move(cross_device)), "foreign acceleration binding accepted at submission");
+}
+} // namespace
+
+int main() {
+    try {
+        auto device = vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr});
+        if (!device) {
+            std::cerr << device.error().describe() << '\n';
+            return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
+        }
+        if (!device->capabilities().ray_tracing) {
+            std::cerr << "Vulkan hardware ray queries are unavailable\n";
+            return 77;
+        }
+        auto accel = scene(*device);
+        numeric_queries(*device, accel);
+        snapshots(*device, accel);
+        loop_exits(*device, accel);
+        streams_and_lifetime(*device);
+        invalid_resources(*device, accel);
+        std::cout << "hardware ray query tests passed\n";
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

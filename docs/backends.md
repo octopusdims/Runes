@@ -169,7 +169,10 @@ diagnostics; callers must keep shader accesses within resource bounds.
 disassembly. Validation errors retain the emitted instructions in
 `Error::generated_source`. `fast_math=false` preserves floating constant bits and
 disables contraction on emitted arithmetic; enabling it permits contraction.
-There is no bindless, ray tracing, LLVM path or on-disk shader cache.
+Static triangle and instance acceleration structures support compute ray queries
+when the device exposes the required features; see
+[ray-tracing contracts](runtime.md#native-ray-tracing).
+There is no bindless API or on-disk Vulkan shader cache.
 
 ### Vulkan submission and graphics
 

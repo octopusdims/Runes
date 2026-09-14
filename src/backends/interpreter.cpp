@@ -258,6 +258,11 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             if (!rhs) { return std::unexpected(rhs.error()); }
             return apply_binary(node, *lhs, *rhs);
         }
+        case ir::NodeKind::trace_closest:
+        case ir::NodeKind::trace_occluded:
+        case ir::NodeKind::trace_result:
+            return std::unexpected(node_error(ErrorCode::unsupported,
+                "hardware ray tracing is not supported by the interpreter", node));
         case ir::NodeKind::bitcast: {
             auto source = evaluate(node.operands[0], context);
             if (!source) { return std::unexpected(source.error()); }
@@ -1018,6 +1023,18 @@ public:
         std::shared_ptr<const ir::Function> function, CompileOptions options) override {
         (void)options;
         if (auto result = ir::validate(*function); !result) { return std::unexpected(result.error()); }
+        for (const auto &node : function->nodes) {
+            if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
+                return std::unexpected(node_error(ErrorCode::unsupported,
+                    "hardware ray tracing is not supported by the interpreter", node));
+            }
+        }
+        for (const auto &parameter : function->parameters) {
+            if (parameter.kind == ir::ParameterKind::acceleration_structure) {
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                    .message = "acceleration structures are not supported by the interpreter"});
+            }
+        }
         auto pipeline = std::make_shared<InterpreterPipeline>();
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();

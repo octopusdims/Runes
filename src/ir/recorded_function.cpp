@@ -47,7 +47,8 @@ class RecordedScopeValidator {
         if (visited[id] == epoch) { return; }
         visited[id] = epoch;
         const auto &n = function.body->node(id);
-        if (n.kind == NodeKind::local || n.kind == NodeKind::atomic_fetch_add) {
+        if (n.kind == NodeKind::local || n.kind == NodeKind::atomic_fetch_add ||
+            n.kind == NodeKind::trace_closest || n.kind == NodeKind::trace_occluded) {
             if (!available[id]) { fail("recorded value is used before its declaration or outside its scope", n.location); }
             return;
         }
@@ -86,7 +87,9 @@ class RecordedScopeValidator {
             }
             if (s.kind == StatementKind::expression && s.operands[0] != invalid_node &&
                 s.operands[0] < function.body->nodes.size() &&
-                function.body->node(s.operands[0]).kind == NodeKind::atomic_fetch_add) {
+                (function.body->node(s.operands[0]).kind == NodeKind::atomic_fetch_add ||
+                 function.body->node(s.operands[0]).kind == NodeKind::trace_closest ||
+                 function.body->node(s.operands[0]).kind == NodeKind::trace_occluded)) {
                 for (auto operand : function.body->node(s.operands[0]).operands) { use(operand); }
                 declare(s.operands[0]); locals.push_back(s.operands[0]);
                 continue;
@@ -418,6 +421,7 @@ class Inliner {
                 case NodeKind::buffer_size: case NodeKind::buffer_read: case NodeKind::uniform_read:
                 case NodeKind::texture_size: case NodeKind::texture_read: case NodeKind::texture_sample_level:
                 case NodeKind::atomic_fetch_add:
+                case NodeKind::trace_closest: case NodeKind::trace_occluded:
                     if (target.index >= f.parameters.size() || f.parameters[target.index] == ~0u) {
                         fail("Callable resource node has an unbound parameter", target.location);
                     }

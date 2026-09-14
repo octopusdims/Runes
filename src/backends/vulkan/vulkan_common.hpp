@@ -58,6 +58,9 @@ struct NativeDevice {
     bool swapchain_supported{false};
     bool linear_filter{false};
     bool vertex_stores{false}, fragment_stores{false};
+    bool ray_tracing{false};
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     std::atomic<bool> lost{false};
     std::atomic<unsigned> validation_errors{0};
     // Covers all VkQueue access and committed image layouts, including presentation.
@@ -95,7 +98,7 @@ struct VulkanSampler final : detail::SamplerState {
 };
 
 std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> native, std::size_t size,
-                                              bool host = false);
+                                              bool host = false, VkBufferUsageFlags extra_usage = 0);
 std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native,
                                                 detail::TextureDesc desc);
 

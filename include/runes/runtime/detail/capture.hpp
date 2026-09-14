@@ -25,6 +25,12 @@ namespace runes::detail {
                 if (binding.texture && binding.texture->type == type) { resource = binding.texture; }
                 break;
             case ir::ParameterKind::sampler: resource = binding.sampler; break;
+            case ir::ParameterKind::acceleration_structure:
+                if (type.is_void() && binding.acceleration_structure &&
+                    binding.acceleration_structure->kind == AccelerationStructureState::Kind::instances) {
+                    resource = binding.acceleration_structure;
+                }
+                break;
         }
     }
     if (!resource || !resource->owner || resource->device_id == 0) {
@@ -51,6 +57,9 @@ namespace runes::detail {
             break;
         case ir::ParameterKind::sampler:
             binding.sampler = std::dynamic_pointer_cast<SamplerState>(capture.resource);
+            break;
+        case ir::ParameterKind::acceleration_structure:
+            binding.acceleration_structure = std::dynamic_pointer_cast<AccelerationStructureState>(capture.resource);
             break;
     }
     return binding;
@@ -85,7 +94,10 @@ namespace runes::detail {
              (!binding.buffer || binding.buffer->type != parameter.element_type)) ||
             (parameter.kind == ir::ParameterKind::texture &&
              (!binding.texture || binding.texture->type != parameter.element_type)) ||
-            (parameter.kind == ir::ParameterKind::sampler && !binding.sampler)) {
+            (parameter.kind == ir::ParameterKind::sampler && !binding.sampler) ||
+            (parameter.kind == ir::ParameterKind::acceleration_structure &&
+             (!binding.acceleration_structure ||
+              binding.acceleration_structure->kind != AccelerationStructureState::Kind::instances))) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "captured resource type does not match its parameter"});
         }

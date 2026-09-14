@@ -22,6 +22,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/codegen/spirv.hpp` | `compile_spirv`, `SpirvArtifact`, descriptor/host layout and specialization reflection | `Runes::CodegenSPIRV` |
 | `runes/codegen.hpp`, `runes/codegen/msl.hpp` | Compute MSL generation and reflection | `Runes::CodegenMSL` |
 | `runes/graphics.hpp` | Raster contracts, shaders, pipelines, encoders and device extensions | `Runes::GraphicsCore`; `Runes::Graphics` also supplies default-device selection |
+| `runes/raytracing.hpp` | Static triangle meshes, instances and ray-query resource handles | `Runes::RayTracing` plus the native backend; [contracts](runtime.md#native-ray-tracing) |
 | `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
 | `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
 
@@ -54,6 +55,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/dsl/expr.hpp`, `runes/dsl/var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
+| `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
 | `runes/buffer/access.hpp`, `runes/texture/access.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
@@ -98,6 +100,15 @@ All entries below live in `runes::graphics`.
 | `render_pass.hpp`, `viewport.hpp` | `RenderPassDesc`, `Viewport`, `ScissorRect` | [Render recording](graphics.md#render-recording) |
 | `command_encoder.hpp` | `RenderEncoder`, begin/end pass, viewport/scissor, indexed draw and dependency count | [Render recording](graphics.md#render-recording) |
 | `device.hpp`, `submission.hpp` | Graphics `Device`, factories, allocation/compile/append/submit; shared `Submission` | [Shared submission](graphics.md#shared-command-submission) |
+
+## Ray tracing
+
+`runes/raytracing.hpp` is the module entry point. `ray.hpp` and `hit.hpp`
+contain numerical DSL values and Callable adapters; `trace.hpp` contains
+`AccelRef` and ordered query operations. `mesh.hpp` owns triangle structures,
+`accel.hpp` owns instance structures, and `device.hpp` exposes the existing
+static factories. These files live under `runes/raytracing/`; native resources
+are optional and link `Runes::RayTracing`.
 
 ## IR and code generation
 

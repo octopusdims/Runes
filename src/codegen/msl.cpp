@@ -217,6 +217,9 @@ public:
                     _out << "    sampler arg" << i << " [[sampler("
                          << _layout.parameters[i].slot << ")]],\n";
                     break;
+                case ir::ParameterKind::acceleration_structure:
+                    return std::unexpected(Error{.code = ErrorCode::unsupported,
+                        .message = "acceleration structures are not yet supported by the MSL backend"});
             }
         }
         _out << "    constant RunesParams &runes_params [[buffer("
@@ -255,6 +258,17 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
     for (const auto &parameter : function.parameters) {
+        if (parameter.kind == ir::ParameterKind::acceleration_structure) {
+            for (const auto &node : function.nodes) {
+                if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
+                    return std::unexpected(Error{.code = ErrorCode::unsupported,
+                        .message = "hardware ray tracing is not yet supported by the MSL backend",
+                        .location = node.location, .node_id = node.id});
+                }
+            }
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                .message = "acceleration structures are not yet supported by the MSL backend"});
+        }
         auto &slot = parameter.kind == ir::ParameterKind::texture ? texture
                    : parameter.kind == ir::ParameterKind::sampler ? sampler : buffer;
         layout.parameters.push_back({parameter.kind, slot++});

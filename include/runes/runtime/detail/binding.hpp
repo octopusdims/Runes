@@ -9,6 +9,8 @@
 
 namespace runes {
 
+namespace raytracing { class Accel; }
+namespace dsl { class AccelRef; }
 namespace detail {
 
 template<typename T>
@@ -30,6 +32,9 @@ struct binding_compatible<dsl::TextureArg<T, A>, Texture2D<U>>
 
 template<>
 struct binding_compatible<dsl::SamplerRef, Sampler> : std::true_type {};
+
+template<>
+struct binding_compatible<dsl::AccelRef, raytracing::Accel> : std::true_type {};
 
 template<typename T, typename U>
 struct binding_compatible<dsl::Uniform<T>, UniformValue<U>>

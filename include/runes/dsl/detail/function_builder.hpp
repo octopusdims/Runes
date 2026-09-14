@@ -84,6 +84,11 @@ public:
                                       ir::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId bitcast(ir::NodeId value, ir::Type type,
                                      SourceLocation location = {});
+    [[nodiscard]] ir::NodeId trace(std::uint32_t parameter, ir::NodeId origin_tmin,
+                                   ir::NodeId direction_tmax, ir::NodeId mask, bool closest,
+                                   SourceLocation location = {});
+    [[nodiscard]] ir::NodeId trace_result(ir::NodeId trace, ir::TraceResultKind field,
+                                          SourceLocation location = {});
     [[nodiscard]] ir::NodeId construct(ir::Type type,
                                        std::array<ir::NodeId, 4> components,
                                        std::uint32_t count,

@@ -8,6 +8,7 @@
 
 #include <runes/buffer/access.hpp>
 #include <runes/texture/access.hpp>
+#include <runes/raytracing/trace.hpp>
 
 namespace runes::dsl {
 
@@ -57,6 +58,11 @@ template<typename Arg>
             .element_type = ir::type_of<T>(),
             .access = A::access,
         });
+        return A{builder, index, std::in_place};
+    } else if constexpr (std::same_as<A, AccelRef>) {
+        builder.function().parameters.emplace_back(ir::Parameter{
+            .name = "arg" + std::to_string(index), .kind = ir::ParameterKind::acceleration_structure,
+            .element_type = {}, .access = ir::Access::read});
         return A{builder, index, std::in_place};
     } else if constexpr (std::same_as<A, SamplerRef>) {
         builder.function().parameters.emplace_back(ir::Parameter{

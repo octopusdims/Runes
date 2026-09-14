@@ -17,6 +17,7 @@ struct DeviceCapabilities {
     bool native_graphics{false};
     bool presentation{false};
     bool gpu_timing{false};
+    bool ray_tracing{false};
 };
 
 namespace detail {

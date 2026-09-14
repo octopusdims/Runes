@@ -51,14 +51,15 @@ public:
         NativeSurface surface, SwapchainOptions options = {}) const;
 
     template<DslPrimitive T>
-    [[nodiscard]] Buffer<T> create_buffer(std::size_t count) const {
+    [[nodiscard]] Buffer<T> create_buffer(std::size_t count, BufferUsage usage = BufferUsage::ordinary) const {
         static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
                       "bool buffer elements are deferred beyond Runes v0.1");
         auto &impl = require_impl();
         if (count > std::vector<std::byte>{}.max_size() / sizeof(T)) {
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         }
-        auto state = impl.create_buffer({ir::type_of<T>(), sizeof(T), count});
+        auto state = impl.create_buffer({ir::type_of<T>(), sizeof(T), count, usage});
+        state->usage = usage;
         return Buffer<T>{std::move(state)};
     }
 
@@ -93,8 +94,8 @@ public:
 
     template<DslPrimitive T>
     [[nodiscard]] std::expected<Buffer<T>, Error>
-    create_buffer(std::span<const T> initial) const {
-        auto buffer = create_buffer<T>(initial.size());
+    create_buffer(std::span<const T> initial, BufferUsage usage = BufferUsage::ordinary) const {
+        auto buffer = create_buffer<T>(initial.size(), usage);
         if (auto result = buffer.upload(initial); !result) {
             return std::unexpected(result.error());
         }

@@ -1,4 +1,6 @@
 file(GLOB_RECURSE public_headers "${RUNES_SOURCE_DIR}/include/runes/runtime/*.hpp")
+file(GLOB_RECURSE raytracing_headers "${RUNES_SOURCE_DIR}/include/runes/raytracing/*.hpp")
+list(APPEND public_headers ${raytracing_headers} "${RUNES_SOURCE_DIR}/include/runes/raytracing.hpp")
 set(portable_sources ${public_headers}
     "${RUNES_SOURCE_DIR}/examples/fractal/fractal.hpp"
     "${RUNES_SOURCE_DIR}/examples/fractal/fractal.cpp")

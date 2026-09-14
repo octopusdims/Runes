@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(RunesConsumer LANGUAGES CXX)
 
 find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax
-    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV)
+    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing)
 
 enable_testing()
 option(RUNES_TEST_DOLLAR_SYNTAX "Test the optional dollar syntax consumer" ON)
@@ -17,6 +17,12 @@ endif()
 add_executable(runes-portable-consumer portable.cpp)
 target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
 add_test(NAME external.portable_consumer COMMAND runes-portable-consumer)
+
+if(TARGET Runes::RayTracing)
+    add_executable(runes-raytracing-consumer raytracing.cpp)
+    target_link_libraries(runes-raytracing-consumer PRIVATE Runes::RayTracing Runes::Interpreter)
+    add_test(NAME external.raytracing_consumer COMMAND runes-raytracing-consumer)
+endif()
 
 if(TARGET Runes::Vulkan)
     add_executable(runes-vulkan-only-consumer vulkan.cpp)
@@ -55,5 +61,6 @@ add_library(runes-module-umbrellas OBJECT
     module_umbrella_buffer.cpp
     module_umbrella_texture.cpp
     module_umbrella_presentation.cpp
-    module_umbrella_math.cpp)
+    module_umbrella_math.cpp
+    module_umbrella_raytracing.cpp)
 target_link_libraries(runes-module-umbrellas PRIVATE Runes::Core)

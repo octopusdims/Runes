@@ -13,6 +13,10 @@ create_vulkan_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> 
 #endif
 
 namespace runes::vulkan {
+#ifdef RUNES_BACKEND_RAYTRACING
+std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
+create_raytracing_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);
+#endif
 namespace {
 VKAPI_ATTR VkBool32 VKAPI_CALL validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                           VkDebugUtilsMessageTypeFlagsEXT,
@@ -186,12 +190,45 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                                                                    available.data()),
               "enumerate device extensions");
         n->swapchain_supported = has(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-        const char *swapchain_extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        std::vector<const char *> device_extensions;
+        if (n->swapchain_supported) device_extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_features{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+        VkPhysicalDeviceRayQueryFeaturesKHR ray_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+#ifdef RUNES_BACKEND_RAYTRACING
+        if (has(available, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+            has(available, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+            has(available, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) {
+            VkPhysicalDeviceVulkan12Features supported12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            supported12.pNext = &acceleration_features;
+            acceleration_features.pNext = &ray_features;
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            features.pNext = &supported12;
+            n->instance_api.vkGetPhysicalDeviceFeatures2(n->physical, &features);
+            n->ray_tracing = supported12.bufferDeviceAddress && acceleration_features.accelerationStructure && ray_features.rayQuery;
+            if (n->ray_tracing) {
+                device_extensions.insert(device_extensions.end(), {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                    VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
+                VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                properties.pNext = &n->acceleration_limits;
+                n->instance_api.vkGetPhysicalDeviceProperties2(n->physical, &properties);
+            }
+        }
+#endif
+        acceleration_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+        ray_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         f13.synchronization2 = f13.dynamicRendering = f13.maintenance4 = VK_TRUE;
         VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         f12.pNext = &f13;
         f12.timelineSemaphore = VK_TRUE;
+        if (n->ray_tracing) {
+            f12.bufferDeviceAddress = VK_TRUE;
+            f13.pNext = &acceleration_features;
+            acceleration_features.accelerationStructure = VK_TRUE;
+            acceleration_features.pNext = &ray_features;
+            ray_features.rayQuery = VK_TRUE;
+        }
         float priority = 1;
         std::vector<VkDeviceQueueCreateInfo> queues;
         for (unsigned k = 0; k < n->families.size(); ++k)
@@ -214,10 +251,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         create.pEnabledFeatures = &enabled;
         create.queueCreateInfoCount = static_cast<unsigned>(queues.size());
         create.pQueueCreateInfos = queues.data();
-        if (n->swapchain_supported) {
-            create.enabledExtensionCount = 1;
-            create.ppEnabledExtensionNames = &swapchain_extension;
-        }
+        create.enabledExtensionCount = static_cast<unsigned>(device_extensions.size());
+        create.ppEnabledExtensionNames = device_extensions.data();
         check(n->instance_api.vkCreateDevice(n->physical, &create, nullptr, &n->device),
               "create logical device");
         volkLoadDeviceTable(&n->vk, n->device);
@@ -228,6 +263,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         functions.vkGetDeviceProcAddr = n->instance_api.vkGetDeviceProcAddr;
         VmaAllocatorCreateInfo alloc{};
+        if (n->ray_tracing) alloc.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
         alloc.physicalDevice = n->physical;
         alloc.device = n->device;
         alloc.instance = n->instance;
@@ -243,7 +279,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                            .non_uniform_threadgroups = true,
                            .native_graphics = true,
                            .presentation = n->swapchain_supported,
-                           .gpu_timing = n->families[n->family].timestampValidBits != 0};
+                           .gpu_timing = n->families[n->family].timestampValidBits != 0,
+                           .ray_tracing = n->ray_tracing};
         VkFormatProperties formats{};
         n->instance_api.vkGetPhysicalDeviceFormatProperties(n->physical, VK_FORMAT_R32G32B32A32_SFLOAT,
                                                             &formats);
@@ -265,6 +302,9 @@ std::expected<std::shared_ptr<detail::StreamImpl>, Error> VulkanDevice::create_s
 }
 std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
 VulkanDevice::extension(std::string_view name) {
+#ifdef RUNES_BACKEND_RAYTRACING
+    if (name == "runes.raytracing") return create_raytracing_extension(shared_from_this());
+#endif
 #ifdef RUNES_BACKEND_GRAPHICS
     if (name == graphics::detail::GraphicsDeviceImpl::extension_name) {
         return graphics::create_vulkan_raster_extension(shared_from_this());

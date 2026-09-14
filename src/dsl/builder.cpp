@@ -198,6 +198,31 @@ ir::NodeId FunctionBuilder::intrinsic(ir::IntrinsicOp op, ir::NodeId lhs, ir::No
                                .location = std::move(location)});
 }
 
+ir::NodeId FunctionBuilder::trace(std::uint32_t parameter, ir::NodeId origin_tmin,
+                                 ir::NodeId direction_tmax, ir::NodeId mask, bool closest,
+                                 SourceLocation location) {
+    const auto result = append_node(ir::Node{
+        .kind = closest ? ir::NodeKind::trace_closest : ir::NodeKind::trace_occluded,
+        .type = ir::type_of<bool>(),
+        .operands = {origin_tmin, direction_tmax, mask, ir::invalid_node},
+        .index = parameter, .location = location});
+    append_statement(ir::Statement{
+        .kind = ir::StatementKind::expression,
+        .operands = {result, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+        .location = std::move(location)});
+    return result;
+}
+
+ir::NodeId FunctionBuilder::trace_result(ir::NodeId trace, ir::TraceResultKind field,
+                                        SourceLocation location) {
+    const auto type = field == ir::TraceResultKind::distance ? ir::type_of<float>() :
+                      field == ir::TraceResultKind::barycentric ? ir::type_of<float2>() :
+                                                                ir::type_of<std::uint32_t>();
+    return append_node(ir::Node{.kind = ir::NodeKind::trace_result, .type = type,
+        .operands = {trace, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+        .index = static_cast<std::uint32_t>(field), .location = std::move(location)});
+}
+
 ir::NodeId FunctionBuilder::bitcast(ir::NodeId value, ir::Type type, SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::bitcast,
                                .type = type,

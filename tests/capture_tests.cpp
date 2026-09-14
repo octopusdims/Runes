@@ -4,6 +4,8 @@
 #endif
 
 #include <array>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <iostream>
 #include <optional>
@@ -16,6 +18,16 @@ using namespace runes::dsl;
 namespace {
 void check(bool condition, const char *message) {
     if (!condition) { throw std::runtime_error{message}; }
+}
+// Completion makes GPU results visible; a backend worker may release the
+// completed initialization submission's resource owners immediately afterward.
+// Allow that cleanup while still rejecting capture environments that stay owned.
+template<typename T> bool eventually_expired(const std::weak_ptr<T> &owner) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (!owner.expired() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return owner.expired();
 }
 template<typename T> T require(std::expected<T, Error> result) {
     if (!result) { throw std::runtime_error{result.error().describe()}; }
@@ -101,10 +113,10 @@ void compute_captures(const runes::Device &device) {
     auto second_pipeline = std::optional{owned_pipeline(second_owner)};
     check(!first_owner.expired() && !second_owner.expired(), "pipelines lost their captured owners");
     first_pipeline.reset();
-    check(first_owner.expired() && !second_owner.expired(),
+    check(eventually_expired(first_owner) && !second_owner.expired(),
           "cached native code retained or conflated per-pipeline resource ownership");
     second_pipeline.reset();
-    check(second_owner.expired(), "destroyed pipeline leaked its capture environment");
+    check(eventually_expired(second_owner), "destroyed pipeline leaked its capture environment");
 
     std::weak_ptr<runes::detail::BufferState> lifetime;
     {

@@ -50,7 +50,7 @@ struct TextureDownloadCommand {
     std::shared_ptr<ReadbackState> result;
 };
 
-enum class PipelineStage : std::uint8_t { transfer, compute, graphics };
+enum class PipelineStage : std::uint8_t { transfer, compute, graphics, acceleration_build };
 
 struct ResourceUsage {
     std::shared_ptr<ResourceState> resource;

@@ -87,6 +87,7 @@ These are the project-defined build options:
 | --- | --- | --- |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
+| `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution currently requires Vulkan ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
@@ -122,6 +123,7 @@ with `find_package`. The matching build option controls optional components.
 | `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA and GraphicsCore when graphics is built |
 | `GraphicsCore` | `runes/graphics.hpp` | Runtime and CodegenMSL; portable raster contracts, recording and device extension discovery |
 | `Graphics` | `runes/graphics.hpp` | GraphicsCore and enabled native backends; also supplies the default graphics device factory |
+| `RayTracing` | `runes/raytracing.hpp` | Runtime; immutable triangle meshes and instance structures on an existing device |
 | `DollarSyntax` | `runes/dsl/sugar.hpp` | Interface target over Core; enables optional `$` macros |
 
 Linking Metal does not link Interpreter. Standard DSL and runtime entry points

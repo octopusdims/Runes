@@ -26,12 +26,15 @@ class Generator {
     std::map<std::string, std::string> pointers, nulls, arrays;
     std::map<std::pair<T, std::uint32_t>, std::string> constants;
     std::vector<std::string> interfaces, args, image_types, locals, private_arrays, shared_arrays;
+    std::map<ir::NodeId, std::string> ray_queries;
+    std::map<ir::NodeId, std::array<std::string, 4>> ray_results;
     std::map<std::uint32_t, std::string> varyings;
     std::vector<std::pair<std::string, std::string>> loops;
     std::string global_id, local_id, group_id, vertex_id, instance_id, position, color, active;
     std::uint32_t next{0};
     bool terminated{false};
     bool uses_math{false};
+    bool uses_ray_query{false};
     ir::detail::EvaluationCache<std::string> expression_cache;
 
     std::string id() { return "%r" + std::to_string(++next); }
@@ -383,6 +386,11 @@ class Generator {
             if (n.intrinsic == ir::IntrinsicOp::atan2) { operands += ' ' + expression(n.operands[1]); }
             return value("OpExtInst", n.type, operands);
         }
+        case N::trace_closest:
+        case N::trace_occluded:
+            return load(boolean, locals[n.id]);
+        case N::trace_result:
+            return load(n.type, ray_results.at(n.operands[0]).at(n.index));
         case N::bitcast:
             return value("OpBitcast", n.type, expression(n.operands[0]));
         case N::cast:
@@ -580,7 +588,9 @@ class Generator {
         }
         case K::expression: {
             const auto &n = f.node(s.operands[0]);
-            if (n.kind == ir::NodeKind::atomic_fetch_add) {
+            if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
+                trace(n);
+            } else if (n.kind == ir::NodeKind::atomic_fetch_add) {
                 auto p = word_pointer(args[n.index], expression(n.operands[0]));
                 auto operand = expression(n.operands[1]);
                 if (n.type.scalar == S::i32)
@@ -596,6 +606,53 @@ class Generator {
         }
         }
     }
+    void trace(const ir::Node &node) {
+        const auto packed_origin = expression(node.operands[0]);
+        const auto packed_direction = expression(node.operands[1]);
+        const auto mask = expression(node.operands[2]);
+        const auto origin = value("OpVectorShuffle", {S::f32, 3},
+                                  packed_origin + ' ' + packed_origin + " 0 1 2");
+        const auto direction = value("OpVectorShuffle", {S::f32, 3},
+                                     packed_direction + ' ' + packed_direction + " 0 1 2");
+        const auto tmin = extract(f32, packed_origin, 3);
+        const auto tmax = extract(f32, packed_direction, 3);
+        const auto accel = result("OpLoad", "%accel_type", args[node.index]);
+        const auto &query = ray_queries.at(node.id);
+        const auto closest = node.kind == ir::NodeKind::trace_closest;
+        // Opaque triangles; occlusion terminates on the first accepted hit.
+        body << "OpRayQueryInitializeKHR " << query << ' ' << accel << ' ' << constant(closest ? 1u : 5u)
+             << ' ' << mask << ' ' << origin << ' ' << tmin << ' ' << direction << ' ' << tmax << '\n';
+        const auto header = id(), cont = id(), merge = id();
+        branch(header);
+        label(header);
+        const auto more = value("OpRayQueryProceedKHR", boolean, query);
+        body << "OpLoopMerge " << merge << ' ' << cont << " None\nOpBranchConditional "
+             << more << ' ' << cont << ' ' << merge << '\n';
+        label(cont);
+        branch(header);
+        label(merge);
+        const auto intersection = value("OpRayQueryGetIntersectionTypeKHR", u32, query + ' ' + constant(1));
+        const auto hit = value("OpIEqual", boolean, intersection + ' ' + constant(1));
+        store(locals[node.id], hit);
+        if (closest) {
+            const auto &fields = ray_results.at(node.id);
+            store(fields[0], tmax);
+            store(fields[1], constant(0xffffffffu));
+            store(fields[2], constant(0xffffffffu));
+            store(fields[3], zero(type({S::f32, 2})));
+            const auto yes = id(), done = id();
+            body << "OpSelectionMerge " << done << " None\nOpBranchConditional " << hit << ' ' << yes << ' ' << done << '\n';
+            label(yes);
+            const auto committed = query + ' ' + constant(1);
+            store(fields[0], value("OpRayQueryGetIntersectionTKHR", f32, committed));
+            store(fields[1], value("OpRayQueryGetIntersectionInstanceIdKHR", u32, committed));
+            store(fields[2], value("OpRayQueryGetIntersectionPrimitiveIndexKHR", u32, committed));
+            store(fields[3], value("OpRayQueryGetIntersectionBarycentricsKHR", {S::f32, 2}, committed));
+            branch(done);
+            label(done);
+        }
+    }
+
     void resource(const std::string &n, SpirvResourceKind kind, unsigned binding) {
         std::string t = "%words_block", storage = "StorageBuffer";
         if (kind == SpirvResourceKind::sampled_image) {
@@ -610,6 +667,10 @@ class Generator {
             t = "%sampler_type";
             storage = "UniformConstant";
         }
+        if (kind == SpirvResourceKind::acceleration_structure) {
+            t = "%accel_type";
+            storage = "UniformConstant";
+        }
         global(t, storage, n);
         annotations << "OpDecorate " << n << " DescriptorSet " << artifact.descriptor_set << "\nOpDecorate "
                     << n << " Binding " << binding << '\n';
@@ -619,6 +680,12 @@ class Generator {
     Generator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {}
     SpirvArtifact generate() {
         artifact.entry = f.entry;
+        uses_ray_query = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &parameter) {
+            return parameter.kind == ir::ParameterKind::acceleration_structure;
+        });
+        if (uses_ray_query) {
+            declarations << "%accel_type = OpTypeAccelerationStructureKHR\n%ray_query_type = OpTypeRayQueryKHR\n";
+        }
         auto uint_type = type(u32), float_type = type(f32), void_type = type({});
         declarations
             << "%fn_type = OpTypeFunction " << void_type << "\n%word_array = OpTypeRuntimeArray " << uint_type
@@ -634,6 +701,8 @@ class Generator {
             auto kind = SpirvResourceKind::storage_buffer;
             if (p.kind == ir::ParameterKind::sampler)
                 kind = SpirvResourceKind::sampler;
+            if (p.kind == ir::ParameterKind::acceleration_structure)
+                kind = SpirvResourceKind::acceleration_structure;
             if (p.kind == ir::ParameterKind::texture) {
                 bool sampled = false, read = false;
                 for (auto &n : f.nodes)
@@ -696,11 +765,29 @@ class Generator {
         label(id());
         locals.resize(f.nodes.size());
         for (auto &n : f.nodes)
-            if (n.kind == ir::NodeKind::local || n.kind == ir::NodeKind::atomic_fetch_add) {
+            if (n.kind == ir::NodeKind::local || n.kind == ir::NodeKind::atomic_fetch_add ||
+                n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
                 auto p = pointer(type(n.type), "Function");
                 locals[n.id] = id();
                 body << locals[n.id] << " = OpVariable " << p << " Function\n";
             }
+        for (const auto &n : f.nodes) {
+            if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
+                const auto p = pointer("%ray_query_type", "Function");
+                const auto query = id();
+                body << query << " = OpVariable " << p << " Function\n";
+                ray_queries[n.id] = query;
+                if (n.kind == ir::NodeKind::trace_closest) {
+                    constexpr std::array<T, 4> field_types{f32, u32, u32, T{S::f32, 2}};
+                    auto &fields = ray_results[n.id];
+                    for (std::size_t i = 0; i < fields.size(); ++i) {
+                        const auto field_pointer = pointer(type(field_types[i]), "Function");
+                        fields[i] = id();
+                        body << fields[i] << " = OpVariable " << field_pointer << " Function\n";
+                    }
+                }
+            }
+        }
         for (auto &a : f.private_allocations) {
             auto t = array_type(a.element_type, a.count), p = pointer(t, "Function"), n = id();
             body << n << " = OpVariable " << p << " Function " << zero(t) << '\n';
@@ -742,6 +829,7 @@ class Generator {
         body << "OpFunctionEnd\n";
         std::ostringstream module;
         module << "OpCapability Shader\nOpCapability ImageQuery\n";
+        if (uses_ray_query) { module << "OpCapability RayQueryKHR\nOpExtension \"SPV_KHR_ray_query\"\n"; }
         if (uses_math) { module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n"; }
         module << "OpMemoryModel Logical GLSL450\nOpEntryPoint "
                << (f.entry == ir::EntryKind::compute  ? "GLCompute"

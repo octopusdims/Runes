@@ -1,4 +1,5 @@
 #include "vulkan_common.hpp"
+#include <algorithm>
 
 namespace runes::vulkan {
 namespace {
@@ -18,6 +19,17 @@ void validate_pipeline_resources(const NativeDevice &native,
         counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxDescriptorSetSamplers)
         throw Failure{
             error("shader resources exceed Vulkan pipeline descriptor limits", ErrorCode::unsupported)};
+    const auto accel_count = counts[VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR];
+    if (accel_count && (!native.ray_tracing ||
+        accel_count > native.acceleration_limits.maxDescriptorSetAccelerationStructures))
+        throw Failure{error("ray tracing resources are unavailable or exceed device limits", ErrorCode::unsupported)};
+    for (const auto *stage : stages) {
+        const auto count = std::count_if(stage->parameters.begin(), stage->parameters.end(), [](const auto &binding) {
+            return binding.kind == codegen::SpirvResourceKind::acceleration_structure;
+        });
+        if (count > native.acceleration_limits.maxPerStageDescriptorAccelerationStructures)
+            throw Failure{error("ray tracing resources exceed per-stage limits", ErrorCode::unsupported)};
+    }
 }
 } // namespace
 
@@ -124,6 +136,8 @@ VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind) {
         return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     case K::sampler:
         return VK_DESCRIPTOR_TYPE_SAMPLER;
+    case K::acceleration_structure:
+        return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     }
     return VK_DESCRIPTOR_TYPE_MAX_ENUM;
 }

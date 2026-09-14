@@ -69,6 +69,11 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
                     if (b.sampler) {
                         add(b.sampler, ir::Access::read, PipelineStage::compute);
                     }
+                    if (b.acceleration_structure) {
+                        add(b.acceleration_structure, ir::Access::read, PipelineStage::compute);
+                        for (const auto &child : b.acceleration_structure->children)
+                            add(child, ir::Access::read, PipelineStage::compute);
+                    }
                 }
             } else if constexpr (std::same_as<T, BufferCopyCommand>) {
                 add(command.source, ir::Access::read);

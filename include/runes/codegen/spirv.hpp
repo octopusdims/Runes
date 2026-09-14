@@ -8,7 +8,9 @@
 
 namespace runes::codegen {
 
-enum class SpirvResourceKind : std::uint8_t { storage_buffer, sampled_image, storage_image, sampler };
+enum class SpirvResourceKind : std::uint8_t {
+    storage_buffer, sampled_image, storage_image, sampler, acceleration_structure
+};
 struct SpirvBinding {
     std::uint32_t binding{0};
     SpirvResourceKind kind{SpirvResourceKind::storage_buffer};

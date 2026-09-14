@@ -16,6 +16,8 @@
 
 namespace runes {
 
+enum class BufferUsage : std::uint8_t { ordinary, acceleration_build_input };
+
 namespace detail {
 
 inline void reject_host_access_during_recording(
@@ -43,6 +45,7 @@ struct BufferDesc {
     ir::Type type{};
     std::size_t element_size{0};
     std::size_t count{0};
+    BufferUsage usage{BufferUsage::ordinary};
 };
 
 enum class TextureFormat : std::uint8_t { rgba32float, depth32float };
@@ -57,6 +60,7 @@ struct BufferState : ResourceState {
     ir::Type type{};
     std::size_t element_size{0};
     std::size_t count{0};
+    BufferUsage usage{BufferUsage::ordinary};
     [[nodiscard]] std::size_t size_bytes() const noexcept { return element_size * count; }
     // Only host backends expose storage here. GPU storage lives in the backend subclass.
     [[nodiscard]] virtual std::span<std::byte> host_bytes() noexcept { return {}; }
@@ -83,11 +87,19 @@ struct SamplerState : ResourceState {
     AddressMode address_v{AddressMode::clamp_to_edge};
 };
 
+struct AccelerationStructureState : ResourceState {
+    enum class Kind : std::uint8_t { triangles, instances };
+    Kind kind{Kind::triangles};
+    // Immutable instance structures retain every referenced triangle structure.
+    std::vector<std::shared_ptr<AccelerationStructureState>> children;
+};
+
 struct ResourceBinding {
     ir::ParameterKind kind{ir::ParameterKind::buffer};
     std::shared_ptr<BufferState> buffer;
     std::shared_ptr<TextureState> texture;
     std::shared_ptr<SamplerState> sampler;
+    std::shared_ptr<AccelerationStructureState> acceleration_structure;
 };
 
 // Synchronous convenience transfers are submitted to the owning device's default stream.

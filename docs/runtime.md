@@ -13,7 +13,7 @@ backend header to create an executable device.
 a Metal device is unavailable. `Device::valid()`, `id()`, `name()`, and
 `capabilities()` expose identity and execution limits. Capabilities include
 threadgroup dimensions, total threads, shared memory, partial groups, native
-graphics, presentation and GPU timing.
+graphics, presentation, GPU timing and native ray tracing.
 
 `vulkan::create_device()` returns `std::expected<Device, Error>`; see
 [device selection](backends.md#vulkan-device-creation) for feature requirements.
@@ -82,6 +82,61 @@ allocations throw `std::length_error`, allocation failures may throw
 `std::bad_alloc`, and synchronous initialization helpers returning raw handles
 can throw `std::runtime_error` for transfer failures. An expected return does
 not suppress allocation exceptions raised before that result is constructed.
+
+## Native ray tracing
+
+Include `<runes/raytracing.hpp>` and link `Runes::RayTracing` plus the native
+backend. `raytracing::create_device(compute)` obtains an optional extension of
+the existing device; it does not create another GPU device or command queue.
+`compute.capabilities().ray_tracing` reports whether the extension is available.
+The current native implementation uses Vulkan acceleration structures and ray
+queries. Metal and Interpreter return `unsupported`; no software BVH fallback is
+provided. Metal native implementation and validation are pending a Mac runner.
+
+`Device::create_buffer<T>` accepts an optional `BufferUsage` argument after the
+count or initial span. Mesh inputs must opt in to
+`BufferUsage::acceleration_build_input`; ordinary buffer allocation is unchanged.
+
+```cpp
+auto rt = runes::raytracing::create_device(compute);
+if (!rt) throw std::runtime_error(rt.error().describe());
+auto vertices = compute.create_buffer<runes::float3>(
+    vertex_span, runes::BufferUsage::acceleration_build_input);
+auto indices = compute.create_buffer<std::uint32_t>(
+    index_span, runes::BufferUsage::acceleration_build_input);
+if (!vertices || !indices) throw std::runtime_error("mesh upload failed");
+auto mesh = rt->create_mesh(*vertices, *indices);
+if (!mesh) throw std::runtime_error(mesh.error().describe());
+std::array instances{runes::raytracing::Instance{.mesh = *mesh}};
+auto accel = rt->create_accel(instances);
+if (!accel) throw std::runtime_error(accel.error().describe());
+```
+
+`create_mesh` consumes nonempty `Buffer<float3>` vertices and flat u32 indices
+whose count is divisible by three. Every vertex must be finite and each index
+must be in range; these buffer-content conditions are caller preconditions.
+Runes validates buffer type, allocation usage, counts, limits and device
+ownership without adding a GPU readback. Triangle geometry is opaque and
+double-sided. Inputs describe one indexed triangle mesh, with no updates,
+compaction, procedural geometry or alpha testing in this first implementation.
+
+`create_accel` consumes a nonempty span of `Instance` values, each containing a
+mesh, column-major `float4x4 object_to_world` (identity by default), and an
+eight-bit `mask` (255 by default). Transforms must be finite, affine and
+invertible. `Hit.instance_index` is the input position; transforms preserve the
+ray parameter even under nonuniform scaling. Both factories return expected
+immutable handles after submitting to the device's default stream and waiting
+for completion. Complete any preceding writes on other streams before calling
+the factories. Later mesh-buffer writes do not update a built structure.
+
+An `Accel` retains its meshes. Commands and captures retain the `Accel`, so
+releasing host handles does not invalidate submitted queries. Mesh input buffers
+can be released after their build completes; shading code must retain any
+geometry buffers it still reads. Query reads participate in normal resource
+dependency tracking. Across streams, explicitly pass events using the existing
+stream/encoder wait API. Bind `Accel` to an `AccelRef` parameter, or capture it
+with `accel->trace_closest(ray)` / `accel->occluded(ray)`; see
+[ray-query DSL contracts](dsl.md#ray-queries).
 
 ## Compilation and binding
 

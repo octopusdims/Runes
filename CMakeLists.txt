@@ -13,6 +13,7 @@ option(RUNES_BUILD_BENCHMARKS "Build Runes microbenchmarks" OFF)
 option(RUNES_BUILD_WINDOW_EXAMPLE "Build real-time fractal and native window examples" OFF)
 option(RUNES_ENABLE_METAL "Build the Metal backend" ${APPLE})
 option(RUNES_ENABLE_GRAPHICS "Build the optional graphics layer" ON)
+option(RUNES_ENABLE_RAYTRACING "Build the optional hardware ray tracing layer" ON)
 option(RUNES_ENABLE_VULKAN "Build the Vulkan 1.3 backend and native SPIR-V generator" OFF)
 option(RUNES_FETCH_DEPENDENCIES "Download pinned missing optional dependencies" OFF)
 
@@ -159,6 +160,23 @@ if(RUNES_ENABLE_GRAPHICS)
         target_compile_definitions(runes_graphics PRIVATE RUNES_GRAPHICS_METAL=1)
     endif()
     list(APPEND _runes_install_targets runes_graphics_core runes_graphics)
+endif()
+
+if(RUNES_ENABLE_RAYTRACING)
+    add_library(runes_raytracing src/raytracing/device.cpp)
+    add_library(Runes::RayTracing ALIAS runes_raytracing)
+    target_link_libraries(runes_raytracing PUBLIC Runes::Runtime)
+    set_target_properties(runes_raytracing PROPERTIES OUTPUT_NAME runes-raytracing EXPORT_NAME RayTracing)
+    if(RUNES_ENABLE_VULKAN)
+        target_sources(runes_vulkan PRIVATE
+            src/backends/vulkan/raytracing/mesh.cpp
+            src/backends/vulkan/raytracing/accel.cpp
+            src/backends/vulkan/raytracing/build.cpp
+            src/backends/vulkan/raytracing/device.cpp)
+        target_link_libraries(runes_vulkan PRIVATE Runes::RayTracing)
+        target_compile_definitions(runes_vulkan PRIVATE RUNES_BACKEND_RAYTRACING=1)
+    endif()
+    list(APPEND _runes_install_targets runes_raytracing)
 endif()
 
 if(RUNES_BUILD_TESTS)

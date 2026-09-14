@@ -145,6 +145,48 @@ unchanged, preserving its payload. These are value-bit semantics and do not
 model host floating-point exceptions or errno. Interpreter and Vulkan support
 the helpers; MSL returns `unsupported` through the bitcast operation.
 
+## Ray queries
+
+`runes/raytracing/trace.hpp` defines compute ray queries over an acceleration structure
+parameter `AccelRef`. `Ray` has numeric DSL fields `origin` (Float3), `direction`
+(Float3), `t_min` and `t_max` (Float). `Hit` contains `hit` (Bool), `t` (Float),
+`instance_index` and `primitive_index` (UInt), and `barycentrics` (Float2).
+Ray and Hit are ordinary numeric values with snapshot semantics and can be
+passed to and returned from Callables; opaque native traversal objects never
+enter the shared IR value system.
+
+```cpp
+Kernel1D trace = [](AccelRef scene, BufferWrite<float> distance) {
+    Ray ray{float3{0.f, 0.f, 1.f}, float3{0.f, 0.f, -1.f}, 0.f, 100.f};
+    const auto result = scene.trace_closest(ray);
+    if_(result.hit, [&] { distance.write(dispatch_id().x, result.t); });
+};
+```
+
+`scene.trace_closest(ray, mask)` returns the closest opaque triangle hit;
+`scene.occluded(ray, mask)` returns Bool and may terminate on the first hit.
+The equivalent free functions are `trace_closest(scene, ray, mask)` and
+`occluded(scene, ray, mask)`. The default mask is `0xffu`; only the low eight
+bits participate in instance visibility. Masks follow the existing resource
+index argument rules. Inputs must satisfy the backend ray contract: finite
+origin/direction, nonzero direction, and `0 <= t_min <= t_max`, with non-NaN
+interval endpoints. Direction need not be normalized; `t` parameterizes
+`origin + t * direction`.
+
+On a miss, `hit` is false, `t` is the input `t_max`, both indices are `0xffffffffu`,
+and barycentrics are zero. `instance_index` is the position in the TLAS input
+instance list; `primitive_index` indexes the triangle within its mesh.
+The two barycentric components weight triangle vertices 1 and 2; vertex 0
+has weight `1 - b.x - b.y`. Each query executes once at its recording statement
+per dynamic loop iteration. All result fields are saved at that point, so
+later ray changes, queries, and repeated field reads cannot retrace it.
+
+This first API covers static opaque triangles in compute kernels. The Vulkan
+backend uses hardware ray queries. Interpreter and MSL compilation return
+`unsupported`; there is no software traversal fallback. Traversal callbacks,
+alpha testing, procedural geometry, motion and update/refit are not part of
+this interface.
+
 ## Resource parameters
 
 Explicit resource proxies describe device access. Runtime allocations are bound later;
@@ -409,7 +451,7 @@ unsynchronized GPU program race-free.
 
 The language has no f16/f64/i64 types, aggregate comparisons, matrix division,
 bool buffers, buffer-stored structs, dynamic device allocation, subgroups,
-bindless resources, ray tracing, automatic differentiation, device function
+bindless resources, procedural ray geometry, automatic differentiation, device function
 pointers, or GPU coroutines. Texture sampling is limited to explicit constant
 LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).
 
