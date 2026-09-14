@@ -251,6 +251,8 @@ their own pipeline subclass (for example, `MetalPipeline::binding_layout`). RHI
 headers do not include DSL recording or target Codegen headers. Host-access
 recording guards belong to the Runtime–DSL capture bridge.
 
+### Recorded entries and storage layout
+
 The public DSL finalizes independent callable graphs before the backend compile
 entry is reached. Backends consume the same call-free `ir::Function` for compute
 and raster stages; they do not replay C++ definitions or implement a device call

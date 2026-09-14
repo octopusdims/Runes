@@ -54,6 +54,37 @@ The native-backend edges to GraphicsCore exist only with graphics enabled.
 Named device extensions expose optional capabilities through the runtime interfaces.
 Runes uses explicit CMake linking and a shared structured IR.
 
+### Interpreter implementation
+
+The interpreter remains one `Runes::Interpreter` component. Its private sources
+are organized by responsibility, with no additional installed API:
+
+| Source | Responsibility |
+| --- | --- |
+| `src/execution/value.*` | Typed evaluation values, numeric operations and source-located errors |
+| `src/execution/evaluation.*`, `memory.hpp` | Expression traversal, storage access, sampling and bounds checks |
+| `src/execution/control_flow.*` | Statement effects, branches, loops and exits |
+| `src/execution/dispatch.*`, `program.hpp` | Deterministic group/lane traversal and immutable statement ranges |
+| `src/execution/context.hpp`, `workspace.hpp`, `bindings.hpp` | Per-dispatch storage, per-lane state and borrowed CPU binding views |
+| `src/backends/interpreter/resource.*` | CPU allocations, concrete resource checks and binding-view construction |
+| `src/backends/interpreter/command.*` | Runtime command translation and transfers |
+| `src/backends/interpreter/stream.*` | Worker queue, dependencies, completion and retained command ownership |
+| `src/backends/interpreter/device.cpp`, `pipeline.hpp` | Backend factory, capabilities, allocations and compiled pipeline state |
+
+All these private implementation types use `runes::interpreter::internal`.
+The existing `runes::detail` namespace continues to identify Runtime/RHI
+contracts. `src/runtime` contains the common Runtime implementation; CPU backend
+adaptation remains in `src/backends/interpreter` beside the native backends.
+
+The command layer resolves resource storage once into borrowed views, then
+passes an execution request to the core. The queued command owns the resources
+for the entire call, and the views carry references to their resource mutexes.
+The compiled program stores prepared IR, its diagnostic dump and immutable
+barrier ranges. All mutable scratch
+storage belongs to a dispatch, so sharing a pipeline across streams cannot
+share lane state. The expression cache remains in `src/ir/evaluation_cache.hpp`
+and clears values for each top-level expression use.
+
 ## Recording and execution flow
 
 ```text
