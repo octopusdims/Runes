@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/types.hpp>
+#include <runes/math/types.hpp>
 
 namespace runes::graphics {
 

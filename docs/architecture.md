@@ -190,7 +190,7 @@ Source locations do not enter the structural cache hash.
 
 ## Data layout
 
-Host types are declared in `include/runes/types.hpp`. `Vec<T, N>` stores N
+Host types are declared in `include/runes/math/types.hpp`. `Vec<T, N>` stores N
 components and has vector alignment; 3- and 4-vectors align to four scalar
 widths. For numeric 32-bit vectors, sizes/alignments are 8 bytes for two lanes
 and 16 bytes for three or four. A packed three-float host struct is therefore

@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <runes/graphics/detail/device_interface.hpp>
-#include <runes/runtime/image.hpp>
+#include <runes/texture/texture.hpp>
 
 namespace runes::graphics {
 

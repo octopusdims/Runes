@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
-#include <runes/dsl/arg.hpp>
+#include <runes/dsl/detail/resource_parameter.hpp>
 #include <runes/graphics/stage_io.hpp>
-#include <runes/runtime.hpp>
+#include <runes/runtime/detail/binding.hpp>
 
 namespace runes::graphics {
 

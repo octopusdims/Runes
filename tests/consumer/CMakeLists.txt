@@ -41,3 +41,19 @@ if(TARGET Runes::Graphics)
     add_test(NAME external.graphics_consumer COMMAND runes-graphics-consumer)
     set_tests_properties(external.graphics_consumer PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+add_executable(runes-module-consumer modules.cpp)
+target_link_libraries(runes-module-consumer PRIVATE Runes::Interpreter)
+add_test(NAME external.module_consumer COMMAND runes-module-consumer)
+add_executable(runes-module-core-consumer modules_core.cpp)
+target_link_libraries(runes-module-core-consumer PRIVATE Runes::Core)
+add_test(NAME external.module_core_consumer COMMAND runes-module-core-consumer)
+
+# Compile each umbrella independently against the installed include tree.
+add_library(runes-module-umbrellas OBJECT
+    module_umbrella_compute.cpp
+    module_umbrella_buffer.cpp
+    module_umbrella_texture.cpp
+    module_umbrella_presentation.cpp
+    module_umbrella_math.cpp)
+target_link_libraries(runes-module-umbrellas PRIVATE Runes::Core)

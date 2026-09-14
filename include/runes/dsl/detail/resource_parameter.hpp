@@ -6,7 +6,8 @@
 #include <type_traits>
 #include <utility>
 
-#include <runes/dsl/resource.hpp>
+#include <runes/buffer/access.hpp>
+#include <runes/texture/access.hpp>
 
 namespace runes::dsl {
 

@@ -6,6 +6,5 @@
 #include <runes/interpreter.hpp>
 #include <runes/ir.hpp>
 #include <runes/runtime.hpp>
-#include <runes/types.hpp>
+#include <runes/math/types.hpp>
 #include <runes/version.hpp>
-

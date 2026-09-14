@@ -1,14 +1,16 @@
 #pragma once
 
-#include <runes/dsl/arg.hpp>
-#include <runes/dsl/atomic.hpp>
-#include <runes/dsl/builtin.hpp>
+#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/buffer/access.hpp>
+#include <runes/compute/builtin.hpp>
 #include <runes/dsl/expr.hpp>
-#include <runes/dsl/func.hpp>
+#include <runes/compute/kernel.hpp>
+#include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
 #include <runes/dsl/operators.hpp>
-#include <runes/dsl/resource.hpp>
-#include <runes/dsl/shared.hpp>
+#include <runes/buffer/access.hpp>
+#include <runes/texture/access.hpp>
+#include <runes/compute/shared.hpp>
 #include <runes/dsl/stmt.hpp>
 #include <runes/dsl/struct.hpp>
 #include <runes/dsl/var.hpp>

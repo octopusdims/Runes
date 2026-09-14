@@ -9,7 +9,7 @@
 
 #include <runes/error.hpp>
 #include <runes/runtime/rhi/command.hpp>
-#include <runes/runtime/shader.hpp>
+#include <runes/compute/pipeline.hpp>
 #include <runes/runtime/readback.hpp>
 
 namespace runes {

@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <runes/error.hpp>
-#include <runes/types.hpp>
+#include <runes/math/types.hpp>
 
 namespace runes::ir {
 

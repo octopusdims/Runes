@@ -11,6 +11,10 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | Include | Exposes | Link target for implementation |
 | --- | --- | --- |
 | `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
+| `runes/math.hpp` | Numeric types and available mathematical DSL helpers | `Runes::Core` |
+| `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |
+| `runes/buffer.hpp`, `runes/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; access headers alone use `Runes::Core` |
+| `runes/presentation.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/interpreter.hpp` | Runtime and CPU device factory | `Runes::Interpreter` |
 | `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
@@ -21,15 +25,20 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
 | `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
 
+Each function-module umbrella re-exports its existing convenience names in
+`runes`; leaf headers retain their `runes::dsl` declarations. Language-wide
+aliases such as `Float` and `Expr` remain available through `runes/dsl.hpp`.
+
 Headers do not enable optional compiled components. See
-[component availability](build.md#components). Fine-grained semantic headers can
-be included independently; standard umbrellas do not include the sugar header.
+[component availability](build.md#components). Function modules group their DSL access and host resources. Device creation,
+recording internals, IR, and submission remain shared infrastructure. Fine-grained
+headers can be included independently; standard umbrellas do not include the sugar header.
 
 ## Types and diagnostics
 
 | Header | Symbols | Contract |
 | --- | --- | --- |
-| `runes/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
+| `runes/math/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
 | `runes/error.hpp` | `ErrorCode`, `SourceLocation`, `Error::describe` | [Errors](runtime.md#errors-and-diagnostics) |
 | `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.1.0 |
 
@@ -39,35 +48,35 @@ Recording names live in `runes::dsl`; the syntax umbrella re-exports the main
 types, control-flow functions and builtins in `runes`. Vector/matrix construction
 and extraction helpers can be qualified with `runes::dsl`.
 
-| Header under `runes/dsl/` | Symbols | Contract |
+| Header | Symbols | Contract |
 | --- | --- | --- |
-| `func.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
-| `expr.hpp`, `var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
-| `operators.hpp` | Arithmetic/comparison/boolean operators, `cast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
-| `stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
-| `sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
-| `resource.hpp`, `arg.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
-| `builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
-| `local.hpp`, `shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
-| `atomic.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
-| `func.hpp`, `struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
+| `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
+| `runes/dsl/expr.hpp`, `runes/dsl/var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, `cast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
+| `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
+| `runes/buffer/access.hpp`, `runes/texture/access.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
+| `runes/compute/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
+| `runes/dsl/local.hpp`, `runes/compute/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
+| `runes/buffer/access.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
+| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
 
 ## Runtime
 
-| Header under `runes/runtime/` | Symbols | Contract |
+| Header | Symbols | Contract |
 | --- | --- | --- |
-| `context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
-| `device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
-| `buffer.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
-| `image.hpp`, `sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
-| `shader.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
-| `command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
-| `stream.hpp`, `event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
-| `readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |
-| `submission.hpp`, `profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
-| `surface.hpp`, `swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
-| `rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
-| `rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
+| `runes/runtime/context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
+| `runes/runtime/device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
+| `runes/buffer/buffer.hpp`, `runes/buffer/uniform.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
+| `runes/texture/texture.hpp`, `runes/texture/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
+| `runes/compute/pipeline.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
+| `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
+| `runes/runtime/stream.hpp`, `runes/runtime/event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
+| `runes/runtime/readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |
+| `runes/runtime/submission.hpp`, `runes/runtime/profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
+| `runes/presentation/surface.hpp`, `runes/presentation/swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
+| `runes/runtime/rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
+| `runes/runtime/rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
 
 The Interpreter factory returns `Device` directly. Native backend factories
 return `expected<Device, Error>`; see [device creation](runtime.md#devices-and-backends).

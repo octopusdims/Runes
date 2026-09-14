@@ -2,7 +2,7 @@
 
 #include <cstring>
 #include <runes/runtime/rhi/completion.hpp>
-#include <runes/types.hpp>
+#include <runes/math/types.hpp>
 
 namespace runes {
 

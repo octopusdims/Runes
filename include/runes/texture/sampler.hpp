@@ -4,7 +4,7 @@
 #include <memory>
 #include <utility>
 
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/texture/detail/capture.hpp>
 
 namespace runes {
 

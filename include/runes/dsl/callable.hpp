@@ -9,89 +9,11 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
-
-#include <runes/dsl/arg.hpp>
+#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/dsl/detail/callable_struct.hpp>
 #include <runes/dsl/stmt.hpp>
-#include <runes/dsl/struct.hpp>
 
 namespace runes::dsl {
-
-template<unsigned Dimensions, typename Definition>
-class KernelDefinition {
-private:
-    std::shared_ptr<const ir::Function> _function;
-    std::shared_ptr<const ir::RecordedFunction> _recorded;
-    std::vector<ir::CapturedResource> _captures;
-    std::optional<Error> _error;
-
-public:
-    using definition_type = Definition;
-    using traits = detail::function_traits<Definition>;
-    using args_tuple = typename traits::args_tuple;
-    static constexpr unsigned dimensions = Dimensions;
-
-    explicit KernelDefinition(Definition definition)
-        : _function{std::make_shared<ir::Function>()} {
-        auto body = std::make_shared<ir::Function>();
-        body->dimensions = static_cast<std::uint8_t>(Dimensions);
-        body->blocks.push_back(ir::Block{.id = 0});
-        body->entry_block = 0;
-        _function = body;
-        try {
-            static_assert(std::same_as<typename traits::return_type, void>,
-                          "Runes kernel lambdas must return void");
-            detail::FunctionBuilder builder{body};
-            detail::BuilderScope scope{builder};
-            _recorded = builder.recorded_function();
-            detail::invoke_kernel<Definition, args_tuple>(
-                definition, builder, std::make_index_sequence<traits::arity>{});
-            auto result = ir::finalize_entry(_recorded);
-            if (!result) { _error = result.error(); }
-            else { _function = std::move(result->function); _captures = std::move(result->captures); }
-        } catch (const detail::BuildFailure &failure) {
-            _error = failure.error();
-        } catch (const std::exception &exception) {
-            _error = Error{.code = ErrorCode::invalid_program,
-                           .message = std::string{"kernel recording failed: "} + exception.what()};
-        }
-    }
-
-    [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
-    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
-    [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
-    [[nodiscard]] const ir::RecordedFunction &recorded_ir() const { return *_recorded; }
-    [[nodiscard]] std::shared_ptr<const ir::RecordedFunction> recorded_ir_ptr() const { return _recorded; }
-    [[nodiscard]] std::string dump_recorded_ir() const { return ir::dump_recorded(*_recorded); }
-    [[nodiscard]] const std::vector<ir::CapturedResource> &captures() const noexcept { return _captures; }
-};
-
-template<typename Definition>
-class Kernel1D : public KernelDefinition<1, Definition> {
-public:
-    explicit(false) Kernel1D(Definition definition)
-        : KernelDefinition<1, Definition>{std::move(definition)} {}
-};
-template<typename Definition>
-Kernel1D(Definition) -> Kernel1D<std::decay_t<Definition>>;
-
-template<typename Definition>
-class Kernel2D : public KernelDefinition<2, Definition> {
-public:
-    explicit(false) Kernel2D(Definition definition)
-        : KernelDefinition<2, Definition>{std::move(definition)} {}
-};
-template<typename Definition>
-Kernel2D(Definition) -> Kernel2D<std::decay_t<Definition>>;
-
-template<typename Definition>
-class Kernel3D : public KernelDefinition<3, Definition> {
-public:
-    explicit(false) Kernel3D(Definition definition)
-        : KernelDefinition<3, Definition>{std::move(definition)} {}
-};
-template<typename Definition>
-Kernel3D(Definition) -> Kernel3D<std::decay_t<Definition>>;
 
 namespace detail {
 
@@ -100,37 +22,6 @@ struct native_callable_type { using type = std::remove_cvref_t<T>; };
 template<typename T>
 struct native_callable_type<T, true> { using type = dsl_value_type_t<T>; };
 template<typename T> using native_callable_type_t = typename native_callable_type<T>::type;
-
-template<typename T> struct callable_struct : std::false_type {};
-template<DslPrimitive... T> struct callable_struct<Struct<T...>> : std::true_type {
-    static std::vector<ir::Type> types() { return {ir::type_of<T>()...}; }
-    template<std::size_t... I>
-    static Struct<T...> wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes,
-                               std::index_sequence<I...>) {
-        return Struct<T...>{Expr<T>{builder, nodes[I]}...};
-    }
-    static Struct<T...> wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes) {
-        return wrap(builder, nodes, std::index_sequence_for<T...>{});
-    }
-    template<typename Value, std::size_t... I>
-    static std::vector<ir::NodeId> nodes(FunctionBuilder &builder, Value &&value,
-                                        std::index_sequence<I...>) {
-        std::vector<ir::NodeId> result;
-        const auto member = [&](const auto &v) {
-            if (&v.builder() != &builder) {
-                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                         .message = "Callable value belongs to another recording context"}};
-            }
-            result.push_back(v.node());
-        };
-        (member(value.template get<I>()), ...);
-        return result;
-    }
-    template<typename Value>
-    static std::vector<ir::NodeId> nodes(FunctionBuilder &builder, Value &&value) {
-        return nodes(builder, std::forward<Value>(value), std::index_sequence_for<T...>{});
-    }
-};
 
 template<typename T>
 inline constexpr bool callable_resource_v = is_buffer_arg<std::remove_cvref_t<T>>::value ||
