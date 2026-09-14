@@ -113,8 +113,7 @@ backend. In particular, `float3` occupies 16 bytes in host storage.
 counts of 32 or greater. Right shift is logical. `bitcast<To>(value)` preserves
 each 32-bit component between f32/i32/u32 scalars or vectors of the same shape;
 it does not numerically convert the value. Bool and matrices are excluded.
-Both operations produce value snapshots and support Interpreter and Vulkan;
-MSL compilation currently reports `unsupported`.
+Both operations produce value snapshots and support Interpreter, Vulkan and Metal.
 
 `runes/math/functions.hpp` provides `sqrt`, `sin`, `cos`, `floor`, `atan2(y, x)`,
 `acos`, `exp`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
@@ -142,8 +141,8 @@ toward an equal value returns `toward`, including its zero sign. Infinities
 stay fixed when stepping outward and step to the largest finite value inward.
 A NaN source is returned unchanged; otherwise a NaN direction is returned
 unchanged, preserving its payload. These are value-bit semantics and do not
-model host floating-point exceptions or errno. Interpreter and Vulkan support
-the helpers; MSL returns `unsupported` through the bitcast operation.
+model host floating-point exceptions or errno. Interpreter, Vulkan and Metal support
+the helpers through the same integer and bitcast composition.
 
 ## Ray queries
 

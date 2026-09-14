@@ -80,15 +80,13 @@ void contracts() {
     }
     check(!ir::validate(invalid), "f32 shift accepted");
     Kernel1D shift_only = [](BufferWrite<std::uint32_t> out) { out.write(0u, def(1u) >> 32u); };
-    const auto msl_shift = codegen::compile_msl(shift_only.ir_function());
-    check(!msl_shift && msl_shift.error().code == ErrorCode::unsupported &&
-          msl_shift.error().node_id < shift_only.ir_function().nodes.size() &&
-          shift_only.ir_function().node(msl_shift.error().node_id).binary == ir::BinaryOp::shift_right,
-          "MSL did not explicitly reject shift");
+    const auto msl_shift = require(codegen::compile_msl(shift_only.ir_function()));
+    check(msl_shift.source.find(">> (32u & 31u)") != std::string::npos,
+          "MSL did not mask shift count");
     Kernel1D bit_only = [](BufferWrite<float> out) { out.write(0u, bitcast<float>(def(1u))); };
-    const auto msl_bits = codegen::compile_msl(bit_only.ir_function());
-    check(!msl_bits && msl_bits.error().code == ErrorCode::unsupported &&
-          !msl_bits.error().location.file.empty(), "MSL did not explicitly reject bitcast");
+    const auto msl_bits = require(codegen::compile_msl(bit_only.ir_function()));
+    check(msl_bits.source.find("as_type<float>") != std::string::npos,
+          "MSL bitcast lowering missing");
 #ifdef RUNES_TEST_VULKAN
     const auto spv = require(codegen::compile_spirv(f));
     check(spv.assembly.find("OpShiftRightLogical") != std::string::npos &&
@@ -177,21 +175,30 @@ void adjacent_values(Device &device) {
     }
 }
 
-void vectors_and_snapshots(Device &device) {
-    const std::array<uint3, 2> inputs{uint3{0x80000000u, 0x7fc12345u, 1u},
-                                      uint3{0x7f800000u, 0xff800000u, 0xdeadbeefu}};
-    Kernel1D kernel = [](BufferRead<uint3> in, BufferWrite<uint3> out) {
+template<typename U, typename I, typename F>
+void vector_roundtrip(Device &device, const std::array<U, 2> &inputs) {
+    Kernel1D kernel = [](BufferRead<U> in, BufferWrite<U> out) {
         const auto i = dispatch_id().x;
-        out.write(i, bitcast<uint3>(bitcast<int3>(bitcast<float3>(in.read(i)))));
+        out.write(i, bitcast<U>(bitcast<I>(bitcast<F>(in.read(i)))));
     };
-    auto input = require(device.create_buffer<uint3>(std::span{inputs}));
-    auto output = device.create_buffer<uint3>(inputs.size());
+    auto input = require(device.create_buffer<U>(std::span{inputs}));
+    auto output = device.create_buffer<U>(inputs.size());
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), 2u, 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     check(values[0] == inputs[0] && values[1] == inputs[1], "vector bitcast changed components");
+}
+
+void vectors_and_snapshots(Device &device) {
+    vector_roundtrip<uint2, int2, float2>(device,
+        {uint2{0x80000000u, 0x7fc12345u}, uint2{1u, 0xff800000u}});
+    vector_roundtrip<uint3, int3, float3>(device,
+        {uint3{0x80000000u, 0x7fc12345u, 1u}, uint3{0x7f800000u, 0xff800000u, 0xdeadbeefu}});
+    vector_roundtrip<uint4, int4, float4>(device,
+        {uint4{0x80000000u, 0x7fc12345u, 1u, 0x7f812345u},
+         uint4{0x7f800000u, 0xff800000u, 0xdeadbeefu, 0xff812345u}});
 
     Callable<float(float)> adjacent = [](Float x) { return next_float_up(x); };
     Kernel1D snapshots = [adjacent](BufferReadWrite<std::uint32_t> buffer) {
