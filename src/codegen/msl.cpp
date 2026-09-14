@@ -1,5 +1,6 @@
 #include <runes/codegen/msl.hpp>
 #include "msl_expression.hpp"
+#include "msl_ray.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -19,6 +20,8 @@ private:
     std::optional<Error> _error;
     detail::MslExpressions _expressions;
     detail::MslLocals _locals{_function};
+    std::vector<ir::NodeId> _closest_traces;
+    bool _uses_occluded{false};
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -44,6 +47,28 @@ private:
              << atomic_type << " *)(arg" << node.index << " + "
              << expression(node.operands[0]) << "), "
              << expression(node.operands[1]) << ", memory_order_relaxed);\n";
+    }
+
+    void emit_trace(const ir::Node &node, std::size_t depth) {
+        const auto closest = node.kind == ir::NodeKind::trace_closest;
+        if (closest) { _closest_traces.push_back(node.id); }
+        else {
+            _uses_occluded = true;
+            _locals.add(node.id);
+        }
+        indent(depth);
+        _out << (closest ? "runes_trace" : "v") << node.id << " = "
+             << (closest ? "runes_trace_closest" : "runes_trace_occluded")
+             << "(arg" << node.index << ", " << expression(node.operands[0]) << ", "
+             << expression(node.operands[1]) << ", " << expression(node.operands[2]) << ");\n";
+    }
+
+    [[nodiscard]] std::string trace_declarations() const {
+        std::ostringstream out;
+        for (const auto id : _closest_traces) {
+            out << "    RunesTraceResult runes_trace" << id << ";\n";
+        }
+        return out.str();
     }
 
     void emit_block(ir::BlockId id, std::size_t depth) {
@@ -157,7 +182,10 @@ private:
                     break;
                 case ir::StatementKind::expression: {
                     const auto &node = _function.node(statement.operands[0]);
-                    if (node.kind == ir::NodeKind::atomic_fetch_add) {
+                    if (node.kind == ir::NodeKind::trace_closest ||
+                        node.kind == ir::NodeKind::trace_occluded) {
+                        emit_trace(node, depth);
+                    } else if (node.kind == ir::NodeKind::atomic_fetch_add) {
                         emit_atomic(node, depth);
                     } else {
                         indent(depth);
@@ -174,8 +202,6 @@ public:
         : _function{function}, _layout{layout}, _expressions{function, _error} {}
 
     [[nodiscard]] std::expected<std::string, Error> run() {
-        _out << "#include <metal_stdlib>\n"
-                "using namespace metal;\n\n";
         const auto count = std::max<std::size_t>(1u, _function.parameters.size());
         _out << "struct RunesParams {\n"
                 "    uint3 dispatch_size;\n"
@@ -218,8 +244,9 @@ public:
                          << _layout.parameters[i].slot << ")]],\n";
                     break;
                 case ir::ParameterKind::acceleration_structure:
-                    return std::unexpected(Error{.code = ErrorCode::unsupported,
-                        .message = "acceleration structures are not yet supported by the MSL backend"});
+                    _out << "    instance_acceleration_structure arg" << i
+                         << " [[buffer(" << _layout.parameters[i].slot << ")]],\n";
+                    break;
             }
         }
         _out << "    constant RunesParams &runes_params [[buffer("
@@ -246,7 +273,22 @@ public:
         emit_block(_function.entry_block, 1u);
         _out << "}\n";
         if (_error) { return std::unexpected(*_error); }
-        return prefix + _locals.declarations(1u) + _expressions.declarations(1u) + _out.str();
+        std::string prelude = "#include <metal_stdlib>\nusing namespace metal;\n";
+        const auto uses_acceleration_structure = std::any_of(
+            _function.parameters.begin(), _function.parameters.end(), [](const auto &parameter) {
+                return parameter.kind == ir::ParameterKind::acceleration_structure;
+            });
+        if (uses_acceleration_structure) {
+            prelude += "#include <metal_raytracing>\nusing namespace metal::raytracing;\n";
+        }
+        prelude += '\n';
+        if (!_closest_traces.empty()) {
+            prelude += detail::msl_ray_result_type;
+            prelude += detail::msl_trace_closest_helper;
+        }
+        if (_uses_occluded) { prelude += detail::msl_trace_occluded_helper; }
+        return prelude + prefix + _locals.declarations(1u) + trace_declarations() +
+               _expressions.declarations(1u) + _out.str();
     }
 };
 
@@ -258,16 +300,10 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
     for (const auto &parameter : function.parameters) {
-        if (parameter.kind == ir::ParameterKind::acceleration_structure) {
-            for (const auto &node : function.nodes) {
-                if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
-                    return std::unexpected(Error{.code = ErrorCode::unsupported,
-                        .message = "hardware ray tracing is not yet supported by the MSL backend",
-                        .location = node.location, .node_id = node.id});
-                }
-            }
+        if (parameter.kind == ir::ParameterKind::acceleration_structure &&
+            function.entry != ir::EntryKind::compute) {
             return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "acceleration structures are not yet supported by the MSL backend"});
+                .message = "acceleration structures require a compute entry in the MSL backend"});
         }
         auto &slot = parameter.kind == ir::ParameterKind::texture ? texture
                    : parameter.kind == ir::ParameterKind::sampler ? sampler : buffer;

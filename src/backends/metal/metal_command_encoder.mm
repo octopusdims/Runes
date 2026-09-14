@@ -1,4 +1,7 @@
 #include "metal_command_encoder.hpp"
+#ifdef RUNES_BACKEND_RAYTRACING
+#include "raytracing/resource.hpp"
+#endif
 #include <algorithm>
 #include <cstring>
 
@@ -36,6 +39,24 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
             } else if (binding.sampler) {
                 [encoder setSamplerState:(__bridge id<MTLSamplerState>)binding.sampler->native_handle()
                                  atIndex:slot];
+            } else if (binding.acceleration_structure) {
+#ifdef RUNES_BACKEND_RAYTRACING
+                auto accel = std::dynamic_pointer_cast<MetalAccelerationStructure>(binding.acceleration_structure);
+                if (!accel || !accel->handle) {
+                    [encoder endEncoding];
+                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                        .message = "invalid Metal acceleration structure binding"});
+                }
+                [encoder setAccelerationStructure:accel->handle atBufferIndex:slot];
+                for (const auto &child : accel->children) {
+                    [encoder useResource:(__bridge id<MTLAccelerationStructure>)child->native_handle()
+                                   usage:MTLResourceUsageRead];
+                }
+#else
+                [encoder endEncoding];
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                    .message = "Metal ray tracing was not built"});
+#endif
             }
         }
         // RunesParams begins with uint3, so Metal aligns the whole struct to 16 bytes.

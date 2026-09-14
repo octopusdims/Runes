@@ -112,6 +112,18 @@ void transfers_and_streams(Device &device) {
                 {ir::type_of<float3>(), sizeof(float3), 3u, usage});
             check(buffer->usage == usage, "Metal allocation lost its buffer usage");
         }
+        const auto ray_support = device.capabilities().ray_tracing;
+        auto extension = device.implementation()->extension("runes.raytracing");
+        check(static_cast<bool>(extension) == ray_support, "Metal ray capability and extension disagree");
+        Kernel1D query = [](AccelRef scene) {
+            (void)scene.occluded(Ray{float3{0.f, 0.f, 1.f}, float3{0.f, 0.f, -1.f}, 0.f, 10.f});
+        };
+        auto compiled = device.compile(query);
+        check(static_cast<bool>(compiled) == ray_support, "Metal ray capability and compiler disagree");
+        if (!ray_support) {
+            check(extension.error().code == ErrorCode::unsupported &&
+                  compiled.error().code == ErrorCode::unsupported, "disabled Metal ray query error is incorrect");
+        }
     }
     Kernel1D increment = [](BufferReadWrite<std::uint32_t> value) {
         const auto i = dispatch_id().x;

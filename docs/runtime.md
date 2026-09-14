@@ -89,9 +89,11 @@ Include `<runes/raytracing.hpp>` and link `Runes::RayTracing` plus the native
 backend. `raytracing::create_device(compute)` obtains an optional extension of
 the existing device; it does not create another GPU device or command queue.
 `compute.capabilities().ray_tracing` reports whether the extension is available.
-The current native implementation uses Vulkan acceleration structures and ray
-queries. Metal and Interpreter return `unsupported`; no software BVH fallback is
-provided. Metal native implementation and validation are pending a Mac runner.
+Vulkan and Metal provide native acceleration structures and compute ray queries.
+Metal requires `RUNES_ENABLE_RAYTRACING`, macOS 12 or later and a device reporting
+`supportsRaytracing`; ray kernels compile as MSL 2.4. Interpreter returns
+`unsupported`; no software BVH fallback is provided. Metal uses standard limits
+of 2^28 triangles per mesh and 2^24 instances per acceleration structure.
 
 `Device::create_buffer<T>` accepts an optional `BufferUsage` argument after the
 count or initial span. Mesh inputs must opt in to

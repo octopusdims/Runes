@@ -179,9 +179,9 @@ has weight `1 - b.x - b.y`. Each query executes once at its recording statement
 per dynamic loop iteration. All result fields are saved at that point, so
 later ray changes, queries, and repeated field reads cannot retrace it.
 
-This first API covers static opaque triangles in compute kernels. The Vulkan
-backend uses hardware ray queries. Interpreter and MSL compilation return
-`unsupported`; there is no software traversal fallback. Traversal callbacks,
+This first API covers static opaque triangles in compute kernels. Vulkan and
+Metal implement native ray queries. Interpreter returns `unsupported`; there is
+no software traversal fallback. Traversal callbacks,
 alpha testing, procedural geometry, motion and update/refit are not part of
 this interface.
 

@@ -1,5 +1,6 @@
 #include "msl_expression.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <iomanip>
@@ -187,12 +188,13 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         case ir::NodeKind::cast:
             return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
         case ir::NodeKind::trace_closest:
+            return "runes_trace" + std::to_string(node.id) + ".hit";
         case ir::NodeKind::trace_occluded:
-        case ir::NodeKind::trace_result:
-            _error = Error{.code = ErrorCode::unsupported,
-                           .message = "hardware ray tracing is not yet supported by the MSL backend",
-                           .location = node.location, .node_id = node.id};
-            return "0";
+            return "v" + std::to_string(node.id);
+        case ir::NodeKind::trace_result: {
+            constexpr std::array fields{"t", "instance_index", "primitive_index", "barycentrics"};
+            return "runes_trace" + std::to_string(node.operands[0]) + '.' + fields[node.index];
+        }
         case ir::NodeKind::bitcast:
             return "as_type<" + msl_type(node.type) + ">(" + reference(node.operands[0]) + ')';
         case ir::NodeKind::intrinsic: {
@@ -223,7 +225,8 @@ std::string MslExpressions::reference(ir::NodeId id) {
     auto value = emit_node(id);
     const auto &node = _function.node(id);
     if (node.kind != ir::NodeKind::constant && node.kind != ir::NodeKind::local &&
-        node.kind != ir::NodeKind::atomic_fetch_add) {
+        node.kind != ir::NodeKind::atomic_fetch_add &&
+        node.kind != ir::NodeKind::trace_closest && node.kind != ir::NodeKind::trace_occluded) {
         auto name = "runes_expr" + std::to_string(_temporaries.size());
         _temporaries.emplace_back(node.type, name);
         _clauses << name << " = " << value << ", ";

@@ -1,6 +1,7 @@
 #include "metal_compiler.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
+#include <algorithm>
 
 namespace runes::metal {
 
@@ -8,6 +9,12 @@ std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> device,
                        std::shared_ptr<const ir::Function> function, CompileOptions options) {
     @autoreleasepool {
+        const auto uses_ray_queries = std::any_of(function->parameters.begin(), function->parameters.end(),
+            [](const auto &parameter) { return parameter.kind == ir::ParameterKind::acceleration_structure; });
+        if (uses_ray_queries && !owner->capabilities().ray_tracing) {
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
+        }
         auto key = ir::stable_hash(*function);
         key ^=
             static_cast<std::uint64_t>(options.fast_math) + 0x9e3779b97f4a7c15ull + (key << 6u) + (key >> 2u);
@@ -30,6 +37,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
                                                          encoding:NSUTF8StringEncoding];
         NSError *library_error = nil;
         auto compile_options = [[MTLCompileOptions alloc] init];
+        if (uses_ray_queries) {
+            if (@available(macOS 12.0, *)) { compile_options.languageVersion = MTLLanguageVersion2_4; }
+        }
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
         if (@available(macOS 15.0, *)) {
             compile_options.mathMode = options.fast_math ? MTLMathModeFast : MTLMathModeSafe;
