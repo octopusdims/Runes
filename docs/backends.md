@@ -35,8 +35,11 @@ Evaluation uses typed internal values, separate local/effect state, per-lane
 private arrays and per-group shared arrays. Storage reads/writes adapt host
 vector, matrix and bool-uniform layout to internal components.
 
-A dispatch visits groups in a fixed z/y/x traversal. Each group materializes
-only the active x/y/z lanes, including partial final groups. Its top-level
+A dispatch visits groups in a fixed z/y/x traversal. It owns reusable scratch
+storage sized to the largest active group, and executes only active x/y/z lanes
+in each group, including partial final groups. Shared/private arrays, locals,
+effect results and loop budgets start fresh for each invocation; scratch capacity
+is reused without sharing mutable state through a pipeline. Its top-level
 statement list is partitioned at compile time into immutable barrier segments,
 and all lanes execute each segment
 before the next segment begins. Validation excludes nested barriers and kernels

@@ -124,11 +124,26 @@ void storage_isolation(Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     check(require(a.download())[1] == 9u, "nominal group allocated inactive lanes");
 }
+
+void per_lane_loop_budget(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        for_(def(400001u), [](UInt) {});
+        out.write(dispatch_id().x, 1u);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<std::uint32_t>(3);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(out), 3u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(out.download()) == std::vector<std::uint32_t>{1,1,1},
+          "loop iteration budget leaked between lane invocations");
+}
 }
 int main() {
     try {
         auto device = interpreter::create_device();
         reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
+        per_lane_loop_budget(device);
         std::cout << "interpreter execution contracts passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

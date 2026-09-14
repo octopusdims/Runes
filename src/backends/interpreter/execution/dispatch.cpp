@@ -1,18 +1,17 @@
 #include "dispatch.hpp"
+#include "workspace.hpp"
 #include "control_flow.hpp"
 #include <algorithm>
 
 namespace runes::interpreter::internal {
 
 [[nodiscard]] std::expected<void, Error>
-execute_group(const ExecutionRequest &command, DispatchSize group_id) {
+execute_group(const ExecutionRequest &command, DispatchSize group_id, DispatchWorkspace &workspace) {
     const auto &function = command.function;
-    GroupMemory shared;
-    for (const auto &allocation : function.shared_allocations) {
-        shared.allocations.emplace_back(allocation.count, zero(allocation.element_type));
-    }
-
-    std::vector<LaneContext> lanes;
+    const bool reuse = group_id.x != 0 || group_id.y != 0 || group_id.z != 0;
+    if (reuse) workspace.reset_group(function);
+    auto &shared = workspace.shared;
+    std::size_t lane_count = 0;
     const DispatchSize origin{
         group_id.x * command.threadgroup.x,
         group_id.y * command.threadgroup.y,
@@ -31,28 +30,21 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id) {
                     origin.y + y,
                     origin.z + z,
                 };
-                std::vector<std::vector<Value>> private_memory;
-                for (const auto &allocation : function.private_allocations) {
-                    private_memory.emplace_back(
-                        allocation.count, zero(allocation.element_type));
-                }
-                lanes.emplace_back(LaneContext{
-                    .function = &function,
-                    .bindings = &command.bindings,
-                    .dispatch = command.dispatch,
-                    .group_size = command.threadgroup,
-                    .global_id = global,
-                    .local_id = {x, y, z},
-                    .group_id = group_id,
-                    .shared = &shared,
-                    .private_memory = std::move(private_memory),
-                    .locals = std::vector<std::optional<Value>>(function.nodes.size()),
-                    .effects = std::vector<std::optional<Value>>(function.nodes.size()),
-                });
+                auto &lane = workspace.lanes[lane_count++];
+                if (reuse) workspace.reset_lane(lane, function);
+                lane.function = &function;
+                lane.bindings = &command.bindings;
+                lane.dispatch = command.dispatch;
+                lane.group_size = command.threadgroup;
+                lane.global_id = global;
+                lane.local_id = {x, y, z};
+                lane.group_id = group_id;
+                lane.shared = &shared;
             }
         }
     }
 
+    const auto lanes = std::span{workspace.lanes}.first(lane_count);
     for (const auto segment : command.segments) {
         for (auto &lane : lanes) {
             auto signal = execute_block(function.entry_block, lane, segment.begin, segment.end);
@@ -64,6 +56,11 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id) {
 
 [[nodiscard]] std::expected<void, Error>
 execute_dispatch(const ExecutionRequest &command) {
+    const DispatchSize maximum_active{
+        std::min(command.dispatch.x, command.threadgroup.x),
+        std::min(command.dispatch.y, command.threadgroup.y),
+        std::min(command.dispatch.z, command.threadgroup.z)};
+    DispatchWorkspace workspace{command.function, static_cast<std::size_t>(maximum_active.volume())};
     const DispatchSize groups{
         1u + (command.dispatch.x - 1u) / command.threadgroup.x,
         1u + (command.dispatch.y - 1u) / command.threadgroup.y,
@@ -72,7 +69,7 @@ execute_dispatch(const ExecutionRequest &command) {
     for (std::uint32_t z = 0; z < groups.z; ++z) {
         for (std::uint32_t y = 0; y < groups.y; ++y) {
             for (std::uint32_t x = 0; x < groups.x; ++x) {
-                if (auto result = execute_group(command, {x, y, z}); !result) { return result; }
+                if (auto result = execute_group(command, {x, y, z}, workspace); !result) { return result; }
             }
         }
     }
