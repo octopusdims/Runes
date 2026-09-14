@@ -1,0 +1,117 @@
+#include <runes/interpreter.hpp>
+#include <array>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace runes;
+namespace {
+template<class T> T require(std::expected<T, Error> r) {
+    if (!r) throw std::runtime_error(r.error().describe());
+    return std::move(*r);
+}
+void require(std::expected<void, Error> r) {
+    if (!r) throw std::runtime_error(r.error().describe());
+}
+void check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
+
+void empty_segments(Device &device) {
+    Kernel1D empty = [] {};
+    Kernel1D barriers = [] { threadgroup_barrier(); threadgroup_barrier(); };
+    auto a = require(device.compile(empty));
+    auto b = require(device.compile(barriers));
+    CommandEncoder commands;
+    require(commands.dispatch(a(), 17u, 4u));
+    require(commands.dispatch(b(), 17u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+}
+
+void partial_groups(Device &device) {
+    Kernel3D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 64> shared;
+        threadgroup_barrier();
+        const auto d = dispatch_id(), t = thread_id(), g = threadgroup_id();
+        const auto size = threadgroup_size(), extent = dispatch_size();
+        const auto local = (t.z * size.y + t.y) * size.x + t.x;
+        const auto index = (d.z * extent.y + d.y) * extent.x + d.x;
+        shared.write(local, index + 1u);
+        threadgroup_barrier();
+        threadgroup_barrier();
+        UInt sum = 0u;
+        for_(size.x * size.y * size.z, [&](UInt i) {
+            const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
+            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
+                (g.z * size.z + z < extent.z), [&] { sum += shared.read(i); });
+        });
+        threadgroup_barrier();
+        shared.write(local, sum + local);
+        threadgroup_barrier();
+        out.write(index, shared.read(local));
+        threadgroup_barrier();
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<std::uint32_t>(7u * 5u * 3u);
+    for (auto group : {ThreadgroupSize{4,3,2}, ThreadgroupSize{2,2,2}, ThreadgroupSize{4,3,2}}) {
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(out), {7,5,3}, group));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(out.download());
+        for (unsigned z = 0; z < 3; ++z) for (unsigned y = 0; y < 5; ++y) for (unsigned x = 0; x < 7; ++x) {
+            unsigned sum = 0;
+            for (unsigned k = z / group.z * group.z; k < std::min(3u, (z / group.z + 1) * group.z); ++k)
+                for (unsigned j = y / group.y * group.y; j < std::min(5u, (y / group.y + 1) * group.y); ++j)
+                    for (unsigned i = x / group.x * group.x; i < std::min(7u, (x / group.x + 1) * group.x); ++i)
+                        sum += (k * 5 + j) * 7 + i + 1;
+            const auto local = ((z % group.z) * group.y + y % group.y) * group.x + x % group.x;
+            check(values[(z * 5 + y) * 7 + x] == sum + local, "partial group/barrier order changed");
+        }
+    }
+}
+
+void storage_isolation(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        Array<std::uint32_t, 2> private_values;
+        ThreadgroupArray<std::uint32_t, 2> shared;
+        const auto id = dispatch_id().x;
+        // Shared storage starts at zero for each group in the reference interpreter.
+        UInt before = shared.read(0u);
+        shared.write(def(0u), id + 1u);
+        UInt result = private_values.read(0u);
+        private_values.write(def(0u), id + 10u);
+        for_(id % 5u, [&](UInt i) { result += i + 1u; });
+        out.write(id, result + before * 100u);
+        if_(id % 2u == 0u, [&] { return_(); });
+        out.write(id, result + before * 100u + private_values.read(0u));
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto a = device.create_buffer<std::uint32_t>(37), b = device.create_buffer<std::uint32_t>(37);
+    auto sa = require(device.create_stream()), sb = require(device.create_stream());
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        CommandEncoder ca, cb;
+        require(ca.dispatch(pipeline(a), 37u, 1u));
+        require(cb.dispatch(pipeline(b), 37u, 1u));
+        auto ta = require(sa.submit(std::move(ca))), tb = require(sb.submit(std::move(cb)));
+        require(ta.wait()); require(tb.wait());
+        for (auto values : {require(a.download()), require(b.download())}) {
+            for (unsigned i = 0; i < values.size(); ++i) {
+                const auto n = i % 5u;
+                check(values[i] == n * (n + 1u) / 2u + (i % 2u ? i + 10u : 0u),
+                      "lane/group/dispatch/stream storage leaked");
+            }
+        }
+    }
+    Kernel1D tiny = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 9u); };
+    auto small = require(device.compile(tiny));
+    CommandEncoder commands;
+    require(commands.dispatch(small(a), 2u, std::numeric_limits<std::uint32_t>::max()));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(a.download())[1] == 9u, "nominal group allocated inactive lanes");
+}
+}
+int main() {
+    try {
+        auto device = interpreter::create_device();
+        empty_segments(device); partial_groups(device); storage_isolation(device);
+        std::cout << "interpreter execution contracts passed\n";
+    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+}

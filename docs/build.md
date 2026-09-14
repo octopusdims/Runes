@@ -92,7 +92,7 @@ These are the project-defined build options:
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
-| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build `runes-hash-benchmark` and `runes-dsl-benchmark`, independently of examples |
+| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build the hash, DSL cost and interpreter dispatch benchmarks, independently of examples |
 | `RUNES_BUILD_WINDOW_EXAMPLE` | `OFF` | Enable native window examples when examples and their platform/module requirements are enabled |
 
 Graphics can be enabled without a native backend for shader recording and offline

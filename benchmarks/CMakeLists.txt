@@ -43,3 +43,18 @@ if(RUNES_BUILD_TESTS)
         -P "${PROJECT_SOURCE_DIR}/tests/run_dsl_benchmark_smoke.cmake")
     set_tests_properties(runes.dsl_benchmark.smoke PROPERTIES TIMEOUT 180)
 endif()
+
+add_executable(runes-interpreter-benchmark interpreter_dispatch.cpp)
+target_link_libraries(runes-interpreter-benchmark PRIVATE Runes::Interpreter)
+target_compile_definitions(runes-interpreter-benchmark PRIVATE
+    RUNES_BENCH_REVISION="${_runes_bench_revision}"
+    RUNES_BENCH_SOURCE_DIRTY="${_runes_bench_dirty}"
+    RUNES_BENCH_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+    RUNES_BENCH_BUILD_TYPE="$<CONFIG>")
+set_target_properties(runes-interpreter-benchmark PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+if(RUNES_BUILD_TESTS)
+    add_test(NAME runes.interpreter_benchmark.smoke COMMAND ${CMAKE_COMMAND}
+        "-DRUNES_BENCHMARK=$<TARGET_FILE:runes-interpreter-benchmark>"
+        -P "${PROJECT_SOURCE_DIR}/tests/run_interpreter_benchmark_smoke.cmake")
+    set_tests_properties(runes.interpreter_benchmark.smoke PROPERTIES TIMEOUT 60)
+endif()

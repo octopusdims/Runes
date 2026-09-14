@@ -23,6 +23,7 @@ created under the build directory's `examples` subdirectory.
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
 | `runes-reduction` | `examples/09_reduction.cpp` | Interpreter/Metal/Vulkan; exact integer group partials with host aggregation |
 | `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; Release cost measurements and JSONL/Markdown reports under `benchmarks` |
+| `runes-interpreter-benchmark` | `benchmarks/interpreter_dispatch.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; dispatch latency, built at build root |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; independent of the examples option, built at build root |
 
 With tests and examples enabled, the build also produces
