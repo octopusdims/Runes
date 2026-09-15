@@ -21,6 +21,7 @@ template <DslPrimitive T> class Readback {
         return _state->completion && _state->completion->ready();
     }
     [[nodiscard]] std::expected<std::vector<T>, Error> wait() const {
+        // This handle retains the immutable snapshot while copying to an owning result.
         auto bytes = detail::readback_result(_state);
         if (!bytes) {
             return std::unexpected(bytes.error());

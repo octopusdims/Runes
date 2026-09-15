@@ -296,8 +296,15 @@ void lifetime(const Context::DeviceFactory &factory) {
             require(stream.submit(std::move(commands)));
         } // Device, stream, resource, pipeline, and Submission handles all disappear before the readback
           // wait.
-        check(require(result.wait()) == std::vector<std::uint32_t>(32, 19),
-              "in-flight resources were released too early");
+        const std::vector<std::uint32_t> expected(32, 19);
+        auto first = require(result.wait());
+        check(first == expected, "in-flight resources were released too early");
+        first.front() = 7;
+        auto second = require(result.wait());
+        check(second == expected, "modifying a readback result changed its retained snapshot");
+        result = {};
+        check(first.front() == 7 && second == expected,
+              "owning readback results depended on the readback handle lifetime");
     }
 }
 

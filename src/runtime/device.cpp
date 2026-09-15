@@ -281,7 +281,7 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
     }
 }
 
-std::expected<std::vector<std::byte>, Error> readback_result(const std::shared_ptr<ReadbackState> &state) {
+std::expected<std::span<const std::byte>, Error> readback_result(const std::shared_ptr<ReadbackState> &state) {
     if (!state) {
         return std::unexpected(invalid("empty readback"));
     }
@@ -296,7 +296,7 @@ std::expected<std::vector<std::byte>, Error> readback_result(const std::shared_p
     if (auto result = completion->wait(); !result) {
         return std::unexpected(result.error());
     }
-    return state->bytes;
+    return std::span<const std::byte>{state->bytes};
 }
 
 namespace {

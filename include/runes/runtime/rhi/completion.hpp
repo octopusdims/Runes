@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <runes/error.hpp>
@@ -51,7 +52,9 @@ struct ReadbackState {
     std::vector<std::byte> bytes;
 };
 
-[[nodiscard]] std::expected<std::vector<std::byte>, Error>
+// Waits for successful completion. The bytes are then immutable; callers must
+// retain state for the lifetime of the returned view.
+[[nodiscard]] std::expected<std::span<const std::byte>, Error>
 readback_result(const std::shared_ptr<ReadbackState> &state);
 
 } // namespace runes::detail
