@@ -2,11 +2,11 @@ cmake_minimum_required(VERSION 3.25)
 project(RunesIsolatedConsumer LANGUAGES CXX)
 
 # Simulate a consumer machine with no GPU SDK or shader toolchain installed.
-foreach(dependency Threads VulkanHeaders volk VulkanMemoryAllocator SPIRV-Tools)
+foreach(dependency Threads VulkanHeaders volk VulkanMemoryAllocator SPIRV-Tools glfw3)
     set(CMAKE_DISABLE_FIND_PACKAGE_${dependency} TRUE)
 endforeach()
 find_package(Runes 0.1 REQUIRED COMPONENTS Core)
-foreach(component Runtime CodegenMSL CodegenSPIRV Interpreter Metal Vulkan GraphicsCore Graphics RayTracing)
+foreach(component Runtime CodegenMSL CodegenSPIRV Interpreter Metal Vulkan GraphicsCore Graphics RayTracing Window)
     if(TARGET Runes::${component})
         message(FATAL_ERROR "Core imported unrelated component ${component}")
     endif()

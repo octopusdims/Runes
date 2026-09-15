@@ -65,8 +65,9 @@ Linux development builds also need the X11 and Wayland client headers and pkg-co
 
 With `-DRUNES_FETCH_DEPENDENCIES=ON`, missing packages are downloaded from immutable
 upstream revisions. Building SPIRV-Tools also needs Python 3 and SPIRV-Headers.
-Installed packages take precedence over downloads. Window examples and window tests
-require `-DRUNES_BUILD_WINDOW_EXAMPLE=ON` and GLFW 3.4; GLFW is only an example dependency.
+Installed packages take precedence over downloads.
+Window examples require `RUNES_BUILD_WINDOW_EXAMPLE=ON`; portable Window
+component tests require `RUNES_ENABLE_WINDOW=ON`. Both use GLFW 3.4.
 On Linux, its X11/Wayland builds additionally need xrandr, xinerama, xcursor, xi,
 xkbcommon, wayland-protocols and wayland-scanner development packages.
 
@@ -94,6 +95,7 @@ These are the project-defined build options:
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
+| `RUNES_ENABLE_WINDOW` | `OFF` | Build the portable Window component with GLFW 3.4, independently of examples and backends |
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
@@ -113,6 +115,18 @@ and MSVC's `/Zc:preprocessor` for its `__VA_OPT__` macros; its header diagnoses
 unsupported compilers. The control-flow example
 and DollarSyntax execution tests are conditional on the probe.
 
+## Window component
+
+`RUNES_ENABLE_WINDOW=ON` builds the optional `Runes::Window` component using
+GLFW 3.4, independently of examples, graphics and native backends. Install GLFW
+or explicitly enable `RUNES_FETCH_DEPENDENCIES`. Fetched GLFW is installed with
+Runes; an external GLFW installation must remain discoverable by consumers.
+
+```cmake
+find_package(Runes REQUIRED COMPONENTS Window Metal)
+target_link_libraries(my-app PRIVATE Runes::Window Runes::Metal)
+```
+
 ## Components
 
 Every component below is exported as `Runes::<component>` and can be requested
@@ -122,6 +136,7 @@ with `find_package`. The matching build option controls optional components.
 | --- | --- | --- |
 | `Core` | `runes/dsl.hpp`, `runes/ir.hpp` | DSL recording, IR, diagnostics, validation and hashing |
 | `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |
+| `Window` | `runes/window.hpp` | Core, GLFW and Threads; optional native windows and events, with no graphics context |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
 | `Interpreter` | `runes/interpreter.hpp` | Runtime; CPU execution |
@@ -262,3 +277,13 @@ Use `VK_LAYER_PATH` when the layer is not installed in a default search location
 
 Native GPU/window tests require a suitable device and desktop session.
 CTest return code 77 reports unavailable hardware as a skip, not a pass.
+
+### Window validation
+
+`runes.window` covers shared lifetime, surfaces, sizes, moves, hidden windows and
+thread constraints. On macOS `runes.window.cocoa` adds backing pixels,
+minimize/restore, close, posted Escape and application Quit. The install suite
+checks a Window-only consumer, presentation with installed native backends, and
+Core/Interpreter with GLFW discovery disabled.
+Native tests require a desktop session. On Linux run `runes-window-tests x11`
+and `runes-window-tests wayland` in the corresponding sessions.

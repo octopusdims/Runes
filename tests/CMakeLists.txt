@@ -1,3 +1,18 @@
+if(TARGET Runes::Window)
+    add_executable(runes-window-tests window_tests.cpp)
+    target_link_libraries(runes-window-tests PRIVATE Runes::Window)
+    add_test(NAME runes.window COMMAND runes-window-tests)
+    set_tests_properties(runes.window PROPERTIES TIMEOUT 20)
+    if(APPLE)
+        add_executable(runes-window-cocoa-tests window_cocoa_tests.mm)
+        target_link_libraries(runes-window-cocoa-tests PRIVATE Runes::Window "-framework AppKit")
+        target_compile_options(runes-window-cocoa-tests PRIVATE -fobjc-arc)
+        set_target_properties(runes-window-cocoa-tests PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
+        add_test(NAME runes.window.cocoa COMMAND runes-window-cocoa-tests)
+        set_tests_properties(runes.window.cocoa PROPERTIES TIMEOUT 20)
+    endif()
+endif()
+
 add_executable(runes-core-tests core_tests.cpp)
 target_link_libraries(runes-core-tests PRIVATE
     Runes::Interpreter Runes::CodegenMSL)
@@ -251,6 +266,7 @@ add_test(NAME runes.install_consumer
         -DRUNES_CONFIG=$<CONFIG>
         -DRUNES_CTEST=${CMAKE_CTEST_COMMAND}
         -DRUNES_TEST_DOLLAR_SYNTAX=${RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS}
+        -DRUNES_TEST_WINDOW=${RUNES_ENABLE_WINDOW}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_install_consumer.cmake)
 
 add_test(NAME runes.public_headers

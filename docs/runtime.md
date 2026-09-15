@@ -338,6 +338,64 @@ wait semaphores belong to swapchain images. Queue-family sharing is concurrent w
 presentation uses a different family. VSync chooses FIFO; uncapped mode prefers
 MAILBOX, then IMMEDIATE, then FIFO.
 
+## Portable windows
+
+`<runes/window.hpp>` exposes only C++ types and `NativeSurface`. A Window creates
+no graphics context, device or swapchain. Core/Runtime/backend consumers do not
+import Window or GLFW unless they request that component.
+
+```cpp
+runes::Window window{{.title = "Preview", .size = {640, 480}}};
+// Keep window alive until its swapchains and submissions have been released.
+while (!window.should_close()) {
+    runes::Window::poll_events();
+    if (window.key_pressed(runes::WindowKey::escape)) window.request_close();
+    const auto pixels = window.framebuffer_size();
+    // Resize the swapchain to drawable pixels; skip zero dimensions.
+    // Record conversion and presentation through Runtime's normal command API.
+}
+```
+
+Pass `window.surface()` to `Device::create_swapchain`. The application decides
+how Escape and close requests affect rendering and file output. On macOS, GLFW
+turns application Quit into close requests and returns control to the caller.
+
+### Window contract
+
+- Create, access, move and destroy windows on the window thread: the main thread
+  on macOS, and the thread of the first Window operation elsewhere. Access on
+  another thread throws `logic_error`; destruction there terminates because
+  destructors cannot throw.
+- `poll_events()` is process-wide. Call once per UI iteration; it clears prior
+  key-press flags, then pumps events for all windows. Key repeats are not new
+  presses. With no windows it does not initialize GLFW.
+- A close request marks state, retaining the native window until destruction.
+  Release swapchains and pending presentation work before destroying Window.
+- Multiple windows share window-system lifetime. Destroying one does not
+  terminate the others. Moving retains the native handle; access to a moved-from
+  object throws `logic_error`.
+- `size()` and `resize()` use logical content dimensions. `framebuffer_size()`
+  uses pixels and returns zero for closed, hidden or reported minimized windows.
+  The window manager may constrain requested dimensions. Resize requests may
+  settle asynchronously during event polling. Neither size
+  determines the application's rendered image resolution. Wayland does not
+  report minimization state; presentation may still report no drawable.
+- Dimensions must be positive and fit native signed integers; titles cannot
+  contain embedded null characters. Non-resizable windows reject resize.
+- Linux can request `WindowPlatform::x11` or `wayland`. All live windows share
+  one platform; incompatible or unavailable requests fail. `automatic` uses
+  GLFW's platform selection.
+
+Invalid options throw `invalid_argument`; initialization and creation failures
+throw `runtime_error` with GLFW diagnostics. Device and swapchain operations
+retain Runtime's existing `expected` contract.
+
+This component owns GLFW initialization and termination. Applications already
+managing GLFW or another GUI toolkit should retain their own windows and pass
+`NativeSurface` directly to Runtime instead of mixing global GLFW ownership.
+
+See [build and component setup](build.md#window-component).
+
 ## Errors and diagnostics
 
 `Error` contains `code`, `message`, `location`, `node_id`, and optionally

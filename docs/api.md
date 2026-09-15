@@ -15,6 +15,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |
 | `runes/buffer.hpp`, `runes/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; access headers alone use `Runes::Core` |
 | `runes/presentation.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
+| `runes/window.hpp` | Portable windows, input and native surfaces; [contracts](runtime.md#portable-windows) | `Runes::Window` |
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/interpreter.hpp` | Runtime and CPU device factory | `Runes::Interpreter` |
 | `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
