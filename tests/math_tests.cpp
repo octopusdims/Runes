@@ -153,6 +153,12 @@ void composed_contracts(Device &device) {
     check(require(out.download()) == std::vector<float>{1.f, 0.f}, "dot changed reduction order or zero-vector result");
 }
 
+template<typename X, typename Y> concept HasPow = requires(X x, Y y) { runes::pow(x, y); };
+template<typename X> concept HasLog2 = requires(X x) { runes::log2(x); runes::exp2(x); };
+static_assert(HasPow<Float, float> && HasPow<float, Float> && HasPow<Float3, float3>);
+static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && !HasPow<float, float>);
+static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Var<float3x3>>);
+
 void contracts() {
     Kernel1D kernel = [](BufferWrite<float> out) { out.write(0u, sqrt(def(4.f))); };
     check(!kernel.build_error(), "math recording failed");
@@ -167,6 +173,20 @@ void contracts() {
     different.node(id).intrinsic = ir::IntrinsicOp::sin;
     require(ir::validate(different));
     check(ir::stable_hash(function) != ir::stable_hash(different), "math operation is missing from hash");
+    for (const auto operation : {ir::IntrinsicOp::pow, ir::IntrinsicOp::exp2, ir::IntrinsicOp::log2}) {
+        auto candidate = function;
+        candidate.node(id).intrinsic = operation;
+        if (operation == ir::IntrinsicOp::pow) candidate.node(id).operands[1] = found->operands[0];
+        require(ir::validate(candidate));
+        require(codegen::compile_msl(candidate));
+#ifdef RUNES_TEST_VULKAN
+        require(codegen::compile_spirv(candidate));
+#endif
+        check(ir::stable_hash(candidate) != ir::stable_hash(function), "color intrinsic missing from hash");
+        if (operation == ir::IntrinsicOp::pow) candidate.node(id).operands[1] = ir::invalid_node;
+        else candidate.node(id).operands[1] = found->operands[0];
+        check(!ir::validate(candidate), "color intrinsic accepted incorrect arity");
+    }
     auto invalid = function;
     invalid.node(id).intrinsic = static_cast<ir::IntrinsicOp>(255);
     check(!ir::validate(invalid), "unknown intrinsic accepted");
@@ -196,6 +216,8 @@ void contracts() {
     Kernel1D first = [&] { escaped.emplace(sqrt(def(4.f))); };
     Kernel1D second = [&] { (void)cos(*escaped); };
     check(!first.build_error() && second.build_error(), "math allowed a cross-recording operand");
+    Kernel1D binary_bad = [&] { (void)pow(def(2.f), *escaped); };
+    check(binary_bad.build_error().has_value(), "pow allowed a cross-recording second operand");
 }
 
 void scalar_values(Device &device) {
@@ -203,7 +225,7 @@ void scalar_values(Device &device) {
     Kernel1D kernel = [](BufferRead<float> in, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
-        const auto base = i * 8u;
+        const auto base = i * 11u;
         out.write(base + 0u, sqrt(x));
         out.write(base + 1u, sin(x));
         out.write(base + 2u, cos(x));
@@ -212,9 +234,12 @@ void scalar_values(Device &device) {
         out.write(base + 5u, acos(x / 4.f - 1.f));
         out.write(base + 6u, exp(x / 4.f));
         out.write(base + 7u, cast<float>(isfinite(x)));
+        out.write(base + 8u, exp2(x / 4.f));
+        out.write(base + 9u, log2(x + 1.f));
+        out.write(base + 10u, pow(x, 1.f / 2.4f));
     };
     auto input = require(device.create_buffer<float>(std::span{inputs}));
-    auto output = device.create_buffer<float>(inputs.size() * 8);
+    auto output = device.create_buffer<float>(inputs.size() * 11);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(inputs.size()), 1u));
@@ -223,8 +248,8 @@ void scalar_values(Device &device) {
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         const auto x = inputs[i];
         const std::array expected{std::sqrt(x), std::sin(x), std::cos(x), std::floor(-x),
-            std::atan2(x - 2.f, 1.f - x), std::acos(x / 4.f - 1.f), std::exp(x / 4.f), 1.f};
-        for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 8 + k], expected[k], "scalar math"); }
+            std::atan2(x - 2.f, 1.f - x), std::acos(x / 4.f - 1.f), std::exp(x / 4.f), 1.f, std::exp2(x / 4.f), std::log2(x + 1.f), std::pow(x, 1.f / 2.4f)};
+        for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 11 + k], expected[k], "scalar math"); }
     }
 }
 
@@ -233,7 +258,7 @@ void vector_math(Device &device, const std::array<V, 2> &inputs) {
     Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
-        const auto base = i * 7u;
+        const auto base = i * 10u;
         out.write(base, sqrt(x));
         out.write(base + 1u, sin(x));
         out.write(base + 2u, cos(x));
@@ -247,9 +272,12 @@ void vector_math(Device &device, const std::array<V, 2> &inputs) {
         out.write(base + 4u, atan2(x, signs));
         out.write(base + 5u, acos(x / divisor));
         out.write(base + 6u, exp(x / scale));
+        out.write(base + 7u, exp2(x / scale));
+        out.write(base + 8u, log2(x));
+        out.write(base + 9u, pow(x, signs));
     };
     auto input = require(device.create_buffer<V>(std::span{inputs}));
-    auto output = device.create_buffer<V>(inputs.size() * 7);
+    auto output = device.create_buffer<V>(inputs.size() * 10);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), 2u, 1u));
@@ -259,8 +287,8 @@ void vector_math(Device &device, const std::array<V, 2> &inputs) {
         for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
             const auto x = inputs[i][c];
             const std::array expected{std::sqrt(x), std::sin(x), std::cos(x), std::floor(-x),
-                std::atan2(x, c % 2 ? 1.f : -1.f), std::acos(x / 8.f), std::exp(x / 4.f)};
-            for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 7 + k][c], expected[k], "vector math"); }
+                std::atan2(x, c % 2 ? 1.f : -1.f), std::acos(x / 8.f), std::exp(x / 4.f), std::exp2(x / 4.f), std::log2(x), std::pow(x, c % 2 ? 1.f : -1.f)};
+            for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 10 + k][c], expected[k], "vector math"); }
         }
     }
 }

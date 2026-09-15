@@ -381,9 +381,9 @@ class Generator {
                 return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
             }
             uses_math = true;
-            constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp"};
+            constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp", "", "Pow", "Exp2", "Log2"};
             std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
-            if (n.intrinsic == ir::IntrinsicOp::atan2) { operands += ' ' + expression(n.operands[1]); }
+            if (ir::intrinsic_arity(n.intrinsic) == 2u) { operands += ' ' + expression(n.operands[1]); }
             return value("OpExtInst", n.type, operands);
         }
         case N::trace_closest:

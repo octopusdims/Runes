@@ -11,6 +11,16 @@ concept FloatMathValue = is_dsl_value_v<T> &&
     (ir::type_of<dsl_value_type_t<T>>().scalar == ir::ScalarKind::f32) &&
     !ir::type_of<dsl_value_type_t<T>>().is_matrix();
 
+template<typename X, typename T>
+inline constexpr bool math_operand_matches = [] {
+    if constexpr (is_dsl_value_v<X>) return std::same_as<dsl_value_type_t<X>, T>;
+    else return std::convertible_to<X, T>;
+}();
+template<typename L, typename R>
+concept FloatMathOperands = BinaryOperands<L, R> && FloatMathValue<Var<binary_value_t<L, R>>> &&
+    math_operand_matches<L, binary_value_t<L, R>> && math_operand_matches<R, binary_value_t<L, R>>;
+
+
 template<typename T> struct bool_shape { using type = bool; };
 template<std::size_t N> struct bool_shape<Vec<float, N>> { using type = Vec<bool, N>; };
 
@@ -23,6 +33,22 @@ template<ir::IntrinsicOp Op, FloatMathValue X>
     auto &builder = x.builder();
     return materialize<R>(builder, builder.intrinsic(Op, x.node(), ir::invalid_node,
                                                      ir::type_of<R>(), location), location);
+}
+
+template<ir::IntrinsicOp Op, typename Y, typename X> requires FloatMathOperands<Y, X>
+[[nodiscard]] auto math_binary(Y &&y, X &&x, const std::source_location &where) {
+    using T = detail::binary_value_t<Y, X>;
+    auto a = detail::as_expr<T>(std::forward<Y>(y));
+    auto b = detail::as_expr<T>(std::forward<X>(x));
+    auto &builder = a.builder();
+    if (&builder != &b.builder()) {
+        throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
+                                         .message = "math operands belong to different kernels",
+                                         .location = SourceLocation::current(where)}};
+    }
+    const auto location = SourceLocation::current(where);
+    return detail::materialize<T>(builder, builder.intrinsic(Op,
+        a.node(), b.node(), ir::type_of<T>(), location), location);
 }
 
 } // namespace detail
@@ -63,36 +89,26 @@ template<DslPrimitive T> requires detail::FloatMathValue<Expr<T>>
     return detail::math_unary<ir::IntrinsicOp::isfinite>(x, where);
 }
 
-template<typename Y, typename X>
-    requires detail::BinaryOperands<Y, X> &&
-             (ir::type_of<detail::binary_value_t<Y, X>>().scalar == ir::ScalarKind::f32) &&
-             (!ir::type_of<detail::binary_value_t<Y, X>>().is_matrix())
+template<typename Y, typename X> requires detail::FloatMathOperands<Y, X>
 [[nodiscard]] auto atan2(Y &&y, X &&x,
                          const std::source_location &where = std::source_location::current()) {
-    using T = detail::binary_value_t<Y, X>;
-    auto a = detail::as_expr<T>(std::forward<Y>(y));
-    auto b = detail::as_expr<T>(std::forward<X>(x));
-    auto &builder = a.builder();
-    if (&builder != &b.builder()) {
-        throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                         .message = "atan2 operands belong to different kernels",
-                                         .location = SourceLocation::current(where)}};
-    }
-    const auto location = SourceLocation::current(where);
-    return detail::materialize<T>(builder, builder.intrinsic(ir::IntrinsicOp::atan2,
-        a.node(), b.node(), ir::type_of<T>(), location), location);
+    return detail::math_binary<ir::IntrinsicOp::atan2>(std::forward<Y>(y), std::forward<X>(x), where);
+}
+template<typename X, typename Y> requires detail::FloatMathOperands<X, Y>
+[[nodiscard]] auto pow(X &&x, Y &&y,
+                       const std::source_location &where = std::source_location::current()) {
+    return detail::math_binary<ir::IntrinsicOp::pow>(std::forward<X>(x), std::forward<Y>(y), where);
+}
+template<detail::FloatMathValue X>
+[[nodiscard]] auto exp2(X &&x, const std::source_location &where = std::source_location::current()) {
+    return detail::math_unary<ir::IntrinsicOp::exp2>(std::forward<X>(x), where);
+}
+template<detail::FloatMathValue X>
+[[nodiscard]] auto log2(X &&x, const std::source_location &where = std::source_location::current()) {
+    return detail::math_unary<ir::IntrinsicOp::log2>(std::forward<X>(x), where);
 }
 
 namespace detail {
-template<typename X, typename T>
-inline constexpr bool math_operand_matches = [] {
-    if constexpr (is_dsl_value_v<X>) return std::same_as<dsl_value_type_t<X>, T>;
-    else return std::convertible_to<X, T>;
-}();
-template<typename L, typename R>
-concept FloatMathOperands = BinaryOperands<L, R> && FloatMathValue<Var<binary_value_t<L, R>>> &&
-    math_operand_matches<L, binary_value_t<L, R>> && math_operand_matches<R, binary_value_t<L, R>>;
-
 template<typename T, typename Operation>
 [[nodiscard]] auto math_components(Expr<T> value, Operation operation) {
     if constexpr (is_vec_v<T>) {

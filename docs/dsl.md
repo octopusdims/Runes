@@ -116,17 +116,20 @@ it does not numerically convert the value. Bool and matrices are excluded.
 Both operations produce value snapshots and support Interpreter, Vulkan and Metal.
 
 `runes/math/functions.hpp` provides `sqrt`, `sin`, `cos`, `floor`, `atan2(y, x)`,
-`acos`, `exp`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
+`acos`, `exp`, `exp2`, `log2`, `pow(x, y)`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
 Inputs are f32 DSL scalars or vectors; vector operations are componentwise and
 preserve shape. `isfinite` returns the matching bool scalar/vector. As with
 ordinary arithmetic, the result is a value snapshot. Unary functions require a
-DSL value; `atan2` also accepts a matching host value when the other operand is
+DSL value; `atan2` and `pow` also accept a matching host value when the other operand is
 a DSL value. Matrices and integer inputs are rejected.
 
 Interpreter, Vulkan and Metal implement these intrinsics. Portable numerical
 results require valid finite inputs: `sqrt` takes nonnegative values, `acos`
 takes values in [-1, 1], and `atan2` requires its operands not both zero. Avoid
-overflowing `exp`. Transcendentals follow backend accuracy and floating-point
+overflowing `exp`/`exp2`; `log2` requires positive inputs, and `pow` requires
+a nonnegative base with a positive exponent when the base is zero. Negative
+bases are outside the portable domain, even for integer-valued exponents.
+Results near underflow follow backend subnormal rules. Transcendentals follow backend accuracy and floating-point
 rules, so compare numerical results with a tolerance. `isfinite` explicitly
 classifies infinities and NaNs as false.
 

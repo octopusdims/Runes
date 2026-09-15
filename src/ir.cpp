@@ -180,7 +180,7 @@ std::string dump(const Function &f) {
             out << " [op=" << static_cast<unsigned>(node.binary) << ']';
         }
         if (node.kind == NodeKind::intrinsic) {
-            constexpr std::array names{"sqrt", "sin", "cos", "floor", "atan2", "acos", "exp", "isfinite"};
+            constexpr std::array names{"sqrt", "sin", "cos", "floor", "atan2", "acos", "exp", "isfinite", "pow", "exp2", "log2"};
             const auto op = static_cast<std::size_t>(node.intrinsic);
             out << " [op=" << (op < names.size() ? names[op] : "unknown") << ']';
         }

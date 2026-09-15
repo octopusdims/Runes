@@ -79,7 +79,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             auto lhs = evaluate(node.operands[0], context);
             if (!lhs) { return std::unexpected(lhs.error()); }
             Value rhs;
-            if (node.intrinsic == ir::IntrinsicOp::atan2) {
+            if (ir::intrinsic_arity(node.intrinsic) == 2u) {
                 auto value = evaluate(node.operands[1], context);
                 if (!value) { return std::unexpected(value.error()); }
                 rhs = *value;
@@ -97,6 +97,9 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                         value = std::atan2(x, std::bit_cast<float>(rhs.words[lane])); break;
                     case ir::IntrinsicOp::acos: value = std::acos(x); break;
                     case ir::IntrinsicOp::exp: value = std::exp(x); break;
+                    case ir::IntrinsicOp::pow: value = std::pow(x, std::bit_cast<float>(rhs.words[lane])); break;
+                    case ir::IntrinsicOp::exp2: value = std::exp2(x); break;
+                    case ir::IntrinsicOp::log2: value = std::log2(x); break;
                     case ir::IntrinsicOp::isfinite:
                         result.words[lane] = std::isfinite(x) ? 1u : 0u; continue;
                 }
