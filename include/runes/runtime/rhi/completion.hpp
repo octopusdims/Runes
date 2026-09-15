@@ -28,7 +28,10 @@ struct Completion : std::enable_shared_from_this<Completion> {
     void on_complete(CompletionCallback callback) const;
     [[nodiscard]] std::expected<SubmissionProfile, Error> profile() const;
     [[nodiscard]] bool ready() const {
-        return future.wait_for(std::chrono::seconds{0}) == std::future_status::ready;
+        return wait_for(std::chrono::nanoseconds{0});
+    }
+    [[nodiscard]] bool wait_for(std::chrono::nanoseconds timeout) const {
+        return future.wait_for(timeout) == std::future_status::ready;
     }
     [[nodiscard]] std::expected<void, Error> wait() const {
         return future.get();

@@ -261,6 +261,11 @@ on the device, without a host transfer during recording.
 ## Completion and profiling
 
 `Submission::wait()` returns `expected<void, Error>` and `ready()` polls it.
+`wait_for(std::chrono::nanoseconds timeout)` waits for completion publication or
+the timeout, waking as soon as completion is published. It returns a readiness
+`bool`, including for failed work; call `wait()` or `profile()` to inspect the
+result. Empty submissions return `false` immediately, and nonpositive timeouts
+only poll readiness. Scheduling can delay the calling thread beyond the timeout.
 `profile()` waits and returns `expected<SubmissionProfile, Error>`:
 
 - `elapsed_ms`: host time from backend enqueue to final completion publication,

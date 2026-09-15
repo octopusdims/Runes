@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <barrier>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <thread>
@@ -94,6 +95,44 @@ void completion_contract() {
     }
 }
 
+void timed_completion_contract() {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    check(!Submission{}.wait_for(5s), "empty submission reported completion");
+
+    auto state = std::make_shared<detail::Completion>();
+    check(!state->wait_for(0ns) && !state->wait_for(-1ns), "nonpositive timeout ignored pending work");
+    const auto timeout_start = Clock::now();
+    check(!state->wait_for(10ms), "timed wait reported unfinished work as complete");
+    check(Clock::now() - timeout_start >= 10ms, "timed wait returned before its timeout");
+
+    // A long deadline makes this catch fixed sleeping while allowing scheduler
+    // variation. Completion must wake the waiter instead of consuming its budget.
+    const auto wake_start = Clock::now();
+    std::jthread producer{[state] {
+        std::this_thread::sleep_for(20ms);
+        state->finish();
+    }};
+    check(state->wait_for(5s), "completion did not wake timed wait");
+    check(Clock::now() - wake_start < 5s, "timed wait slept after completion was published");
+    require(state->wait());
+    check(state->wait_for(0ns) && state->wait_for(-1ns), "completed work was not immediately ready");
+
+    auto failed = std::make_shared<detail::Completion>();
+    failed->finish(std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "timed failure"}));
+    check(failed->wait_for(0ns), "failed work was not ready");
+    const auto failure = failed->wait();
+    check(!failure && failure.error().message == "timed failure", "timed wait consumed an execution error");
+
+    auto dependency = std::make_shared<detail::Completion>();
+    auto joined = std::make_shared<detail::Completion>();
+    joined->dependencies = {dependency};
+    joined->finish();
+    check(!joined->wait_for(0ns), "timed wait ignored an unpublished dependency");
+    dependency->finish();
+    check(joined->wait_for(0ns), "dependency publication did not finish timed wait");
+}
+
 void backend_contract(Device device) {
     check(!Submission{}.profile(), "empty submission has a profile");
     check(!Submission{}.on_complete([](auto) {}), "empty submission accepted a callback");
@@ -112,6 +151,7 @@ void backend_contract(Device device) {
         auto values = readback.wait();
         notified.set_value(profile && values && values->front() == 23 && values->back() == 23);
     }));
+    check(submitted.wait_for(std::chrono::seconds{5}), "backend completion exceeded timed wait");
     require(submitted.wait());
     check(notification.get(), "callback fired before readback was available");
     auto profile = require(submitted.profile());
@@ -131,6 +171,7 @@ void backend_contract(Device device) {
 int main(int argc, char **argv) {
     try {
         completion_contract();
+        timed_completion_contract();
         auto device = tests::create_device(argc > 1 ? argv[1] : "");
         if (!device) {
             std::cerr << device.error().describe() << '\n';

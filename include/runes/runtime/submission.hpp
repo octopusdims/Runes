@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <expected>
 #include <memory>
 #include <utility>
@@ -21,6 +22,12 @@ public:
     Submission() = default;
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_state); }
     [[nodiscard]] bool ready() const { return _state && _state->ready(); }
+    // Wait up to timeout, waking when completion is published. Like ready(), true
+    // includes failed work; use wait() or profile() to inspect the result. Empty
+    // handles return false immediately. Nonpositive timeouts only poll readiness.
+    [[nodiscard]] bool wait_for(std::chrono::nanoseconds timeout) const {
+        return _state && _state->wait_for(timeout);
+    }
     [[nodiscard]] Event event() const { return Event{_state}; }
     [[nodiscard]] std::expected<void, Error> wait() const;
     [[nodiscard]] std::expected<SubmissionProfile, Error> profile() const;

@@ -77,7 +77,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
 | `runes/runtime/stream.hpp`, `runes/runtime/event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
 | `runes/runtime/readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |
-| `runes/runtime/submission.hpp`, `runes/runtime/profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
+| `runes/runtime/submission.hpp`, `runes/runtime/profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/wait_for/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
 | `runes/presentation/surface.hpp`, `runes/presentation/swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
 | `runes/runtime/rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
 | `runes/runtime/rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
