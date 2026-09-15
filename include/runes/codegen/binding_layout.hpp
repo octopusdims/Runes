@@ -15,6 +15,9 @@ struct ParameterBinding {
 struct BindingLayout {
     std::vector<ParameterBinding> parameters;
     std::uint32_t metadata_buffer_slot{0};
+    // Compute overflow uses [[id(slot)]] fields in an argument buffer at buffer(0).
+    // Otherwise slots name the stage's direct buffer/texture/sampler tables.
+    bool uses_argument_buffer{false};
 };
 
 // Target lowering: the semantic IR has no physical binding slots.

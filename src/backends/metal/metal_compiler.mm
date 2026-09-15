@@ -31,6 +31,11 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
+        if (artifact->bindings.uses_argument_buffer &&
+            device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                .message = "compute resources exceed direct Metal bindings and require Tier 2 argument buffers"});
+        }
         auto *source = &artifact->source;
         NSString *source_string = [[NSString alloc] initWithBytes:source->data()
                                                            length:source->size()
@@ -92,6 +97,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         pipeline->function = std::move(function);
         pipeline->generated_source = std::move(*source);
         pipeline->library = library;
+        if (pipeline->binding_layout.uses_argument_buffer) {
+            pipeline->argument_function = metal_function;
+        }
         pipeline->state = state;
         {
             std::scoped_lock lock{_cache_mutex};

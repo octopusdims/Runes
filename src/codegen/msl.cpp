@@ -207,20 +207,26 @@ public:
                 "    uint3 dispatch_size;\n"
                 "    uint buffer_sizes[" << count << "];\n"
                 "};\n\n";
-        _out << "kernel void " << _function.name << "(\n";
+        const auto indirect = _layout.uses_argument_buffer;
+        if (indirect) { _out << "struct RunesArguments {\n"; }
+        else { _out << "kernel void " << _function.name << "(\n"; }
+        const auto attribute = [&](std::size_t i, std::string_view table) {
+            _out << " [[" << (indirect ? "id" : table) << '(' << _layout.parameters[i].slot
+                 << ")]]" << (indirect ? ";\n" : ",\n");
+        };
         for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
             const auto &parameter = _function.parameters[i];
             switch (parameter.kind) {
                 case ir::ParameterKind::buffer:
                     _out << "    device ";
                     if (parameter.access == ir::Access::read) { _out << "const "; }
-                    _out << msl_type(parameter.element_type) << " *arg" << i
-                         << " [[buffer(" << _layout.parameters[i].slot << ")]],\n";
+                    _out << msl_type(parameter.element_type) << " *arg" << i;
+                    attribute(i, "buffer");
                     break;
                 case ir::ParameterKind::uniform:
                     _out << "    constant " << msl_type(parameter.element_type)
-                         << " &arg" << i << " [[buffer("
-                         << _layout.parameters[i].slot << ")]],\n";
+                         << (indirect ? " *arg" : " &arg") << i;
+                    attribute(i, "buffer");
                     break;
                 case ir::ParameterKind::texture: {
                     _out << "    texture2d<float, access::";
@@ -235,19 +241,23 @@ public:
                         case ir::Access::write: _out << "write"; break;
                         case ir::Access::read_write: _out << "read_write"; break;
                     }
-                    _out << "> arg" << i << " [[texture("
-                         << _layout.parameters[i].slot << ")]],\n";
+                    _out << "> arg" << i;
+                    attribute(i, "texture");
                     break;
                 }
                 case ir::ParameterKind::sampler:
-                    _out << "    sampler arg" << i << " [[sampler("
-                         << _layout.parameters[i].slot << ")]],\n";
+                    _out << "    sampler arg" << i;
+                    attribute(i, "sampler");
                     break;
                 case ir::ParameterKind::acceleration_structure:
-                    _out << "    instance_acceleration_structure arg" << i
-                         << " [[buffer(" << _layout.parameters[i].slot << ")]],\n";
+                    _out << "    instance_acceleration_structure arg" << i;
+                    attribute(i, "buffer");
                     break;
             }
+        }
+        if (indirect) {
+            _out << "};\n\nkernel void " << _function.name << "(\n"
+                    "    constant RunesArguments &runes_args [[buffer(0)]],\n";
         }
         _out << "    constant RunesParams &runes_params [[buffer("
              << _layout.metadata_buffer_slot << ")]],\n"
@@ -255,6 +265,17 @@ public:
                 "    uint3 runes_thread_id [[thread_position_in_threadgroup]],\n"
                 "    uint3 runes_threadgroup_id [[threadgroup_position_in_grid]],\n"
                 "    uint3 runes_threadgroup_size [[threads_per_threadgroup]]) {\n";
+        if (indirect) {
+            for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
+                const auto &parameter = _function.parameters[i];
+                if (parameter.kind == ir::ParameterKind::uniform) {
+                    _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i
+                         << " = *runes_args.arg" << i << ";\n";
+                } else {
+                    _out << "    auto arg" << i << " = runes_args.arg" << i << ";\n";
+                }
+            }
+        }
         for (std::size_t i = 0; i < _function.private_allocations.size(); ++i) {
             const auto &allocation = _function.private_allocations[i];
             indent(1);
@@ -313,6 +334,14 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
     if (buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) ||
         texture > 31u || sampler > 16u ||
         (function.entry != ir::EntryKind::compute && function.parameters.size() > 32u)) {
+        if (function.entry == ir::EntryKind::compute) {
+            layout.uses_argument_buffer = true;
+            layout.metadata_buffer_slot = 1;
+            for (std::size_t i = 0; i < layout.parameters.size(); ++i) {
+                layout.parameters[i].slot = static_cast<std::uint32_t>(i);
+            }
+            return layout;
+        }
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "shader resource count exceeds Metal binding limits"});
     }

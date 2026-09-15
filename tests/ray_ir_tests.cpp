@@ -290,9 +290,31 @@ void capture_contracts() {
     Kernel1D blas = [accel] { (void)accel->occluded(ray()); };
     check(blas.build_error().has_value(), "triangle BLAS accepted as an instance acceleration capture");
 }
+
+void argument_buffer_acceleration() {
+    Kernel1D kernel = [](AccelRef accel, BufferWrite<float> out) {
+        out.write(0u, accel.trace_closest(ray()).t);
+        out.write(1u, cast<float>(accel.occluded(ray())));
+    };
+    auto function = kernel.ir_function();
+    for (unsigned i = 2u; i < 32u; ++i) {
+        function.parameters.push_back({.name = "arg" + std::to_string(i),
+            .kind = ir::ParameterKind::uniform, .element_type = ir::type_of<float>()});
+    }
+    const auto msl = require(codegen::compile_msl(function));
+    check(msl.bindings.uses_argument_buffer && msl.bindings.metadata_buffer_slot == 1u &&
+          msl.source.find("instance_acceleration_structure arg0 [[id(0)]]") != std::string::npos,
+          "high-resource ray kernel did not place its acceleration structure in the argument buffer");
+    check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&
+          count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
+          "argument-buffer lowering duplicated or omitted a ray query");
+#ifdef RUNES_TEST_SPIRV
+    (void)require(codegen::compile_spirv(function));
+#endif
+}
 } // namespace
 
 int main() {
-    try { contracts(); callables_and_scopes(); capture_contracts(); return 0; }
+    try { contracts(); callables_and_scopes(); capture_contracts(); argument_buffer_acceleration(); return 0; }
     catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

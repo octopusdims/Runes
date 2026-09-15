@@ -12,6 +12,7 @@ class MetalPipeline final : public detail::PipelineImpl {
   public:
     codegen::BindingLayout binding_layout;
     __strong id<MTLLibrary> library{nil};
+    __strong id<MTLFunction> argument_function{nil};
     __strong id<MTLComputePipelineState> state{nil};
 };
 

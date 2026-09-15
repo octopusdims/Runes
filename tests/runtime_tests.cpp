@@ -73,7 +73,8 @@ void binding_layouts() {
             {.name = "sampler" + std::to_string(i), .kind = ir::ParameterKind::sampler});
     }
     require(ir::validate(function));
-    check(!codegen::compile_msl(function), "MSL target limits were not checked in lowering");
+    check(require(codegen::compile_msl(function)).bindings.uses_argument_buffer,
+          "MSL sampler overflow did not select argument-buffer lowering");
     auto cpu = interpreter::create_device();
     require(cpu.implementation()->compile(std::make_shared<const ir::Function>(function), {}));
 }

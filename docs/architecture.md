@@ -292,15 +292,29 @@ does not replay host definitions or implicitly bind captured resources.
 `BindingLayout::parameters` parallels logical IR parameters; each
 `ParameterBinding` contains its resource kind and physical slot.
 `metadata_buffer_slot` identifies the extra runtime parameter block.
-`msl_binding_layout` assigns separate buffer, texture and sampler namespaces;
-uniforms occupy buffer slots. The backend consumes the layout returned with
-that exact source instead of reconstructing slot assignments independently.
+`msl_binding_layout` normally assigns separate buffer, texture and sampler
+namespaces; uniforms and acceleration structures occupy buffer slots. Compute
+entries exceeding 29 buffer slots, 31 textures or 16 samplers instead set
+`uses_argument_buffer`: each parameter's slot becomes its `[[id(N)]]` within
+`RunesArguments`, bound at `[[buffer(0)]]`, with metadata at `[[buffer(1)]]`.
+The backend consumes the layout returned with that exact source instead of
+reconstructing slot assignments independently.
+
+Runes uses `MTLArgumentEncoder` to obtain the native layout instead of assuming
+the raw GPU-address ABI. Uniform fields point to their existing constant buffers,
+preserving host layouts and updates. Each dispatch creates its own argument
+encoder and storage, and declares indirectly accessed resources with
+`useResource`, including root and child acceleration structures. Metadata larger
+than `setBytes`' 4 KiB limit uses a buffer allocation. Native execution of the
+overflow path requires Tier 2 argument buffers; smaller compute kernels retain
+their direct bindings. Graphics binding limits remain stage-specific.
 
 Compute lowering emits typed operations, structured statements, explicit
 resource parameters and metadata use. Sampled textures use an MSL sampling
 access declaration. A sampled parameter cannot simultaneously be directly read
-or use write/read-write access in the same entry. Constant LOD zero and the
-emitter's resource-count limits are checked before native compilation.
+or use write/read-write access in the same entry. Constant LOD zero is checked
+before native compilation; device support for argument buffers is checked by
+the Metal compiler.
 
 Graphics lowering in `src/graphics/raster.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its

@@ -29,16 +29,55 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
             [encoder waitForFence:(__bridge id<MTLFence>)fence];
         }
         [encoder setComputePipelineState:pipeline->state];
+        std::vector<std::pair<id<MTLResource>, MTLResourceUsage>> indirect_resources;
+        const auto use_resource = [&](id<MTLResource> resource, MTLResourceUsage usage) {
+            // Explicit arguments can alias with different access modes. Declare
+            // the combined usage once for each native resource in this dispatch.
+            const auto found = std::find_if(indirect_resources.begin(), indirect_resources.end(),
+                [&](const auto &entry) { return entry.first == resource; });
+            if (found == indirect_resources.end()) { indirect_resources.emplace_back(resource, usage); }
+            else { found->second |= usage; }
+        };
+        // Argument encoders hold mutable destination state. Each dispatch gets its
+        // own encoder and storage, even when streams share a cached pipeline.
+        id<MTLArgumentEncoder> arguments = nil;
+        if (pipeline->binding_layout.uses_argument_buffer) {
+            arguments = [pipeline->argument_function newArgumentEncoderWithBufferIndex:0];
+            auto storage = arguments == nil ? nil :
+                [_device newBufferWithLength:arguments.encodedLength options:MTLResourceStorageModeShared];
+            if (storage == nil) {
+                [encoder endEncoding];
+                return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                    .message = "Metal could not allocate compute argument storage"});
+            }
+            std::memset(storage.contents, 0, storage.length);
+            [arguments setArgumentBuffer:storage offset:0];
+            // The command buffer retains directly bound storage until completion.
+            [encoder setBuffer:storage offset:0 atIndex:0];
+        }
         for (std::size_t i = 0; i < command->bindings.size(); ++i) {
             const auto &binding = command->bindings[i];
             const auto slot = pipeline->binding_layout.parameters[i].slot;
+            const auto access = pipeline->function->parameters[i].access;
+            const auto usage = access == ir::Access::read ? MTLResourceUsageRead :
+                access == ir::Access::write ? MTLResourceUsageWrite :
+                MTLResourceUsageRead | MTLResourceUsageWrite;
             if (binding.buffer) {
-                [encoder setBuffer:native_buffer(*binding.buffer) offset:0 atIndex:slot];
+                auto resource = native_buffer(*binding.buffer);
+                if (arguments != nil) {
+                    [arguments setBuffer:resource offset:0 atIndex:slot];
+                    use_resource(resource, usage);
+                } else { [encoder setBuffer:resource offset:0 atIndex:slot]; }
             } else if (binding.texture) {
-                [encoder setTexture:native_texture(*binding.texture) atIndex:slot];
+                auto resource = native_texture(*binding.texture);
+                if (arguments != nil) {
+                    [arguments setTexture:resource atIndex:slot];
+                    use_resource(resource, usage);
+                } else { [encoder setTexture:resource atIndex:slot]; }
             } else if (binding.sampler) {
-                [encoder setSamplerState:(__bridge id<MTLSamplerState>)binding.sampler->native_handle()
-                                 atIndex:slot];
+                auto resource = (__bridge id<MTLSamplerState>)binding.sampler->native_handle();
+                if (arguments != nil) { [arguments setSamplerState:resource atIndex:slot]; }
+                else { [encoder setSamplerState:resource atIndex:slot]; }
             } else if (binding.acceleration_structure) {
 #ifdef RUNES_BACKEND_RAYTRACING
                 auto accel = std::dynamic_pointer_cast<MetalAccelerationStructure>(binding.acceleration_structure);
@@ -47,10 +86,13 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                     return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                         .message = "invalid Metal acceleration structure binding"});
                 }
-                [encoder setAccelerationStructure:accel->handle atBufferIndex:slot];
+                if (arguments != nil) {
+                    [arguments setAccelerationStructure:accel->handle atIndex:slot];
+                    use_resource(accel->handle, MTLResourceUsageRead);
+                } else { [encoder setAccelerationStructure:accel->handle atBufferIndex:slot]; }
                 for (const auto &child : accel->children) {
-                    [encoder useResource:(__bridge id<MTLAccelerationStructure>)child->native_handle()
-                                   usage:MTLResourceUsageRead];
+                    use_resource((__bridge id<MTLAccelerationStructure>)child->native_handle(),
+                                 MTLResourceUsageRead);
                 }
 #else
                 [encoder endEncoding];
@@ -58,6 +100,9 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                     .message = "Metal ray tracing was not built"});
 #endif
             }
+        }
+        for (const auto &[resource, usage] : indirect_resources) {
+            [encoder useResource:resource usage:usage];
         }
         // RunesParams begins with uint3, so Metal aligns the whole struct to 16 bytes.
         // Include tail padding even when the resource count is not a multiple of four.
@@ -71,9 +116,21 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                 params[4 + i] = static_cast<std::uint32_t>(command->bindings[i].buffer->count);
             }
         }
-        [encoder setBytes:params.data()
-                   length:params.size() * sizeof(std::uint32_t)
-                  atIndex:pipeline->binding_layout.metadata_buffer_slot];
+        const auto metadata_bytes = params.size() * sizeof(std::uint32_t);
+        if (metadata_bytes <= 4096u) {
+            [encoder setBytes:params.data() length:metadata_bytes
+                      atIndex:pipeline->binding_layout.metadata_buffer_slot];
+        } else {
+            // Large argument tables can also exceed setBytes' 4 KiB limit.
+            auto metadata = [_device newBufferWithBytes:params.data() length:metadata_bytes
+                                               options:MTLResourceStorageModeShared];
+            if (metadata == nil) {
+                [encoder endEncoding];
+                return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                    .message = "Metal could not allocate compute metadata storage"});
+            }
+            [encoder setBuffer:metadata offset:0 atIndex:pipeline->binding_layout.metadata_buffer_slot];
+        }
         [encoder dispatchThreads:MTLSizeMake(command->dispatch.x, command->dispatch.y, command->dispatch.z)
             threadsPerThreadgroup:MTLSizeMake(command->threadgroup.x, command->threadgroup.y,
                                               command->threadgroup.z)];

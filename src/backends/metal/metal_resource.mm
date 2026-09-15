@@ -63,6 +63,7 @@ MetalDevice::create_sampler(detail::Filter filter, detail::AddressMode u, detail
         desc.minFilter = desc.magFilter =
             filter == detail::Filter::linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
         desc.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        desc.supportArgumentBuffers = YES;
         desc.sAddressMode =
             u == detail::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
         desc.tAddressMode =

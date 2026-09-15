@@ -7,6 +7,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace runes::tests::ray {
 inline void check(bool condition, const char *message) {
@@ -375,6 +376,38 @@ inline void loop_result_reset(Device &device, const raytracing::Accel &accel) {
     }
 }
 
+inline void many_resources(Device &device, const raytracing::Accel &accel) {
+    std::vector<Buffer<float>> weights;
+    for (unsigned i = 0; i < 30u; ++i) {
+        const std::array value{static_cast<float>(i + 1u)};
+        weights.push_back(require(device.create_buffer<float>(std::span{value})));
+    }
+    Kernel1D kernel = [weights](AccelRef scene, BufferWrite<float> output) {
+        Float sum = 0.f;
+        for (const auto &weight : weights) { sum += weight->read(0u); }
+        Ray ray{float3{.25f, .25f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
+        output.write(0u, scene.trace_closest(ray).t + sum);
+        output.write(1u, cast<float>(scene.occluded(ray)));
+    };
+    check(!kernel.build_error() && kernel.ir_function().parameters.size() == 32u,
+          "high-resource ray kernel did not record 32 bindings");
+    auto output = device.create_buffer<float>(2u);
+    auto compiled = device.compile(kernel);
+    if (!compiled && device.implementation()->kind() == detail::BackendKind::metal &&
+        compiled.error().code == ErrorCode::unsupported && compiled.error().message ==
+            "compute resources exceed direct Metal bindings and require Tier 2 argument buffers") {
+        std::cerr << "Skipping high-resource ray subcase: " << compiled.error().describe() << '\n';
+        return;
+    }
+    auto pipeline = require(std::move(compiled));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(accel, output), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    near(actual[0], 466.f, "high-resource acceleration binding or captured weights");
+    near(actual[1], 1.f, "high-resource acceleration occlusion query");
+}
+
 template<typename DeviceFactory>
 int run(const char *backend, DeviceFactory create_device) {
     try {
@@ -389,6 +422,7 @@ int run(const char *backend, DeviceFactory create_device) {
         }
         auto accel = scene(*device);
         numeric_queries(*device, accel);
+        many_resources(*device, accel);
         snapshots(*device, accel);
         loop_exits(*device, accel);
         semantic_edges(*device);
