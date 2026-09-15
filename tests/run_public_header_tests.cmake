@@ -4,6 +4,13 @@ foreach(variable RUNES_CXX_COMPILER RUNES_INCLUDE_DIR RUNES_BINARY_DIR)
     endif()
 endforeach()
 
+if(RUNES_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(compiler_options /nologo /std:c++latest /EHsc /Zc:preprocessor /Zs
+        /I "${RUNES_INCLUDE_DIR}")
+else()
+    set(compiler_options -std=c++23 -I "${RUNES_INCLUDE_DIR}" -fsyntax-only)
+endif()
+
 set(empty_source "${RUNES_BINARY_DIR}/runes-public-header-check.cpp")
 file(WRITE "${empty_source}" "// Intentionally empty.\n")
 file(GLOB_RECURSE headers LIST_DIRECTORIES FALSE
@@ -23,11 +30,10 @@ foreach(header IN LISTS headers)
         endif()
     endif()
 
+    file(WRITE "${empty_source}" "#include \"${header}\"\n")
     execute_process(
-        COMMAND "${RUNES_CXX_COMPILER}" -std=c++23
-                -I "${RUNES_INCLUDE_DIR}"
-                ${extra_options}
-                -fsyntax-only -x c++ -include "${header}" "${empty_source}"
+        COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
+                ${extra_options} "${empty_source}"
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error)
@@ -44,8 +50,8 @@ foreach(first IN ITEMS "runes/compute/kernel.hpp" "runes/dsl/callable.hpp")
         set(second "runes/compute/kernel.hpp")
     endif()
     file(WRITE "${empty_source}" "#include <${first}>\n#include <${second}>\n")
-    execute_process(COMMAND "${RUNES_CXX_COMPILER}" -std=c++23 -I "${RUNES_INCLUDE_DIR}"
-        -fsyntax-only "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    execute_process(COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
+        "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Module header include order failed: ${first}, ${second}\n${output}\n${error}")
     endif()
@@ -59,8 +65,8 @@ foreach(value_header IN ITEMS "runes/raytracing/ray.hpp" "runes/raytracing/hit.h
             set(order "#include <${value_header}>\n#include <runes/dsl/callable.hpp>\n")
         endif()
         file(WRITE "${empty_source}" "${order}")
-        execute_process(COMMAND "${RUNES_CXX_COMPILER}" -std=c++23 -I "${RUNES_INCLUDE_DIR}"
-            -fsyntax-only "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+        execute_process(COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
+            "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
         if(NOT result EQUAL 0)
             message(FATAL_ERROR "Ray tracing value / Callable include order failed: ${value_header}\n${output}\n${error}")
         endif()

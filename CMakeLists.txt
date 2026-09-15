@@ -76,6 +76,9 @@ target_compile_definitions(runes_dollar_syntax INTERFACE
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(runes_dollar_syntax INTERFACE -Wno-dollar-in-identifier-extension)
 endif()
+if(MSVC)
+    target_compile_options(runes_dollar_syntax INTERFACE /Zc:preprocessor)
+endif()
 if(NOT RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
     message(STATUS
         "Compiler rejects '$' identifiers; Runes::Core remains available, "

@@ -43,6 +43,11 @@ multi-configuration generator, select a configuration with `--config Release`
 for build/install and `-C Release` for CTest instead of relying on
 `CMAKE_BUILD_TYPE`.
 
+With MSVC, run CTest from a Visual Studio Developer Command Prompt for the
+configured architecture. The compile-fail and public-header tests invoke the
+compiler directly and need the toolchain's standard-library and Windows SDK
+include paths in the environment.
+
 ## Vulkan dependencies
 
 Vulkan and automatic dependency downloads are both disabled by default:
@@ -103,8 +108,9 @@ See [example target conditions](examples.md#targets).
 CMake probes `$` identifier support in
 `RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS`. This is a detected compiler
 property, not a feature switch to force on. Portable DSL builders are always
-available. DollarSyntax adds the opt-in definitions and the Clang warning
-option; its header diagnoses unsupported compilers. The control-flow example
+available. DollarSyntax adds the opt-in definitions, the Clang warning option,
+and MSVC's `/Zc:preprocessor` for its `__VA_OPT__` macros; its header diagnoses
+unsupported compilers. The control-flow example
 and DollarSyntax execution tests are conditional on the probe.
 
 ## Components
