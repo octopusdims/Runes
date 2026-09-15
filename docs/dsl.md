@@ -130,6 +130,28 @@ overflowing `exp`. Transcendentals follow backend accuracy and floating-point
 rules, so compare numerical results with a tolerance. `isfinite` explicitly
 classifies infinities and NaNs as false.
 
+The same header provides composed f32 operations `min`, `max`, `abs`, `clamp`,
+`splat<N>`, `scale`, `dot` and `cross`. Scalar/vector shapes must match;
+matrices and DSL integers are rejected. `min/max` accept a matching host value
+when the other argument is a DSL value, and operate componentwise on vectors.
+They use ordered comparisons: ties (including signed zeros) and unordered
+comparisons retain the first operand. Thus a first-operand NaN is retained,
+whereas a second-operand NaN is ignored; these are not `fmin/fmax` semantics.
+Integer guards preserve NaN operands and zero ties even when the backend
+would otherwise optimize a float selection as `fmin/fmax`. Other comparisons
+follow the backend's f32 rules, including subnormal handling.
+`abs` clears each sign bit, including negative zero, infinity and NaN, without
+changing the other bits. `clamp(x, lo, hi)` is exactly `min(max(x, lo), hi)`;
+it does not validate device-valued bounds or impose a different NaN policy.
+
+`splat<N>` repeats a DSL float into float2/3/4; `scale` multiplies a DSL vector
+by a DSL or host float. `dot` adds component products from left to right,
+starting with the first product (no extra zero or native dot intrinsic).
+`cross` accepts float3 only. These helpers compose existing IR, preserve value
+snapshots and reject operands from other recording contexts. They add no
+normalization policy, numerical guard, renderer-specific constants or backend
+intrinsics. Applications retain their own robust normalization and tolerances.
+
 For scalar Float values, `next_float_up(x)` and `next_float_down(x)` return the
 adjacent representable f32 toward positive or negative infinity. `nextafter(x,
 toward)` steps toward another scalar (which may be a matching host value when

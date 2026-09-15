@@ -83,4 +83,108 @@ template<typename Y, typename X>
         a.node(), b.node(), ir::type_of<T>(), location), location);
 }
 
+namespace detail {
+template<typename X, typename T>
+inline constexpr bool math_operand_matches = [] {
+    if constexpr (is_dsl_value_v<X>) return std::same_as<dsl_value_type_t<X>, T>;
+    else return std::convertible_to<X, T>;
+}();
+template<typename L, typename R>
+concept FloatMathOperands = BinaryOperands<L, R> && FloatMathValue<Var<binary_value_t<L, R>>> &&
+    math_operand_matches<L, binary_value_t<L, R>> && math_operand_matches<R, binary_value_t<L, R>>;
+
+template<typename T, typename Operation>
+[[nodiscard]] auto math_components(Expr<T> value, Operation operation) {
+    if constexpr (is_vec_v<T>) {
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return make_vector<float, sizeof...(I)>(operation(extract<I>(value))...);
+        }(std::make_index_sequence<is_vec<T>::size>{});
+    } else return operation(value);
+}
+template<bool Maximum, typename T>
+[[nodiscard]] auto ordered_extreme(Expr<T> a, Expr<T> b) {
+    if constexpr (is_vec_v<T>) {
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return make_vector<float, sizeof...(I)>(
+                ordered_extreme<Maximum, float>(extract<I>(a), extract<I>(b))...);
+        }(std::make_index_sequence<is_vec<T>::size>{});
+    } else {
+        // Guard unordered inputs and zero ties in integer space. Vulkan's
+        // default float mode may otherwise fold this into fmin/fmax semantics.
+        const auto a_bits = bitcast<std::uint32_t>(a);
+        const auto b_bits = bitcast<std::uint32_t>(b);
+        const auto a_magnitude = a_bits & 0x7fffffffu;
+        const auto b_magnitude = b_bits & 0x7fffffffu;
+        Var<std::uint32_t> result = a_bits;
+        if_((a_magnitude <= 0x7f800000u) & (b_magnitude <= 0x7f800000u) &
+            ((a_magnitude | b_magnitude) != 0u), [&] {
+            if constexpr (Maximum) if_(b > a, [&] { result = b_bits; });
+            else if_(b < a, [&] { result = b_bits; });
+        });
+        return bitcast<float>(result);
+    }
+}
+} // namespace detail
+
+// Ordered comparisons retain the first operand on ties or unordered inputs.
+template<typename L, typename R> requires detail::FloatMathOperands<L, R>
+[[nodiscard]] auto min(L &&lhs, R &&rhs) {
+    using T = detail::binary_value_t<L, R>;
+    return detail::ordered_extreme<false>(detail::as_expr<T>(std::forward<L>(lhs)),
+                                         detail::as_expr<T>(std::forward<R>(rhs)));
+}
+template<typename L, typename R> requires detail::FloatMathOperands<L, R>
+[[nodiscard]] auto max(L &&lhs, R &&rhs) {
+    using T = detail::binary_value_t<L, R>;
+    return detail::ordered_extreme<true>(detail::as_expr<T>(std::forward<L>(lhs)),
+                                        detail::as_expr<T>(std::forward<R>(rhs)));
+}
+template<detail::FloatMathValue X>
+[[nodiscard]] auto abs(X &&value) {
+    using T = detail::dsl_value_type_t<X>;
+    return detail::math_components(detail::as_expr<T>(std::forward<X>(value)), [](auto x) {
+        return bitcast<float>(bitcast<std::uint32_t>(x) & 0x7fffffffu);
+    });
+}
+template<detail::FloatMathValue X, typename L, typename H>
+    requires detail::math_operand_matches<L, detail::dsl_value_type_t<X>> &&
+             detail::math_operand_matches<H, detail::dsl_value_type_t<X>>
+[[nodiscard]] auto clamp(X &&value, L &&low, H &&high) {
+    return dsl::min(dsl::max(std::forward<X>(value), std::forward<L>(low)), std::forward<H>(high));
+}
+template<std::size_t N, detail::FloatMathValue X>
+    requires (N >= 2 && N <= 4 && std::same_as<detail::dsl_value_type_t<X>, float>)
+[[nodiscard]] auto splat(X &&value) {
+    auto x = detail::as_expr<float>(std::forward<X>(value));
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return detail::make_vector<float, N>((static_cast<void>(I), x)...);
+    }(std::make_index_sequence<N>{});
+}
+template<detail::FloatMathValue X, typename S>
+    requires is_vec_v<detail::dsl_value_type_t<X>> && detail::math_operand_matches<S, float>
+[[nodiscard]] auto scale(X &&value, S &&factor) {
+    using T = detail::dsl_value_type_t<X>;
+    return detail::as_expr<T>(std::forward<X>(value)) *
+        dsl::splat<is_vec<T>::size>(detail::as_expr<float>(std::forward<S>(factor)));
+}
+template<typename L, typename R>
+    requires detail::FloatMathOperands<L, R> && is_vec_v<detail::binary_value_t<L, R>>
+[[nodiscard]] auto dot(L &&lhs, R &&rhs) {
+    using T = detail::binary_value_t<L, R>;
+    auto a = detail::as_expr<T>(std::forward<L>(lhs));
+    auto b = detail::as_expr<T>(std::forward<R>(rhs));
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return (... + (extract<I>(a) * extract<I>(b)));
+    }(std::make_index_sequence<is_vec<T>::size>{});
+}
+template<typename L, typename R>
+    requires detail::FloatMathOperands<L, R> && std::same_as<detail::binary_value_t<L, R>, float3>
+[[nodiscard]] auto cross(L &&lhs, R &&rhs) {
+    auto a = detail::as_expr<float3>(std::forward<L>(lhs));
+    auto b = detail::as_expr<float3>(std::forward<R>(rhs));
+    return make_float3(extract<1>(a) * extract<2>(b) - extract<2>(a) * extract<1>(b),
+                       extract<2>(a) * extract<0>(b) - extract<0>(a) * extract<2>(b),
+                       extract<0>(a) * extract<1>(b) - extract<1>(a) * extract<0>(b));
+}
+
 } // namespace runes::dsl

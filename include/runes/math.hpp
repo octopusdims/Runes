@@ -5,6 +5,14 @@
 #include <runes/math/floating_point.hpp>
 
 namespace runes {
+using dsl::min;
+using dsl::max;
+using dsl::abs;
+using dsl::clamp;
+using dsl::splat;
+using dsl::scale;
+using dsl::dot;
+using dsl::cross;
 using dsl::sqrt;
 using dsl::sin;
 using dsl::cos;
