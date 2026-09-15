@@ -42,7 +42,7 @@ public:
     Var &operator=(Var &&other) { return *this = static_cast<Expr<T>>(other); }
 
     template<typename U>
-        requires(!std::same_as<std::remove_cvref_t<U>, Var> &&
+        requires(!std::same_as<std::remove_cvref_t<U>, Var<T>> &&
                  (detail::is_dsl_value_v<U> || std::convertible_to<U, T>))
     Var(U &&initial, const std::source_location &where = std::source_location::current());
 
