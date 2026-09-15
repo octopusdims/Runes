@@ -72,7 +72,21 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                 auto resource = native_texture(*binding.texture);
                 if (arguments != nil) {
                     [arguments setTexture:resource atIndex:slot];
-                    use_resource(resource, usage);
+                    auto texture_usage = usage;
+                    if (@available(macOS 13.0, *)) {
+                        // Read includes sampling on macOS 13 and later.
+                    } else if (std::any_of(pipeline->function->nodes.begin(),
+                                          pipeline->function->nodes.end(),
+                                          [i](const ir::Node &node) {
+                                              return node.kind == ir::NodeKind::texture_sample_level &&
+                                                     node.index == i;
+                                          })) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                        texture_usage |= MTLResourceUsageSample;
+#pragma clang diagnostic pop
+                    }
+                    use_resource(resource, texture_usage);
                 } else { [encoder setTexture:resource atIndex:slot]; }
             } else if (binding.sampler) {
                 auto resource = (__bridge id<MTLSamplerState>)binding.sampler->native_handle();
