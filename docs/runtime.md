@@ -151,6 +151,13 @@ compilation device; a foreign-device capture reports `invalid_binding`.
 their device-local cache keys. The interpreter
 accepts the option but does not alter its execution for it.
 
+`CompileOptions::initial_threadgroup` defaults to `{1,1,1}`. Set it to the first
+dispatch's workgroup size to prepare that Vulkan specialization during compile,
+including when the IR is already cached. This avoids creating an unused default
+variant and deferring the actual variant's cost to the first submission. The
+hint must fit device limits on every backend; Metal and Interpreter do not need
+a distinct native pipeline for it. Later dispatches may still choose other sizes.
+
 Calling `pipeline(resources...)` returns a `BoundKernel`, not an expected
 result. Its constraints enforce the count and types of explicit resource
 parameters. Captures are retained by the typed pipeline and appended to those

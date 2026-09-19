@@ -12,6 +12,14 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
             .message = "compute compilation requires a compute entry"});
     }
+    const auto group = options.initial_threadgroup;
+    const auto limits = capabilities();
+    if (!group.x || !group.y || !group.z || group.x > limits.max_threadgroup_size_x ||
+        group.y > limits.max_threadgroup_size_y || group.z > limits.max_threadgroup_size_z ||
+        static_cast<std::uint64_t>(group.x) * group.y > limits.max_threads_per_threadgroup / group.z) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+            .message = "initial threadgroup dimensions exceed device limits"});
+    }
     if (auto result = ir::validate(*function); !result) return std::unexpected(result.error());
     return compile_impl(std::move(function), options);
 }

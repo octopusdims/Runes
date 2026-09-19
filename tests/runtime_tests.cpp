@@ -112,6 +112,23 @@ void compilation_contract(Device &device) {
     check(!null && null.error().code == ErrorCode::invalid_program, "null IR reached backend compiler");
     Kernel1D empty = [] {};
     require(impl->compile(empty.ir_ptr(), {}));
+    for (const auto group : {ThreadgroupSize{0,1,1}, ThreadgroupSize{1,0,1}, ThreadgroupSize{1,1,0},
+                             ThreadgroupSize{device.capabilities().max_threadgroup_size_x+1,1,1}}) {
+        const auto invalid = device.compile(empty,{.initial_threadgroup=group});
+        check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
+              "invalid initial workgroup reached backend compiler");
+    }
+    // Interpreter axis limits permit these sizes individually. Their product
+    // exceeds the thread count limit; the second also overflows uint64_t.
+    auto cpu = interpreter::create_device();
+    Kernel3D volume = [] {};
+    for (const auto group : {ThreadgroupSize{65536,65536,1},
+                             ThreadgroupSize{1u<<22,1u<<22,1u<<22}}) {
+        const auto invalid = cpu.compile(volume,{.initial_threadgroup=group});
+        check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
+              "initial workgroup volume exceeded the device limit");
+    }
+    require(cpu.compile(volume,{.initial_threadgroup={std::numeric_limits<std::uint32_t>::max(),1,1}}));
     for (auto entry : {ir::EntryKind::vertex, ir::EntryKind::fragment}) {
         auto function = std::make_shared<ir::Function>(empty.ir_function());
         function->entry = entry;

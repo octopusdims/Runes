@@ -30,12 +30,16 @@ struct DispatchSize {
     [[nodiscard]] constexpr std::uint64_t volume() const noexcept {
         return static_cast<std::uint64_t>(x) * y * z;
     }
+    [[nodiscard]] constexpr auto operator<=>(const DispatchSize &) const = default;
 };
 
 using ThreadgroupSize = DispatchSize;
 
 struct CompileOptions {
     bool fast_math{false};
+    // Prepare this workgroup variant during compilation. Dispatch may still use
+    // another size; backends without specialized variants only validate the hint.
+    ThreadgroupSize initial_threadgroup{1, 1, 1};
     [[nodiscard]] constexpr auto operator<=>(const CompileOptions &) const = default;
 };
 

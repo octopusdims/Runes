@@ -234,14 +234,17 @@ std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
     const auto key = std::pair{ir::stable_hash(*f), options.fast_math};
     std::scoped_lock lock{_cache_mutex};
-    if (auto it = _cache.find(key); it != _cache.end())
-        if (auto p = it->second.lock())
-            return p;
-    auto a = codegen::compile_spirv(*f, {.fast_math = options.fast_math});
-    if (!a)
-        return std::unexpected(a.error());
-    auto diagnostic_source = a->assembly;
+    std::string diagnostic_source;
     try {
+        if (auto it = _cache.find(key); it != _cache.end())
+            if (auto p = it->second.lock()) {
+                diagnostic_source = p->generated_source;
+                p->specialize(options.initial_threadgroup);
+                return p;
+            }
+        auto a = codegen::compile_spirv(*f, {.fast_math = options.fast_math});
+        if (!a) return std::unexpected(a.error());
+        diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});
         auto p = std::make_shared<VulkanPipeline>();
         p->owner = shared_from_this();
@@ -255,7 +258,7 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         create.pSetLayouts = &p->shader->set_layout;
         check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout),
               "create compute layout");
-        p->specialize({1, 1, 1});
+        p->specialize(options.initial_threadgroup);
         _cache[key] = p;
         return p;
     } catch (const Failure &e) {

@@ -277,6 +277,30 @@ void pipeline_resource_limits(Device device) {
     check(rejected, "combined graphics descriptor limit was not checked before pipeline creation");
     (void)vulkan::create_raster_pipeline(native, std::move(va), std::move(fa));
 }
+void initial_workgroup(Device device) {
+    Kernel2D kernel = [](BufferWrite<std::uint32_t> out) {
+        const auto i = dispatch_id();
+        out.write(i.y*16u+i.x, i.x+i.y*16u);
+    };
+    const auto implementation = require(device.implementation()->compile(kernel.ir_ptr(),{.initial_threadgroup={8,8,1}}));
+    const auto compiled = std::dynamic_pointer_cast<vulkan::VulkanPipeline>(implementation);
+    auto pipeline = require(device.compile(kernel,{.initial_threadgroup={8,8,1}}));
+    check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8,8,1}),
+          "compile must create only the requested workgroup variant");
+    auto output = device.create_buffer<std::uint32_t>(256);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output),DispatchSize::two(16,16),{8,8,1}));
+    require(require(device.submit(std::move(commands))).wait());
+    check(compiled->variants.size() == 1,"first dispatch repeated pipeline creation");
+    auto second = require(device.implementation()->compile(kernel.ir_ptr(),{.initial_threadgroup={4,4,1}}));
+    check(second == implementation && compiled->variants.size() == 2 &&
+          compiled->variants.contains({4,4,1}),"cache hit must prepare the requested variant on the shared pipeline");
+    check(!device.compile(kernel,{.initial_threadgroup={0,8,1}}),"zero workgroup accepted at compile time");
+    check(!device.compile(kernel,{.initial_threadgroup={device.capabilities().max_threadgroup_size_x+1,1,1}}),
+          "oversized workgroup accepted at compile time");
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < values.size(); ++i) check(values[i] == i,"prepared workgroup changed dispatch results");
+}
 void submission_failures(Device device) {
     auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
     auto stream = require(device.create_stream());
@@ -317,6 +341,7 @@ int main() {
         read_only_dependencies(device);
         rollback_and_reentrancy(device);
         pipeline_resource_limits(device);
+        initial_workgroup(device);
         auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
         require(require(device.default_stream()).synchronize());
         check(native->validation_errors == 0, "Vulkan validation errors were reported");
