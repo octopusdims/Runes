@@ -157,6 +157,8 @@ including when the IR is already cached. This avoids creating an unused default
 variant and deferring the actual variant's cost to the first submission. The
 hint must fit device limits on every backend; Metal and Interpreter do not need
 a distinct native pipeline for it. Later dispatches may still choose other sizes.
+Metal also checks the compiled pipeline's thread limit, including on cache hits,
+so a group that fits the device but exceeds that kernel's limit fails at compile.
 
 Calling `pipeline(resources...)` returns a `BoundKernel`, not an expected
 result. Its constraints enforce the count and types of explicit resource

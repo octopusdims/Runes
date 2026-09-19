@@ -9,6 +9,13 @@ std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> device,
                        std::shared_ptr<const ir::Function> function, CompileOptions options) {
     @autoreleasepool {
+        const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
+            if (options.initial_threadgroup.volume() > state.maxTotalThreadsPerThreadgroup) {
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                    .message = "initial threadgroup exceeds the Metal pipeline thread limit"});
+            }
+            return {};
+        };
         const auto uses_ray_queries = std::any_of(function->parameters.begin(), function->parameters.end(),
             [](const auto &parameter) { return parameter.kind == ir::ParameterKind::acceleration_structure; });
         if (uses_ray_queries && !owner->capabilities().ray_tracing) {
@@ -22,6 +29,8 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             std::scoped_lock lock{_cache_mutex};
             if (const auto found = _cache.find(key); found != _cache.end()) {
                 if (auto cached = found->second.lock()) {
+                    if (auto result = validate_threadgroup(cached->state); !result)
+                        return std::unexpected(result.error());
                     return cached;
                 }
             }
@@ -88,6 +97,8 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
                 .generated_source = *source,
             });
         }
+        if (auto result = validate_threadgroup(state); !result)
+            return std::unexpected(result.error());
 
         auto pipeline = std::make_shared<MetalPipeline>();
         pipeline->owner = owner;
