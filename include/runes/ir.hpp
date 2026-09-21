@@ -90,9 +90,10 @@ struct Parameter {
 };
 
 enum class UnaryOp : std::uint8_t { negate, logical_not, bit_not };
-enum class IntrinsicOp : std::uint8_t { sqrt, sin, cos, floor, atan2, acos, exp, isfinite, pow, exp2, log2 };
+enum class IntrinsicOp : std::uint8_t { sqrt, sin, cos, floor, atan2, acos, exp, isfinite, pow, exp2, log2, fma };
 [[nodiscard]] constexpr unsigned intrinsic_arity(IntrinsicOp op) noexcept {
-    if (op > IntrinsicOp::log2) return 0u;
+    if (op > IntrinsicOp::fma) return 0u;
+    if (op == IntrinsicOp::fma) return 3u;
     return op == IntrinsicOp::atan2 || op == IntrinsicOp::pow ? 2u : 1u;
 }
 enum class BinaryOp : std::uint8_t {

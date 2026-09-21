@@ -116,12 +116,25 @@ it does not numerically convert the value. Bool and matrices are excluded.
 Both operations produce value snapshots and support Interpreter, Vulkan and Metal.
 
 `runes/math/functions.hpp` provides `sqrt`, `sin`, `cos`, `floor`, `atan2(y, x)`,
-`acos`, `exp`, `exp2`, `log2`, `pow(x, y)`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
+`acos`, `exp`, `exp2`, `log2`, `pow(x, y)`, `fma(a, b, c)`, and `isfinite` in `runes::dsl` (also re-exported in `runes`).
 Inputs are f32 DSL scalars or vectors; vector operations are componentwise and
 preserve shape. `isfinite` returns the matching bool scalar/vector. As with
 ordinary arithmetic, the result is a value snapshot. Unary functions require a
 DSL value; `atan2` and `pow` also accept a matching host value when the other operand is
 a DSL value. Matrices and integer inputs are rejected.
+
+`fma` explicitly computes `a*b+c` as one fused operation. At least one operand
+must be a DSL value; the others may be matching host values. It uses `std::fma`
+in the interpreter, native `fma` in Metal, and `GLSL.std.450 Fma` with
+`NoContraction` in Vulkan, including when `fast_math` is enabled.
+
+`runes/math/matrix.hpp` provides `determinant(matrix)` for DSL float2x2,
+float3x3 and float4x4 values, returning an f32 snapshot. It applies the
+[compensated difference of products](https://pharr.org/matt/blog/2019/11/03/difference-of-floats)
+to its 2x2 minors and compensates the final sum of products for larger matrices.
+Use the default `fast_math=false` to preserve these steps. This reduces
+cancellation error; it does not recover precision lost in inputs, guarantee
+accuracy for all ill-conditioned matrices, or prevent overflow and underflow.
 
 Interpreter, Vulkan and Metal implement these intrinsics. Portable numerical
 results require valid finite inputs: `sqrt` takes nonnegative values, `acos`

@@ -159,6 +159,168 @@ static_assert(HasPow<Float, float> && HasPow<float, Float> && HasPow<Float3, flo
 static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && !HasPow<float, float>);
 static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Var<float3x3>>);
 
+template<typename A, typename B, typename C>
+concept HasFma = requires(A a, B b, C c) { runes::fma(a, b, c); };
+template<typename T> concept HasDeterminant = requires(T m) { runes::determinant(m); };
+static_assert(HasFma<Float, float, float> && HasFma<float, Float, float> && HasFma<float, float, Float>);
+static_assert(HasFma<Float3, float3, Float3> && !HasFma<float, float, float>);
+static_assert(!HasFma<Float, Float, UInt> && !HasFma<Float3, Float2, Float3>);
+static_assert(!HasFma<dsl::Var<float3x3>, dsl::Var<float3x3>, dsl::Var<float3x3>>);
+static_assert(HasDeterminant<dsl::Var<float2x2>> && HasDeterminant<dsl::Var<float3x3>> &&
+              HasDeterminant<dsl::Var<float4x4>> && !HasDeterminant<Float4> && !HasDeterminant<float3x3>);
+
+void fused_contracts() {
+    Kernel1D kernel = [](BufferRead<float> in, BufferWrite<float> out) {
+        out.write(0u, runes::fma(in.read(0u), in.read(1u), in.read(2u)));
+    };
+    const auto &function = kernel.ir_function();
+    const auto found = std::find_if(function.nodes.begin(), function.nodes.end(),
+        [](const auto &n) { return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::fma; });
+    check(found != function.nodes.end(), "fma was not recorded as an intrinsic");
+    const auto id = found->id;
+    check(ir::dump(function).find("[op=fma]") != std::string::npos, "math dump omits fma");
+    auto changed = function;
+    changed.node(id).operands[2] = found->operands[0];
+    require(ir::validate(changed));
+    check(ir::stable_hash(changed) != ir::stable_hash(function), "fma addend is missing from hash");
+    changed.node(id).operands[2] = ir::invalid_node;
+    check(!ir::validate(changed), "fma accepted a missing addend");
+    changed = function;
+    changed.node(id).operands[2] = std::find_if(function.nodes.begin(), function.nodes.end(),
+        [](const auto &n) { return n.type == ir::type_of<std::uint32_t>(); })->id;
+    check(!ir::validate(changed), "fma accepted an integer addend");
+    changed = function;
+    changed.node(id).operands[3] = found->operands[0];
+    check(!ir::validate(changed), "fma accepted an extra operand");
+    check(require(codegen::compile_msl(function)).source.find("fma(") != std::string::npos,
+          "MSL fma lowering missing");
+#ifdef RUNES_TEST_VULKAN
+    for (bool fast_math : {false, true}) {
+        const auto spirv = require(codegen::compile_spirv(function, {.fast_math = fast_math}));
+        const auto fma = spirv.assembly.find(" Fma ");
+        check(fma != std::string::npos, "SPIR-V fma lowering missing");
+        const auto line = spirv.assembly.rfind('\n', fma) + 1;
+        const auto result = spirv.assembly.substr(line, spirv.assembly.find(' ', line) - line);
+        check(spirv.assembly.find("OpDecorate " + result + " NoContraction") != std::string::npos,
+              "SPIR-V fma lost explicit fusion");
+    }
+#endif
+    std::optional<Expr<float>> escaped;
+    Kernel1D first = [&] { escaped.emplace(def(1.f)); };
+    for (unsigned slot = 0; slot < 3; ++slot) {
+        Kernel1D bad = [&] {
+            Expr<float> current = def(2.f);
+            (void)runes::fma(slot == 0 ? *escaped : current,
+                slot == 1 ? *escaped : current, slot == 2 ? *escaped : current);
+        };
+        check(bad.build_error().has_value(), "fused math accepted a foreign recording context");
+    }
+}
+
+template<typename V>
+void fused_values(Device &device) {
+    constexpr std::array cases{float4{4097.f, 4097.f, 4096.f, 4098.f},
+        float4{4096.f, 4098.f, 4097.f, 4097.f}, float4{-4097.f, 4097.f, -4096.f, 4098.f},
+        float4{41563.4f, -5643.727f, 7706.415f, -30438.8f},
+        float4{7706.415f, -24871.969f, 33962.035f, -5643.727f},
+        float4{33962.035f, -30438.8f, 41563.4f, -24871.969f}};
+    const auto component = []<typename T>(T &value, unsigned lane) -> decltype(auto) {
+        if constexpr (std::same_as<std::remove_cv_t<T>, float>) return (value);
+        else return (value[lane]);
+    };
+    std::array<V, cases.size() * 4> inputs{};
+    for (unsigned i = 0; i < cases.size(); ++i)
+        for (unsigned lane = 0; lane < ir::type_of<V>().lanes; ++lane)
+            for (unsigned operand = 0; operand < 4; ++operand)
+                component(inputs[4 * i + operand], lane) = cases[(i + lane) % cases.size()][operand];
+    Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
+        const auto i = dispatch_id().x;
+        auto a = in.read(4u * i), b = in.read(4u * i + 1u);
+        auto c = in.read(4u * i + 2u), d = in.read(4u * i + 3u);
+        const auto fused = runes::fma(a, b, -(c * d));
+        a = V{}; b = V{}; c = V{}; d = V{};
+        out.write(i, fused);
+    };
+    auto input = require(device.create_buffer<V>(std::span{inputs}));
+    auto output = device.create_buffer<V>(cases.size());
+    for (bool fast_math : {false, true}) {
+        auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size()), 1));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (unsigned i = 0; i < cases.size(); ++i) {
+            for (unsigned lane = 0; lane < ir::type_of<V>().lanes; ++lane) {
+                const auto &v = cases[(i + lane) % cases.size()];
+                const float cd = v[2] * v[3];
+                check(component(values[i], lane) == std::fma(v[0], v[1], -cd),
+                      "fma lost single-rounding semantics or value snapshot");
+            }
+        }
+    }
+}
+
+template<std::size_t N>
+void determinant_values(Device &device) {
+    using Matrix = FloatMatrix<N>;
+    std::vector<Matrix> inputs(1); // Singular zero matrix.
+    Matrix identity;
+    for (unsigned i = 0; i < N; ++i) identity.columns[i][i] = 1.f;
+    inputs.push_back(identity);
+    for (unsigned a = 0; a < N; ++a) for (unsigned b = a + 1; b < N; ++b) {
+        auto shear = identity;
+        shear.columns[a][a] = shear.columns[b][b] = 4097.f;
+        shear.columns[b][a] = 4096.f; shear.columns[a][b] = 4098.f;
+        inputs.push_back(shear);
+        std::swap(shear.columns[a], shear.columns[b]);
+        inputs.push_back(shear);
+    }
+    unsigned random = 73;
+    for (unsigned i = 0; i < 32; ++i) {
+        Matrix dense;
+        for (auto &column : dense.columns) for (auto &element : column.data) {
+            random = random * 1664525u + 1013904223u;
+            element = float(int((random >> 24) % 9) - 4);
+        }
+        inputs.push_back(dense);
+    }
+    Kernel1D kernel = [](BufferRead<Matrix> in, BufferWrite<float> out) {
+        const auto i = dispatch_id().x;
+        auto matrix = in.read(i);
+        const auto result = runes::determinant(matrix);
+        dsl::Var<Matrix> zero;
+        matrix = zero;
+        out.write(i, result);
+    };
+    require(codegen::compile_msl(kernel.ir_function()));
+    auto input = require(device.create_buffer<Matrix>(std::span{inputs}));
+    auto output = device.create_buffer<float>(inputs.size());
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 1));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < inputs.size(); ++i) {
+        // Independent Leibniz expansion in FP64, rather than the GPU's cofactors.
+        std::array<unsigned, N> permutation{};
+        for (unsigned j = 0; j < N; ++j) permutation[j] = j;
+        double expected = 0.;
+        do {
+            double product = 1.; unsigned inversions = 0;
+            for (unsigned row = 0; row < N; ++row) {
+                product *= inputs[i].columns[permutation[row]][row];
+                for (unsigned j = row + 1; j < N; ++j) inversions += permutation[row] > permutation[j];
+            }
+            expected += inversions % 2 ? -product : product;
+        } while (std::next_permutation(permutation.begin(), permutation.end()));
+        check(values[i] == float(expected), "determinant differs from the FP64 reference or lost its snapshot");
+    }
+    std::optional<Expr<Matrix>> escaped;
+    Kernel1D first = [&](BufferRead<Matrix> in) { escaped.emplace(in.read(0u)); };
+    Kernel1D bad = [&] { (void)runes::determinant(*escaped); };
+    check(bad.build_error().has_value(), "determinant accepted a foreign recording context");
+}
+
 void contracts() {
     Kernel1D kernel = [](BufferWrite<float> out) { out.write(0u, sqrt(def(4.f))); };
     check(!kernel.build_error(), "math recording failed");
@@ -346,6 +508,7 @@ void snapshots(Device &device) {
 int main(int argc, char **argv) {
     try {
         contracts();
+        fused_contracts();
         auto device = tests::create_device(argc > 1 ? argv[1] : "");
         if (!device) {
             std::cerr << device.error().describe() << '\n';
@@ -357,6 +520,13 @@ int main(int argc, char **argv) {
         composed_vectors<float4>(*device);
         composed_contracts(*device);
         scalar_values(*device);
+        fused_values<float>(*device);
+        fused_values<float2>(*device);
+        fused_values<float3>(*device);
+        fused_values<float4>(*device);
+        determinant_values<2>(*device);
+        determinant_values<3>(*device);
+        determinant_values<4>(*device);
         vector_values(*device);
         snapshots(*device);
         return 0;

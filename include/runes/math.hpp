@@ -3,6 +3,7 @@
 #include <runes/math/types.hpp>
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
+#include <runes/math/matrix.hpp>
 
 namespace runes {
 using dsl::min;
@@ -23,6 +24,8 @@ using dsl::exp;
 using dsl::pow;
 using dsl::exp2;
 using dsl::log2;
+using dsl::fma;
+using dsl::determinant;
 using dsl::isfinite;
 using dsl::next_float_up;
 using dsl::next_float_down;

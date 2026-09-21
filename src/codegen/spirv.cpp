@@ -381,10 +381,16 @@ class Generator {
                 return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
             }
             uses_math = true;
-            constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp", "", "Pow", "Exp2", "Log2"};
+            constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp", "", "Pow", "Exp2", "Log2", "Fma"};
             std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
-            if (ir::intrinsic_arity(n.intrinsic) == 2u) { operands += ' ' + expression(n.operands[1]); }
-            return value("OpExtInst", n.type, operands);
+            for (unsigned i = 1; i < ir::intrinsic_arity(n.intrinsic); ++i) {
+                operands += ' ' + expression(n.operands[i]);
+            }
+            auto result = value("OpExtInst", n.type, operands);
+            // Explicit FMA keeps its single-operation semantics even with fast math.
+            if (n.intrinsic == ir::IntrinsicOp::fma)
+                annotations << "OpDecorate " << result << " NoContraction\n";
+            return result;
         }
         case N::trace_closest:
         case N::trace_occluded:

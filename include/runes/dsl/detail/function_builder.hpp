@@ -80,7 +80,7 @@ public:
                                     ir::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId cast(ir::NodeId value, ir::Type type,
                                   SourceLocation location = {});
-    [[nodiscard]] ir::NodeId intrinsic(ir::IntrinsicOp op, ir::NodeId lhs, ir::NodeId rhs,
+    [[nodiscard]] ir::NodeId intrinsic(ir::IntrinsicOp op, std::array<ir::NodeId, 4> operands,
                                       ir::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId bitcast(ir::NodeId value, ir::Type type,
                                      SourceLocation location = {});

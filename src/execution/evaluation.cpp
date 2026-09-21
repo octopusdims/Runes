@@ -79,10 +79,16 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             auto lhs = evaluate(node.operands[0], context);
             if (!lhs) { return std::unexpected(lhs.error()); }
             Value rhs;
-            if (ir::intrinsic_arity(node.intrinsic) == 2u) {
+            if (ir::intrinsic_arity(node.intrinsic) >= 2u) {
                 auto value = evaluate(node.operands[1], context);
                 if (!value) { return std::unexpected(value.error()); }
                 rhs = *value;
+            }
+            Value addend;
+            if (ir::intrinsic_arity(node.intrinsic) == 3u) {
+                auto value = evaluate(node.operands[2], context);
+                if (!value) { return std::unexpected(value.error()); }
+                addend = *value;
             }
             Value result{.type = node.type};
             for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
@@ -100,6 +106,9 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                     case ir::IntrinsicOp::pow: value = std::pow(x, std::bit_cast<float>(rhs.words[lane])); break;
                     case ir::IntrinsicOp::exp2: value = std::exp2(x); break;
                     case ir::IntrinsicOp::log2: value = std::log2(x); break;
+                    case ir::IntrinsicOp::fma:
+                        value = std::fma(x, std::bit_cast<float>(rhs.words[lane]),
+                                        std::bit_cast<float>(addend.words[lane])); break;
                     case ir::IntrinsicOp::isfinite:
                         result.words[lane] = std::isfinite(x) ? 1u : 0u; continue;
                 }

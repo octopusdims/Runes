@@ -189,11 +189,11 @@ ir::NodeId FunctionBuilder::binary(ir::BinaryOp op, ir::NodeId lhs, ir::NodeId r
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::intrinsic(ir::IntrinsicOp op, ir::NodeId lhs, ir::NodeId rhs,
+ir::NodeId FunctionBuilder::intrinsic(ir::IntrinsicOp op, std::array<ir::NodeId, 4> operands,
                                     ir::Type type, SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::intrinsic,
                                .type = type,
-                               .operands = {lhs, rhs, ir::invalid_node, ir::invalid_node},
+                               .operands = operands,
                                .intrinsic = op,
                                .location = std::move(location)});
 }

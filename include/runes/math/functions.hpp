@@ -20,6 +20,15 @@ template<typename L, typename R>
 concept FloatMathOperands = BinaryOperands<L, R> && FloatMathValue<Var<binary_value_t<L, R>>> &&
     math_operand_matches<L, binary_value_t<L, R>> && math_operand_matches<R, binary_value_t<L, R>>;
 
+template<typename... Args> struct math_argument_type { using type = void; };
+template<typename First, typename... Rest>
+struct math_argument_type<First, Rest...> : std::conditional_t<is_dsl_value_v<First>,
+    dsl_value_type<std::remove_cvref_t<First>>, math_argument_type<Rest...>> {};
+template<typename... Args> using math_argument_t = typename math_argument_type<Args...>::type;
+template<typename... Args>
+concept FloatMathArguments = (is_dsl_value_v<Args> || ...) &&
+    FloatMathValue<Var<math_argument_t<Args...>>> &&
+    (math_operand_matches<Args, math_argument_t<Args...>> && ...);
 
 template<typename T> struct bool_shape { using type = bool; };
 template<std::size_t N> struct bool_shape<Vec<float, N>> { using type = Vec<bool, N>; };
@@ -31,8 +40,9 @@ template<ir::IntrinsicOp Op, FloatMathValue X>
     auto x = as_expr<T>(std::forward<X>(value));
     const auto location = SourceLocation::current(where);
     auto &builder = x.builder();
-    return materialize<R>(builder, builder.intrinsic(Op, x.node(), ir::invalid_node,
-                                                     ir::type_of<R>(), location), location);
+    return materialize<R>(builder, builder.intrinsic(Op,
+        {x.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+        ir::type_of<R>(), location), location);
 }
 
 template<ir::IntrinsicOp Op, typename Y, typename X> requires FloatMathOperands<Y, X>
@@ -48,7 +58,7 @@ template<ir::IntrinsicOp Op, typename Y, typename X> requires FloatMathOperands<
     }
     const auto location = SourceLocation::current(where);
     return detail::materialize<T>(builder, builder.intrinsic(Op,
-        a.node(), b.node(), ir::type_of<T>(), location), location);
+        {a.node(), b.node(), ir::invalid_node, ir::invalid_node}, ir::type_of<T>(), location), location);
 }
 
 } // namespace detail
@@ -106,6 +116,26 @@ template<detail::FloatMathValue X>
 template<detail::FloatMathValue X>
 [[nodiscard]] auto log2(X &&x, const std::source_location &where = std::source_location::current()) {
     return detail::math_unary<ir::IntrinsicOp::log2>(std::forward<X>(x), where);
+}
+
+template<typename A, typename B, typename C> requires detail::FloatMathArguments<A, B, C>
+[[nodiscard]] auto fma(A &&a, B &&b, C &&c,
+                       const std::source_location &where = std::source_location::current()) {
+    using T = detail::math_argument_t<A, B, C>;
+    const std::array operands{detail::as_expr<T>(std::forward<A>(a)),
+                             detail::as_expr<T>(std::forward<B>(b)),
+                             detail::as_expr<T>(std::forward<C>(c))};
+    auto &builder = operands[0].builder();
+    const auto location = SourceLocation::current(where);
+    for (const auto &operand : operands) {
+        if (&builder != &operand.builder()) {
+            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
+                .message = "math operands belong to different kernels", .location = location}};
+        }
+    }
+    return detail::materialize<T>(builder, builder.intrinsic(ir::IntrinsicOp::fma,
+        {operands[0].node(), operands[1].node(), operands[2].node(), ir::invalid_node},
+        ir::type_of<T>(), location), location);
 }
 
 namespace detail {

@@ -210,11 +210,12 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
                 case ir::IntrinsicOp::pow: name = "pow"; break;
                 case ir::IntrinsicOp::exp2: name = "exp2"; break;
                 case ir::IntrinsicOp::log2: name = "log2"; break;
+                case ir::IntrinsicOp::fma: name = "fma"; break;
                 case ir::IntrinsicOp::isfinite: name = "isfinite"; break;
             }
             auto value = name + '(' + reference(node.operands[0]);
-            if (ir::intrinsic_arity(node.intrinsic) == 2u) {
-                value += ", " + reference(node.operands[1]);
+            for (unsigned i = 1; i < ir::intrinsic_arity(node.intrinsic); ++i) {
+                value += ", " + reference(node.operands[i]);
             }
             return value + ')';
         }
