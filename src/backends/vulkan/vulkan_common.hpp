@@ -184,11 +184,22 @@ struct PendingReadback {
 // Native recording storage has a different lifetime from one submission's
 // completion, dependencies and retained resources.
 struct SubmissionContext {
+    struct DescriptorPool {
+        VkDescriptorPool pool{};
+        std::vector<VkDescriptorPoolSize> sizes;
+        std::uint32_t used_sets{};
+    };
     std::shared_ptr<NativeDevice> native;
     VkCommandPool pool{};
     VkCommandBuffer command_buffer{};
     VkQueryPool queries{};
-    std::vector<VkDescriptorPool> descriptor_pools;
+    std::vector<DescriptorPool> descriptor_pools;
+    // Intrusive idle list: recycling after submission must not allocate.
+    std::unique_ptr<SubmissionContext> next;
+    void initialize();
+    void reset();
+    VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout,
+                                        std::span<const VkDescriptorPoolSize> sizes);
     ~SubmissionContext();
 };
 struct NativeSubmission {
@@ -229,6 +240,11 @@ class VulkanStream final : public detail::StreamImpl {
         std::mutex mutex;
         std::condition_variable changed;
         std::deque<std::shared_ptr<NativeSubmission>> pending;
+        // Bound idle storage after a burst; in-flight contexts remain owned by
+        // their submissions. The worker keeps this state alive through detach.
+        static constexpr std::size_t max_idle_contexts = 8;
+        std::unique_ptr<SubmissionContext> idle;
+        std::size_t idle_count{};
         bool stopping{false};
     };
     std::shared_ptr<NativeDevice> _native;

@@ -1,6 +1,7 @@
 #include "vulkan_common.hpp"
 #include "raytracing/resource.hpp"
 #include <cstring>
+#include <limits>
 
 namespace runes::vulkan {
 SubmissionContext::~SubmissionContext() {
@@ -11,10 +12,88 @@ SubmissionContext::~SubmissionContext() {
     std::scoped_lock lock{native->submit_mutex};
     if (queries)
         native->vk.vkDestroyQueryPool(native->device, queries, nullptr);
-    for (auto p : descriptor_pools)
-        native->vk.vkDestroyDescriptorPool(native->device, p, nullptr);
+    for (auto &p : descriptor_pools)
+        if (p.pool)
+            native->vk.vkDestroyDescriptorPool(native->device, p.pool, nullptr);
     if (pool)
         native->vk.vkDestroyCommandPool(native->device, pool, nullptr);
+}
+void SubmissionContext::initialize() {
+    VkCommandPoolCreateInfo create{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    create.queueFamilyIndex = native->family;
+    create.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    check(native->vk.vkCreateCommandPool(native->device, &create, nullptr, &pool), "create command pool");
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = pool;
+    alloc.commandBufferCount = 1;
+    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    check(native->vk.vkAllocateCommandBuffers(native->device, &alloc, &command_buffer),
+          "allocate command buffer");
+    if (native->capabilities.gpu_timing) {
+        VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query.queryCount = 2;
+        check(native->vk.vkCreateQueryPool(native->device, &query, nullptr, &queries),
+              "create timestamp queries");
+    }
+}
+void SubmissionContext::reset() {
+    // Only the completion worker owns this context, and its GPU wait succeeded.
+    // Reset keeps the original buffer handle and the pool's backing allocations.
+    check(native->vk.vkResetCommandPool(native->device, pool, 0), "reset command pool");
+    for (auto &p : descriptor_pools) {
+        if (p.used_sets) {
+            check(native->vk.vkResetDescriptorPool(native->device, p.pool, 0), "reset descriptor pool");
+            p.used_sets = 0;
+        }
+    }
+}
+VkDescriptorSet SubmissionContext::allocate_descriptors(VkDescriptorSetLayout layout,
+                                                        std::span<const VkDescriptorPoolSize> sizes) {
+    constexpr std::uint32_t sets_per_pool = 32;
+    auto allocate = [&](DescriptorPool &p, VkDescriptorSet &set) {
+        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        alloc.descriptorPool = p.pool;
+        alloc.descriptorSetCount = 1;
+        alloc.pSetLayouts = &layout;
+        return native->vk.vkAllocateDescriptorSets(native->device, &alloc, &set);
+    };
+    auto same_size = [](const VkDescriptorPoolSize &a, const VkDescriptorPoolSize &b) {
+        return a.type == b.type && a.descriptorCount == b.descriptorCount;
+    };
+    for (auto &p : descriptor_pools) {
+        if (p.used_sets == sets_per_pool || !std::ranges::equal(p.sizes, sizes, same_size))
+            continue;
+        VkDescriptorSet set{};
+        auto status = allocate(p, set);
+        if (status == VK_ERROR_OUT_OF_POOL_MEMORY || status == VK_ERROR_FRAGMENTED_POOL) {
+            p.used_sets = sets_per_pool;
+            continue;
+        }
+        check(status, "allocate descriptor set");
+        ++p.used_sets;
+        return set;
+    }
+    std::vector<VkDescriptorPoolSize> capacity{sizes.begin(), sizes.end()};
+    for (auto &size : capacity) {
+        if (size.descriptorCount > std::numeric_limits<std::uint32_t>::max() / sets_per_pool)
+            throw Failure{error("descriptor pool capacity overflow")};
+        size.descriptorCount *= sets_per_pool;
+    }
+    // Establish ownership before creating the native handle, including failure
+    // paths where allocation or vector growth throws.
+    descriptor_pools.push_back({.sizes = {sizes.begin(), sizes.end()}});
+    auto &p = descriptor_pools.back();
+    VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    create.maxSets = sets_per_pool;
+    create.poolSizeCount = static_cast<std::uint32_t>(capacity.size());
+    create.pPoolSizes = capacity.data();
+    check(native->vk.vkCreateDescriptorPool(native->device, &create, nullptr, &p.pool),
+          "create descriptor pool");
+    VkDescriptorSet set{};
+    check(allocate(p, set), "allocate descriptor set");
+    p.used_sets = 1;
+    return set;
 }
 NativeSubmission::~NativeSubmission() {
     // Invalidate recorded references before releasing the referenced resources.
@@ -56,22 +135,7 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
     std::vector<VkDescriptorPoolSize> sizes;
     for (auto [t, count] : counts)
         sizes.push_back({t, count});
-    VkDescriptorPoolCreateInfo pool_create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool_create.maxSets = 1;
-    pool_create.poolSizeCount = static_cast<unsigned>(sizes.size());
-    pool_create.pPoolSizes = sizes.data();
-    auto &pools = work.context->descriptor_pools;
-    pools.reserve(pools.size() + 1);
-    VkDescriptorPool pool{};
-    check(native().vk.vkCreateDescriptorPool(native().device, &pool_create, nullptr, &pool),
-          "create descriptor pool");
-    pools.push_back(pool);
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = pool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &shader.set_layout;
-    VkDescriptorSet set{};
-    check(native().vk.vkAllocateDescriptorSets(native().device, &alloc, &set), "allocate descriptor set");
+    VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, sizes);
     const auto count = resources.size() + 2;
     std::vector<VkWriteDescriptorSet> writes;
     writes.reserve(count);

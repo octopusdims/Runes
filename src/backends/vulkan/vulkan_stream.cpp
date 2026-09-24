@@ -65,8 +65,11 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
             auto completion = work->completion;
             std::optional<double> gpu;
             std::expected<void, Error> result;
+            bool reusable = false;
             try {
                 gpu = complete(work);
+                work->context->reset();
+                reusable = true;
                 if (work->failure)
                     result = std::unexpected(*work->failure);
             } catch (const Failure &e) {
@@ -76,11 +79,24 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
             }
             // enqueue() can still hold a shared_ptr after releasing queue->mutex.
             // Retire explicitly instead of relying on the last owner's destructor.
-            work->context.reset();
+            auto context = std::move(work->context);
+            if (!reusable)
+                context.reset();
             work->commands = {};
             work->readbacks.clear();
             work->retained.clear();
             work->after_submit.clear();
+            if (context) {
+                std::scoped_lock lock{queue->mutex};
+                if (queue->idle_count < Queue::max_idle_contexts) {
+                    context->next = std::move(queue->idle);
+                    queue->idle = std::move(context);
+                    ++queue->idle_count;
+                }
+            }
+            // A saturated cache discards excess storage outside queue->mutex:
+            // destruction takes submit_mutex, whose lock order is the reverse.
+            context.reset();
             // No backend lock may be held while callbacks reenter the stream.
             completion->finish(std::move(result), gpu);
         }
@@ -114,9 +130,20 @@ VulkanStream::enqueue(detail::CommandList commands) {
             throw Failure{error("Vulkan device is lost")};
         if (_value == std::numeric_limits<std::uint64_t>::max())
             throw Failure{error("Vulkan timeline exhausted")};
-        work->context = std::make_unique<SubmissionContext>();
+        {
+            std::scoped_lock queue_lock{_queue->mutex};
+            if (_queue->idle) {
+                work->context = std::move(_queue->idle);
+                _queue->idle = std::move(work->context->next);
+                --_queue->idle_count;
+            }
+        }
+        if (!work->context) {
+            work->context = std::make_unique<SubmissionContext>();
+            work->context->native = _native;
+            work->context->initialize();
+        }
         auto &context = *work->context;
-        context.native = _native;
         c.value = _value + 1;
         for (auto &dependency : c.dependencies) {
             auto point = std::dynamic_pointer_cast<VulkanCompletion>(dependency);
@@ -133,26 +160,10 @@ VulkanStream::enqueue(detail::CommandList commands) {
             else
                 found->value = std::max(found->value, wait.value);
         }
-        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        pool.queueFamilyIndex = _native->family;
-        pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-        check(_native->vk.vkCreateCommandPool(_native->device, &pool, nullptr, &context.pool),
-              "create command pool");
-        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        alloc.commandPool = context.pool;
-        alloc.commandBufferCount = 1;
-        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        check(_native->vk.vkAllocateCommandBuffers(_native->device, &alloc, &context.command_buffer),
-              "allocate command buffer");
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(_native->vk.vkBeginCommandBuffer(context.command_buffer, &begin), "begin command buffer");
-        if (_native->capabilities.gpu_timing) {
-            VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            query.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            query.queryCount = 2;
-            check(_native->vk.vkCreateQueryPool(_native->device, &query, nullptr, &context.queries),
-                  "create timestamp queries");
+        if (context.queries) {
             _native->vk.vkCmdResetQueryPool(context.command_buffer, context.queries, 0, 2);
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
                                              context.queries, 0);

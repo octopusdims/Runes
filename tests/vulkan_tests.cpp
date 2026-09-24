@@ -51,6 +51,95 @@ struct BarrierProbe {
     }
 };
 
+struct SubmissionPoolProbe {
+    inline static SubmissionPoolProbe *active{};
+    vulkan::NativeDevice &native;
+    VolkDeviceTable original;
+    std::atomic<unsigned> command_creates{}, command_destroys{}, command_resets{}, command_buffer_allocations{};
+    std::atomic<unsigned> descriptor_creates{}, descriptor_destroys{}, descriptor_resets{};
+    std::atomic<unsigned> query_creates{}, query_destroys{};
+    std::atomic<bool> fail_next_reset{false};
+    explicit SubmissionPoolProbe(vulkan::NativeDevice &device) : native{device}, original{device.vk} {
+        active = this;
+        native.vk.vkCreateCommandPool = create_command;
+        native.vk.vkDestroyCommandPool = destroy_command;
+        native.vk.vkResetCommandPool = reset_command;
+        native.vk.vkAllocateCommandBuffers = allocate_commands;
+        native.vk.vkCreateDescriptorPool = create_descriptor;
+        native.vk.vkDestroyDescriptorPool = destroy_descriptor;
+        native.vk.vkResetDescriptorPool = reset_descriptor;
+        native.vk.vkCreateQueryPool = create_query;
+        native.vk.vkDestroyQueryPool = destroy_query;
+    }
+    ~SubmissionPoolProbe() {
+        native.vk.vkCreateCommandPool = original.vkCreateCommandPool;
+        native.vk.vkDestroyCommandPool = original.vkDestroyCommandPool;
+        native.vk.vkResetCommandPool = original.vkResetCommandPool;
+        native.vk.vkAllocateCommandBuffers = original.vkAllocateCommandBuffers;
+        native.vk.vkCreateDescriptorPool = original.vkCreateDescriptorPool;
+        native.vk.vkDestroyDescriptorPool = original.vkDestroyDescriptorPool;
+        native.vk.vkResetDescriptorPool = original.vkResetDescriptorPool;
+        native.vk.vkCreateQueryPool = original.vkCreateQueryPool;
+        native.vk.vkDestroyQueryPool = original.vkDestroyQueryPool;
+        active = nullptr;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL create_command(
+        VkDevice device, const VkCommandPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
+        VkCommandPool *pool) {
+        auto result = active->original.vkCreateCommandPool(device, info, allocator, pool);
+        if (result == VK_SUCCESS) ++active->command_creates;
+        return result;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroy_command(
+        VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator) {
+        active->original.vkDestroyCommandPool(device, pool, allocator);
+        ++active->command_destroys;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL reset_command(
+        VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags) {
+        if (active->fail_next_reset.exchange(false)) return VK_ERROR_OUT_OF_HOST_MEMORY;
+        auto result = active->original.vkResetCommandPool(device, pool, flags);
+        if (result == VK_SUCCESS) ++active->command_resets;
+        return result;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL allocate_commands(
+        VkDevice device, const VkCommandBufferAllocateInfo *info, VkCommandBuffer *commands) {
+        auto result = active->original.vkAllocateCommandBuffers(device, info, commands);
+        if (result == VK_SUCCESS) active->command_buffer_allocations += info->commandBufferCount;
+        return result;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL create_descriptor(
+        VkDevice device, const VkDescriptorPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
+        VkDescriptorPool *pool) {
+        auto result = active->original.vkCreateDescriptorPool(device, info, allocator, pool);
+        if (result == VK_SUCCESS) ++active->descriptor_creates;
+        return result;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroy_descriptor(
+        VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks *allocator) {
+        active->original.vkDestroyDescriptorPool(device, pool, allocator);
+        ++active->descriptor_destroys;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL reset_descriptor(
+        VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags) {
+        auto result = active->original.vkResetDescriptorPool(device, pool, flags);
+        if (result == VK_SUCCESS) ++active->descriptor_resets;
+        return result;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL create_query(
+        VkDevice device, const VkQueryPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
+        VkQueryPool *pool) {
+        auto result = active->original.vkCreateQueryPool(device, info, allocator, pool);
+        if (result == VK_SUCCESS) ++active->query_creates;
+        return result;
+    }
+    static VKAPI_ATTR void VKAPI_CALL destroy_query(
+        VkDevice device, VkQueryPool pool, const VkAllocationCallbacks *allocator) {
+        active->original.vkDestroyQueryPool(device, pool, allocator);
+        ++active->query_destroys;
+    }
+};
+
 void read_only_dependencies(Device device) {
     Kernel1D copy = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
         output.write(def(0u), input.read(0u) + 1u);
@@ -131,8 +220,8 @@ void concurrent_retirement(Device device) {
             const auto actual = require(readback.wait());
             for (unsigned i = 0; i < values.size(); ++i)
                 check(actual[i] == values[i] + 1u, "concurrent submission/retirement changed readback");
-            // Reuse the stream immediately after completion, while its worker
-            // may still be retiring the previous batch's native command pool.
+            // Reuse the stream immediately after completion while another
+            // stream records and retires submissions on the same device.
         }
         require(stream.synchronize());
     };
@@ -140,6 +229,85 @@ void concurrent_retirement(Device device) {
     auto second = std::async(std::launch::async, producer, 2000u);
     first.get();
     second.get();
+}
+
+void submission_context_reuse(Device device) {
+    Kernel1D fill = [](BufferWrite<std::uint32_t> output) { output.write(def(0u), 17u); };
+    Kernel1D copy = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        output.write(def(0u), input.read(0u) + 1u);
+    };
+    auto fill_pipeline = require(device.compile(fill));
+    auto copy_pipeline = require(device.compile(copy));
+    auto input = device.create_buffer<std::uint32_t>(1);
+    auto output = device.create_buffer<std::uint32_t>(1);
+    const std::array<std::uint32_t, 1> values{31u};
+    require(input.upload(std::span{values}));
+    require(require(device.default_stream()).synchronize());
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    SubmissionPoolProbe probe{*native};
+    {
+        auto stream = require(device.create_stream());
+        unsigned warm_descriptor_count = 0;
+        constexpr std::array dispatch_counts{1u, 96u, 96u, 1u, 96u};
+        for (unsigned batch = 0; batch < dispatch_counts.size(); ++batch) {
+            const auto dispatches = dispatch_counts[batch];
+            CommandEncoder commands;
+            for (unsigned i = 0; i < dispatches; ++i) {
+                if (i % 2 == 0) require(commands.dispatch(fill_pipeline(output), 1u));
+                else require(commands.dispatch(copy_pipeline(input, output), 1u));
+            }
+            auto readback = require(commands.download(output));
+            const auto resets_before = probe.command_resets.load();
+            auto submission = require(stream.submit(std::move(commands)));
+            auto notified = std::make_shared<std::promise<bool>>();
+            auto notification = notified->get_future();
+            require(submission.on_complete([&probe, resets_before, notified](auto status) {
+                notified->set_value(status && probe.command_resets > resets_before);
+            }));
+            check(submission.wait_for(std::chrono::seconds{5}), "pooled submission did not complete");
+            require(submission.wait());
+            check(probe.command_resets > resets_before, "completion became ready before pool reset");
+            check(notification.wait_for(std::chrono::seconds{5}) == std::future_status::ready &&
+                      notification.get(), "completion callback ran before pool reset");
+            check(require(readback.wait())[0] == (dispatches == 1 ? 17u : 32u),
+                  "reused descriptors or command buffers changed readback");
+            const auto profile = require(submission.profile());
+            check(!device.capabilities().gpu_timing || profile.gpu_ms.has_value(),
+                  "reused timestamp queries lost GPU timing");
+            check(probe.command_creates == 1 && probe.command_destroys == 0,
+                  "sequential submissions recreated or destroyed their command pool");
+            check(probe.command_buffer_allocations == 1,
+                  "resetting a reused command pool allocated another command buffer");
+            check(probe.descriptor_destroys == 0, "normal retirement destroyed descriptor pools");
+            if (batch == 1) warm_descriptor_count = probe.descriptor_creates;
+            if (batch > 1)
+                check(probe.descriptor_creates == warm_descriptor_count,
+                      "warmed descriptor capacity was not reused across workloads");
+        }
+        check(probe.descriptor_resets > 0, "retirement did not reset descriptor pools");
+        check(probe.query_creates == (device.capabilities().gpu_timing ? 1u : 0u) &&
+                  probe.query_destroys == 0, "sequential submissions did not reuse timestamp queries");
+    }
+    check(probe.command_destroys == probe.command_creates &&
+              probe.descriptor_destroys == probe.descriptor_creates &&
+              probe.query_destroys == probe.query_creates,
+          "draining a stream did not release every cached native pool");
+    {
+        auto stream = require(device.implementation()->create_stream());
+        require(require(stream->enqueue({}))->wait());
+        probe.fail_next_reset = true;
+        auto failed = require(stream->enqueue({}));
+        check(failed->wait_for(std::chrono::seconds{5}), "reset failure did not publish completion");
+        check(!failed->wait(), "native pool reset failure was reported as successful completion");
+        const auto creates_after_failure = probe.command_creates.load();
+        require(require(stream->enqueue({}))->wait());
+        check(probe.command_creates == creates_after_failure + 1,
+              "a context with a failed reset was reused");
+    }
+    check(probe.command_destroys == probe.command_creates &&
+              probe.descriptor_destroys == probe.descriptor_creates &&
+              probe.query_destroys == probe.query_creates,
+          "reset failure leaked native pools");
 }
 
 std::vector<std::uint32_t> partial_groups(Device device) {
@@ -259,6 +427,47 @@ struct RetirementMarker : detail::ExtensionCommand {
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
     std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
 };
+void bounded_submission_cache(Device device) {
+    require(require(device.default_stream()).synchronize());
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    SubmissionPoolProbe probe{*native};
+    {
+        auto stream = require(device.implementation()->create_stream());
+        auto gate = std::make_shared<RetirementGate>();
+        ReleaseRetirementGate release_on_exit{gate};
+        auto reached = gate->reached.get_future();
+        detail::CommandList first;
+        first.commands.push_back(std::make_shared<RetirementMarker>(gate));
+        std::vector<std::shared_ptr<detail::Completion>> submissions;
+        submissions.push_back(require(stream->enqueue(std::move(first))));
+        check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
+              "burst retirement gate was not reached");
+        // Prevent the worker from returning any context while the burst is
+        // submitted, so this exercises cache overflow deterministically.
+        constexpr unsigned burst_size = 33;
+        for (unsigned i = 1; i < burst_size; ++i)
+            submissions.push_back(require(stream->enqueue({})));
+        check(probe.command_creates == burst_size && probe.command_destroys == 0,
+              "an in-flight submission context was shared or prematurely destroyed");
+        gate->open();
+        for (const auto &submission : submissions) {
+            check(submission->wait_for(std::chrono::seconds{5}), "burst submission did not complete");
+            require(submission->wait());
+        }
+        check(!gate->timed_out, "burst retirement gate timed out");
+        check(probe.command_destroys > 0 && probe.command_destroys < probe.command_creates,
+              "stream did not bound retained contexts while keeping reusable capacity");
+        const auto creates_before = probe.command_creates.load();
+        require(require(stream->enqueue({}))->wait());
+        check(probe.command_creates == creates_before, "cache overflow discarded all reusable capacity");
+    }
+    check(probe.command_buffer_allocations == probe.command_creates,
+          "burst contexts allocated more than one command buffer per command pool");
+    check(probe.command_destroys == probe.command_creates &&
+              probe.descriptor_destroys == probe.descriptor_creates &&
+              probe.query_destroys == probe.query_creates,
+          "draining a burst left cached native pools alive");
+}
 void retirement_before_completion(Device device) {
     auto stream = require(device.implementation()->create_stream());
     std::weak_ptr<detail::StreamImpl> weak_stream = stream;
@@ -302,6 +511,7 @@ void rollback_and_reentrancy(Device device) {
     check(!native_stream->enqueue(std::move(failed)), "encoding failure was lost");
     check(native_texture->layout == layout, "failed encoding committed image layout");
     check(same_history(native_texture->history, history), "failed encoding committed resource history");
+    require(require(native_stream->enqueue({}))->wait());
     check(require(texture.download()).size() == 4, "stream did not recover after failed encoding");
 
     std::promise<bool> finished;
@@ -421,12 +631,14 @@ int main() {
         auto device = std::move(*selected);
         empty_texture_transfers(device);
         staging_padding(device);
+        submission_context_reuse(device);
         concurrent_retirement(device);
         check(partial_groups(device) == partial_groups(interpreter::create_device()),
               "3D partial workgroups or multiple barriers differ from Interpreter");
         constants_and_layout(device);
         atomic_effects(device);
         read_only_dependencies(device);
+        bounded_submission_cache(device);
         retirement_before_completion(device);
         rollback_and_reentrancy(device);
         pipeline_resource_limits(device);
