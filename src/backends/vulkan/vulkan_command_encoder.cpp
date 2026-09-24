@@ -5,7 +5,6 @@
 
 namespace runes::vulkan {
 SubmissionContext::~SubmissionContext() {
-    if (!native) return;
     // Serialize actual pool destruction with recording/submission. Local stalls
     // were observed here after GPU completion; their driver-internal cause is
     // not established.
@@ -65,12 +64,8 @@ VkDescriptorSet SubmissionContext::allocate_descriptors(VkDescriptorSetLayout la
         if (p.used_sets == sets_per_pool || !std::ranges::equal(p.sizes, sizes, same_size))
             continue;
         VkDescriptorSet set{};
-        auto status = allocate(p, set);
-        if (status == VK_ERROR_OUT_OF_POOL_MEMORY || status == VK_ERROR_FRAGMENTED_POOL) {
-            p.used_sets = sets_per_pool;
-            continue;
-        }
-        check(status, "allocate descriptor set");
+        // Matching counts and no individual frees guarantee capacity here.
+        check(allocate(p, set), "allocate descriptor set");
         ++p.used_sets;
         return set;
     }

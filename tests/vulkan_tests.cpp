@@ -59,6 +59,7 @@ struct SubmissionPoolProbe {
     std::atomic<unsigned> descriptor_creates{}, descriptor_destroys{}, descriptor_resets{};
     std::atomic<unsigned> query_creates{}, query_destroys{};
     std::atomic<bool> fail_next_reset{false};
+    std::atomic<VkResult> next_descriptor_result{VK_SUCCESS};
     explicit SubmissionPoolProbe(vulkan::NativeDevice &device) : native{device}, original{device.vk} {
         active = this;
         native.vk.vkCreateCommandPool = create_command;
@@ -68,6 +69,7 @@ struct SubmissionPoolProbe {
         native.vk.vkCreateDescriptorPool = create_descriptor;
         native.vk.vkDestroyDescriptorPool = destroy_descriptor;
         native.vk.vkResetDescriptorPool = reset_descriptor;
+        native.vk.vkAllocateDescriptorSets = allocate_descriptors;
         native.vk.vkCreateQueryPool = create_query;
         native.vk.vkDestroyQueryPool = destroy_query;
     }
@@ -79,6 +81,7 @@ struct SubmissionPoolProbe {
         native.vk.vkCreateDescriptorPool = original.vkCreateDescriptorPool;
         native.vk.vkDestroyDescriptorPool = original.vkDestroyDescriptorPool;
         native.vk.vkResetDescriptorPool = original.vkResetDescriptorPool;
+        native.vk.vkAllocateDescriptorSets = original.vkAllocateDescriptorSets;
         native.vk.vkCreateQueryPool = original.vkCreateQueryPool;
         native.vk.vkDestroyQueryPool = original.vkDestroyQueryPool;
         active = nullptr;
@@ -132,6 +135,11 @@ struct SubmissionPoolProbe {
         auto result = active->original.vkCreateQueryPool(device, info, allocator, pool);
         if (result == VK_SUCCESS) ++active->query_creates;
         return result;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL allocate_descriptors(
+        VkDevice device, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *sets) {
+        const auto result = active->next_descriptor_result.exchange(VK_SUCCESS);
+        return result == VK_SUCCESS ? active->original.vkAllocateDescriptorSets(device, info, sets) : result;
     }
     static VKAPI_ATTR void VKAPI_CALL destroy_query(
         VkDevice device, VkQueryPool pool, const VkAllocationCallbacks *allocator) {
@@ -287,6 +295,21 @@ void submission_context_reuse(Device device) {
         check(probe.descriptor_resets > 0, "retirement did not reset descriptor pools");
         check(probe.query_creates == (device.capabilities().gpu_timing ? 1u : 0u) &&
                   probe.query_destroys == 0, "sequential submissions did not reuse timestamp queries");
+        for (auto failure : {VK_ERROR_OUT_OF_POOL_MEMORY, VK_ERROR_FRAGMENTED_POOL}) {
+            const auto pools_before = probe.descriptor_creates.load();
+            probe.next_descriptor_result = failure;
+            CommandEncoder commands;
+            require(commands.dispatch(fill_pipeline(output), 1u));
+            auto failed = stream.submit(std::move(commands));
+            check(!failed, "descriptor allocation failure was hidden by a new pool");
+            check(probe.descriptor_creates == pools_before, "failed allocation retried with a new pool");
+
+            CommandEncoder recovery;
+            require(recovery.dispatch(fill_pipeline(output), 1u));
+            auto readback = require(recovery.download(output));
+            require(require(stream.submit(std::move(recovery))).wait());
+            check(require(readback.wait())[0] == 17u, "stream did not recover after descriptor failure");
+        }
     }
     check(probe.command_destroys == probe.command_creates &&
               probe.descriptor_destroys == probe.descriptor_creates &&

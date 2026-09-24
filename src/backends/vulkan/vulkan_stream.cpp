@@ -89,9 +89,7 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
             if (context) {
                 std::scoped_lock lock{queue->mutex};
                 if (queue->idle_count < Queue::max_idle_contexts) {
-                    context->next = std::move(queue->idle);
-                    queue->idle = std::move(context);
-                    ++queue->idle_count;
+                    queue->idle[queue->idle_count++] = std::move(context);
                 }
             }
             // A saturated cache discards excess storage outside queue->mutex:
@@ -132,15 +130,11 @@ VulkanStream::enqueue(detail::CommandList commands) {
             throw Failure{error("Vulkan timeline exhausted")};
         {
             std::scoped_lock queue_lock{_queue->mutex};
-            if (_queue->idle) {
-                work->context = std::move(_queue->idle);
-                _queue->idle = std::move(work->context->next);
-                --_queue->idle_count;
-            }
+            if (_queue->idle_count)
+                work->context = std::move(_queue->idle[--_queue->idle_count]);
         }
         if (!work->context) {
-            work->context = std::make_unique<SubmissionContext>();
-            work->context->native = _native;
+            work->context = std::make_unique<SubmissionContext>(_native);
             work->context->initialize();
         }
         auto &context = *work->context;

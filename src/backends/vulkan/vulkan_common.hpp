@@ -19,6 +19,7 @@
 #include <runes/vulkan.hpp>
 #include <runes/codegen/spirv.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -194,8 +195,7 @@ struct SubmissionContext {
     VkCommandBuffer command_buffer{};
     VkQueryPool queries{};
     std::vector<DescriptorPool> descriptor_pools;
-    // Intrusive idle list: recycling after submission must not allocate.
-    std::unique_ptr<SubmissionContext> next;
+    explicit SubmissionContext(std::shared_ptr<NativeDevice> device) : native{std::move(device)} {}
     void initialize();
     void reset();
     VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout,
@@ -243,7 +243,8 @@ class VulkanStream final : public detail::StreamImpl {
         // Bound idle storage after a burst; in-flight contexts remain owned by
         // their submissions. The worker keeps this state alive through detach.
         static constexpr std::size_t max_idle_contexts = 8;
-        std::unique_ptr<SubmissionContext> idle;
+        // Fixed storage keeps recycling allocation-free.
+        std::array<std::unique_ptr<SubmissionContext>, max_idle_contexts> idle;
         std::size_t idle_count{};
         bool stopping{false};
     };
