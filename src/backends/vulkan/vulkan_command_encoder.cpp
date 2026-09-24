@@ -4,6 +4,11 @@
 
 namespace runes::vulkan {
 NativeSubmission::~NativeSubmission() {
+    if (!native) return;
+    // Keep retirement from overlapping command recording/submission on the host.
+    // NVIDIA 616.64 can stall in vkDestroyCommandPool after the timeline has
+    // advanced past this submission when the next batch is submitted concurrently.
+    std::scoped_lock lock{native->submit_mutex};
     if (queries)
         native->vk.vkDestroyQueryPool(native->device, queries, nullptr);
     for (auto p : descriptor_pools)

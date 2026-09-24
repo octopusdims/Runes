@@ -2,6 +2,7 @@
 #include "../src/backends/vulkan/vulkan_common.hpp"
 #include <runes/graphics/raster_shader.hpp>
 #include <bit>
+#include <future>
 #include <iostream>
 #include <set>
 
@@ -106,6 +107,37 @@ void staging_padding(Device device) {
             check(mapped[i] == (i < size ? std::byte{0xa5} : std::byte{0}),
                   "staging payload or transfer padding was not initialized");
     }
+}
+
+void concurrent_retirement(Device device) {
+    Kernel1D increment = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, input.read(i) + 1u);
+    };
+    auto pipeline = require(device.compile(increment));
+    auto producer = [&](unsigned offset) {
+        auto stream = require(device.create_stream());
+        auto input = device.create_buffer<std::uint32_t>(4);
+        auto output = device.create_buffer<std::uint32_t>(4);
+        for (unsigned batch = 0; batch < 512; ++batch) {
+            const std::array<std::uint32_t, 4> values{offset + batch, batch, offset, 0};
+            CommandEncoder commands;
+            require(commands.upload(input, std::span{values}));
+            require(commands.dispatch(pipeline(input, output), 4u));
+            auto readback = require(commands.download(output));
+            require(require(stream.submit(std::move(commands))).wait());
+            const auto actual = require(readback.wait());
+            for (unsigned i = 0; i < values.size(); ++i)
+                check(actual[i] == values[i] + 1u, "concurrent submission/retirement changed readback");
+            // Reuse the stream immediately after completion, while its worker
+            // may still be retiring the previous batch's native command pool.
+        }
+        require(stream.synchronize());
+    };
+    auto first = std::async(std::launch::async, producer, 1000u);
+    auto second = std::async(std::launch::async, producer, 2000u);
+    first.get();
+    second.get();
 }
 
 std::vector<std::uint32_t> partial_groups(Device device) {
@@ -334,6 +366,7 @@ int main() {
         auto device = std::move(*selected);
         empty_texture_transfers(device);
         staging_padding(device);
+        concurrent_retirement(device);
         check(partial_groups(device) == partial_groups(interpreter::create_device()),
               "3D partial workgroups or multiple barriers differ from Interpreter");
         constants_and_layout(device);
