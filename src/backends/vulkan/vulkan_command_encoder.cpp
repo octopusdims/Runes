@@ -3,11 +3,11 @@
 #include <cstring>
 
 namespace runes::vulkan {
-NativeSubmission::~NativeSubmission() {
+SubmissionContext::~SubmissionContext() {
     if (!native) return;
-    // Keep retirement from overlapping command recording/submission on the host.
-    // NVIDIA 616.64 can stall in vkDestroyCommandPool after the timeline has
-    // advanced past this submission when the next batch is submitted concurrently.
+    // Serialize actual pool destruction with recording/submission. Local stalls
+    // were observed here after GPU completion; their driver-internal cause is
+    // not established.
     std::scoped_lock lock{native->submit_mutex};
     if (queries)
         native->vk.vkDestroyQueryPool(native->device, queries, nullptr);
@@ -15,6 +15,10 @@ NativeSubmission::~NativeSubmission() {
         native->vk.vkDestroyDescriptorPool(native->device, p, nullptr);
     if (pool)
         native->vk.vkDestroyCommandPool(native->device, pool, nullptr);
+}
+NativeSubmission::~NativeSubmission() {
+    // Invalidate recorded references before releasing the referenced resources.
+    context.reset();
 }
 void VulkanCommandEncoder::buffer(VulkanBuffer &b, VkPipelineStageFlags2 stage, VkAccessFlags2 access) {
     _resources.buffer(b, {stage, access});
@@ -56,11 +60,12 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
     pool_create.maxSets = 1;
     pool_create.poolSizeCount = static_cast<unsigned>(sizes.size());
     pool_create.pPoolSizes = sizes.data();
-    work.descriptor_pools.reserve(work.descriptor_pools.size() + 1);
+    auto &pools = work.context->descriptor_pools;
+    pools.reserve(pools.size() + 1);
     VkDescriptorPool pool{};
     check(native().vk.vkCreateDescriptorPool(native().device, &pool_create, nullptr, &pool),
           "create descriptor pool");
-    work.descriptor_pools.push_back(pool);
+    pools.push_back(pool);
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = pool;
     alloc.descriptorSetCount = 1;

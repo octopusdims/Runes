@@ -181,13 +181,20 @@ struct PendingReadback {
     std::shared_ptr<VulkanBuffer> staging;
     std::shared_ptr<detail::ReadbackState> result;
 };
-struct NativeSubmission {
+// Native recording storage has a different lifetime from one submission's
+// completion, dependencies and retained resources.
+struct SubmissionContext {
     std::shared_ptr<NativeDevice> native;
-    detail::CommandList commands;
     VkCommandPool pool{};
     VkCommandBuffer command_buffer{};
     VkQueryPool queries{};
     std::vector<VkDescriptorPool> descriptor_pools;
+    ~SubmissionContext();
+};
+struct NativeSubmission {
+    std::shared_ptr<NativeDevice> native;
+    detail::CommandList commands;
+    std::unique_ptr<SubmissionContext> context;
     std::vector<std::shared_ptr<void>> retained;
     std::vector<PendingReadback> readbacks;
     std::vector<VkSemaphoreSubmitInfo> waits, signals;
@@ -205,7 +212,7 @@ class VulkanCommandEncoder {
     NativeSubmission &work;
     explicit VulkanCommandEncoder(NativeSubmission &w) : work{w} {}
     NativeDevice &native() { return *work.native; }
-    VkCommandBuffer cb() const { return work.command_buffer; }
+    VkCommandBuffer cb() const { return work.context->command_buffer; }
     void buffer(VulkanBuffer &b, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
     void texture(VulkanTexture &t, VkImageLayout layout, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
     void commit();

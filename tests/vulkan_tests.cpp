@@ -1,10 +1,12 @@
 #include "backend_device.hpp"
 #include "../src/backends/vulkan/vulkan_common.hpp"
 #include <runes/graphics/raster_shader.hpp>
+#include <atomic>
 #include <bit>
 #include <future>
 #include <iostream>
 #include <set>
+#include <thread>
 
 using namespace runes;
 namespace {
@@ -232,6 +234,59 @@ struct EncodingFailure : detail::ExtensionCommand {
             Error{.code = ErrorCode::execution_failed, .message = "intentional encoding failure"});
     }
 };
+struct RetirementGate {
+    std::promise<void> reached;
+    std::promise<void> release;
+    std::shared_future<void> resume{release.get_future().share()};
+    std::atomic<bool> opened{false};
+    std::atomic<bool> timed_out{false};
+    void open() {
+        if (!opened.exchange(true)) release.set_value();
+    }
+};
+struct ReleaseRetirementGate {
+    std::shared_ptr<RetirementGate> gate;
+    ~ReleaseRetirementGate() { gate->open(); }
+};
+struct RetirementMarker : detail::ExtensionCommand {
+    std::shared_ptr<RetirementGate> gate;
+    explicit RetirementMarker(std::shared_ptr<RetirementGate> g) : gate{std::move(g)} {}
+    ~RetirementMarker() override {
+        gate->reached.set_value();
+        gate->timed_out = gate->resume.wait_for(std::chrono::seconds{10}) != std::future_status::ready;
+    }
+    std::vector<detail::ResourceUsage> resource_usages() const override { return {}; }
+    std::expected<void, Error> validate(DeviceId) const override { return {}; }
+    std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+};
+void retirement_before_completion(Device device) {
+    auto stream = require(device.implementation()->create_stream());
+    std::weak_ptr<detail::StreamImpl> weak_stream = stream;
+    auto gate = std::make_shared<RetirementGate>();
+    ReleaseRetirementGate release_on_exit{gate};
+    auto reached = gate->reached.get_future();
+    detail::CommandList commands;
+    commands.commands.push_back(std::make_shared<RetirementMarker>(gate));
+    auto completion = require(stream->enqueue(std::move(commands)));
+    check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
+          "submission did not release command ownership during retirement");
+    check(!completion->ready(), "completion was published before submission resources were retired");
+
+    auto notified = std::make_shared<std::promise<bool>>();
+    auto finished = notified->get_future();
+    const auto caller = std::this_thread::get_id();
+    completion->on_complete([owner = std::move(stream), weak_stream, gate, notified, caller](auto status) mutable {
+        // The retirement gate guarantees registration precedes publication, so
+        // releasing this last handle exercises destruction on the worker itself.
+        const bool worker_callback = std::this_thread::get_id() != caller;
+        owner.reset();
+        notified->set_value(status && worker_callback && weak_stream.expired() && !gate->timed_out);
+    });
+    gate->open();
+    check(finished.wait_for(std::chrono::seconds{5}) == std::future_status::ready && finished.get(),
+          "completion callback could not release the last stream handle on its worker");
+    require(completion->wait());
+}
 void rollback_and_reentrancy(Device device) {
     auto stream = require(device.create_stream());
     auto texture = device.create_texture2d<float4>(2, 2);
@@ -372,6 +427,7 @@ int main() {
         constants_and_layout(device);
         atomic_effects(device);
         read_only_dependencies(device);
+        retirement_before_completion(device);
         rollback_and_reentrancy(device);
         pipeline_resource_limits(device);
         initial_workgroup(device);
