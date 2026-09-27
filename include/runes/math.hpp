@@ -4,6 +4,7 @@
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
 #include <runes/math/matrix.hpp>
+#include <runes/math/polynomial.hpp>
 
 namespace runes {
 using dsl::min;
@@ -30,4 +31,5 @@ using dsl::isfinite;
 using dsl::next_float_up;
 using dsl::next_float_down;
 using dsl::nextafter;
+using dsl::horner;
 } // namespace runes

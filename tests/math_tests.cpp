@@ -503,6 +503,37 @@ void snapshots(Device &device) {
     const std::array expected{2.f, std::sqrt(17.f), 1.f, 2.f, 3.f, std::sqrt(10.f)};
     for (std::size_t k = 0; k < expected.size(); ++k) { near(values[k], expected[k], "math snapshot/callable/loop"); }
 }
+void polynomial_values(Device &device) {
+    constexpr std::array coefficients{1.f, 2.f, 3.f};
+    Kernel1D kernel = [coefficients](BufferWrite<float> output) {
+        Float x = 2.f;
+        auto value = horner(x, coefficients);
+        x = 3.f;
+        output.write(0u, value);
+        output.write(1u, horner(x, coefficients));
+        output.write(2u, horner(x + 1.f, coefficients));
+        output.write(3u, horner(x, std::array{7.f}));
+    };
+    check(!kernel.build_error(), "Horner expression failed to record");
+    std::size_t declarations = 0, assignments = 0;
+    for (const auto &block : kernel.ir_function().blocks) {
+        for (const auto &statement : block.statements) {
+            declarations += statement.kind == ir::StatementKind::declare_local;
+            assignments += statement.kind == ir::StatementKind::assign_local;
+        }
+    }
+    // x, four polynomial results and the x+1 argument are the only locals.
+    check(declarations == 6 && assignments == 1, "Horner emitted intermediate locals");
+    auto output = device.create_buffer<float>(4);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u, 1u));
+    auto submitted = require(device.submit(std::move(commands)));
+    require(submitted.wait());
+    auto values = require(output.download());
+    constexpr std::array expected{17.f, 34.f, 57.f, 7.f};
+    for (std::size_t j = 0; j < expected.size(); ++j) near(values[j], expected[j], "Horner values and snapshots");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -529,6 +560,7 @@ int main(int argc, char **argv) {
         determinant_values<4>(*device);
         vector_values(*device);
         snapshots(*device);
+        polynomial_values(*device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
