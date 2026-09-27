@@ -240,6 +240,12 @@ template<typename X, typename Y, typename Z>
                                                  std::forward<Z>(z));
 }
 
+template<typename X, typename Y, typename Z, typename W>
+[[nodiscard]] Var<uint4> make_uint4(X &&x, Y &&y, Z &&z, W &&w) {
+    return detail::make_vector<std::uint32_t, 4>(std::forward<X>(x), std::forward<Y>(y),
+                                               std::forward<Z>(z), std::forward<W>(w));
+}
+
 template<typename... Columns>
     requires(sizeof...(Columns) == 2u)
 [[nodiscard]] Var<float2x2> make_float2x2(Columns &&...columns) {

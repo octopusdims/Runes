@@ -100,7 +100,7 @@ between signed and unsigned 32-bit integers preserve the bit pattern.
 
 Vector and matrix helpers are in `runes::dsl`:
 
-- `make_vector<Scalar, N>`, `make_float2/3/4`, `make_uint2/3` construct vectors.
+- `make_vector<Scalar, N>`, `make_float2/3/4`, `make_uint2/3/4` construct vectors.
 - `make_float2x2/3x3/4x4` construct matrices from column vectors.
 - `extract<I>(vector)` extracts a scalar; `extract<I>(matrix)` extracts a column.
 
