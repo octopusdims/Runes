@@ -138,12 +138,34 @@ void per_lane_loop_budget(Device &device) {
     check(require(out.download()) == std::vector<std::uint32_t>{1,1,1},
           "loop iteration budget leaked between lane invocations");
 }
+
+void leaf_reads_follow_assignments(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        UInt id = dispatch_id().x;
+        UInt value = id;
+        UInt snapshot = value + value + 3u;
+        for_(5u, [&](UInt) { value = value + 1u; });
+        out.write(id, snapshot + value + value + 7u);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<std::uint32_t>(37);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(out), 37u, 8u));
+        require(require(device.submit(std::move(commands))).wait());
+        auto values = require(out.download());
+        for (unsigned i = 0; i < values.size(); ++i) {
+            check(values[i] == 4u * i + 20u, "leaf reads ignored assignments or leaked across lanes");
+        }
+    }
+}
 }
 int main() {
     try {
         auto device = interpreter::create_device();
         reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
         per_lane_loop_budget(device);
+        leaf_reads_follow_assignments(device);
         std::cout << "interpreter execution contracts passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

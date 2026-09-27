@@ -13,6 +13,12 @@ std::expected<Value, Error> evaluate_node(ir::NodeId, LaneContext &);
 }
 
 std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context) {
+    // Leaves have no effects or child expressions to memoize. Read locals
+    // afresh so assignments between expression evaluations remain visible.
+    const auto kind = context.function->node(id).kind;
+    if (kind == ir::NodeKind::constant || kind == ir::NodeKind::local) {
+        return evaluate_node(id, context);
+    }
     return context.expressions.evaluate(id, [&]() -> std::expected<Value, Error> {
         return evaluate_node(id, context);
     });
