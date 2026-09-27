@@ -1,0 +1,176 @@
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <runes/compute.hpp>
+#include <runes/cpu.hpp>
+#include <runes/interpreter.hpp>
+#include <runes/math.hpp>
+#include <stdexcept>
+
+using namespace runes;
+using namespace runes::dsl;
+
+template <class T> T check(std::expected<T, Error> value) {
+    if (!value)
+        throw std::runtime_error(value.error().describe());
+    return std::move(*value);
+}
+void check(std::expected<void, Error> value) {
+    if (!value)
+        throw std::runtime_error(value.error().describe());
+}
+void require(bool condition, const char *message) {
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+std::vector<float> arithmetic(Device &device) {
+    auto buffer = device.create_buffer<float>(257);
+    auto scale = device.create_uniform(2.5f);
+    Callable<float(float)> polynomial = [](Float x) { return x * x + 3.0f * x + 1.0f; };
+    Kernel1D kernel = [scale, polynomial](BufferWrite<float> out) {
+        UInt id = dispatch_id().x;
+        Float x = cast<float>(id) / 257.0f;
+        Float y = 0.0f;
+        for_(0u, 9u, 1u, [&](UInt i) {
+            if_(i == 4u, [&] { continue_(); });
+            y += polynomial(x) / cast<float>(i + 1u);
+        });
+        UInt step = 0u;
+        while_([&] { return step < 3u; },
+               [&] {
+                   y += sin(x);
+                   step += 1u;
+               });
+        out.write(id, y * scale->value());
+    };
+    auto pipeline = check(device.compile(kernel));
+    auto stream = check(device.default_stream());
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(buffer), 257u, 32u));
+    auto result = check(commands.download(buffer));
+    check(check(stream.submit(std::move(commands))).wait());
+    return check(result.wait());
+}
+
+std::vector<std::uint32_t> barriers(Device &device) {
+    auto output = device.create_buffer<std::uint32_t>(105);
+    Kernel3D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 24> shared;
+        Array<std::uint32_t, 2> privates;
+        const auto d = dispatch_id(), t = thread_id(), g = threadgroup_id();
+        const auto extent = dispatch_size(), size = threadgroup_size();
+        UInt index = (d.z * extent.y + d.y) * extent.x + d.x;
+        UInt local = (t.z * size.y + t.y) * size.x + t.x;
+        UInt saved = index + 13u;
+        privates.write(0u, saved);
+        shared.write(local, index + 1u);
+        threadgroup_barrier();
+        UInt sum = 0u;
+        for_(size.x * size.y * size.z, [&](UInt i) {
+            const auto x = i % size.x, y = i / size.x % size.y, z = i / (size.x * size.y);
+            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
+                    (g.z * size.z + z < extent.z),
+                [&] { sum += shared.read(i); });
+        });
+        threadgroup_barrier();
+        out.write(index, sum + saved + privates.read(0u));
+    };
+    auto pipeline = check(device.compile(kernel));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(output), {7, 5, 3}, {4, 3, 2}));
+    auto result = check(commands.download(output));
+    check(check(device.submit(std::move(commands))).wait());
+    return check(result.wait());
+}
+
+void atomics(Device &device) {
+    auto bins = device.create_buffer<std::uint32_t>(7);
+    check(bins.upload(std::vector<std::uint32_t>(7, 0)));
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> bins) {
+        (void)bins.atomic_fetch_add(dispatch_id().x % 7u, 1u);
+    };
+    auto pipeline = check(device.compile(kernel));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(bins), 100003u, 32u));
+    auto result = check(commands.download(bins));
+    check(check(device.submit(std::move(commands))).wait());
+    auto values = check(result.wait());
+    for (unsigned i = 0; i < 7; ++i)
+        require(values[i] == (100003u + 6u - i) / 7u, "CPU atomic increment lost updates");
+}
+
+void compilation_cache() {
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("runes-cpu-test-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code e;
+            std::filesystem::remove_all(path, e);
+        }
+    } cleanup{directory};
+    auto statistics = std::make_shared<cpu::CompilationStatistics>();
+    auto run = [&](float increment, bool fast_math = false) {
+        auto device = check(cpu::create_device(
+            {.worker_threads = 2, .cache_directory = directory, .statistics = statistics}));
+        Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
+        auto pipeline = check(device.compile(kernel, {.fast_math = fast_math}));
+        auto out = device.create_buffer<float>(1);
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(out), 1u));
+        check(check(device.submit(std::move(commands))).wait());
+        require(check(out.download())[0] == increment, "cache reused a stale kernel");
+    };
+    run(3.0f);
+    const auto compiled = statistics->compilations.load();
+    require(compiled > 0 && statistics->cache_hits == 0, "cold compilation did not compile");
+    run(3.0f);
+    require(statistics->compilations == compiled && statistics->cache_hits > 0,
+            "persistent cache did not hit across devices");
+    run(4.0f);
+    require(statistics->compilations > compiled, "changed IR did not invalidate cache");
+    const auto strict = statistics->compilations.load();
+    run(4.0f, true);
+    require(statistics->compilations > strict, "compiler options did not invalidate cache");
+    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
+        std::ofstream corrupt(entry.path(), std::ios::binary | std::ios::trunc);
+        corrupt << "truncated object";
+    }
+    const auto before = statistics->compilations.load();
+    run(3.0f);
+    require(statistics->compilations > before, "corrupt cache entry was not recompiled");
+}
+
+int main() {
+    try {
+        auto reference = interpreter::create_device();
+        auto cpu = check(cpu::create_device({.worker_threads = 4}));
+        auto expected = arithmetic(reference), actual = arithmetic(cpu);
+        for (std::size_t i = 0; i < actual.size(); ++i)
+            require(std::abs(actual[i] - expected[i]) < 2e-5f,
+                    "LLVM arithmetic differs from Interpreter");
+        require(barriers(cpu) == barriers(reference),
+                "CPU barrier/private/shared state differs from Interpreter");
+        atomics(cpu);
+        compilation_cache();
+        auto output = cpu.create_buffer<std::uint32_t>(65);
+        Kernel1D invalid = [](BufferWrite<std::uint32_t> out) {
+            out.write(dispatch_id().x + 65u, def(1u));
+        };
+        auto bad_pipeline = check(cpu.compile(invalid));
+        CommandEncoder commands;
+        check(commands.dispatch(bad_pipeline(output), 1u));
+        auto submission = check(check(cpu.default_stream()).submit(std::move(commands)));
+        auto failed = submission.wait();
+        require(!failed && failed.error().code == ErrorCode::out_of_bounds,
+                "CPU bounds check missing");
+        std::cout << "LLVM CPU arithmetic, partial groups and bounds checks passed\n";
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

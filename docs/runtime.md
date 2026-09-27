@@ -15,6 +15,9 @@ a Metal device is unavailable. `Device::valid()`, `id()`, `name()`, and
 threadgroup dimensions, total threads, shared memory, partial groups, native
 graphics, presentation, GPU timing and native ray tracing.
 
+`cpu::create_device()` returns `std::expected<Device, Error>`; its
+[options and execution model](backends.md#llvm-cpu-backend) are backend-specific.
+
 `vulkan::create_device()` returns `std::expected<Device, Error>`; see
 [device selection](backends.md#vulkan-device-creation) for feature requirements.
 

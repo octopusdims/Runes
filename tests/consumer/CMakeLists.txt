@@ -5,6 +5,12 @@ find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter D
     OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing)
 
 enable_testing()
+if(RUNES_TEST_CPU)
+    find_package(Runes 0.1 REQUIRED COMPONENTS CPU)
+    add_executable(runes-cpu-consumer cpu.cpp)
+    target_link_libraries(runes-cpu-consumer PRIVATE Runes::CPU)
+    add_test(NAME external.cpu_consumer COMMAND runes-cpu-consumer)
+endif()
 option(RUNES_TEST_DOLLAR_SYNTAX "Test the optional dollar syntax consumer" ON)
 if(RUNES_TEST_DOLLAR_SYNTAX)
     add_executable(runes-consumer main.cpp)

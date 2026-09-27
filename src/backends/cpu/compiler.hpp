@@ -1,0 +1,39 @@
+#pragma once
+
+#include <expected>
+#include <runes/error.hpp>
+#include <runes/runtime/rhi/pipeline.hpp>
+
+namespace runes::cpu {
+struct CpuOptions;
+}
+
+namespace runes::cpu::internal {
+
+// Explicit, pointer-only C ABI between generated code and the runtime. Resource
+// storage stays owned by the command list until its completion is published.
+struct Invocation {
+    void **buffers;
+    std::uint64_t *counts;
+    std::uint64_t *strides;
+    std::uint32_t ids[15]; // global, dispatch, local, group, group-size
+    std::uint32_t *locals;
+    std::uint32_t *private_memory;
+    std::uint32_t *shared_memory;
+    std::uint32_t *status;
+};
+using Entry = void (*)(Invocation *);
+void sample_level(Invocation *, unsigned texture, unsigned sampler, float u, float v, float lod,
+                  float *result) noexcept;
+
+struct NativeProgram {
+    std::shared_ptr<void> executable;
+    std::vector<Entry> segments;
+    std::size_t local_words{}, private_words{}, shared_words{};
+    std::string generated_source;
+};
+
+[[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions,
+                                                          const CpuOptions &);
+
+} // namespace runes::cpu::internal

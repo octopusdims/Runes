@@ -18,6 +18,9 @@ contains a complete executable example.
 | [Backends](backends.md) | Backend capabilities, implementation contracts and extension requirements |
 | [Examples and benchmarks](examples.md) | Runnable examples, benchmark commands, timing definitions and interpretation |
 
+The optional [LLVM CPU backend](backends.md#llvm-cpu-backend) provides native
+host execution; see [its build requirements](build.md#llvm-cpu-dependencies).
+
 ## Finding a contract
 
 | Task | Reference |

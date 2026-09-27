@@ -21,7 +21,7 @@ struct DeviceCapabilities {
 };
 
 namespace detail {
-enum class BackendKind : std::uint8_t { interpreter, metal, custom, vulkan };
+enum class BackendKind : std::uint8_t { interpreter, metal, vulkan, cpu, custom };
 class DeviceImpl;
 } // namespace detail
 

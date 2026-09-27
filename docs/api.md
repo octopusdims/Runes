@@ -17,7 +17,8 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/presentation.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/window.hpp` | Portable windows, input and native surfaces; [contracts](runtime.md#portable-windows) | `Runes::Window` |
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
-| `runes/interpreter.hpp` | Runtime and CPU device factory | `Runes::Interpreter` |
+| `runes/cpu.hpp` | `cpu::create_device(CpuOptions = {})`; [LLVM CPU backend](backends.md#llvm-cpu-backend) | `Runes::CPU` |
+| `runes/interpreter.hpp` | Runtime and Interpreter device factory | `Runes::Interpreter` |
 | `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
 | `runes/vulkan.hpp` | `vulkan::create_device(DeviceOptions = {})`; GPU index and validation options | `Runes::Vulkan` |
 | `runes/codegen/spirv.hpp` | `compile_spirv`, `SpirvArtifact`, descriptor/host layout and specialization reflection | `Runes::CodegenSPIRV` |

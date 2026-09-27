@@ -14,6 +14,7 @@ Each layer corresponds to a [CMake component](build.md#components).
 | CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
 | CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp` |
 | Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter`, `src/execution` |
+| CPU | LLVM IR lowering, host JIT, object cache and worker pool | `src/backends/cpu` |
 | Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
 | Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
 | GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp` |
@@ -44,6 +45,8 @@ graph TD
     Metal --> CodegenMSL
     Vulkan --> Runtime
     Vulkan --> CodegenSPIRV
+    CPU --> Runtime
+    CPU --> LLVM
     Interpreter --> Runtime
     Runtime --> Core
     CodegenMSL --> Core
@@ -272,8 +275,9 @@ The Metal and Vulkan compute compilers combine this hash with
 Vulkan additionally caches native pipelines specialized for each workgroup size.
 Graphics caches use both
 stage hashes, the vertex layout and pipeline state. Expired pipelines can be
-compiled again. There is no process-independent disk cache or cache sharing
-between device instances. The interpreter creates a pipeline containing the
+compiled again. These GPU caches are device-local and are not persisted to disk.
+The [LLVM CPU backend](backends.md#llvm-cpu-backend) has a separate optional
+object cache. The interpreter creates a pipeline containing the
 validated IR and its dump without a native code cache.
 
 ## MSL lowering

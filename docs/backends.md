@@ -4,15 +4,15 @@
 
 ## Capability matrix
 
-| Capability | Interpreter | Metal | Vulkan |
-| --- | --- | --- | --- |
-| Compute DSL execution | Deterministic host evaluation | Generated MSL | Native SPIR-V, specialized workgroups |
-| Device-owned resources | Host bytes | Native buffers, images, samplers | VMA buffers/images, native samplers |
-| Ordered streams / events | Worker queue | Shared-event timeline | Per-stream timeline semaphores |
-| Partial threadgroups | Active lanes | Device dependent | Barrier-separated active-lane segments |
-| Raster execution | Unsupported | Optional Graphics module | Optional Graphics module, dynamic rendering |
-| Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime |
-| GPU timestamps | Absent | Optional command-buffer timing | Optional command-buffer timing |
+| Capability | Interpreter | Metal | Vulkan | LLVM CPU |
+| --- | --- | --- | --- | --- |
+| Compute DSL execution | Deterministic host evaluation | Generated MSL | Native SPIR-V, specialized workgroups | LLVM ORC JIT for the host CPU |
+| Device-owned resources | Host bytes | Native buffers, images, samplers | VMA buffers/images, native samplers | Host allocations |
+| Ordered streams / events | Worker queue | Shared-event timeline | Per-stream timeline semaphores | Ordered commands and shared worker pool |
+| Partial threadgroups | Active lanes | Device dependent | Barrier-separated active-lane segments | Barrier-separated active-lane segments |
+| Raster execution | Unsupported | Optional Graphics module | Optional Graphics module, dynamic rendering | Unsupported |
+| Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime | Unsupported |
+| GPU timestamps | Absent | Optional command-buffer timing | Optional command-buffer timing | Absent |
 
 `DeviceCapabilities` is authoritative for group/shared-memory limits and
 backend capabilities. Metal's `native_graphics` capability describes backend
@@ -62,6 +62,42 @@ commands are unsupported. Resource copies/transfers use their state mutexes;
 applications still need explicit ordering for conflicting cross-stream access.
 The queue drains during stream destruction, with special handling when its
 last reference is released on its own worker thread.
+
+## LLVM CPU backend
+
+Link `Runes::CPU` and include `<runes/cpu.hpp>`.
+See [LLVM build requirements](build.md#llvm-cpu-dependencies).
+
+```cpp
+auto device = runes::cpu::create_device({
+    .worker_threads = 8,
+    .cache_directory = "out/runes-cache"
+});
+```
+
+Device creation returns `std::expected<Device, Error>`. Zero worker threads
+selects the hardware concurrency. An empty cache path disables disk caching.
+`CpuOptions::statistics` optionally records native compilation and cache-hit
+counts for benchmark reporting.
+
+Validated Runes IR is lowered to LLVM IR, optimized at O3, and compiled with
+ORC for the host CPU. Fast math is off unless explicitly requested in
+`CompileOptions`. Buffers, uniforms, vectors, matrices, integer atomics,
+private and shared arrays, structured control flow, and level-zero texture
+reads/writes/sampling are supported. Graphics and ray tracing are not exposed.
+
+A device owns a persistent worker pool. Workgroups run concurrently; lanes
+within a group execute in barrier-separated segments. Locals, private arrays,
+and each lane's loop budget survive barriers. Scratch allocations are reused
+by pool workers. Streams retain command resources until completion and honor
+explicit dependencies. Dispatches from concurrent streams share the pool and
+are scheduled one dispatch at a time.
+
+The object cache key contains lowered IR, target triple and CPU features,
+LLVM version, compiler options, optimization policy, and the backend ABI.
+Resource addresses are runtime bindings. Entries include a checksum;
+truncated or corrupt entries trigger compilation. Only use a cache directory
+you control, since its contents are native executable code.
 
 ## Metal implementation
 
@@ -358,4 +394,4 @@ Use the new backend's actual execution path in these scenarios; a mock
 presentation test or skipped GPU case does not establish native correctness.
 Compiler/frontend limits apply across backends. The current implementation has
 no CUDA backend, dynamic plugins, inter-device copy, public memory-pool API,
-asynchronous compiler service or persistent pipeline cache.
+asynchronous compiler service or persistent GPU pipeline cache.

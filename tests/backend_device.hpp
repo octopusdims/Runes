@@ -1,5 +1,8 @@
 #pragma once
 #include <runes/interpreter.hpp>
+#ifdef RUNES_TEST_CPU
+#include <runes/cpu.hpp>
+#endif
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
 #endif
@@ -13,6 +16,9 @@ namespace runes::tests {
 inline std::expected<Device, Error> create_device(std::string_view backend) {
     if (backend == "--interpreter" || backend.empty())
         return interpreter::create_device();
+#ifdef RUNES_TEST_CPU
+    if (backend == "--cpu") return cpu::create_device({.worker_threads = 4});
+#endif
 #ifdef RUNES_TEST_METAL
     if (backend == "--metal")
         return metal::create_device();

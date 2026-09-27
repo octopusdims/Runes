@@ -85,12 +85,25 @@ License notices are retained in `third_party/licenses` and installed under
 any Vulkan dependencies. Graphics can be disabled independently, including when
 building Vulkan presentation and the fractal window.
 
+## LLVM CPU dependencies
+
+Configure with `RUNES_ENABLE_CPU=ON` and `LLVM_DIR` pointing to the CMake
+package directory of LLVM 22.x. Link `Runes::CPU` and include `<runes/cpu.hpp>`.
+The backend is independent of Vulkan, Metal, graphics, and the Interpreter.
+
+On Windows, use the same MSVC runtime as the LLVM distribution. The official
+22.1.8 development archive uses the static release CRT; configure Release
+with `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`. For distributions with a
+stale DIA library path, Runes searches the selected Visual Studio DIA SDK;
+`RUNES_DIAGUIDS_LIBRARY` can explicitly select the installed library.
+
 ## CMake options
 
 These are the project-defined build options:
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `RUNES_ENABLE_CPU` | `OFF` | Build the LLVM 22 JIT backend; requires `LLVM_DIR` |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
@@ -139,6 +152,7 @@ with `find_package`. The matching build option controls optional components.
 | `Window` | `runes/window.hpp` | Core, GLFW and Threads; optional native windows and events, with no graphics context |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
+| `CPU` | `runes/cpu.hpp` | Runtime and LLVM 22; native host execution with an optional object cache |
 | `Interpreter` | `runes/interpreter.hpp` | Runtime; CPU execution |
 | `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL, Apple frameworks, GraphicsCore and RayTracing when their modules are built |
 | `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA, GraphicsCore and RayTracing when their modules are built |
@@ -287,3 +301,10 @@ checks a Window-only consumer, presentation with installed native backends, and
 Core/Interpreter with GLFW discovery disabled.
 Native tests require a desktop session. On Linux run `runes-window-tests x11`
 and `runes-window-tests wayland` in the corresponding sessions.
+
+### LLVM CPU validation
+
+```sh
+cmake --build build --config Release
+ctest --test-dir build -C Release -R 'runes.(cpu$|.*\.cpu$)' --output-on-failure
+```
