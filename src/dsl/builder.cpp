@@ -537,9 +537,9 @@ BuiltinUInt3 builtin3(ir::NodeKind kind, const std::source_location &where) {
     auto &builder = detail::FunctionBuilder::current();
     const auto location = SourceLocation::current(where);
     return BuiltinUInt3{
-        .x = Expr<std::uint32_t>{builder, builder.builtin(kind, 0, location)},
-        .y = Expr<std::uint32_t>{builder, builder.builtin(kind, 1, location)},
-        .z = Expr<std::uint32_t>{builder, builder.builtin(kind, 2, location)},
+        .x = detail::adopt_value<std::uint32_t>(builder, builder.builtin(kind, 0, location)),
+        .y = detail::adopt_value<std::uint32_t>(builder, builder.builtin(kind, 1, location)),
+        .z = detail::adopt_value<std::uint32_t>(builder, builder.builtin(kind, 2, location)),
     };
 }
 

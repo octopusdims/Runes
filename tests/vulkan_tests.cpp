@@ -342,15 +342,15 @@ std::vector<std::uint32_t> partial_groups(Device device) {
         const auto index = (d.z * extent.y + d.y) * extent.x + d.x;
         shared.write(local, index + 1u);
         threadgroup_barrier();
-        UInt sum = 0u;
+        Var<std::uint32_t> sum = 0u;
         for_(size.x * size.y * size.z, [&](auto i) {
             const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
             if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
                     (g.z * size.z + z < extent.z),
-                [&] { sum += shared.read(i); });
+                [&] { sum.store(sum.load() + shared.read(i)); });
         });
         threadgroup_barrier();
-        shared.write(local, sum + local);
+        shared.write(local, sum.load() + local);
         threadgroup_barrier();
         out.write(index, shared.read(local) + size.x * 1000u + size.y * 100u + size.z * 10u);
     };

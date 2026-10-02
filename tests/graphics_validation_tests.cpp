@@ -60,19 +60,19 @@ void require_error(std::expected<void, Error> result, ErrorCode code, const char
 
 void branch_condition_codegen() {
     const auto record = [](auto buffer) {
-        UInt value = 1u, result = 0u;
-        if_else(value == 1u, [&] { result = 1u; }, [&] { result = 2u; });
-        auto assigned = def(true);
-        if_(assigned, [&] { assigned = false; });
+        Var<std::uint32_t> value = 1u, result = 0u;
+        if_else(value.load() == 1u, [&] { result.store(1u); }, [&] { result.store(2u); });
+        Var<bool> assigned = def(true);
+        if_(assigned.load(), [&] { assigned.store(false); });
         for_(2u, [&](auto index) {
-            UInt reset;
-            result += reset;
-            reset = 17u;
+            Var<std::uint32_t> reset;
+            result.store(result.load() + (reset.load()));
+            reset.store(17u);
             if_(index == 0u, [&] { continue_(); });
             const auto previous = buffer.atomic_fetch_add(0u, 1u);
-            result += previous;
+            result.store(result.load() + (previous));
         });
-        return result;
+        return result.load();
     };
     const auto check_source = [](const ir::Function &function, std::string_view source) {
         std::vector<ir::NodeId> conditions;

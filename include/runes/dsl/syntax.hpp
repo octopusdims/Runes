@@ -3,7 +3,7 @@
 #include <runes/dsl/detail/resource_parameter.hpp>
 #include <runes/buffer/access.hpp>
 #include <runes/compute/builtin.hpp>
-#include <runes/dsl/expr.hpp>
+#include <runes/dsl/value.hpp>
 #include <runes/compute/kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
@@ -26,7 +26,8 @@ using dsl::BufferRead;
 using dsl::BufferReadWrite;
 using dsl::BufferWrite;
 using dsl::Callable;
-using dsl::Expr;
+using dsl::Value;
+using dsl::Var;
 using dsl::Float;
 using dsl::Float2;
 using dsl::Float3;
@@ -50,6 +51,8 @@ using dsl::UInt3;
 using dsl::UInt4;
 using dsl::Uniform;
 using dsl::def;
+using dsl::load;
+using dsl::store;
 using dsl::cast;
 using dsl::bitcast;
 using dsl::Ray;

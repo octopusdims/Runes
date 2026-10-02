@@ -13,7 +13,7 @@ template<DslPrimitive... T> struct callable_struct<Struct<T...>> : std::true_typ
     template<std::size_t... I>
     static Struct<T...> wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes,
                                std::index_sequence<I...>) {
-        return Struct<T...>{Expr<T>{builder, nodes[I]}...};
+        return Struct<T...>{adopt_value<T>(builder, nodes[I])...};
     }
     static Struct<T...> wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes) {
         return wrap(builder, nodes, std::index_sequence_for<T...>{});

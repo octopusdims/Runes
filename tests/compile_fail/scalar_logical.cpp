@@ -1,2 +1,2 @@
 #include <runes/dsl.hpp>
-void invalid(runes::Bool &a, runes::Bool &b) { (void)(a && b); }
+void invalid(runes::Var<bool> &a, runes::Var<bool> &b) { (void)(a.load() && b.load()); }

@@ -53,12 +53,12 @@ void expression_and_control_flow() {
                          BufferWrite<float> output) {
         const auto i = dispatch_id().x;
         if_(i < output.size(), [&] {
-            Float value = a.read(i) * b.read(i) + 1.0f;
+            Var<float> value = a.read(i) * b.read(i) + 1.0f;
             for_(0u, 2u, [&](auto j) {
                 (void)j;
-                value += 0.0f;
+                value.store(value.load() + (0.0f));
             });
-            output.write(i, value);
+            output.write(i, value.load());
         });
     };
 
@@ -93,16 +93,16 @@ void stable_hashing() {
 
 void full_control_flow() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt value = 0u;
-        while_([&] { return value < 10u; }, [&] {
-            value += 1u;
-            if_(value == 2u, [&] { continue_(); });
-            if_(value == 5u, [&] { break_(); });
+        Var<std::uint32_t> value = 0u;
+        while_([&] { return value.load() < 10u; }, [&] {
+            value.store(value.load() + (1u));
+            if_(value.load() == 2u, [&] { continue_(); });
+            if_(value.load() == 5u, [&] { break_(); });
         });
-        if_else(value < 5u,
+        if_else(value.load() < 5u,
                 [&] { output.write(def(0u), 1u); },
                 [&] {
-                    if_else(value == 5u,
+                    if_else(value.load() == 5u,
                             [&] { output.write(def(0u), 2u); },
                             [&] { output.write(def(0u), 3u); });
                 });
@@ -117,18 +117,18 @@ void full_control_flow() {
 
 void standard_builder_control_flow() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt value = 0u;
+        Var<std::uint32_t> value = 0u;
         for_(1u, 5u, [&](auto i) {
             if_else(i < 3u,
-                    [&] { value += i; },
-                    [&] { value += 1u; });
+                    [&] { value.store(value.load() + (i)); },
+                    [&] { value.store(value.load() + (1u)); });
         });
-        while_([&] { return value < 7u; }, [&] { value += 1u; });
+        while_([&] { return value.load() < 7u; }, [&] { value.store(value.load() + (1u)); });
         loop_([&] {
-            value += 1u;
-            if_(value == 9u, [&] { break_(); });
+            value.store(value.load() + (1u));
+            if_(value.load() == 9u, [&] { break_(); });
         });
-        output.write(def(0u), value);
+        output.write(def(0u), value.load());
     };
 
     auto device = interpreter::create_device();
@@ -190,9 +190,9 @@ void shared_reduction() {
         tile.write(local, input.read(dispatch_id().x));
         threadgroup_barrier();
         if_(local == 0u, [&] {
-            UInt sum = 0u;
-            for_(4u, [&](auto i) { sum += tile.read(i); });
-            output.write(threadgroup_id().x, sum);
+            Var<std::uint32_t> sum = 0u;
+            for_(4u, [&](auto i) { sum.store(sum.load() + tile.read(i)); });
+            output.write(threadgroup_id().x, sum.load());
         });
     };
     auto device = interpreter::create_device();
@@ -263,25 +263,25 @@ void texture_convolution() {
     Kernel2D blur = [](TextureRead<float4> source, TextureWrite<float4> target) {
         const auto id = dispatch_id();
         const auto extent = source.size();
-        Float4 sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
+        Var<runes::float4> sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
         for (std::int32_t dy = -1; dy <= 1; ++dy) {
             for (std::int32_t dx = -1; dx <= 1; ++dx) {
-                Int x = cast<std::int32_t>(id.x) + dx;
-                Int y = cast<std::int32_t>(id.y) + dy;
-                if_(x < 0, [&] { x = 0; });
-                if_(y < 0, [&] { y = 0; });
-                if_(x >= cast<std::int32_t>(extent.x), [&] {
-                    x = cast<std::int32_t>(extent.x) - 1;
+                Var<std::int32_t> x = cast<std::int32_t>(id.x) + dx;
+                Var<std::int32_t> y = cast<std::int32_t>(id.y) + dy;
+                if_(x.load() < 0, [&] { x.store(0); });
+                if_(y.load() < 0, [&] { y.store(0); });
+                if_(x.load() >= cast<std::int32_t>(extent.x), [&] {
+                    x.store(cast<std::int32_t>(extent.x) - 1);
                 });
-                if_(y >= cast<std::int32_t>(extent.y), [&] {
-                    y = cast<std::int32_t>(extent.y) - 1;
+                if_(y.load() >= cast<std::int32_t>(extent.y), [&] {
+                    y.store(cast<std::int32_t>(extent.y) - 1);
                 });
-                sum += source.read(dsl::make_uint2(cast<std::uint32_t>(x),
-                                                   cast<std::uint32_t>(y)));
+                sum.store(sum.load() + (source.read(dsl::make_uint2(cast<std::uint32_t>(x.load()),
+                                                   cast<std::uint32_t>(y.load())))));
             }
         }
         target.write(dsl::make_uint2(id.x, id.y),
-                     sum /
+                     sum.load() /
                          float4{9.0f, 9.0f, 9.0f, 9.0f});
     };
     auto device = interpreter::create_device();
@@ -396,7 +396,7 @@ void copy_and_dependencies() {
 
 void dimensions_casts_and_structs() {
     using Pair = Struct<float, float>;
-    Callable<Pair(Expr<float>)> duplicate = [](Expr<float> value) {
+    Callable<Pair(Value<float>)> duplicate = [](Value<float> value) {
         return make_struct(value, value + 1.0f);
     };
     Kernel3D kernel = [duplicate](BufferWrite<float> output) {

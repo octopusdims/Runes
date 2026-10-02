@@ -82,11 +82,11 @@ std::shared_ptr<NativeRasterPipeline> display_pipeline(std::shared_ptr<NativeDev
     using Resources =
         ResourceContract<Resource<"image", TextureRead<float4>>, Resource<"sampler", SamplerRef>>;
     auto vertex = make_vertex_shader<EmptyIO, Output>([](VertexInput<EmptyIO> in, VertexOutput<Output> out) {
-        Float x = -1.0f, y = -1.0f;
-        if_(in.vertex_id() == 1u, [&] { x = 3.0f; });
-        if_(in.vertex_id() == 2u, [&] { y = 3.0f; });
-        out.position(make_float4(x, y, 0.0f, 1.0f));
-        out.set<0>(make_float2((x + 1.0f) * 0.5f, 1.0f - (y + 1.0f) * 0.5f));
+        Var<float> x{-1.0f}, y{-1.0f};
+        if_(in.vertex_id() == 1u, [&] { x.store(3.0f); });
+        if_(in.vertex_id() == 2u, [&] { y.store(3.0f); });
+        out.position(make_float4(x.load(), y.load(), 0.0f, 1.0f));
+        out.set<0>(make_float2((x.load() + 1.0f) * 0.5f, 1.0f - (y.load() + 1.0f) * 0.5f));
     });
     auto fragment = make_fragment_shader<Input, ColorOutput, Resources>(
         [](FragmentInput<Input> in, FragmentOutput<ColorOutput> out, auto resources) {

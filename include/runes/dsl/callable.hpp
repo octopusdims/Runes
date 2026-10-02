@@ -44,7 +44,7 @@ void record_callable_return(FunctionBuilder &builder, Value &&value) {
         static_assert(std::same_as<T, std::remove_cvref_t<Value>>, "Callable Struct return type mismatch");
         builder.return_values(callable_struct<T>::nodes(builder, std::forward<Value>(value)));
     } else {
-        auto expression = as_expr<T>(std::forward<Value>(value));
+        auto expression = as_value<T>(std::forward<Value>(value));
         if (&expression.builder() != &builder) {
             throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                      .message = "Callable return belongs to another recording context"}};
@@ -63,9 +63,10 @@ template<typename Formal, bool = DslPrimitive<native_callable_type_t<Formal>>>
 struct default_callable_definition_argument { using type = native_callable_type_t<Formal>; };
 template<typename Formal>
 struct default_callable_definition_argument<Formal, true> {
-    using value = Var<native_callable_type_t<Formal>>;
+    using value = Value<native_callable_type_t<Formal>>;
     using type = std::conditional_t<std::is_lvalue_reference_v<Formal> &&
-                                       !std::is_const_v<std::remove_reference_t<Formal>>, value &, value>;
+                                       !std::is_const_v<std::remove_reference_t<Formal>>,
+                                    Var<native_callable_type_t<Formal>> &, value>;
 };
 template<typename Definition, typename = void>
 struct has_callable_definition_traits : std::false_type {};
@@ -105,17 +106,19 @@ CallablePlaceholder callable_placeholder(FunctionBuilder &builder) {
         for (auto type : callable_struct<T>::types()) { placeholder.nodes.push_back(builder.add_value_parameter(type, false)); }
     } else {
         static_assert(DslPrimitive<T> && is_dsl_value_v<D>,
-                      "Callable definitions use Var<T>/Expr<T> parameters for native value signatures");
+                      "Callable definitions use Value<T> values and Var<T>& references");
         static_assert(std::same_as<T, dsl_value_type_t<D>>, "Callable value definition type mismatch");
         constexpr bool reference = std::is_lvalue_reference_v<Formal> && !std::is_const_v<std::remove_reference_t<Formal>>;
         static_assert(!reference || (std::is_lvalue_reference_v<Declared> && is_var_v<D> &&
                                      !std::is_const_v<std::remove_reference_t<Declared>>),
                       "Callable reference definitions require mutable Var<T>& parameters");
+        static_assert(reference || is_value_v<D>,
+                      "Callable value definitions require immutable Value<T> parameters");
         auto node = builder.add_value_parameter(ir::type_of<T>(), reference);
         placeholder.nodes.push_back(node);
         if constexpr (std::is_lvalue_reference_v<Declared>) {
-            if constexpr (is_var_v<D>) { placeholder.reference_proxy = std::make_shared<Var<T>>(builder, node); }
-            else { placeholder.reference_proxy = std::make_shared<Expr<T>>(builder, node); }
+            if constexpr (is_var_v<D>) { placeholder.reference_proxy = std::make_shared<Var<T>>(adopt_var<T>(builder, node)); }
+            else { placeholder.reference_proxy = std::make_shared<Value<T>>(adopt_value<T>(builder, node)); }
         }
     }
     return placeholder;
@@ -128,8 +131,8 @@ decltype(auto) callable_definition_argument(FunctionBuilder &builder, CallablePl
     if constexpr (callable_resource_v<T>) { return T{builder, placeholder.resource, std::in_place}; }
     else if constexpr (callable_struct<T>::value) { return callable_struct<T>::wrap(builder, placeholder.nodes); }
     else if constexpr (std::is_lvalue_reference_v<Declared>) { return *static_cast<D *>(placeholder.reference_proxy.get()); }
-    else if constexpr (is_expr_v<D>) { return Expr<T>{builder, placeholder.nodes[0]}; }
-    else { return Var<T>{builder, placeholder.nodes[0]}; }
+    else if constexpr (is_value_v<D>) { return adopt_value<T>(builder, placeholder.nodes[0]); }
+    else { static_assert(is_value_v<D>, "value formals must be Value<T>"); }
 }
 
 template<typename Formal, typename Actual>
@@ -151,13 +154,19 @@ void callable_argument(FunctionBuilder &builder, std::vector<ir::CallArgument> &
             static_assert(is_var_v<Actual> && std::is_lvalue_reference_v<Actual &&> &&
                           !std::is_const_v<std::remove_reference_t<Actual>>,
                           "Callable reference arguments require mutable Var lvalues");
+            if (&actual.builder() != &builder) {
+                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
+                    .message = "Callable reference belongs to another recording context"}};
+            }
+            arguments.push_back({ir::PassingMode::reference, actual.node(), 0});
+        } else {
+            auto expression = as_value<T>(std::forward<Actual>(actual));
+            if (&expression.builder() != &builder) {
+                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
+                    .message = "Callable argument belongs to another recording context"}};
+            }
+            arguments.push_back({ir::PassingMode::value, expression.node(), 0});
         }
-        auto expression = as_expr<T>(std::forward<Actual>(actual));
-        if (&expression.builder() != &builder) {
-            throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                     .message = "Callable argument belongs to another recording context"}};
-        }
-        arguments.push_back({reference ? ir::PassingMode::reference : ir::PassingMode::value, expression.node(), 0});
     }
 }
 
@@ -185,6 +194,9 @@ template<typename Signature> class Callable;
 template<typename R, typename... Args>
 class Callable<R(Args...)> {
     static_assert(!std::is_reference_v<R>, "Callable cannot return a device reference");
+    static_assert(!detail::is_var_v<R>, "Callable returns immutable Values, not mutable Vars");
+    static_assert(((!detail::is_var_v<Args> || std::is_lvalue_reference_v<Args>) && ...),
+                  "Callable Var parameters must be explicit mutable references");
     static_assert(((!std::is_reference_v<Args> ||
                     (std::is_lvalue_reference_v<Args> &&
                      !std::is_const_v<std::remove_reference_t<Args>> &&
@@ -202,8 +214,7 @@ class Callable<R(Args...)> {
         using host_result = decltype(definition(
             detail::callable_definition_argument<std::tuple_element_t<I, declared>, Args>(builder, placeholders[I])...));
         static_assert(!std::is_reference_v<host_result>, "Callable cannot return a device reference");
-        // Direct invocation preserves guaranteed elision for Var value formals;
-        // std::invoke's forwarding step would create an unintended device copy.
+        // Value formals are immutable handles; references alone expose storage.
         if constexpr (std::is_void_v<host_result>) {
             definition(detail::callable_definition_argument<std::tuple_element_t<I, declared>, Args>(builder, placeholders[I])...);
         } else {
@@ -240,6 +251,11 @@ public:
 
     template<typename... Actual> requires(sizeof...(Actual) == sizeof...(Args))
     [[nodiscard]] auto operator()(Actual &&...actual) const {
+        return call_at(std::source_location::current(), std::forward<Actual>(actual)...);
+    }
+
+    template<typename... Actual> requires(sizeof...(Actual) == sizeof...(Args))
+    [[nodiscard]] auto call_at(std::source_location where, Actual &&...actual) const {
         if (_error) { throw detail::BuildFailure{*_error}; }
         if (!_recorded) {
             throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "empty Callable"}};
@@ -247,11 +263,11 @@ public:
         auto &builder = detail::FunctionBuilder::current();
         std::vector<ir::CallArgument> arguments;
         (detail::callable_argument<Args>(builder, arguments, std::forward<Actual>(actual)), ...);
-        auto results = builder.call(_recorded, std::move(arguments), SourceLocation::current());
+        auto results = builder.call(_recorded, std::move(arguments), SourceLocation::current(where));
         using T = detail::native_callable_type_t<R>;
         if constexpr (std::is_void_v<T>) { return; }
         else if constexpr (detail::callable_struct<T>::value) { return detail::callable_struct<T>::wrap(builder, results); }
-        else { return Var<T>{builder, results[0]}; }
+        else { return detail::adopt_value<T>(builder, results[0]); }
     }
 
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }

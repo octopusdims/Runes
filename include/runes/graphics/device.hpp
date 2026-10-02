@@ -149,7 +149,15 @@ public:
                 fragment.captures(), fragment.ir_function(), FR::size, device_id); !validation) {
             return std::unexpected(validation.error());
         }
-        auto compiled = _impl->compile(vertex.ir_ptr(), fragment.ir_ptr(),
+        // Validate the original stage link/layout before removing unreachable
+        // code; optimization must not hide an invalid public graphics contract.
+        if (auto validation = detail::validate_graphics_pipeline(vertex.ir_function(), fragment.ir_function(), layout); !validation)
+            return std::unexpected(validation.error());
+        auto prepared_vertex = ir::prepare_function(vertex.ir_ptr(), {.enabled = descriptor.optimize_ir});
+        if (!prepared_vertex) return std::unexpected(prepared_vertex.error());
+        auto prepared_fragment = ir::prepare_function(fragment.ir_ptr(), {.enabled = descriptor.optimize_ir});
+        if (!prepared_fragment) return std::unexpected(prepared_fragment.error());
+        auto compiled = _impl->compile(std::move(prepared_vertex->function), std::move(prepared_fragment->function),
                                        std::move(layout), descriptor);
         if (!compiled) { return std::unexpected(compiled.error()); }
         return RenderPipeline<Vertex, VR, FR>{std::move(*compiled), vertex.captures(),

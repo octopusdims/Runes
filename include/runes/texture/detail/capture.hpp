@@ -37,7 +37,7 @@ public:
         return proxy.read(std::forward<C>(coordinate), where);
     }
     template<dsl::detail::ResourceValueArgument<uint2> C, typename V>
-        requires(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
+        requires(dsl::detail::is_value_v<V> || std::convertible_to<V, T>)
     void write(C &&coordinate, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_texture<T, ir::Access::write>(_binding, SourceLocation::current(where));
@@ -45,7 +45,7 @@ public:
                     std::forward<V>(value), where);
     }
     template<dsl::detail::ResourceValueArgument<float2> UV, typename L>
-        requires(dsl::detail::is_dsl_value_v<L> || std::convertible_to<L, float>)
+        requires(dsl::detail::is_value_v<L> || std::convertible_to<L, float>)
     [[nodiscard]] auto sample_level(const dsl::SamplerRef &sampler, UV &&uv, L &&lod,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_texture<T, ir::Access::read>(_binding, SourceLocation::current(where));

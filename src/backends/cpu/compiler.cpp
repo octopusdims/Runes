@@ -670,7 +670,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             throw std::runtime_error("invalid CPU LLVM IR: " + invalid);
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi-1;O3;" << LLVM_VERSION_STRING << ';' << target_identity << ';'
+        key << "runes-cpu-abi-1;ir-" << ir::preparation_version << ";opt=" << options.optimize_ir
+            << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity << ';'
             << options.fast_math << ';' << options.initial_threadgroup.x << ','
             << options.initial_threadgroup.y << ',' << options.initial_threadgroup.z << ';';
         module->print(key, nullptr);

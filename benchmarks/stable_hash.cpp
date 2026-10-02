@@ -39,9 +39,9 @@ int main() {
     std::cout << "nodes  text_us/hash  structural_us/hash  speedup\n";
     for (const auto count : {64u, 512u, 4096u}) {
         const Kernel1D kernel = [count](BufferWrite<std::uint32_t> output) {
-            UInt sum = 0u;
-            for (std::uint32_t i = 0; i < count; ++i) { sum += i; }
-            output.write(dispatch_id().x, sum);
+            Var<std::uint32_t> sum = 0u;
+            for (std::uint32_t i = 0; i < count; ++i) { sum.store(sum.load() + (i)); }
+            output.write(dispatch_id().x, sum.load());
         };
         if (kernel.build_error()) {
             throw std::runtime_error{kernel.build_error()->describe()};

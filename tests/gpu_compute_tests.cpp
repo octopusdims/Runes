@@ -101,9 +101,9 @@ int main(int argc, char **argv) {
         shared.write(thread_id().x, input.read(dispatch_id().x));
         threadgroup_barrier();
         if_(thread_id().x == 0u, [&] {
-            UInt sum = 0u;
-            for_(4u, [&](auto i) { sum += shared.read(i); });
-            result.write(threadgroup_id().x, sum);
+            Var<std::uint32_t> sum = 0u;
+            for_(4u, [&](auto i) { sum.store(sum.load() + shared.read(i)); });
+            result.write(threadgroup_id().x, sum.load());
         });
     };
     const std::array<std::uint32_t, 8> rv{1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
@@ -208,25 +208,25 @@ int main(int argc, char **argv) {
     Kernel2D blur = [](TextureRead<float4> input, TextureWrite<float4> result) {
         const auto id = dispatch_id();
         const auto extent = input.size();
-        Float4 sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
+        Var<runes::float4> sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
         for (std::int32_t dy = -1; dy <= 1; ++dy) {
             for (std::int32_t dx = -1; dx <= 1; ++dx) {
-                Int x = cast<std::int32_t>(id.x) + dx;
-                Int y = cast<std::int32_t>(id.y) + dy;
-                if_(x < 0, [&] { x = 0; });
-                if_(y < 0, [&] { y = 0; });
-                if_(x >= cast<std::int32_t>(extent.x), [&] {
-                    x = cast<std::int32_t>(extent.x) - 1;
+                Var<std::int32_t> x = cast<std::int32_t>(id.x) + dx;
+                Var<std::int32_t> y = cast<std::int32_t>(id.y) + dy;
+                if_(x.load() < 0, [&] { x.store(0); });
+                if_(y.load() < 0, [&] { y.store(0); });
+                if_(x.load() >= cast<std::int32_t>(extent.x), [&] {
+                    x.store(cast<std::int32_t>(extent.x) - 1);
                 });
-                if_(y >= cast<std::int32_t>(extent.y), [&] {
-                    y = cast<std::int32_t>(extent.y) - 1;
+                if_(y.load() >= cast<std::int32_t>(extent.y), [&] {
+                    y.store(cast<std::int32_t>(extent.y) - 1);
                 });
-                sum += input.read(dsl::make_uint2(cast<std::uint32_t>(x),
-                                                  cast<std::uint32_t>(y)));
+                sum.store(sum.load() + (input.read(dsl::make_uint2(cast<std::uint32_t>(x.load()),
+                                                  cast<std::uint32_t>(y.load())))));
             }
         }
         result.write(dsl::make_uint2(id.x, id.y),
-                     sum /
+                     sum.load() /
                          float4{9.0f, 9.0f, 9.0f, 9.0f});
     };
     std::array<float4, 9> blur_pixels{};

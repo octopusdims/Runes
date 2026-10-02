@@ -65,12 +65,13 @@ static_assert(accepts_index<short> && accepts_index<unsigned short> && accepts_i
 static_assert(accepts_index<wchar_t> && accepts_index<char8_t> && accepts_index<char16_t> &&
               accepts_index<char32_t> && accepts_index<std::size_t>);
 static_assert(accepts_index<UInt> && accepts_index<const UInt &> &&
-              accepts_index<Expr<U32>> && accepts_index<const Expr<U32> &>);
+              accepts_index<Value<U32>> && accepts_index<const Value<U32> &>);
 enum class IndexEnum : U32 { zero };
 struct ConvertibleIndex { operator U32() const; };
 static_assert(rejects_index<bool> && rejects_index<float> && rejects_index<double> &&
               rejects_index<IndexEnum> && rejects_index<ConvertibleIndex>);
-static_assert(rejects_index<Int> && rejects_index<Expr<std::int32_t>> &&
+static_assert(rejects_index<Var<U32>> && rejects_index<const Var<U32> &>);
+static_assert(rejects_index<Int> && rejects_index<Value<std::int32_t>> &&
               rejects_index<Float> && rejects_index<Bool> && rejects_index<UInt2>);
 static_assert(CanRead<ReadBuffer, int> && !CanWrite<ReadBuffer, int> &&
               !CanAtomic<ReadBuffer, int>);
@@ -103,13 +104,13 @@ constexpr bool accepts_uv = CanTextureSample<TextureRead<float4>, C> &&
         texture->sample_level(sampler, std::forward<C>(uv), 0.0f);
     };
 static_assert(accepts_coordinate<uint2> && accepts_coordinate<UInt2> &&
-              accepts_coordinate<const Expr<uint2> &>);
-static_assert(accepts_uv<float2> && accepts_uv<Float2> && accepts_uv<const Expr<float2> &>);
+              accepts_coordinate<const Value<uint2> &>);
+static_assert(accepts_uv<float2> && accepts_uv<Float2> && accepts_uv<const Value<float2> &>);
 static_assert(!accepts_coordinate<int2> && !accepts_coordinate<float2> &&
               !accepts_coordinate<uint3> && !accepts_coordinate<UInt> &&
-              !accepts_coordinate<Expr<int2>>);
+              !accepts_coordinate<Value<int2>>);
 static_assert(!accepts_uv<uint2> && !accepts_uv<float3> && !accepts_uv<float> &&
-              !accepts_uv<Expr<uint2>>);
+              !accepts_uv<Value<uint2>>);
 static_assert(!CanTextureRead<TextureWrite<float4>, uint2> &&
               !CanTextureWrite<TextureRead<float4>, uint2> &&
               !CanTextureSample<TextureWrite<float4>, float2>);
@@ -230,7 +231,7 @@ void buffers_and_arrays(Device &device) {
         memory.write(0, 10u);
         memory->write(std::uint64_t{1}, 20u);
         UInt index = 0u;
-        Expr<U32> view = index;
+        Value<U32> view = index;
         const auto first = memory.read(index);
         const auto second = memory->read(view);
         memory.write(index, 30u);
@@ -250,13 +251,13 @@ void buffers_and_arrays(Device &device) {
     auto output = device.create_buffer<U32>(7);
     dispatch(device, buffers, memory, output);
     check(require(output.download()) == std::vector<U32>{10, 10, 40, 41, 43, 46, 20},
-          "buffer dot/arrow host/Var/Expr arguments changed reads or atomic effects");
+          "buffer dot/arrow host/Var/Value arguments changed reads or atomic effects");
 
     Kernel1D arrays = [](WriteBuffer output) {
         PrivateArray local;
         SharedArray shared;
         UInt one = 1u, two = 2u;
-        Expr<U32> view = two;
+        Value<U32> view = two;
         local.write(0, 11u);
         local.write(one, 12u);
         local.write(view, 13u);
@@ -274,7 +275,7 @@ void buffers_and_arrays(Device &device) {
     auto array_output = device.create_buffer<U32>(6);
     dispatch(device, arrays, array_output);
     check(require(array_output.download()) == std::vector<U32>{11, 12, 13, 21, 22, 23},
-          "private/shared array host/Var/Expr index semantics changed");
+          "private/shared array host/Var/Value index semantics changed");
 }
 
 void literal_and_effect_ir(const ir::Function &function) {
@@ -328,7 +329,7 @@ void captured_buffers(Device &device) {
 
     Kernel1D captured_values = [memory] {
         UInt index = 0u;
-        Expr<U32> view = index;
+        Value<U32> view = index;
         memory->write(index, 17u);
         const auto saved = memory->read(view);
         const auto prior = memory->atomic_fetch_add(view, 2u);
@@ -336,7 +337,7 @@ void captured_buffers(Device &device) {
     };
     dispatch(device, captured_values);
     check(require(memory.download()) == std::vector<U32>{19, 34, 14, 22},
-          "captured Var/Expr index forwarding changed reads or atomic effects");
+          "captured Var/Value index forwarding changed reads or atomic effects");
 
     for (unsigned operation = 0; operation < 3; ++operation) {
         std::uint_least32_t line = 0;
@@ -382,9 +383,9 @@ void literal_texture_ir(const ir::Function &function, ir::NodeKind operation) {
             literals += function.node(node.operands[0]).kind == ir::NodeKind::constant;
         }
     }
-    // Two explicit coordinate/UV locals and three read snapshots; the host
-    // coordinate/UV must remain a literal rather than adding a sixth local.
-    check(locals == 5 && operations == 3 && literals == 1,
+    // Immutable literal coordinates/UVs and their copies add no storage.
+    // Each of the three resource reads must still have exactly one snapshot.
+    check(locals == 3 && operations == 3 && literals == 3,
           "texture coordinate/UV conversion introduced locals or duplicated reads");
 }
 void textures(Device &device) {
@@ -398,7 +399,7 @@ void textures(Device &device) {
     Kernel1D copy = [](TextureRead<float4> input, TextureWrite<float4> output) {
         UInt2 coordinate = uint2{1, 0};
         UInt2 third = uint2{0, 1};
-        Expr<uint2> view = third;
+        Value<uint2> view = third;
         output.write(uint2{0, 0}, input.read(uint2{0, 0}));
         output->write(coordinate, input->read(coordinate));
         output.write(view, input.read(view));
@@ -409,7 +410,7 @@ void textures(Device &device) {
     Kernel1D sample = [](TextureRead<float4> input, SamplerRef sampler, BufferWrite<float4> output) {
         Float2 uv = float2{0.75f, 0.25f};
         Float2 third = float2{0.25f, 0.75f};
-        Expr<float2> view = third;
+        Value<float2> view = third;
         output.write(0, input.sample_level(sampler, float2{0.25f, 0.25f}, 0.0f));
         output.write(1, input->sample_level(sampler, uv, 0.0f));
         output.write(2, input.sample_level(sampler, view, 0.0f));
@@ -420,7 +421,7 @@ void textures(Device &device) {
     Kernel1D captured_copy = [source, target] {
         UInt2 coordinate = uint2{1, 0};
         UInt2 third = uint2{0, 1};
-        Expr<uint2> view = third;
+        Value<uint2> view = third;
         target->write(uint2{0, 0}, source->read(uint2{0, 0}));
         target->write(coordinate, source->read(coordinate));
         target->write(view, source->read(view));
@@ -431,7 +432,7 @@ void textures(Device &device) {
     Kernel1D captured_sample = [source, sampler, samples] {
         Float2 uv = float2{0.75f, 0.25f};
         Float2 third = float2{0.25f, 0.75f};
-        Expr<float2> view = third;
+        Value<float2> view = third;
         samples->write(0, source->sample_level(sampler, float2{0.25f, 0.25f}, 0.0f));
         samples->write(1, source->sample_level(sampler, uv, 0.0f));
         samples->write(2, source->sample_level(sampler, view, 0.0f));
@@ -442,15 +443,15 @@ void textures(Device &device) {
 
     for (bool dynamic : {false, true}) {
         Kernel1D invalid = [dynamic](TextureRead<float4> texture, SamplerRef sampler) {
-            Float level = 0.0f;
-            if (dynamic) { (void)texture.sample_level(sampler, float2{0, 0}, level); }
+            Var<float> level = 0.0f;
+            if (dynamic) { (void)texture.sample_level(sampler, float2{0, 0}, level.load()); }
             else { (void)texture.sample_level(sampler, float2{0, 0}, 1.0f); }
         };
         check(invalid.build_error() && invalid.build_error()->code == ErrorCode::unsupported,
               "texture UV overload weakened the constant-zero LOD requirement");
         Kernel1D captured_invalid = [source, sampler, dynamic] {
-            Float level = 0.0f;
-            if (dynamic) { (void)source->sample_level(sampler, float2{0, 0}, level); }
+            Var<float> level = 0.0f;
+            if (dynamic) { (void)source->sample_level(sampler, float2{0, 0}, level.load()); }
             else { (void)source->sample_level(sampler, float2{0, 0}, 1.0f); }
         };
         check(captured_invalid.build_error() &&
@@ -460,9 +461,9 @@ void textures(Device &device) {
 }
 
 void foreign_contexts() {
-    std::optional<Expr<U32>> foreign_index;
-    std::optional<Expr<uint2>> foreign_coordinate;
-    std::optional<Expr<float2>> foreign_uv;
+    std::optional<Value<U32>> foreign_index;
+    std::optional<Value<uint2>> foreign_coordinate;
+    std::optional<Value<float2>> foreign_uv;
     Kernel1D first = [&] {
         UInt index = 0u;
         UInt2 coordinate = uint2{0, 0};
@@ -508,9 +509,9 @@ void foreign_contexts() {
     }
 }
 void foreign_captured_contexts(Device &device) {
-    std::optional<Expr<U32>> foreign_index;
-    std::optional<Expr<uint2>> foreign_coordinate;
-    std::optional<Expr<float2>> foreign_uv;
+    std::optional<Value<U32>> foreign_index;
+    std::optional<Value<uint2>> foreign_coordinate;
+    std::optional<Value<float2>> foreign_uv;
     std::optional<SamplerRef> foreign_sampler;
     Kernel1D first = [&](SamplerRef sampler) {
         UInt index = 0u;

@@ -53,14 +53,14 @@ inline raytracing::Accel scene(Device &device) {
 }
 
 inline Ray unpack(const Float4 &origin, const Float4 &direction) {
-    const Expr<float4> o = origin, d = direction;
+    const Value<float4> o = origin, d = direction;
     return {dsl::make_float3(dsl::extract<0>(o), dsl::extract<1>(o), dsl::extract<2>(o)),
             dsl::make_float3(dsl::extract<0>(d), dsl::extract<1>(d), dsl::extract<2>(d)),
             dsl::extract<3>(o), dsl::extract<3>(d)};
 }
 inline void write_hit(const Hit &hit, const Bool &blocked, const UInt &index,
                const BufferWrite<float4> &values, const BufferWrite<uint3> &ids) {
-    const Expr<float2> b = hit.barycentrics;
+    const Value<float2> b = hit.barycentrics;
     values.write(index, dsl::make_float4(hit.t, dsl::extract<0>(b), dsl::extract<1>(b), cast<float>(blocked)));
     ids.write(index, dsl::make_uint3(cast<std::uint32_t>(hit.hit), hit.instance_index, hit.primitive_index));
 }
@@ -122,19 +122,20 @@ inline void snapshots(Device &device, const raytracing::Accel &accel) {
         return scene.trace_closest(ray);
     };
     Kernel1D kernel = [accel, closest, resource_closest](BufferWrite<float4> values, BufferWrite<uint3> ids) {
-        Ray ray{float3{.25f, .25f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
-        const auto saved = closest(ray);
-        ray.origin = float3{4.f, .25f, 3.f};
-        const auto miss = resource_closest(accel, ray);
-        write_hit(saved, accel->occluded(ray), def(0u), values, ids);
+        Var<float3> origin = float3{.25f, .25f, 3.f};
+        const auto current_ray = [&] { return Ray{origin.load(), float3{0.f, 0.f, -2.f}, 0.f, 10.f}; };
+        const auto saved = closest(current_ray());
+        origin.store(float3{4.f, .25f, 3.f});
+        const auto miss = resource_closest(accel, current_ray());
+        write_hit(saved, accel->occluded(current_ray()), def(0u), values, ids);
         write_hit(miss, saved.hit, def(1u), values, ids);
         for_(4u, [&](UInt i) {
-            if_else((i & 1u) == 0u, [&] { ray.origin = float3{.25f, .25f, 3.f}; },
-                                      [&] { ray.origin = float3{4.f, .25f, 3.f}; });
-            const auto hit = closest(ray);
-            write_hit(hit, accel->occluded(ray), i + 2u, values, ids);
+            if_else((i & 1u) == 0u, [&] { origin.store(float3{.25f, .25f, 3.f}); },
+                                      [&] { origin.store(float3{4.f, .25f, 3.f}); });
+            const auto hit = closest(current_ray());
+            write_hit(hit, accel->occluded(current_ray()), i + 2u, values, ids);
         });
-        if_(def(false), [&] { write_hit(closest(ray), def(true), def(0u), values, ids); });
+        if_(def(false), [&] { write_hit(closest(current_ray()), def(true), def(0u), values, ids); });
         write_hit(saved, saved.hit, def(6u), values, ids);
     };
     check(!kernel.build_error() && kernel.captures().size() == 1u, "captured trace recording/dedup failed");
@@ -187,23 +188,23 @@ inline void streams_and_lifetime(Device &device) {
 
 inline void loop_exits(Device &device, const raytracing::Accel &accel) {
     Kernel1D kernel = [](AccelRef scene, BufferWrite<float4> out) {
-        UInt hits = 0u, blocked = 0u, iterations = 0u;
-        Float distance = 0.f;
+        Var<std::uint32_t> hits = 0u, blocked = 0u, iterations = 0u;
+        Var<float> distance = 0.f;
         for_(3u, [&](UInt) {
             for_(6u, [&](UInt inner) {
                 if_(inner == 0u, [&] { continue_(); });
                 const auto hit = scene.trace_closest(Ray{float3{.25f, .25f, 3.f},
                     float3{0.f, 0.f, -2.f}, 0.f, 10.f});
-                hits += cast<std::uint32_t>(hit.hit);
+                hits.store(hits.load() + (cast<std::uint32_t>(hit.hit)));
                 if_(inner == 1u, [&] { continue_(); });
                 if_(inner == 3u, [&] { break_(); });
-                blocked += cast<std::uint32_t>(scene.occluded(Ray{float3{.25f, .25f, 3.f},
-                    float3{0.f, 0.f, -2.f}, 0.f, 10.f}));
-                distance += hit.t;
+                blocked.store(blocked.load() + (cast<std::uint32_t>(scene.occluded(Ray{float3{.25f, .25f, 3.f},
+                    float3{0.f, 0.f, -2.f}, 0.f, 10.f}))));
+                distance.store(distance.load() + (hit.t));
             });
-            iterations += 1u;
+            iterations.store(iterations.load() + (1u));
         });
-        out.write(0u, dsl::make_float4(cast<float>(hits), distance, cast<float>(blocked), cast<float>(iterations)));
+        out.write(0u, dsl::make_float4(cast<float>(hits.load()), distance.load(), cast<float>(blocked.load()), cast<float>(iterations.load())));
     };
     auto pipeline = require(device.compile(kernel));
     auto out = device.create_buffer<float4>(1u);
@@ -345,15 +346,17 @@ inline void semantic_edges(Device &device) {
 
 inline void loop_result_reset(Device &device, const raytracing::Accel &accel) {
     Kernel1D kernel = [](AccelRef scene, BufferWrite<float4> values, BufferWrite<uint3> ids) {
-        Ray ray{float3{.2f, .3f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
-        const auto saved = scene.trace_closest(ray);
+        Var<float3> origin = float3{.2f, .3f, 3.f};
+        Var<float> t_max = 10.f;
+        const auto current_ray = [&] { return Ray{origin.load(), float3{0.f, 0.f, -2.f}, 0.f, t_max.load()}; };
+        const auto saved = scene.trace_closest(current_ray());
         for_(6u, [&](UInt i) {
             // A single query anchor alternates hits and misses with a fresh interval each iteration.
-            ray.t_max = cast<float>(i + 2u);
-            if_else((i & 1u) == 0u, [&] { ray.origin = float3{.2f, .3f, 3.f}; },
-                                      [&] { ray.origin = float3{4.f, .3f, 3.f}; });
-            const auto hit = scene.trace_closest(ray);
-            write_hit(hit, scene.occluded(ray), i, values, ids);
+            t_max.store(cast<float>(i + 2u));
+            if_else((i & 1u) == 0u, [&] { origin.store(float3{.2f, .3f, 3.f}); },
+                                      [&] { origin.store(float3{4.f, .3f, 3.f}); });
+            const auto hit = scene.trace_closest(current_ray());
+            write_hit(hit, scene.occluded(current_ray()), i, values, ids);
         });
         write_hit(saved, saved.hit, def(6u), values, ids);
     };
@@ -383,10 +386,10 @@ inline void many_resources(Device &device, const raytracing::Accel &accel) {
         weights.push_back(require(device.create_buffer<float>(std::span{value})));
     }
     Kernel1D kernel = [weights](AccelRef scene, BufferWrite<float> output) {
-        Float sum = 0.f;
-        for (const auto &weight : weights) { sum += weight->read(0u); }
+        Var<float> sum = 0.f;
+        for (const auto &weight : weights) { sum.store(sum.load() + (weight->read(0u))); }
         Ray ray{float3{.25f, .25f, 3.f}, float3{0.f, 0.f, -2.f}, 0.f, 10.f};
-        output.write(0u, scene.trace_closest(ray).t + sum);
+        output.write(0u, scene.trace_closest(ray).t + sum.load());
         output.write(1u, cast<float>(scene.occluded(ray)));
     };
     check(!kernel.build_error() && kernel.ir_function().parameters.size() == 32u,

@@ -12,11 +12,11 @@ namespace runes::dsl {
 template<DslPrimitive... Members>
 class Struct {
 private:
-    std::tuple<Expr<Members>...> _members;
+    std::tuple<Value<Members>...> _members;
 
 public:
-    explicit Struct(Expr<Members>... members)
-        : _members{static_cast<Expr<Members>>(Var<Members>{members})...} {}
+    explicit Struct(Value<Members>... members)
+        : _members{members...} {}
 
     template<std::size_t Index>
         requires(Index < sizeof...(Members))
@@ -29,7 +29,7 @@ public:
 
 namespace detail {
 
-template<typename T, bool IsDsl = is_dsl_value_v<T>>
+template<typename T, bool IsDsl = is_value_v<T>>
 struct struct_member_type {
     using raw = std::remove_cvref_t<T>;
     using type = std::conditional_t<std::same_as<raw, int>, std::int32_t, raw>;
@@ -47,7 +47,7 @@ template<typename... Values>
     requires((DslPrimitive<detail::struct_member_type_t<Values>>) && ...)
 [[nodiscard]] auto make_struct(Values &&...values) {
     return Struct<detail::struct_member_type_t<Values>...>{
-        detail::as_expr<detail::struct_member_type_t<Values>>(
+        detail::as_value<detail::struct_member_type_t<Values>>(
             std::forward<Values>(values))...};
 }
 

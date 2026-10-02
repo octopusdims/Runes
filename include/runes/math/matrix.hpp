@@ -7,16 +7,16 @@ namespace detail {
 
 // Compensate a*b-c*d before cancellation discards the product's rounding error.
 // https://pharr.org/matt/blog/2019/11/03/difference-of-floats
-[[nodiscard]] inline auto difference_of_products(Expr<float> a, Expr<float> b,
-                                                 Expr<float> c, Expr<float> d) {
+[[nodiscard]] inline auto difference_of_products(Value<float> a, Value<float> b,
+                                                 Value<float> c, Value<float> d) {
     const auto cd = c * d;
     return dsl::fma(a, b, -cd) + dsl::fma(-c, d, cd);
 }
 
-struct CompensatedFloat { Var<float> value, error; };
+struct CompensatedFloat { Value<float> value, error; };
 
 template<typename... Rest>
-[[nodiscard]] CompensatedFloat inner_product(Expr<float> a, Expr<float> b, Rest... rest) {
+[[nodiscard]] CompensatedFloat inner_product(Value<float> a, Value<float> b, Rest... rest) {
     const auto product = a * b;
     const auto error = dsl::fma(a, b, -product);
     if constexpr (sizeof...(Rest) == 0) {
@@ -33,11 +33,11 @@ template<typename... Rest>
 } // namespace detail
 
 template<typename X>
-    requires detail::is_dsl_value_v<X> && is_float_matrix_v<detail::dsl_value_type_t<X>>
+    requires detail::is_value_v<X> && is_float_matrix_v<detail::dsl_value_type_t<X>>
 [[nodiscard]] auto determinant(X &&value) {
     using T = detail::dsl_value_type_t<X>;
     constexpr auto n = is_float_matrix<T>::size;
-    const auto matrix = detail::as_expr<T>(std::forward<X>(value));
+    const auto matrix = detail::as_value<T>(std::forward<X>(value));
     const auto columns = [&]<std::size_t... I>(std::index_sequence<I...>) {
         return std::array{extract<I>(matrix)...};
     }(std::make_index_sequence<n>{});

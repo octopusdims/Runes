@@ -50,7 +50,7 @@ public:
     [[nodiscard]] const BufferArg *operator->() const noexcept { return this; }
 
 
-    [[nodiscard]] Var<std::uint32_t> size(
+    [[nodiscard]] Value<std::uint32_t> size(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return detail::materialize<std::uint32_t>(
@@ -59,7 +59,7 @@ public:
 
     template<detail::ResourceIndexArgument I>
         requires(Access != ir::Access::write)
-    [[nodiscard]] Var<T> read(
+    [[nodiscard]] Value<T> read(
         I &&index,
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
@@ -72,27 +72,27 @@ public:
 
     template<detail::ResourceIndexArgument I, typename V>
         requires(Access != ir::Access::read &&
-                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+                 (detail::is_value_v<V> || std::convertible_to<V, T>))
     void write(I &&index, V &&value,
                const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto offset = detail::resource_index(std::forward<I>(index), location);
-        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        auto expression = detail::as_value<T>(std::forward<V>(value));
         owner.buffer_write(_parameter, offset.node(), expression.node(), location);
     }
 
     template<detail::ResourceIndexArgument I, typename V>
         requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
                  Access == ir::Access::read_write &&
-                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
-    [[nodiscard]] Var<T> atomic_fetch_add(
+                 (detail::is_value_v<V> || std::convertible_to<V, T>))
+    [[nodiscard]] Value<T> atomic_fetch_add(
         I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto offset = detail::resource_index(std::forward<I>(index), location);
-        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        auto expression = detail::as_value<T>(std::forward<V>(value));
         return detail::materialize<T>(
             owner, owner.atomic_fetch_add(_parameter, offset.node(), expression.node(),
                                           ir::type_of<T>(), location), location);
@@ -146,14 +146,14 @@ public:
             std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
-    [[nodiscard]] Var<T> value(
+    [[nodiscard]] Value<T> value(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return detail::materialize<T>(
             builder(), builder().uniform_read(_parameter, ir::type_of<T>(), location), location);
     }
 
-    [[nodiscard]] operator Expr<T>() const { return value(); }
+    [[nodiscard]] operator Value<T>() const { return value(); }
 };
 
 } // namespace runes::dsl

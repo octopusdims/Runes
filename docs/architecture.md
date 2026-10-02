@@ -117,10 +117,14 @@ Resources + typed pipeline bindings -> CommandEncoder -> CommandList
 
 The active `FunctionBuilder` is thread-local. `BuilderScope` establishes and
 restores it while synchronous kernel/shader/callable construction runs. Resource
-parameters are recorded in deterministic left-to-right order. An `Expr` is a
-read-only typed node reference; a `Var` has explicit declaration/assignment
-statements. Ordinary operations and resource reads materialize `Var` snapshots.
-Copies and moves of variables create independent device locals.
+parameters are recorded in deterministic left-to-right order. An immutable
+`Value<T>` identifies a snapshot; copies and moves record no IR. A move-only
+`Var<T>` owns a mutable position, read with `load()` and changed with `store()`.
+Value assignment and Var copy/assignment are rejected. Var move construction
+transfers ownership without a device instruction. Ordinary operations and
+resource reads materialize immutable snapshot anchors using existing local IR;
+these anchors are never exposed as mutable Vars. C++ object destruction does not
+end device-storage lifetime; declaration scope remains an IR/backend contract.
 
 A `Callable` records once in its own builder and owns an immutable source
 function graph. Calls reference that graph with value, reference, or resource
@@ -138,6 +142,21 @@ explicit handles and retained captures in logical parameter order. The encoder o
 recorded commands and transfer snapshots. The common submission path derives
 resource usage, checks ownership/capabilities, builds dependencies and delegates
 the resulting list to a stream implementation.
+
+## Preparation and optimization
+
+Runes separates host recording, resource execution and backend compilation.
+Its immutable Value aliases and explicit mutable Var storage make host handle
+copies independent of device writes. Ordinary C++ helpers still execute while
+recording; reusing a helper does not retain a device function. The
+[DSL reference](dsl.md#types-and-expressions) defines the public semantics.
+
+Preparation validates before and after optimization, performs limited
+constant/copy propagation, and removes dead pure work or proven-unreachable
+branches. It preserves floating-point evaluation order, reachable reads and
+effects, allocation identities, and store/RNG ordering. Scheduling or storage
+reuse would require dependency, alias, escape, and live-range proofs; a shorter
+host scope alone does not establish those properties.
 
 ## IR structure
 
@@ -221,6 +240,19 @@ an IR node ID and generated source. `ir::dump` and kernel `dump_ir` provide a
 human-readable finalized-entry representation. `ir::dump_recorded` and an
 entry's `dump_recorded_ir` retain independent functions/call sites for debugging.
 Source locations do not enter the structural cache hash.
+
+## Preparation diagnostics
+
+`Kernel1D/2D/3D::preparation_diagnostics()` exposes recording, validation, expansion,
+node/local/allocation counts, and explicit Callable contributions. The expanded
+`ir_function()` remains available. `CompileOptions::diagnostics` reports optional
+optimization and inclusive backend wall time/cache information; that time also
+includes driver compilation and specialization, so it is not shader-only time.
+`call_at(std::source_location::current(), ...)` provides explicit caller locations.
+
+Callable contributions measure independently recorded functions; they do not
+identify repeated IR emitted by ordinary C++ helpers. Counts of locals and
+allocations describe IR, not physical memory or measured device throughput.
 
 ## Data layout
 

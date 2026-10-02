@@ -9,8 +9,8 @@ namespace runes::dsl::detail {
 template<ResourceIndexArgument M>
 [[nodiscard]] ir::NodeId record_trace(FunctionBuilder &owner, std::uint32_t parameter,
     const Ray &ray, M &&mask, bool closest, SourceLocation location) {
-    const auto origin = detail::as_expr<float3>(ray.origin);
-    const auto direction = detail::as_expr<float3>(ray.direction);
+    const auto origin = detail::as_value<float3>(ray.origin);
+    const auto direction = detail::as_value<float3>(ray.direction);
     const auto origin_tmin = make_float4(extract<0>(origin), extract<1>(origin),
                                    extract<2>(origin), ray.t_min);
     const auto direction_tmax = make_float4(extract<0>(direction), extract<1>(direction),

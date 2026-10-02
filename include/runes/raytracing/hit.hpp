@@ -25,9 +25,9 @@ struct Hit {
 namespace detail {
 template<> struct callable_struct<Hit> : callable_struct<Struct<bool, float, std::uint32_t, std::uint32_t, float2>> {
     static Hit wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes) {
-        return {Expr<bool>{builder, nodes[0]}, Expr<float>{builder, nodes[1]},
-                Expr<std::uint32_t>{builder, nodes[2]}, Expr<std::uint32_t>{builder, nodes[3]},
-                Expr<float2>{builder, nodes[4]}};
+        return {adopt_value<bool>(builder, nodes[0]), adopt_value<float>(builder, nodes[1]),
+                adopt_value<std::uint32_t>(builder, nodes[2]), adopt_value<std::uint32_t>(builder, nodes[3]),
+                adopt_value<float2>(builder, nodes[4])};
     }
 };
 } // namespace detail

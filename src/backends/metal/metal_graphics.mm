@@ -53,11 +53,11 @@ class MetalRenderPipeline final : public detail::RenderPipelineImpl {
 
 [[nodiscard]] std::uint64_t pipeline_key(const ir::Function &vertex, const ir::Function &fragment,
                                          const VertexLayout &layout, const PipelineDesc &descriptor) {
-    auto hash = ir::stable_hash(vertex);
+    auto hash = ir::preparation_cache_hash(vertex, descriptor.optimize_ir, false);
     auto mix = [&](std::uint64_t value) {
         hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
     };
-    mix(ir::stable_hash(fragment));
+    mix(ir::preparation_cache_hash(fragment, descriptor.optimize_ir, false));
     mix(layout.stride());
     for (const auto &attribute : layout.attributes()) {
         mix(attribute.location);

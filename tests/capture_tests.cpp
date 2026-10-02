@@ -277,9 +277,9 @@ void graphics_captures(const runes::Device &compute) {
             static_assert(std::same_as<decltype(input.get<0>()), Float4>);
             static_assert(std::same_as<decltype(input.vertex_id()), UInt>);
             static_assert(std::same_as<decltype(input.instance_id()), UInt>);
-            auto position = input.get<0>();
-            auto copied_position = position;
-            position = float4{};
+            Var<float4> position = input.get<0>();
+            auto copied_position = position.load();
+            position.store(float4{});
             output.position(copied_position);
         });
     auto a = device.create_buffer<float4>(1); auto b = device.create_buffer<float4>(1);
@@ -354,9 +354,9 @@ void native_graphics_captures(const runes::Device &compute) {
         return make_vertex_shader<Inputs, Outputs>(
             [fetch](VertexInput<Inputs> input, VertexOutput<Outputs> output) {
                 static_assert(std::same_as<decltype(input.get<0>()), Float4>);
-                auto seed = input.get<0>();
-                auto original_seed = seed;
-                seed = float4{4,4,0,0};
+                Var<float4> seed = input.get<0>();
+                auto original_seed = seed.load();
+                seed.store(float4{4,4,0,0});
                 output.position(fetch(input.vertex_id()) + original_seed);
                 output.set<0>(float4{1,1,1,1});
             });
@@ -377,9 +377,9 @@ void native_graphics_captures(const runes::Device &compute) {
             [shade](FragmentInput<Interpolated> input, FragmentOutput<Colors> output,
                     graphics::detail::ShaderResources<Resources> resources) {
                 static_assert(std::same_as<decltype(input.get<0>()), Float4>);
-                auto factor = input.get<0>();
-                auto original_factor = factor;
-                factor = float4{};
+                Var<float4> factor = input.get<0>();
+                auto original_factor = factor.load();
+                factor.store(float4{});
                 output.color(shade() * resources.get<"gain">().value() * original_factor);
             });
         check(!fragment.build_error() && fragment.captures().size() == 3,

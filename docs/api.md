@@ -30,7 +30,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 
 Each function-module umbrella re-exports its existing convenience names in
 `runes`; leaf headers retain their `runes::dsl` declarations. Language-wide
-aliases such as `Float` and `Expr` remain available through `runes/dsl.hpp`.
+aliases such as `Float` and `Value` remain available through `runes/dsl.hpp`.
 
 Headers do not enable optional compiled components. See
 [component availability](build.md#components). Function modules group their DSL access and host resources. Device creation,
@@ -54,7 +54,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | Header | Symbols | Contract |
 | --- | --- | --- |
 | `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
-| `runes/dsl/expr.hpp`, `runes/dsl/var.hpp` | `Expr<T>`, `Var<T>`, `Bool/Int/UInt/Float` and vector local aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, move-only `Var<T>`, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |

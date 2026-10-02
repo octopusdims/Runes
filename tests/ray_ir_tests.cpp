@@ -215,16 +215,15 @@ void callables_and_scopes() {
         return hit;
     };
     Callable<Ray(Ray)> offset = [](Ray value) {
-        value.t_min = next_float_up(sqrt(value.t_min * value.t_min));
-        return value;
+        return Ray{value.origin, value.direction, next_float_up(sqrt(value.t_min * value.t_min)), value.t_max};
     };
     check(!closest.build_error() && !offset.build_error(), "Ray/Hit Callable recording failed");
     Kernel1D kernel = [closest, offset](AccelRef accel, BufferWrite<float> out) {
         Ray value = ray();
         const auto saved = closest(accel, value);
-        value.origin = float3{10.f, 0.f, 0.f};
+        const Ray moved_origin{float3{10.f, 0.f, 0.f}, value.direction, value.t_min, value.t_max};
         for_(3u, [&](UInt i) {
-            const auto moved = offset(value);
+            const auto moved = offset(moved_origin);
             const auto hit = closest(accel, moved);
             if_(hit.hit, [&] { out.write(i, hit.t); });
         });
@@ -242,7 +241,7 @@ void callables_and_scopes() {
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(kernel.ir_function()));
 #endif
-    std::optional<Expr<float>> escaped_hit;
+    std::optional<Value<float>> escaped_hit;
     Kernel1D escaped = [&](AccelRef accel, BufferWrite<float> out) {
         if_(def(true), [&] { escaped_hit.emplace(accel.trace_closest(ray()).t); });
         out.write(0u, *escaped_hit);

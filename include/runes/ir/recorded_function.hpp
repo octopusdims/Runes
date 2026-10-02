@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 #include <runes/ir.hpp>
+#include <runes/ir/pipeline.hpp>
 
 namespace runes::detail { struct ResourceState; }
 
@@ -65,6 +66,7 @@ struct RecordedFunction {
 struct PreparedEntry {
     std::shared_ptr<const Function> function;
     std::vector<CapturedResource> captures;
+    PreparationDiagnostics diagnostics;
 };
 
 [[nodiscard]] std::expected<void, Error> validate_recorded(const RecordedFunction &function);

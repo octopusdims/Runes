@@ -15,11 +15,11 @@ class IfChain;
 
 class IfBuilder {
 private:
-    Expr<bool> _condition;
+    Value<bool> _condition;
     SourceLocation _location;
 
 public:
-    IfBuilder(Expr<bool> condition, SourceLocation location)
+    IfBuilder(Value<bool> condition, SourceLocation location)
         : _condition{condition}, _location{std::move(location)} {}
 
     template<typename Body>
@@ -56,7 +56,7 @@ public:
 class ElseIfBuilder {
 private:
     IfChain _chain;
-    std::function<Expr<bool>()> _condition;
+    std::function<Value<bool>()> _condition;
 
 public:
     template<typename Condition>
@@ -133,7 +133,7 @@ public:
         // Record the predicate once inside the loop: every device iteration,
         // including a continue, executes its statements before testing the result.
         auto condition = std::invoke(_predicate);
-        static_assert(is_dsl_value_v<decltype(condition)> &&
+        static_assert(is_value_v<decltype(condition)> &&
                           std::same_as<dsl_value_type_t<decltype(condition)>, bool>,
                       "while_ predicate must return a scalar DSL boolean");
         (void)(IfBuilder{!condition, _location} % [&] { builder.break_(_location); });
@@ -164,14 +164,14 @@ public:
 
 class ForBuilder {
 private:
-    Var<std::uint32_t> _begin;
-    Var<std::uint32_t> _end;
-    Expr<std::uint32_t> _step;
+    Value<std::uint32_t> _begin;
+    Value<std::uint32_t> _end;
+    Value<std::uint32_t> _step;
     SourceLocation _location;
 
 public:
-    ForBuilder(Expr<std::uint32_t> begin, Expr<std::uint32_t> end,
-               Expr<std::uint32_t> step, SourceLocation location)
+    ForBuilder(Value<std::uint32_t> begin, Value<std::uint32_t> end,
+               Value<std::uint32_t> step, SourceLocation location)
         : _begin{begin}, _end{end}, _step{step}, _location{std::move(location)} {}
 
     template<typename Body>
@@ -190,32 +190,34 @@ public:
             .location = std::move(_location),
         });
         builder.push_block(block);
-        std::invoke(std::forward<Body>(body), Var<std::uint32_t>{builder, local});
+        // One immutable induction snapshot per device iteration; consumers
+        // cannot mutate the loop counter through the callback argument.
+        std::invoke(std::forward<Body>(body), materialize<std::uint32_t>(builder, local, _location));
         builder.pop_block();
     }
 };
 
 template<typename T>
-[[nodiscard]] Expr<std::uint32_t> as_u32(T &&value) {
-    if constexpr (is_dsl_value_v<T>) {
+[[nodiscard]] Value<std::uint32_t> as_u32(T &&value) {
+    if constexpr (is_value_v<T>) {
         static_assert(std::same_as<dsl_value_type_t<T>, std::uint32_t>,
                       "$for bounds must be UInt expressions");
-        return as_expr<std::uint32_t>(std::forward<T>(value));
+        return as_value<std::uint32_t>(std::forward<T>(value));
     } else {
-        return literal_expr<std::uint32_t>(static_cast<std::uint32_t>(value));
+        return literal_value<std::uint32_t>(static_cast<std::uint32_t>(value));
     }
 }
 
 template<typename End>
 [[nodiscard]] ForBuilder make_for(SourceLocation location, End &&end) {
-    return ForBuilder{literal_expr<std::uint32_t>(0u), as_u32(std::forward<End>(end)),
-                      literal_expr<std::uint32_t>(1u), std::move(location)};
+    return ForBuilder{literal_value<std::uint32_t>(0u), as_u32(std::forward<End>(end)),
+                      literal_value<std::uint32_t>(1u), std::move(location)};
 }
 
 template<typename Begin, typename End>
 [[nodiscard]] ForBuilder make_for(SourceLocation location, Begin &&begin, End &&end) {
     return ForBuilder{as_u32(std::forward<Begin>(begin)), as_u32(std::forward<End>(end)),
-                      literal_expr<std::uint32_t>(1u), std::move(location)};
+                      literal_value<std::uint32_t>(1u), std::move(location)};
 }
 
 template<typename Begin, typename End, typename Step>
@@ -231,14 +233,14 @@ template<typename Begin, typename End, typename Step>
 // the optional dollar-syntax macros below the surface, and remain valid on C++
 // compilers that reject '$' in identifiers.
 template<typename Body>
-void if_(const Expr<bool> &condition, Body &&body,
+void if_(const Value<bool> &condition, Body &&body,
          const std::source_location &where = std::source_location::current()) {
     (void)(detail::IfBuilder{condition, SourceLocation::current(where)} %
            std::forward<Body>(body));
 }
 
 template<typename ThenBody, typename ElseBody>
-void if_else(const Expr<bool> &condition, ThenBody &&then_body, ElseBody &&else_body,
+void if_else(const Value<bool> &condition, ThenBody &&then_body, ElseBody &&else_body,
              const std::source_location &where = std::source_location::current()) {
     auto chain = detail::IfBuilder{condition, SourceLocation::current(where)} %
                  std::forward<ThenBody>(then_body);
@@ -291,27 +293,18 @@ inline void return_at(const SourceLocation &location) {
     detail::FunctionBuilder::current().return_(std::nullopt, location);
 }
 template<DslPrimitive T>
-inline void return_at(const SourceLocation &location, const Expr<T> &value) {
+inline void return_at(const SourceLocation &location, const Value<T> &value) {
     detail::FunctionBuilder::current().return_(value.node(), location);
 }
 template<DslPrimitive T>
-inline void return_at(const SourceLocation &location, const Var<T> &value) {
-    return_at(location, detail::as_expr<T>(value));
-}
-template<DslPrimitive T>
 inline void return_at(const SourceLocation &location, T value) {
-    return_at(location, detail::literal_expr<T>(value));
+    return_at(location, detail::literal_value<T>(value));
 }
 inline void return_(const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where));
 }
 template<DslPrimitive T>
-inline void return_(const Expr<T> &value,
-                    const std::source_location &where = std::source_location::current()) {
-    return_at(SourceLocation::current(where), value);
-}
-template<DslPrimitive T>
-inline void return_(const Var<T> &value,
+inline void return_(const Value<T> &value,
                     const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where), value);
 }

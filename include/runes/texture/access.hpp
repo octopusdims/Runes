@@ -91,13 +91,13 @@ public:
                 builder(), builder().texture_size(_parameter, 0u, location), location),
             .y = detail::materialize<std::uint32_t>(
                 builder(), builder().texture_size(_parameter, 1u, location), location),
-            .z = detail::literal_expr<std::uint32_t>(1u, location),
+            .z = detail::literal_value<std::uint32_t>(1u, location),
         };
     }
 
     template<detail::ResourceValueArgument<uint2> C>
         requires(Access != ir::Access::write)
-    [[nodiscard]] Var<T> read(
+    [[nodiscard]] Value<T> read(
         C &&coordinate,
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
@@ -110,20 +110,20 @@ public:
 
     template<detail::ResourceValueArgument<uint2> C, typename V>
         requires(Access != ir::Access::read &&
-                 (detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+                 (detail::is_value_v<V> || std::convertible_to<V, T>))
     void write(C &&coordinate, V &&value,
                const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
-        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        auto expression = detail::as_value<T>(std::forward<V>(value));
         owner.texture_write(_parameter, position.node(), expression.node(), location);
     }
 
     template<detail::ResourceValueArgument<float2> UV, typename L>
         requires(Access != ir::Access::write &&
-                 (detail::is_dsl_value_v<L> || std::convertible_to<L, float>))
-    [[nodiscard]] Var<T> sample_level(
+                 (detail::is_value_v<L> || std::convertible_to<L, float>))
+    [[nodiscard]] Value<T> sample_level(
         const SamplerRef &sampler, UV &&uv, L &&lod,
         const std::source_location &where = std::source_location::current()) const {
         auto &owner = builder();
@@ -133,7 +133,7 @@ public:
         }
         const auto location = SourceLocation::current(where);
         auto position = detail::resource_value<float2>(std::forward<UV>(uv), location);
-        auto level = detail::as_expr<float>(std::forward<L>(lod));
+        auto level = detail::as_value<float>(std::forward<L>(lod));
         return detail::materialize<T>(
             owner, owner.texture_sample_level(
                        _parameter, sampler.parameter(), position.node(), level.node(),

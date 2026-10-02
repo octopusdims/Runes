@@ -31,7 +31,7 @@ void near(float actual, float expected, const char *operation) {
     }
 }
 template<typename T> concept HasSqrt = requires(T x) { runes::sqrt(x); };
-static_assert(HasSqrt<Float> && HasSqrt<Float3> && !HasSqrt<UInt> && !HasSqrt<dsl::Var<float3x3>>);
+static_assert(HasSqrt<Float> && HasSqrt<Float3> && !HasSqrt<UInt> && !HasSqrt<dsl::Value<float3x3>>);
 static_assert(std::same_as<decltype(runes::isfinite(std::declval<Float>())), Bool>);
 static_assert(std::same_as<decltype(runes::isfinite(std::declval<Float3>())), Bool3>);
 
@@ -41,7 +41,7 @@ template<typename L, typename R> concept HasCross = requires(L l, R r) { runes::
 template<typename L, typename R> concept HasScale = requires(L l, R r) { runes::scale(l, r); };
 static_assert(HasMin<Float, float> && HasMin<float, Float> && HasMin<Float3, float3>);
 static_assert(!HasMin<float, float> && !HasMin<Float3, Float2> && !HasMin<Float, UInt>);
-static_assert(!HasMin<UInt, UInt> && !HasMin<dsl::Var<float3x3>, dsl::Var<float3x3>>);
+static_assert(!HasMin<UInt, UInt> && !HasMin<dsl::Value<float3x3>, dsl::Value<float3x3>>);
 static_assert(HasDot<Float2, Float2> && HasDot<Float3, Float3> && HasDot<Float4, Float4>);
 static_assert(!HasDot<Float, Float> && !HasDot<Float2, Float3>);
 static_assert(HasCross<Float3, float3> && !HasCross<Float2, Float2> && !HasCross<Float4, Float4>);
@@ -56,10 +56,10 @@ void ordered_values(Device &device) {
     Kernel1D kernel = [](BufferRead<float2> input, BufferWrite<uint4> output) {
         const auto i = dispatch_id().x;
         auto pair = input.read(i);
-        Float a = extract<0>(pair), b = extract<1>(pair);
-        auto lo = runes::min(a, b), hi = runes::max(a, b);
-        auto positive = runes::abs(a), limited = runes::clamp(a, -1.f, 1.f);
-        a = 42.f; b = 43.f; // All four results must already be snapshots.
+        Var<float> a = extract<0>(pair), b = extract<1>(pair);
+        auto lo = runes::min(a.load(), b.load()), hi = runes::max(a.load(), b.load());
+        auto positive = runes::abs(a.load()), limited = runes::clamp(a.load(), -1.f, 1.f);
+        a.store(42.f); b.store(43.f); // All four results must already be snapshots.
         output.write(i, bitcast<uint4>(make_float4(lo, hi, positive, limited)));
     };
     auto input = require(device.create_buffer<float2>(std::span{inputs}));
@@ -124,7 +124,7 @@ void composed_vectors(Device &device) {
 }
 
 void composed_contracts(Device &device) {
-    std::optional<Expr<float3>> escaped;
+    std::optional<Value<float3>> escaped;
     Kernel1D first = [&] { escaped.emplace(Float3{float3{1.f, 2.f, 3.f}}); };
     for (unsigned operation = 0; operation != 7; ++operation) {
         Kernel1D bad = [&] {
@@ -157,7 +157,7 @@ template<typename X, typename Y> concept HasPow = requires(X x, Y y) { runes::po
 template<typename X> concept HasLog2 = requires(X x) { runes::log2(x); runes::exp2(x); };
 static_assert(HasPow<Float, float> && HasPow<float, Float> && HasPow<Float3, float3>);
 static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && !HasPow<float, float>);
-static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Var<float3x3>>);
+static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Value<float3x3>>);
 
 template<typename A, typename B, typename C>
 concept HasFma = requires(A a, B b, C c) { runes::fma(a, b, c); };
@@ -165,9 +165,9 @@ template<typename T> concept HasDeterminant = requires(T m) { runes::determinant
 static_assert(HasFma<Float, float, float> && HasFma<float, Float, float> && HasFma<float, float, Float>);
 static_assert(HasFma<Float3, float3, Float3> && !HasFma<float, float, float>);
 static_assert(!HasFma<Float, Float, UInt> && !HasFma<Float3, Float2, Float3>);
-static_assert(!HasFma<dsl::Var<float3x3>, dsl::Var<float3x3>, dsl::Var<float3x3>>);
-static_assert(HasDeterminant<dsl::Var<float2x2>> && HasDeterminant<dsl::Var<float3x3>> &&
-              HasDeterminant<dsl::Var<float4x4>> && !HasDeterminant<Float4> && !HasDeterminant<float3x3>);
+static_assert(!HasFma<dsl::Value<float3x3>, dsl::Value<float3x3>, dsl::Value<float3x3>>);
+static_assert(HasDeterminant<dsl::Value<float2x2>> && HasDeterminant<dsl::Value<float3x3>> &&
+              HasDeterminant<dsl::Value<float4x4>> && !HasDeterminant<Float4> && !HasDeterminant<float3x3>);
 
 void fused_contracts() {
     Kernel1D kernel = [](BufferRead<float> in, BufferWrite<float> out) {
@@ -205,11 +205,11 @@ void fused_contracts() {
               "SPIR-V fma lost explicit fusion");
     }
 #endif
-    std::optional<Expr<float>> escaped;
+    std::optional<Value<float>> escaped;
     Kernel1D first = [&] { escaped.emplace(def(1.f)); };
     for (unsigned slot = 0; slot < 3; ++slot) {
         Kernel1D bad = [&] {
-            Expr<float> current = def(2.f);
+            Value<float> current = def(2.f);
             (void)runes::fma(slot == 0 ? *escaped : current,
                 slot == 1 ? *escaped : current, slot == 2 ? *escaped : current);
         };
@@ -235,10 +235,10 @@ void fused_values(Device &device) {
                 component(inputs[4 * i + operand], lane) = cases[(i + lane) % cases.size()][operand];
     Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
         const auto i = dispatch_id().x;
-        auto a = in.read(4u * i), b = in.read(4u * i + 1u);
-        auto c = in.read(4u * i + 2u), d = in.read(4u * i + 3u);
-        const auto fused = runes::fma(a, b, -(c * d));
-        a = V{}; b = V{}; c = V{}; d = V{};
+        Var<V> a = in.read(4u * i), b = in.read(4u * i + 1u);
+        Var<V> c = in.read(4u * i + 2u), d = in.read(4u * i + 3u);
+        const auto fused = runes::fma(a.load(), b.load(), -(c.load() * d.load()));
+        a.store(V{}); b.store(V{}); c.store(V{}); d.store(V{});
         out.write(i, fused);
     };
     auto input = require(device.create_buffer<V>(std::span{inputs}));
@@ -286,10 +286,10 @@ void determinant_values(Device &device) {
     }
     Kernel1D kernel = [](BufferRead<Matrix> in, BufferWrite<float> out) {
         const auto i = dispatch_id().x;
-        auto matrix = in.read(i);
-        const auto result = runes::determinant(matrix);
-        dsl::Var<Matrix> zero;
-        matrix = zero;
+        Var<Matrix> matrix = in.read(i);
+        const auto result = runes::determinant(matrix.load());
+        dsl::Value<Matrix> zero;
+        matrix.store(zero);
         out.write(i, result);
     };
     require(codegen::compile_msl(kernel.ir_function()));
@@ -315,7 +315,7 @@ void determinant_values(Device &device) {
         } while (std::next_permutation(permutation.begin(), permutation.end()));
         check(values[i] == float(expected), "determinant differs from the FP64 reference or lost its snapshot");
     }
-    std::optional<Expr<Matrix>> escaped;
+    std::optional<Value<Matrix>> escaped;
     Kernel1D first = [&](BufferRead<Matrix> in) { escaped.emplace(in.read(0u)); };
     Kernel1D bad = [&] { (void)runes::determinant(*escaped); };
     check(bad.build_error().has_value(), "determinant accepted a foreign recording context");
@@ -374,7 +374,7 @@ void contracts() {
     auto spirv = require(codegen::compile_spirv(function));
     check(spirv.assembly.find("GLSL.std.450") != std::string::npos, "SPIR-V math import missing");
 #endif
-    std::optional<Expr<float>> escaped;
+    std::optional<Value<float>> escaped;
     Kernel1D first = [&] { escaped.emplace(sqrt(def(4.f))); };
     Kernel1D second = [&] { (void)cos(*escaped); };
     check(!first.build_error() && second.build_error(), "math allowed a cross-recording operand");
@@ -479,18 +479,18 @@ void vector_values(Device &device) {
 void snapshots(Device &device) {
     Callable<float(float)> length = [](Float x) { return sqrt(x * x + 1.f); };
     Kernel1D kernel = [length](BufferReadWrite<float> values, BufferWrite<float> out) {
-        Float x = values.read(0u);
-        const auto saved = sqrt(x);
-        const auto called = length(x);
-        x = 9.f;
+        Var<float> x = values.read(0u);
+        const auto saved = sqrt(x.load());
+        const auto called = length(x.load());
+        x.store(9.f);
         values.write(0u, 16.f);
         out.write(0u, saved);
         out.write(1u, called);
         for_(3u, [&](UInt i) {
-            x = cast<float>(i + 1u);
-            out.write(i + 2u, sqrt(x * x));
+            x.store(cast<float>(i + 1u));
+            out.write(i + 2u, sqrt(x.load() * x.load()));
         });
-        if_(x > 0.f, [&] { out.write(5u, length(x)); });
+        if_(x.load() > 0.f, [&] { out.write(5u, length(x.load())); });
     };
     const std::array initial{4.f};
     auto input = require(device.create_buffer<float>(std::span{initial}));
@@ -506,13 +506,13 @@ void snapshots(Device &device) {
 void polynomial_values(Device &device) {
     constexpr std::array coefficients{1.f, 2.f, 3.f};
     Kernel1D kernel = [coefficients](BufferWrite<float> output) {
-        Float x = 2.f;
-        auto value = horner(x, coefficients);
-        x = 3.f;
+        Var<float> x = 2.f;
+        auto value = horner(x.load(), coefficients);
+        x.store(3.f);
         output.write(0u, value);
-        output.write(1u, horner(x, coefficients));
-        output.write(2u, horner(x + 1.f, coefficients));
-        output.write(3u, horner(x, std::array{7.f}));
+        output.write(1u, horner(x.load(), coefficients));
+        output.write(2u, horner(x.load() + 1.f, coefficients));
+        output.write(3u, horner(x.load(), std::array{7.f}));
     };
     check(!kernel.build_error(), "Horner expression failed to record");
     std::size_t declarations = 0, assignments = 0;
@@ -522,8 +522,8 @@ void polynomial_values(Device &device) {
             assignments += statement.kind == ir::StatementKind::assign_local;
         }
     }
-    // x, four polynomial results and the x+1 argument are the only locals.
-    check(declarations == 6 && assignments == 1, "Horner emitted intermediate locals");
+    // x, four explicit loads, four polynomial results, and x+1 are the only locals.
+    check(declarations == 10 && assignments == 1, "Horner emitted intermediate locals beyond explicit snapshots");
     auto output = device.create_buffer<float>(4);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;

@@ -6,6 +6,7 @@
 #include <string>
 
 #include <runes/ir.hpp>
+#include <runes/ir/pipeline.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
 namespace runes {
@@ -40,6 +41,10 @@ struct CompileOptions {
     // Prepare this workgroup variant during compilation. Dispatch may still use
     // another size; backends without specialized variants only validate the hint.
     ThreadgroupSize initial_threadgroup{1, 1, 1};
+    bool optimize_ir{true};
+    // Optional per-invocation sink; it is neither retained by a pipeline nor
+    // part of cache identity. Kernel preparation diagnostics are separate.
+    ir::CompilationDiagnostics *diagnostics{};
     [[nodiscard]] constexpr auto operator<=>(const CompileOptions &) const = default;
 };
 

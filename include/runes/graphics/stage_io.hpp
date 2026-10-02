@@ -195,14 +195,14 @@ public:
             builder().stage_input(Location, ir::type_of<T>(), location), location);
     }
 
-    [[nodiscard]] dsl::Var<std::uint32_t> vertex_id(
+    [[nodiscard]] dsl::Value<std::uint32_t> vertex_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return dsl::detail::materialize<std::uint32_t>(builder(),
             builder().builtin(ir::NodeKind::vertex_id, 0u, location), location);
     }
 
-    [[nodiscard]] dsl::Var<std::uint32_t> instance_id(
+    [[nodiscard]] dsl::Value<std::uint32_t> instance_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         return dsl::detail::materialize<std::uint32_t>(builder(),
@@ -233,12 +233,12 @@ public:
     explicit VertexOutput(dsl::detail::FunctionBuilder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
 
     template<typename V>
-        requires(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, float4>)
+        requires(dsl::detail::is_value_v<V> || std::convertible_to<V, float4>)
     void position(V &&value,
                   const std::source_location &where = std::source_location::current()) const {
         static_assert(detail::has_position_v<Outputs>,
                       "vertex output contract must declare Position");
-        auto expression = dsl::detail::as_expr<float4>(std::forward<V>(value));
+        auto expression = dsl::detail::as_value<float4>(std::forward<V>(value));
         builder().set_position(expression.node(), SourceLocation::current(where));
     }
 
@@ -250,9 +250,9 @@ public:
         static_assert(!std::is_void_v<field>,
                       "varying is not declared in the vertex output contract");
         using T = typename field::value_type;
-        static_assert(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>,
+        static_assert(dsl::detail::is_value_v<V> || std::convertible_to<V, T>,
                       "varying value does not match its declared type");
-        auto expression = dsl::detail::as_expr<T>(std::forward<V>(value));
+        auto expression = dsl::detail::as_value<T>(std::forward<V>(value));
         builder().set_varying(Location, expression.node(), SourceLocation::current(where));
     }
 };
@@ -325,7 +325,7 @@ public:
         using T = typename field::value_type;
         static_assert(std::same_as<T, float4>,
                       "v0.1 graphics supports float4 color outputs");
-        auto expression = dsl::detail::as_expr<T>(std::forward<V>(value));
+        auto expression = dsl::detail::as_value<T>(std::forward<V>(value));
         builder().set_color(Attachment, expression.node(), SourceLocation::current(where));
     }
 };

@@ -13,8 +13,7 @@ namespace runes::dsl::detail {
 template<typename A, typename T>
 concept ResourceValueArgument =
     std::same_as<std::remove_cvref_t<A>, T> ||
-    std::same_as<std::remove_cvref_t<A>, Var<T>> ||
-    std::same_as<std::remove_cvref_t<A>, Expr<T>>;
+    std::same_as<std::remove_cvref_t<A>, Value<T>>;
 
 template<typename I>
 concept HostResourceIndex = std::integral<std::remove_cvref_t<I>> &&
@@ -27,7 +26,7 @@ concept ResourceIndexArgument = HostResourceIndex<I> ||
 // Host arguments stay literal nodes: converting an index or coordinate must not
 // create an extra local or change how often the resource operation executes.
 template<ResourceIndexArgument I>
-[[nodiscard]] Expr<std::uint32_t> resource_index(I &&index, SourceLocation location) {
+[[nodiscard]] Value<std::uint32_t> resource_index(I &&index, SourceLocation location) {
     if constexpr (HostResourceIndex<I>) {
         using Integer = std::remove_cvref_t<I>;
         bool invalid = false;
@@ -42,18 +41,18 @@ template<ResourceIndexArgument I>
                 .location = std::move(location),
             }};
         }
-        return literal_expr<std::uint32_t>(static_cast<std::uint32_t>(index), std::move(location));
+        return literal_value<std::uint32_t>(static_cast<std::uint32_t>(index), std::move(location));
     } else {
-        return as_expr<std::uint32_t>(std::forward<I>(index));
+        return as_value<std::uint32_t>(std::forward<I>(index));
     }
 }
 
 template<DslPrimitive T, ResourceValueArgument<T> A>
-[[nodiscard]] Expr<T> resource_value(A &&value, SourceLocation location) {
+[[nodiscard]] Value<T> resource_value(A &&value, SourceLocation location) {
     if constexpr (std::same_as<std::remove_cvref_t<A>, T>) {
-        return literal_expr<T>(std::forward<A>(value), std::move(location));
+        return literal_value<T>(std::forward<A>(value), std::move(location));
     } else {
-        return as_expr<T>(std::forward<A>(value));
+        return as_value<T>(std::forward<A>(value));
     }
 }
 

@@ -36,7 +36,7 @@ template<typename T> concept HasNext = requires(T x) { next_float_up(x); next_fl
 static_assert(HasShift<UInt> && !HasShift<Int> && !HasShift<Float> && !HasShift<UInt3>);
 static_assert(HasBitcast<float, UInt> && HasBitcast<uint3, Float3> && HasBitcast<int4, UInt4>);
 static_assert(!HasBitcast<bool, UInt> && !HasBitcast<float, Bool> && !HasBitcast<float3, UInt4>);
-static_assert(!HasBitcast<float3x3, dsl::Var<float3x3>> && HasNext<Float> && !HasNext<Float3>);
+static_assert(!HasBitcast<float3x3, dsl::Value<float3x3>> && HasNext<Float> && !HasNext<Float3>);
 
 void contracts() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
@@ -93,7 +93,7 @@ void contracts() {
           spv.assembly.find("OpBitwiseAnd") != std::string::npos &&
           spv.assembly.find("OpBitcast") != std::string::npos, "SPIR-V bit lowering missing");
 #endif
-    std::optional<Expr<float>> escaped;
+    std::optional<Value<float>> escaped;
     Kernel1D first = [&] { escaped.emplace(def(1.f)); };
     Kernel1D second = [&] { (void)bitcast<std::uint32_t>(*escaped); };
     check(!first.build_error() && second.build_error(), "cross-recording bitcast accepted");
@@ -202,10 +202,10 @@ void vectors_and_snapshots(Device &device) {
 
     Callable<float(float)> adjacent = [](Float x) { return next_float_up(x); };
     Kernel1D snapshots = [adjacent](BufferReadWrite<std::uint32_t> buffer) {
-        UInt x = buffer.read(0u);
-        const auto saved = bitcast<float>(x);
-        const auto shifted = x >> 33u;
-        x = 0u;
+        Var<std::uint32_t> x = buffer.read(0u);
+        const auto saved = bitcast<float>(x.load());
+        const auto shifted = x.load() >> 33u;
+        x.store(0u);
         buffer.write(0u, 0u);
         buffer.write(1u, bitcast<std::uint32_t>(saved));
         buffer.write(2u, shifted);

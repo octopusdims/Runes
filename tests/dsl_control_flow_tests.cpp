@@ -41,7 +41,7 @@ concept AcceptsWhileCondition = requires(Condition &condition) {
     while_(condition, [] {});
 };
 static_assert(!AcceptsWhileCondition<Bool>);
-static_assert(!AcceptsWhileCondition<Expr<bool>>);
+static_assert(!AcceptsWhileCondition<Value<bool>>);
 
 template<typename Kernel>
 std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
@@ -58,17 +58,17 @@ std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t
 void predicate_recording_and_execution(Device &device) {
     unsigned predicate_recordings = 0u, body_recordings = 0u;
     Kernel1D kernel = [&](BufferWrite<std::uint32_t> output) {
-        UInt index = 0u, comparisons = 0u;
+        Var<std::uint32_t> index = 0u, comparisons = 0u;
         while_([&] {
             ++predicate_recordings;
-            comparisons += 1u;
-            return index < 4u;
+            comparisons.store(comparisons.load() + (1u));
+            return index.load() < 4u;
         }, [&] {
             ++body_recordings;
-            index += 1u;
+            index.store(index.load() + (1u));
         });
-        output.write(def(0u), index);
-        output.write(def(1u), comparisons);
+        output.write(def(0u), index.load());
+        output.write(def(1u), comparisons.load());
     };
     check(predicate_recordings == 1u && body_recordings == 1u,
           "while predicate/body must each be recorded exactly once");
@@ -76,13 +76,13 @@ void predicate_recording_and_execution(Device &device) {
           "while predicate must execute N+1 times for N completed iterations");
 
     Kernel1D empty = [](BufferWrite<std::uint32_t> output) {
-        UInt comparisons = 0u, bodies = 0u;
+        Var<std::uint32_t> comparisons = 0u, bodies = 0u;
         while_([&] {
-            comparisons += 1u;
+            comparisons.store(comparisons.load() + (1u));
             return def(false);
-        }, [&] { bodies += 1u; });
-        output.write(def(0u), comparisons);
-        output.write(def(1u), bodies);
+        }, [&] { bodies.store(bodies.load() + (1u)); });
+        output.write(def(0u), comparisons.load());
+        output.write(def(1u), bodies.load());
     };
     check(run(device, empty, 2) == std::vector<std::uint32_t>{1u, 0u},
           "false initial predicate must execute once without entering the body");
@@ -90,28 +90,28 @@ void predicate_recording_and_execution(Device &device) {
 
 void nested_continue_and_break(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
+        Var<std::uint32_t> outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
         while_([&] {
-            outer_tests += 1u;
-            return outer < 3u;
+            outer_tests.store(outer_tests.load() + (1u));
+            return outer.load() < 3u;
         }, [&] {
-            outer += 1u;
-            UInt inner = 0u;
+            outer.store(outer.load() + (1u));
+            Var<std::uint32_t> inner = 0u;
             while_([&] {
-                inner_tests += 1u;
-                return inner < 5u;
+                inner_tests.store(inner_tests.load() + (1u));
+                return inner.load() < 5u;
             }, [&] {
-                inner += 1u;
-                if_(inner == 2u, [&] { continue_(); });
-                if_(inner == 4u, [&] { break_(); });
-                sum += outer * 10u + inner;
+                inner.store(inner.load() + (1u));
+                if_(inner.load() == 2u, [&] { continue_(); });
+                if_(inner.load() == 4u, [&] { break_(); });
+                sum.store(sum.load() + (outer.load() * 10u + inner.load()));
             });
-            if_(outer == 2u, [&] { continue_(); });
-            sum += 100u;
+            if_(outer.load() == 2u, [&] { continue_(); });
+            sum.store(sum.load() + (100u));
         });
-        output.write(def(0u), outer_tests);
-        output.write(def(1u), inner_tests);
-        output.write(def(2u), sum);
+        output.write(def(0u), outer_tests.load());
+        output.write(def(1u), inner_tests.load());
+        output.write(def(2u), sum.load());
     };
     check_values(run(device, kernel, 3), {4u, 12u, 332u},
                  "continue did not refresh the predicate or nested break escaped its own loop");
@@ -119,50 +119,50 @@ void nested_continue_and_break(Device &device) {
 
 void branch_condition_values(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt source = 1u, reused_hits = 0u;
-        const auto reused = source == 1u;
-        if_(reused, [&] { reused_hits += 1u; });
-        source = 2u;
-        if_(reused, [&] { reused_hits += 2u; });
-        output.write(0u, reused_hits);
+        Var<std::uint32_t> source = 1u, reused_hits = 0u;
+        const auto reused = source.load() == 1u;
+        if_(reused, [&] { reused_hits.store(reused_hits.load() + (1u)); });
+        source.store(2u);
+        if_(reused, [&] { reused_hits.store(reused_hits.load() + (2u)); });
+        output.write(0u, reused_hits.load());
 
-        UInt snapshot_source = 1u, snapshot_hits = 0u;
-        const auto snapshot = snapshot_source == 1u;
-        snapshot_source = 2u;
-        if_(snapshot, [&] { snapshot_hits += 1u; });
-        output.write(1u, snapshot_hits);
+        Var<std::uint32_t> snapshot_source = 1u, snapshot_hits = 0u;
+        const auto snapshot = snapshot_source.load() == 1u;
+        snapshot_source.store(2u);
+        if_(snapshot, [&] { snapshot_hits.store(snapshot_hits.load() + (1u)); });
+        output.write(1u, snapshot_hits.load());
 
-        UInt then_read = 0u;
+        Var<std::uint32_t> then_read = 0u;
         const auto then_condition = def(true);
         if_else(then_condition, [&] {
-            then_read = cast<std::uint32_t>(then_condition);
-        }, [&] { then_read = 100u; });
-        output.write(2u, then_read);
+            then_read.store(cast<std::uint32_t>(then_condition));
+        }, [&] { then_read.store(100u); });
+        output.write(2u, then_read.load());
 
-        UInt else_read = 0u;
+        Var<std::uint32_t> else_read = 0u;
         const auto else_condition = def(false);
-        if_else(else_condition, [&] { else_read = 100u; }, [&] {
-            else_read = cast<std::uint32_t>(else_condition) + 10u;
+        if_else(else_condition, [&] { else_read.store(100u); }, [&] {
+            else_read.store(cast<std::uint32_t>(else_condition) + 10u);
         });
-        output.write(3u, else_read);
+        output.write(3u, else_read.load());
 
         // The assignment targets are the only uses besides the if conditions.
         // They still require each condition's local declaration to survive.
-        UInt then_assignment = 0u;
-        auto assigned_in_then = def(true);
-        if_else(assigned_in_then, [&] {
-            assigned_in_then = false;
-            then_assignment = 7u;
-        }, [&] { then_assignment = 100u; });
-        output.write(4u, then_assignment);
+        Var<std::uint32_t> then_assignment = 0u;
+        Var<bool> assigned_in_then = def(true);
+        if_else(assigned_in_then.load(), [&] {
+            assigned_in_then.store(false);
+            then_assignment.store(7u);
+        }, [&] { then_assignment.store(100u); });
+        output.write(4u, then_assignment.load());
 
-        UInt else_assignment = 0u;
-        auto assigned_in_else = def(false);
-        if_else(assigned_in_else, [&] { else_assignment = 100u; }, [&] {
-            assigned_in_else = true;
-            else_assignment = 9u;
+        Var<std::uint32_t> else_assignment = 0u;
+        Var<bool> assigned_in_else = def(false);
+        if_else(assigned_in_else.load(), [&] { else_assignment.store(100u); }, [&] {
+            assigned_in_else.store(true);
+            else_assignment.store(9u);
         });
-        output.write(5u, else_assignment);
+        output.write(5u, else_assignment.load());
     };
     check_values(run(device, kernel, 6), {3u, 1u, 1u, 10u, 7u, 9u},
                  "branch conditions lost reuse, snapshot, or branch-local read/write semantics");
@@ -171,12 +171,12 @@ void branch_condition_values(Device &device) {
 void branch_predicate_effects(Device &device) {
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> output) {
         output.write(0u, 0u);
-        UInt selected = 0u;
+        Var<std::uint32_t> selected = 0u;
         if_else(output.atomic_fetch_add(0u, 1u) == 0u,
-                [&] { selected += 1u; }, [&] { selected += 100u; });
+                [&] { selected.store(selected.load() + (1u)); }, [&] { selected.store(selected.load() + (100u)); });
         if_else(output.atomic_fetch_add(0u, 1u) == 0u,
-                [&] { selected += 1000u; }, [&] { selected += 10u; });
-        output.write(1u, selected);
+                [&] { selected.store(selected.load() + (1000u)); }, [&] { selected.store(selected.load() + (10u)); });
+        output.write(1u, selected.load());
     };
     check_values(run(device, kernel, 2), {2u, 11u},
                  "each branch predicate must evaluate its atomic effect exactly once");
@@ -201,20 +201,20 @@ void snapshots_and_atomic_lifetimes(Device &device) {
         output.write(0u, 99u);
         output.write(1u, snapshot);
         output.write(2u, 0u);
-        UInt old_sum = 0u, reused_sum = 0u;
+        Var<std::uint32_t> old_sum = 0u, reused_sum = 0u;
         for_(4u, [&](auto iteration) {
             if_(iteration == 1u, [&] { continue_(); });
             const auto previous = output.atomic_fetch_add(2u, 1u);
-            old_sum += previous;
-            reused_sum += previous + previous;
+            old_sum.store(old_sum.load() + (previous));
+            reused_sum.store(reused_sum.load() + (previous + previous));
         });
         // A declaration at function entry must not execute this skipped effect.
         if_(def(false), [&] {
             const auto skipped = output.atomic_fetch_add(2u, 100u);
-            old_sum += skipped;
+            old_sum.store(old_sum.load() + (skipped));
         });
-        output.write(3u, old_sum);
-        output.write(4u, reused_sum);
+        output.write(3u, old_sum.load());
+        output.write(4u, reused_sum.load());
     };
     check_values(run(device, kernel, 5), {99u, 7u, 3u, 3u, 6u},
                  "buffer snapshots or atomic execution counts changed when declarations moved");
@@ -222,30 +222,30 @@ void snapshots_and_atomic_lifetimes(Device &device) {
 
 void for_bounds_are_snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt begin = 2u, end = 5u, iterations = 0u, sum = 0u;
-        for_(begin, end, [&](auto index) {
-            begin = 100u;
-            end = 0u;
-            iterations += 1u;
-            sum += index;
+        Var<std::uint32_t> begin = 2u, end = 5u, iterations = 0u, sum = 0u;
+        for_(begin.load(), end.load(), [&](auto index) {
+            begin.store(100u);
+            end.store(0u);
+            iterations.store(iterations.load() + (1u));
+            sum.store(sum.load() + (index));
         });
-        output.write(def(0u), iterations);
-        output.write(def(1u), sum);
+        output.write(def(0u), iterations.load());
+        output.write(def(1u), sum.load());
 
-        UInt stride_sum = 0u;
-        for_(1u, 8u, 2u, [&](auto index) { stride_sum += index; });
-        output.write(def(2u), stride_sum);
+        Var<std::uint32_t> stride_sum = 0u;
+        for_(1u, 8u, 2u, [&](auto index) { stride_sum.store(stride_sum.load() + index); });
+        output.write(def(2u), stride_sum.load());
 
-        UInt outer = 0u, nested_sum = 0u;
-        while_([&] { return outer < 3u; }, [&] {
-            outer += 1u;
-            UInt nested_end = outer;
-            for_(nested_end, [&](auto index) {
-                nested_end = 0u;
-                nested_sum += index + 1u;
+        Var<std::uint32_t> outer = 0u, nested_sum = 0u;
+        while_([&] { return outer.load() < 3u; }, [&] {
+            outer.store(outer.load() + (1u));
+            Var<std::uint32_t> nested_end = outer.load();
+            for_(nested_end.load(), [&](auto index) {
+                nested_end.store(0u);
+                nested_sum.store(nested_sum.load() + (index + 1u));
             });
         });
-        output.write(def(3u), nested_sum);
+        output.write(def(3u), nested_sum.load());
     };
     check(run(device, kernel, 4) == std::vector<std::uint32_t>{3u, 9u, 16u, 10u},
           "for bounds must freeze at each loop entry while preserving a literal step");
@@ -253,14 +253,14 @@ void for_bounds_are_snapshots(Device &device) {
 
 void eager_boolean_values(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt evaluations = 0u;
+        Var<std::uint32_t> evaluations = 0u;
         const auto evaluate = [&](bool result) {
-            evaluations += 1u;
+            evaluations.store(evaluations.load() + (1u));
             return def(result);
         };
         const auto conjunction = evaluate(false) & evaluate(true);
         const auto disjunction = evaluate(true) | evaluate(false);
-        output.write(def(0u), evaluations);
+        output.write(def(0u), evaluations.load());
         output.write(def(1u), cast<std::uint32_t>(conjunction));
         output.write(def(2u), cast<std::uint32_t>(disjunction));
     };

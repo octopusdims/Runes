@@ -22,13 +22,13 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                 .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
-        auto key = ir::stable_hash(*function);
-        key ^=
-            static_cast<std::uint64_t>(options.fast_math) + 0x9e3779b97f4a7c15ull + (key << 6u) + (key >> 2u);
+        auto key = ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math);
+        if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
             std::scoped_lock lock{_cache_mutex};
             if (const auto found = _cache.find(key); found != _cache.end()) {
                 if (auto cached = found->second.lock()) {
+                    if (options.diagnostics) options.diagnostics->backend_cache_hit = true;
                     if (auto result = validate_threadgroup(cached->state); !result)
                         return std::unexpected(result.error());
                     return cached;

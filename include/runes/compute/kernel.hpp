@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -7,6 +8,7 @@
 #include <tuple>
 #include <utility>
 #include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/ir/pipeline.hpp>
 
 namespace runes::dsl {
 
@@ -17,6 +19,7 @@ private:
     std::shared_ptr<const ir::RecordedFunction> _recorded;
     std::vector<ir::CapturedResource> _captures;
     std::optional<Error> _error;
+    ir::PreparationDiagnostics _preparation_diagnostics;
 
 public:
     using definition_type = Definition;
@@ -34,14 +37,23 @@ public:
         try {
             static_assert(std::same_as<typename traits::return_type, void>,
                           "Runes kernel lambdas must return void");
+            const auto recording_start = std::chrono::steady_clock::now();
             detail::FunctionBuilder builder{body};
             detail::BuilderScope scope{builder};
             _recorded = builder.recorded_function();
             detail::invoke_kernel<Definition, args_tuple>(
                 definition, builder, std::make_index_sequence<traits::arity>{});
+            const double recording_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - recording_start).count();
+            _preparation_diagnostics.recording_ms = recording_ms;
             auto result = ir::finalize_entry(_recorded);
             if (!result) { _error = result.error(); }
-            else { _function = std::move(result->function); _captures = std::move(result->captures); }
+            else {
+                _function = std::move(result->function);
+                _captures = std::move(result->captures);
+                _preparation_diagnostics = std::move(result->diagnostics);
+                _preparation_diagnostics.recording_ms = recording_ms;
+            }
         } catch (const detail::BuildFailure &failure) {
             _error = failure.error();
         } catch (const std::exception &exception) {
@@ -50,6 +62,7 @@ public:
         }
     }
 
+    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }

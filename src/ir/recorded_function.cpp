@@ -2,6 +2,7 @@
 #include "validation_detail.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
@@ -317,6 +318,28 @@ class Inliner {
     std::shared_ptr<Function> output = std::make_shared<Function>();
     std::vector<CapturedResource> captures;
     std::size_t statement_count{0};
+    PreparationDiagnostics diagnostics;
+    struct ExpansionFrame { const RecordedFunction *source; SourceLocation site; std::size_t contribution; };
+    std::vector<ExpansionFrame> chain;
+    std::unordered_map<const RecordedFunction *, std::size_t> contribution_indices;
+    void enter(const RecordedFunction &source, const SourceLocation &site) {
+        auto [it, inserted] = contribution_indices.try_emplace(&source, diagnostics.expansion_sources.size());
+        if (inserted) diagnostics.expansion_sources.push_back({.function = source.body->name,
+            .recorded_hash = stable_hash(*source.body), .call_site = site});
+        ++diagnostics.expansion_sources[it->second].invocations;
+        chain.push_back({&source, site, it->second});
+    }
+    [[noreturn]] void expansion_limit(const char *reason, SourceLocation location = {}) const {
+        std::ostringstream out;
+        out << reason << " (nodes=" << output->nodes.size() << ", statements=" << statement_count
+            << ", private_allocations=" << output->private_allocations.size() << ")\nexpansion chain:";
+        for (const auto &frame : chain) {
+            out << "\n  " << frame.source->body->name;
+            if (!frame.site.file.empty()) out << " at " << frame.site.file << ':' << frame.site.line << ':' << frame.site.column;
+        }
+        if (!chain.empty() && !chain.back().site.file.empty()) location = chain.back().site;
+        fail(out.str(), std::move(location));
+    }
     struct Frame {
         const RecordedFunction &source;
         std::vector<NodeId> nodes;
@@ -324,7 +347,8 @@ class Inliner {
         std::uint32_t private_base, shared_base;
     };
     NodeId node(Node value) {
-        if (output->nodes.size() >= 1'000'000) { fail("Callable expansion exceeded one million nodes"); }
+        if (output->nodes.size() >= 1'000'000) { expansion_limit("Callable expansion exceeded one million nodes", value.location); }
+        if (!chain.empty()) ++diagnostics.expansion_sources[chain.back().contribution].nodes;
         value.id = static_cast<NodeId>(output->nodes.size());
         output->nodes.push_back(std::move(value));
         return output->nodes.back().id;
@@ -335,7 +359,8 @@ class Inliner {
         return id;
     }
     void emit(BlockId b, Statement s) {
-        if (++statement_count > 1'000'000) { fail("Callable expansion exceeded one million statements"); }
+        if (++statement_count > 1'000'000) { expansion_limit("Callable expansion exceeded one million statements", s.location); }
+        if (!chain.empty()) ++diagnostics.expansion_sources[chain.back().contribution].statements;
         output->block(b).statements.push_back(std::move(s));
     }
     NodeId constant(Type type, std::uint32_t word = 0) {
@@ -407,6 +432,7 @@ class Inliner {
         }
         output->private_allocations.insert(output->private_allocations.end(), body.private_allocations.begin(),
                                            body.private_allocations.end());
+        if (!chain.empty()) diagnostics.expansion_sources[chain.back().contribution].private_allocations += body.private_allocations.size();
         output->shared_allocations.insert(output->shared_allocations.end(), body.shared_allocations.begin(),
                                           body.shared_allocations.end());
         std::vector<bool> copied(body.nodes.size());
@@ -452,7 +478,8 @@ class Inliner {
         }
     }
     void call(const Frame &caller, const CallSite &site, BlockId destination, unsigned depth) {
-        if (depth > 64) { fail("Callable expansion exceeded depth 64", site.location); }
+        if (depth > 64) { expansion_limit("Callable expansion exceeded depth 64", site.location); }
+        enter(*site.callee, site.location);
         auto callee = clone(*site.callee, &caller, &site);
         std::vector<NodeId> results;
         for (auto id : site.results) {
@@ -471,6 +498,7 @@ class Inliner {
         reset_private(callee, destination);
         auto done = local(destination, type_of<bool>(), constant(type_of<bool>()), site.location);
         emit_range(callee, site.callee->body->entry_block, 0, destination, done, results, depth + 1);
+        chain.pop_back();
     }
     bool emit_range(const Frame &f, BlockId source_block, std::size_t start, BlockId destination,
                     NodeId done, const std::vector<NodeId> &results, unsigned depth) {
@@ -533,16 +561,23 @@ class Inliner {
         return any_return;
     }
 public:
+    explicit Inliner(PreparationDiagnostics report) : diagnostics{std::move(report)} {}
     PreparedEntry run(const RecordedFunction &source) {
         if (source.callable) { fail("finalize_entry requires an entry function"); }
         output->name = source.body->name;
         output->entry = source.body->entry;
         output->dimensions = source.body->dimensions;
+        enter(source, {});
+        const auto begin = std::chrono::steady_clock::now();
         output->entry_block = block();
         auto frame = clone(source);
         emit_range(frame, source.body->entry_block, 0, output->entry_block, invalid_node, {}, 0);
+        diagnostics.expansion_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+        diagnostics.expanded = measure(*output);
+        const auto validation_begin = std::chrono::steady_clock::now();
         if (auto valid = validate(*output); !valid) { throw Failure{valid.error()}; }
-        return {std::move(output), std::move(captures)};
+        diagnostics.expanded_validation_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
+        return {std::move(output), std::move(captures), std::move(diagnostics)};
     }
 };
 } // namespace
@@ -557,8 +592,22 @@ std::expected<void, Error> validate_recorded(const RecordedFunction &function) {
 
 std::expected<PreparedEntry, Error> finalize_entry(const std::shared_ptr<const RecordedFunction> &function) {
     if (!function) { return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "empty recorded entry"}); }
+    PreparationDiagnostics diagnostics;
+    const auto begin = std::chrono::steady_clock::now();
     if (auto valid = validate_recorded(*function); !valid) { return std::unexpected(valid.error()); }
-    try { return Inliner{}.run(*function); }
+    diagnostics.record_validation_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    std::unordered_set<const RecordedFunction *> seen;
+    std::function<void(const RecordedFunction &)> count = [&](const RecordedFunction &source) {
+        if (!seen.insert(&source).second) return;
+        const auto m = measure(*source.body);
+        auto &r = diagnostics.recorded;
+        r.functions += m.functions; r.nodes += m.nodes; r.locals += m.locals; r.blocks += m.blocks; r.statements += m.statements;
+        r.parameters += m.parameters; r.private_allocations += m.private_allocations; r.private_bytes += m.private_bytes;
+        r.shared_allocations += m.shared_allocations; r.shared_bytes += m.shared_bytes;
+        for (const auto &call : source.calls) count(*call.callee);
+    };
+    count(*function);
+    try { return Inliner{std::move(diagnostics)}.run(*function); }
     catch (const Failure &e) { return std::unexpected(e.error); }
     catch (const std::exception &e) {
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = e.what()});

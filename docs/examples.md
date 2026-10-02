@@ -303,7 +303,7 @@ Resources, devices, semantic verification, result destruction and report formatt
 ### Workloads and equivalence
 
 - Arithmetic chains of 64, 512 and 4096 steps compare compound assignment with an explicit copy of each intermediate result.
-- Read-only reuse compares a value copy with an explicit Expr view. The source stays unchanged throughout this case; this equivalence does not permit replacing general snapshots with views.
+- Read-only reuse compares equivalent immutable Value handles. Copies record no IR.
 - One, eight and sixty-four Callable invocations at depths one and four compare pre-recorded device functions with the same handwritten arithmetic.
 - Six-field Struct round trips include a float4 and float2x2, comparing direct construction with value parameters and multiple Callable results.
 - Fractal, integer reduction and textured triangle use the factories in `examples/common/`. These are the same algorithms used by the real examples, not benchmark-only substitutes.

@@ -23,8 +23,8 @@ struct Ray {
 namespace detail {
 template<> struct callable_struct<Ray> : callable_struct<Struct<float3, float3, float, float>> {
     static Ray wrap(FunctionBuilder &builder, const std::vector<ir::NodeId> &nodes) {
-        return {Expr<float3>{builder, nodes[0]}, Expr<float3>{builder, nodes[1]},
-                Expr<float>{builder, nodes[2]}, Expr<float>{builder, nodes[3]}};
+        return {detail::adopt_value<float3>(builder, nodes[0]), detail::adopt_value<float3>(builder, nodes[1]),
+                detail::adopt_value<float>(builder, nodes[2]), detail::adopt_value<float>(builder, nodes[3])};
     }
 };
 } // namespace detail

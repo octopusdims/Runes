@@ -27,8 +27,8 @@ void require(std::expected<void, Error> result) {
 
 void invalid_scopes() {
     Kernel1D branch = [](BufferWrite<std::uint32_t> output) {
-        std::optional<Expr<std::uint32_t>> escaped;
-        if_(def(false), [&] { UInt value = 7u; escaped.emplace(value.builder(), value.node()); });
+        std::optional<Value<std::uint32_t>> escaped;
+        if_(def(false), [&] { UInt value = def(7u) + 0u; escaped.emplace(value); });
         output.write(def(0u), *escaped);
     };
     check(branch.build_error().has_value(), "branch-local expression escaped validation");
@@ -37,16 +37,17 @@ void invalid_scopes() {
     check(!codegen::compile_spirv(branch.ir_function()), "SPIR-V accepted a branch-local escape");
 #endif
     Kernel1D loop = [](BufferWrite<std::uint32_t> output) {
-        std::optional<Expr<std::uint32_t>> escaped;
-        for_(2u, [&](auto index) { escaped.emplace(index.builder(), index.node()); });
+        std::optional<Value<std::uint32_t>> escaped;
+        for_(2u, [&](auto index) { escaped.emplace(index); });
         output.write(def(0u), *escaped);
     };
     check(loop.build_error().has_value(), "loop induction escaped its scope");
-    // Both arguments in output.write(def(0u), value + 2u) record declarations.
-    // Exercise both orders explicitly instead of relying on C++ argument evaluation order.
+    // An explicit load anchors a snapshot; arithmetic anchors its result.
+    // Exercise index/result construction orders without relying on argument evaluation order.
     for (bool index_first : {true, false}) {
         Kernel1D valid = [index_first](BufferWrite<std::uint32_t> output) {
-            UInt value = 1u;
+            Var<std::uint32_t> storage = 1u;
+            const auto value = storage.load();
             if (index_first) {
                 auto index = def(0u);
                 auto result = value + 2u;
@@ -153,9 +154,9 @@ void expression_cache_reuse() {
 void shared_expressions(Device &device) {
     for (int depth : {8, 12, 18}) {
         Kernel1D kernel = [depth](BufferRead<float> input, BufferWrite<float> output) {
-            Float value = input.read(0u);
-            for (int i = 0; i < depth; ++i) { value = value + value; }
-            output.write(def(0u), value);
+            Var<float> value = input.read(0u);
+            for (int i = 0; i < depth; ++i) { value.store(value.load() + value.load()); }
+            output.write(def(0u), value.load());
         };
         const auto nodes = kernel.ir_function().nodes.size();
         auto msl = require(codegen::compile_msl(kernel.ir_function()));
@@ -187,13 +188,13 @@ void snapshot_evaluation(Device &device) {
         output.write(def(0u), twice);
         memory.write(def(0u), 5u);
         output.write(def(1u), twice);
-        UInt index = 0u, sum = 0u;
-        while_([&] { return index < 5u; }, [&] {
-            index += 1u;
-            if_(index == 2u, [&] { continue_(); });
-            sum += index;
+        Var<std::uint32_t> index = 0u, sum = 0u;
+        while_([&] { return index.load() < 5u; }, [&] {
+            index.store(index.load() + (1u));
+            if_(index.load() == 2u, [&] { continue_(); });
+            sum.store(sum.load() + (index.load()));
         });
-        output.write(def(2u), sum);
+        output.write(def(2u), sum.load());
         output.write(def(3u), memory.read(0u) * 2u);
     };
     auto memory = device.create_buffer<std::uint32_t>(1);
@@ -212,9 +213,9 @@ void raster_expressions() {
     using Empty = StageIO<>;
     auto vertex = make_vertex_shader<Empty, StageIO<Position>>(
         [](VertexInput<Empty>, VertexOutput<StageIO<Position>> output) {
-            Float4 value = float4{1.0f, 1.0f, 1.0f, 1.0f};
-            for (int i = 0; i < 18; ++i) { value = value + value; }
-            output.position(value);
+            Var<float4> value = float4{1.0f, 1.0f, 1.0f, 1.0f};
+            for (int i = 0; i < 18; ++i) { value.store(value.load() + value.load()); }
+            output.position(value.load());
         });
     using Colors = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<Empty, Colors>(

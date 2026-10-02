@@ -16,17 +16,17 @@ inline Fixture arithmetic_fixture(const Device &device, unsigned count, bool tem
     return compute_fixture([=] {
         return Kernel1D{[=](BufferRead<float> values, BufferWrite<float> result) {
             auto x = values.read(0u);
-            Float sum = copies ? 0.f : 2.f;
+            Var<float> sum = copies ? 0.f : 2.f;
             for (unsigned i = 0; i < count; ++i) {
                 if (copies) {
-                    if (temporary) { auto copy = x; sum += copy; }
-                    else { Expr<float> view = x; sum += view; }
+                    if (temporary) { auto copy = x; sum.store(sum.load() + (copy)); }
+                    else { Value<float> view = x; sum.store(sum.load() + (view)); }
                 } else {
-                    if (temporary) { auto next = sum + x; auto copied = next; sum = copied; }
-                    else { sum += x; }
+                    if (temporary) { auto next = sum.load() + x; auto copied = next; sum.store(copied); }
+                    else { sum.store(sum.load() + (x)); }
                 }
             }
-            result.write(0u, sum);
+            result.write(0u, sum.load());
         }};
     }, [=](const Device &d, const auto &k) {
         dispatch(d, k, {1,1,1}, {1,1,1}, input, output);
@@ -49,12 +49,12 @@ inline Fixture callable_fixture(const Device &device, unsigned count, unsigned d
     const auto setup = microseconds(Clock::now() - start);
     return compute_fixture([=] {
         return Kernel1D{[=](BufferRead<float> values, BufferWrite<float> result) {
-            auto x = values.read(0u);
+            Var<float> x = values.read(0u);
             for (unsigned i = 0; i < count; ++i) {
-                if (calls) x = helper(x);
-                else for (unsigned j = 0; j < depth; ++j) x += 1.f;
+                if (calls) x.store(helper(x.load()));
+                else for (unsigned j = 0; j < depth; ++j) x.store(x.load() + (1.f));
             }
-            result.write(0u, x);
+            result.write(0u, x.load());
         }};
     }, [=](const Device &d, const auto &k) {
         dispatch(d, k, {1,1,1}, {1,1,1}, input, output);

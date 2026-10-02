@@ -187,16 +187,16 @@ template<typename T>
 }
 
 template<typename>
-struct is_expr : std::false_type {};
+struct is_value : std::false_type {};
 template<typename>
 struct is_var : std::false_type {};
 
 template<typename T>
-inline constexpr bool is_expr_v = is_expr<std::remove_cvref_t<T>>::value;
+inline constexpr bool is_value_v = is_value<std::remove_cvref_t<T>>::value;
 template<typename T>
 inline constexpr bool is_var_v = is_var<std::remove_cvref_t<T>>::value;
 template<typename T>
-inline constexpr bool is_dsl_value_v = is_expr_v<T> || is_var_v<T>;
+inline constexpr bool is_dsl_value_v = is_value_v<T> || is_var_v<T>;
 
 template<typename T>
 struct dsl_value_type;

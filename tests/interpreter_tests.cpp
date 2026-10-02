@@ -54,14 +54,14 @@ void partial_groups(Device &device) {
         shared.write(local, index + 1u);
         threadgroup_barrier();
         threadgroup_barrier();
-        UInt sum = 0u;
+        Var<std::uint32_t> sum = 0u;
         for_(size.x * size.y * size.z, [&](UInt i) {
             const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
             if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
-                (g.z * size.z + z < extent.z), [&] { sum += shared.read(i); });
+                (g.z * size.z + z < extent.z), [&] { sum.store(sum.load() + (shared.read(i))); });
         });
         threadgroup_barrier();
-        shared.write(local, sum + local);
+        shared.write(local, sum.load() + local);
         threadgroup_barrier();
         out.write(index, shared.read(local));
         threadgroup_barrier();
@@ -93,12 +93,12 @@ void storage_isolation(Device &device) {
         // Shared storage starts at zero for each group in the reference interpreter.
         UInt before = shared.read(0u);
         shared.write(def(0u), id + 1u);
-        UInt result = private_values.read(0u);
+        Var<std::uint32_t> result = private_values.read(0u);
         private_values.write(def(0u), id + 10u);
-        for_(id % 5u, [&](UInt i) { result += i + 1u; });
-        out.write(id, result + before * 100u);
+        for_(id % 5u, [&](UInt i) { result.store(result.load() + (i + 1u)); });
+        out.write(id, result.load() + before * 100u);
         if_(id % 2u == 0u, [&] { return_(); });
-        out.write(id, result + before * 100u + private_values.read(0u));
+        out.write(id, result.load() + before * 100u + private_values.read(0u));
     };
     auto pipeline = require(device.compile(kernel));
     auto a = device.create_buffer<std::uint32_t>(37), b = device.create_buffer<std::uint32_t>(37);
@@ -142,10 +142,10 @@ void per_lane_loop_budget(Device &device) {
 void leaf_reads_follow_assignments(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
         UInt id = dispatch_id().x;
-        UInt value = id;
-        UInt snapshot = value + value + 3u;
-        for_(5u, [&](UInt) { value = value + 1u; });
-        out.write(id, snapshot + value + value + 7u);
+        Var<std::uint32_t> value = id;
+        UInt snapshot = value.load() + value.load() + 3u;
+        for_(5u, [&](UInt) { value.store(value.load() + 1u); });
+        out.write(id, snapshot + value.load() + value.load() + 7u);
     };
     auto pipeline = require(device.compile(kernel));
     auto out = device.create_buffer<std::uint32_t>(37);

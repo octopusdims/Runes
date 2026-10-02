@@ -41,12 +41,12 @@ struct Case {
 };
 Case arithmetic(Device &device, unsigned count) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        UInt value = dispatch_id().x;
+        Var<std::uint32_t> value = dispatch_id().x;
         for_(def(8u), [&](UInt) {
-            const auto a = static_cast<Expr<std::uint32_t>>(value) + 3u;
-            value = (a * a) ^ (a + a);
+            const auto a = static_cast<Value<std::uint32_t>>(value.load()) + 3u;
+            value.store((a * a) ^ (a + a));
         });
-        output.write(dispatch_id().x, value);
+        output.write(dispatch_id().x, value.load());
     };
     auto out = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));

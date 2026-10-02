@@ -72,7 +72,7 @@ auto fragment = make_fragment_shader<EmptyIO, FOut>(
 
 `VertexInput::get<Location>()` reads a declared attribute; `vertex_id()` and
 `instance_id()` provide scalar unsigned builtins. These input reads and IDs
-return `Var<T>` snapshots, with the same value semantics as compute.
+return immutable `Value<T>` snapshots, with the same value semantics as compute.
 `VertexOutput::position`
 writes position and `set<Location>` writes a declared varying.
 `FragmentInput::get<Location>` reads a varying and `FragmentOutput::color`

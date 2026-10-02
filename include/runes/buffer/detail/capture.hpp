@@ -38,7 +38,7 @@ public:
         return proxy.read(std::forward<I>(index), where);
     }
     template<dsl::detail::ResourceIndexArgument I, typename V>
-        requires(dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
+        requires(dsl::detail::is_value_v<V> || std::convertible_to<V, T>)
     void write(I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::write>(_binding, SourceLocation::current(where));
@@ -47,7 +47,7 @@ public:
     }
     template<dsl::detail::ResourceIndexArgument I, typename V>
         requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
-                 (dsl::detail::is_dsl_value_v<V> || std::convertible_to<V, T>))
+                 (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::read_write>(_binding, SourceLocation::current(where));
@@ -71,7 +71,7 @@ public:
         const std::source_location &where = std::source_location::current()) const {
         return capture_uniform<T>(_binding, SourceLocation::current(where)).value(where);
     }
-    [[nodiscard]] operator dsl::Expr<T>() const { return value(); }
+    [[nodiscard]] operator dsl::Value<T>() const { return value(); }
 };
 
 } // namespace runes::detail

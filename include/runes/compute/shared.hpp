@@ -36,7 +36,7 @@ public:
                                            std::move(name))}, _context{_builder->function_ptr()} {}
 
     template<detail::ResourceIndexArgument I>
-    [[nodiscard]] Var<T> read(
+    [[nodiscard]] Value<T> read(
         I &&index,
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
@@ -47,13 +47,13 @@ public:
     }
 
     template<detail::ResourceIndexArgument I, typename V>
-        requires(detail::is_dsl_value_v<V> || std::convertible_to<V, T>)
+        requires(detail::is_value_v<V> || std::convertible_to<V, T>)
     void write(I &&index, V &&value,
                const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto offset = detail::resource_index(std::forward<I>(index), location);
-        auto expression = detail::as_expr<T>(std::forward<V>(value));
+        auto expression = detail::as_value<T>(std::forward<V>(value));
         owner.shared_write(_allocation, offset.node(), expression.node(), location);
     }
 

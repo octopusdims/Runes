@@ -232,12 +232,14 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group) {
 }
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
-    const auto key = std::pair{ir::stable_hash(*f), options.fast_math};
+    const auto key = std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math), options.fast_math};
+    if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     std::scoped_lock lock{_cache_mutex};
     std::string diagnostic_source;
     try {
         if (auto it = _cache.find(key); it != _cache.end())
             if (auto p = it->second.lock()) {
+                if (options.diagnostics) options.diagnostics->backend_cache_hit = true;
                 diagnostic_source = p->generated_source;
                 p->specialize(options.initial_threadgroup);
                 return p;

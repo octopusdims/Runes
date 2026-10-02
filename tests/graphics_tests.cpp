@@ -58,50 +58,50 @@ void require(std::expected<void, Error> result, const char *operation) {
 }
 
 auto control_flow_color() {
-    UInt outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
+    Var<std::uint32_t> outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
     while_([&] {
-        outer_tests += 1u;
-        return outer < 3u;
+        outer_tests.store(outer_tests.load() + (1u));
+        return outer.load() < 3u;
     }, [&] {
-        outer += 1u;
-        UInt inner = 0u;
+        outer.store(outer.load() + (1u));
+        Var<std::uint32_t> inner = 0u;
         while_([&] {
-            inner_tests += 1u;
-            return inner < 5u;
+            inner_tests.store(inner_tests.load() + (1u));
+            return inner.load() < 5u;
         }, [&] {
-            inner += 1u;
-            if_(inner == 2u, [&] { continue_(); });
-            if_(inner == 4u, [&] { break_(); });
-            sum += outer * 10u + inner;
+            inner.store(inner.load() + (1u));
+            if_(inner.load() == 2u, [&] { continue_(); });
+            if_(inner.load() == 4u, [&] { break_(); });
+            sum.store(sum.load() + (outer.load() * 10u + inner.load()));
         });
-        if_(outer == 2u, [&] { continue_(); });
-        sum += 100u;
+        if_(outer.load() == 2u, [&] { continue_(); });
+        sum.store(sum.load() + (100u));
     });
 
-    UInt source = 1u, condition_checks = 0u;
-    const auto reused = source == 1u;
-    if_(reused, [&] { condition_checks += 1u; });
-    source = 2u;
-    if_(reused, [&] { condition_checks += 2u; });
+    Var<std::uint32_t> source = 1u, condition_checks = 0u;
+    const auto reused = source.load() == 1u;
+    if_(reused, [&] { condition_checks.store(condition_checks.load() + (1u)); });
+    source.store(2u);
+    if_(reused, [&] { condition_checks.store(condition_checks.load() + (2u)); });
 
-    const auto snapshot = source == 2u;
-    source = 3u;
-    if_(snapshot, [&] { condition_checks += 4u; });
+    const auto snapshot = source.load() == 2u;
+    source.store(3u);
+    if_(snapshot, [&] { condition_checks.store(condition_checks.load() + (4u)); });
 
     // Writes in either child block require the condition declaration to survive.
-    auto assigned_in_then = def(true);
-    if_else(assigned_in_then, [&] {
-        assigned_in_then = false;
-        condition_checks += 8u;
-    }, [&] { condition_checks += 100u; });
-    auto assigned_in_else = def(false);
-    if_else(assigned_in_else, [&] { condition_checks += 100u; }, [&] {
-        assigned_in_else = true;
-        condition_checks += 16u;
+    Var<bool> assigned_in_then = def(true);
+    if_else(assigned_in_then.load(), [&] {
+        assigned_in_then.store(false);
+        condition_checks.store(condition_checks.load() + (8u));
+    }, [&] { condition_checks.store(condition_checks.load() + (100u)); });
+    Var<bool> assigned_in_else = def(false);
+    if_else(assigned_in_else.load(), [&] { condition_checks.store(condition_checks.load() + (100u)); }, [&] {
+        assigned_in_else.store(true);
+        condition_checks.store(condition_checks.load() + (16u));
     });
 
-    return dsl::make_float4(cast<float>(outer_tests), cast<float>(inner_tests),
-                            cast<float>(sum), cast<float>(condition_checks));
+    return dsl::make_float4(cast<float>(outer_tests.load()), cast<float>(inner_tests.load()),
+                            cast<float>(sum.load()), cast<float>(condition_checks.load()));
 }
 
 } // namespace

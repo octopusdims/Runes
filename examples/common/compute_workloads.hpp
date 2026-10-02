@@ -10,29 +10,29 @@ namespace runes::examples::workloads {
                                               UniformValue<std::uint32_t> limit) {
     Callable<std::uint32_t(float, float, std::uint32_t)> escape_count =
         [](Float cx, Float cy, UInt maximum) {
-            Float x = 0.f, y = 0.f, xx = 0.f, yy = 0.f;
-            UInt count = 0u;
-            while_([&] { return (count < maximum) & (xx + yy <= 4.f); }, [&] {
-                const auto next_y = 2.f * x * y + cy;
-                x = xx - yy + cx;
-                y = next_y;
-                xx = x * x;
-                yy = y * y;
-                count += 1u;
+            Var<float> x = 0.f, y = 0.f, xx = 0.f, yy = 0.f;
+            Var<std::uint32_t> count = 0u;
+            while_([&] { return (count.load() < maximum) & (xx.load() + yy.load() <= 4.f); }, [&] {
+                const auto next_y = 2.f * x.load() * y.load() + cy;
+                x.store(xx.load() - yy.load() + cx);
+                y.store(next_y);
+                xx.store(x.load() * x.load());
+                yy.store(y.load() * y.load());
+                count.store(count.load() + (1u));
             });
-            return count;
+            return count.load();
         };
     Callable<float4(std::uint32_t, std::uint32_t, float)> palette =
         [](UInt count, UInt maximum, Float phase) {
-            Float4 color = float4{0.005f, 0.008f, 0.018f, 1.f};
+            Var<runes::float4> color = float4{0.005f, 0.008f, 0.018f, 1.f};
             if_(count != maximum, [&] {
-                Float t = cast<float>(count % 64u) / 64.f + phase;
-                if_(t >= 1.f, [&] { t -= 1.f; });
-                Float s = 1.f - t;
-                color = dsl::make_float4(9.f * s * t * t * t, 15.f * s * s * t * t,
-                                          8.5f * s * s * s * t, 1.f);
+                Var<float> t = cast<float>(count % 64u) / 64.f + phase;
+                if_(t.load() >= 1.f, [&] { t.store(t.load() - (1.f)); });
+                Float s = 1.f - t.load();
+                color.store(dsl::make_float4(9.f * s * t.load() * t.load() * t.load(), 15.f * s * s * t.load() * t.load(),
+                                          8.5f * s * s * s * t.load(), 1.f));
             });
-            return color;
+            return color.load();
         };
     return Kernel2D{[camera, limit, escape_count, palette](TextureWrite<float4> image) {
         const auto id = dispatch_id();
@@ -54,9 +54,9 @@ inline constexpr std::uint32_t reduction_group_size = 64u;
 // full groups: tail lanes contribute zero but still reach every barrier.
 [[nodiscard]] inline auto make_reduction_kernel(Buffer<std::uint32_t> input) {
     Callable<std::uint32_t(std::uint32_t)> load_or_zero = [input](UInt index) {
-        UInt value = 0u;
-        if_(index < input->size(), [&] { value = input->read(index); });
-        return value;
+        Var<std::uint32_t> value = 0u;
+        if_(index < input->size(), [&] { value.store(input->read(index)); });
+        return value.load();
     };
     return Kernel1D{[load_or_zero](BufferWrite<std::uint32_t> partials) {
         const auto lane = thread_id().x;
@@ -66,9 +66,9 @@ inline constexpr std::uint32_t reduction_group_size = 64u;
         // Only lane zero reads the complete shared group after the one
         // top-level barrier. Tail lanes contributed zero before synchronizing.
         if_(lane == 0u, [&] {
-            UInt sum = 0u;
-            for_(reduction_group_size, [&](UInt index) { sum += staged.read(index); });
-            partials.write(threadgroup_id().x, sum);
+            Var<std::uint32_t> sum = 0u;
+            for_(reduction_group_size, [&](UInt index) { sum.store(sum.load() + (staged.read(index))); });
+            partials.write(threadgroup_id().x, sum.load());
         });
     }};
 }

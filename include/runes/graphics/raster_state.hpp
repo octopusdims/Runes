@@ -23,6 +23,7 @@ struct PipelineDesc {
     FrontFace front_face{FrontFace::counter_clockwise};
     BlendState blend{};
     DepthState depth{};
+    bool optimize_ir{true};
 };
 
 } // namespace runes::graphics

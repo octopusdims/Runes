@@ -120,7 +120,8 @@ class VulkanGraphicsDevice final : public detail::GraphicsDeviceImpl {
         if (auto valid = detail::validate_graphics_pipeline(*vertex, *fragment, layout); !valid)
             return std::unexpected(valid.error());
         std::ostringstream key;
-        key << ir::stable_hash(*vertex) << ':' << ir::stable_hash(*fragment) << ':' << layout.stride() << ':'
+        key << ir::preparation_cache_hash(*vertex, descriptor.optimize_ir, false) << ':'
+            << ir::preparation_cache_hash(*fragment, descriptor.optimize_ir, false) << ':' << layout.stride() << ':'
             << int(descriptor.cull) << ':' << int(descriptor.front_face) << ':' << descriptor.blend.enabled
             << ':' << descriptor.depth.enabled << ':' << descriptor.depth.write_enabled << ':'
             << int(descriptor.depth.compare);

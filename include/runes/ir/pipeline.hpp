@@ -1,0 +1,64 @@
+#pragma once
+
+#include <runes/ir.hpp>
+
+namespace runes::ir {
+
+// Change this whenever preparation semantics change. Backend caches include it,
+// even when preparation leaves the structural Function hash unchanged.
+inline constexpr std::uint32_t preparation_version = 1;
+
+struct StageMetrics {
+    std::size_t functions{}, nodes{}, locals{}, blocks{}, statements{}, parameters{};
+    std::size_t private_allocations{}, private_bytes{}, shared_allocations{}, shared_bytes{};
+};
+struct ExpansionContribution {
+    std::string function;
+    std::uint64_t recorded_hash{};
+    // First invocation location; counters aggregate this recorded definition.
+    SourceLocation call_site;
+    std::size_t invocations{}, nodes{}, statements{}, private_allocations{};
+};
+struct OptimizationStatistics {
+    // Initialized locals whose folded initializer is a constant or local,
+    // counted before the no-write proof rejects unsafe propagation.
+    std::size_t copy_candidates{};
+    std::size_t constants_folded{}, copies_propagated{}, branches_removed{};
+    std::size_t dead_statements_removed{}, dead_nodes_removed{}, dead_blocks_removed{};
+};
+struct PreparationDiagnostics {
+    std::uint32_t version{preparation_version};
+    bool optimization_enabled{};
+    StageMetrics recorded, expanded, optimized;
+    // Frontend definition invocation; separate from validation and expansion.
+    double recording_ms{}, record_validation_ms{}, expansion_ms{}, expanded_validation_ms{};
+    double optimization_ms{}, optimized_validation_ms{};
+    OptimizationStatistics optimizations;
+    std::vector<ExpansionContribution> expansion_sources;
+};
+struct CompilationDiagnostics {
+    PreparationDiagnostics preparation;
+    // Inclusive compile_impl wall time: backend codegen, driver compilation,
+    // pipeline specialization and cache lookup. It is not shader-only timing.
+    double backend_lowering_ms{};
+    bool backend_cache_hit{};
+    // True for backends that report an in-process pipeline cache lookup.
+    bool backend_cache_lookup{};
+};
+struct OptimizationOptions { bool enabled{true}; };
+struct PreparedFunction {
+    std::shared_ptr<const Function> function;
+    PreparationDiagnostics diagnostics;
+};
+
+[[nodiscard]] StageMetrics measure(const Function &function);
+// Validates before optimization, then validates the resulting ordinary IR.
+// Reachable resource/atomic/trace operations are never moved or duplicated;
+// only proven-unreachable branches are removed. Allocation layout and
+// floating-point expression order are preserved.
+[[nodiscard]] std::expected<PreparedFunction, Error>
+prepare_function(std::shared_ptr<const Function> function, OptimizationOptions options = {});
+[[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &diagnostics);
+[[nodiscard]] std::uint64_t preparation_cache_hash(const Function &function, bool optimize_ir, bool fast_math);
+
+} // namespace runes::ir

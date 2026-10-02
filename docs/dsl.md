@@ -41,9 +41,11 @@ against the output size does not validate the input's size.
 
 `build_error()` returns `const std::optional<Error>&`. Check it when inspecting
 recording independently; `Device::compile` also propagates it.
+`preparation_diagnostics()` reports recording validation and expansion metrics.
 `ir_function()` provides a const reference to the finalized entry, `ir_ptr()` a
-shared const handle, and `dump_ir()` its textual representation. These are the
-inputs used by backends and standalone code generation. `recorded_ir()`,
+shared const handle, and `dump_ir()` its textual representation. These provide the expanded entry before optional backend-independent
+compile preparation; standalone code generation consumes the function supplied
+by its caller. `recorded_ir()`,
 `recorded_ir_ptr()`, and `dump_recorded_ir()` expose the source graph with
 independent functions and call sites. `captures()` exposes the finalized entry's
 resource bindings separately from its executable IR.
@@ -52,36 +54,41 @@ resource bindings separately from its executable IR.
 
 | Category | Host representation | Recording representation |
 | --- | --- | --- |
-| Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | `Var<T>`; aliases `Bool`, `Int`, `UInt`, `Float`; read-only `Expr<T>` views |
-| Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | `Var<T>` and corresponding aliases such as `Bool2`, `Float4`; read-only `Expr<T>` views |
-| Matrix | `float2x2`, `float3x3`, `float4x4` | `Var<T>` values or read-only `Expr<T>` views |
-| Composite value | No buffer ABI representation | `Struct<T...>` containing read-only member snapshots |
+| Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | Immutable `Value<T>`; aliases `Bool`, `Int`, `UInt`, `Float` |
+| Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | Immutable `Value<T>` and aliases such as `Bool2`, `Float4` |
+| Matrix | `float2x2`, `float3x3`, `float4x4` | Immutable `Value<T>` |
+| Mutable position | Any primitive above | Move-only `Var<T>`, explicit `load()` / `store(value)` |
+| Composite value | No buffer ABI representation | `Struct<T...>` containing immutable member snapshots |
 
-`Var<T>` records a mutable local; assignment and `+=`, `-=`, `*=` append device
-statements. Ordinary arithmetic, comparisons, resource reads, and `def(value)`
-produce `Var<T>` snapshots. Their values are stored when the corresponding device
-statement executes and survive later changes to the original operands.
-Copying or moving a `Var<T>` creates an independent local initialized from its
-current value. Assigning one variable to another copies its value without
-changing either variable's identity.
+`Value<T>` is an immutable recording handle. Copying or moving it records no IR;
+assignment is deleted. Arithmetic and resource reads return snapshots at their
+recorded execution point. A snapshot of a load, atomic result, texture sample, or
+ray result survives later writes and repeated reads do not repeat its effect.
+Literal values and builtins need no mutable device local.
 
-`Expr<T>` is an explicit read-only view of an existing IR node. It is not a
-mutable value or a rebindable host handle; assigning to an `Expr<T>` is rejected.
-An explicit view of a local observes that local's value at its use site; it does
-not freeze the value. Use `Var<T>` or `def(view)` to take a snapshot.
-Initialize locals and array entries before reading them rather than relying on
-backend-specific storage initialization.
+`Var<T>` owns a mutable device position. `load()` records an immutable snapshot
+of its current contents, and `store(value)` records an explicit device write.
+Neither implicit reading nor value assignment is supported. Copying and assignment of a Var are
+rejected; move construction transfers its handle without a device load or store and leaves
+the source unusable. To create an independent position, initialize a new Var
+from `old.load()`. A default Var starts at zero on each executed declaration.
+C++ destruction does not delimit device storage lifetime or release a private
+array; the structured IR declaration and backend lowering determine that scope.
+
+`def(value)` returns an immutable Value; it records a literal for host input and
+copies an existing Value handle.
 
 ```cpp
-UInt value = 1u;
-const auto saved = value + 2u; // Saves 3 on the device.
-UInt copied = value;          // Independent local, initially 1.
-value = 9u;                   // saved remains 3; copied remains 1.
-copied = 4u;                  // value remains 9.
+Var<std::uint32_t> value = 1u;
+const UInt saved = value.load() + 2u; // Saves 3 on the device.
+Var<std::uint32_t> copied = value.load(); // Independent position, initially 1.
+value.store(9u);                        // saved remains 3; copied remains 1.
+copied.store(4u);                       // value remains 9.
 
-Expr<std::uint32_t> view = value; // Explicit read-only view of value.
-const auto snapshot = def(view); // Saves 9.
-value = 12u;                     // view observes 12; snapshot remains 9.
+const UInt snapshot = value.load(); // Saves 9 now.
+const auto same_snapshot = snapshot; // No IR.
+value.store(12u);                    // Both snapshots remain 9.
+auto owner = std::move(value);       // Handle transfer, no device write.
 ```
 
 Arithmetic requires matching DSL operand types. Host literals are converted to
@@ -233,7 +240,7 @@ see [resource creation](runtime.md#resource-creation).
 | `BufferRead<T>` | `Buffer<T>` | `size`, `read` |
 | `BufferWrite<T>` | `Buffer<T>` | `size`, `write` |
 | `BufferReadWrite<T>` | `Buffer<T>` | `size`, `read`, `write`; integer `atomic_fetch_add` |
-| `Uniform<T>` | `UniformValue<T>` | `value()` or conversion to `Expr<T>` |
+| `Uniform<T>` | `UniformValue<T>` | `value()` or conversion to `Value<T>` |
 | `TextureRead<float4>` | `Texture2D<float4>` | `size`, `read`, `sample_level` |
 | `TextureWrite<float4>` | `Texture2D<float4>` | `size`, `write` |
 | `TextureReadWrite<float4>` | `Texture2D<float4>` | `size`, `read`, `write`, subject to backend sampling restrictions |
@@ -244,10 +251,10 @@ and captured runtime handles (`->`):
 
 | Operation argument | Host values | DSL values |
 | --- | --- | --- |
-| Buffer `read`, `write`, `atomic_fetch_add` index | Integral types except `bool`, in `[0, UINT32_MAX]` | `UInt`, `Expr<std::uint32_t>` |
-| Private/shared array `read`, `write` index | Same checked integers as buffers | `UInt`, `Expr<std::uint32_t>` |
-| Texture `read`, `write` coordinate | `uint2` | `Var<uint2>`, `Expr<uint2>` |
-| Texture `sample_level` UV | `float2` | `Var<float2>`, `Expr<float2>` |
+| Buffer `read`, `write`, `atomic_fetch_add` index | Integral types except `bool`, in `[0, UINT32_MAX]` | `UInt`, `Value<std::uint32_t>` |
+| Private/shared array `read`, `write` index | Same checked integers as buffers | `UInt`, `Value<std::uint32_t>` |
+| Texture `read`, `write` coordinate | `uint2` | `Value<uint2>`, `Value<uint2>` |
+| Texture `sample_level` UV | `float2` | `Value<float2>`, `Value<float2>` |
 | Texture `sample_level` LOD | Literal zero (normally `0.0f`) | Only an expression referring directly to literal zero |
 
 Floating-point indices, `bool`, enums, and other DSL integer types are rejected
@@ -341,7 +348,7 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 | `if_else(condition, then_body, else_body)` | Record both branches, selecting one at execution |
 | `for_(end, body)` | Unsigned induction from zero to exclusive end, step one |
 | `for_(begin, end, body)` | Explicit begin, exclusive end, step one |
-| `for_(begin, end, step, body)` | Unsigned bounds, positive compile-time constant step; body receives `Var<std::uint32_t>` |
+| `for_(begin, end, step, body)` | Unsigned bounds, positive compile-time constant step; body receives an immutable `UInt` snapshot |
 | `while_(predicate, body)` | Predicate is a zero-argument lambda returning a scalar DSL boolean; execute its recorded statements before each iteration |
 | `loop_(body)` | Unbounded device loop with explicit termination |
 | `break_()`, `continue_()` | Apply to an enclosing device loop; invalid outside one |
@@ -360,9 +367,9 @@ GPU scheduling guarantee.
 using namespace runes;
 
 Kernel1D sum_four = [](BufferRead<float> input, BufferWrite<float> output) {
-    Float sum = 0.0f;
-    for_(4u, [&](UInt j) { sum += input.read(j); });
-    output.write(dispatch_id().x, sum);
+    Var<float> sum = 0.0f;
+    for_(4u, [&](UInt j) { sum.store(sum.load() + input.read(j)); });
+    output.write(dispatch_id().x, sum.load());
 };
 ```
 
@@ -370,10 +377,10 @@ Use a predicate lambda for `while_`, so that reading mutable state and computing
 its condition happen inside the device loop:
 
 ```cpp
-UInt index = 0u;
-while_([&] { return index < 4u; }, [&] {
-    index += 1u;
-    if_(index == 2u, [&] { continue_(); });
+Var<std::uint32_t> index = 0u;
+while_([&] { return index.load() < 4u; }, [&] {
+    index.store(index.load() + 1u);
+    if_(index.load() == 2u, [&] { continue_(); });
 });
 ```
 
@@ -414,15 +421,19 @@ Kernel1D squared = [square](BufferRead<float> input, BufferWrite<float> output) 
 ```
 
 Use native types in signatures, such as `float`, `uint3`, and `float4x4`, and
-their DSL wrappers in the definition. `Var<T>` and `Expr<T>` signature spellings
+their DSL wrappers in the definition. `Value<T>` signature spellings
 are also normalized to device values. `Callable square = [](Float x) { return
 x * x; };` deduces the signature; a generic lambda needs an explicit signature.
 Primitive and `Struct` parameters pass independent values. A mutable reference
-parameter, such as `Callable<void(float&)>`, requires a `Float&` definition
-parameter and a mutable `Float` lvalue argument, and updates that caller local.
+parameter, such as `Callable<void(float&)>`, requires a `Var<float>&` definition
+parameter and a mutable `Var<float>` lvalue argument, and updates that caller local.
 Resource parameters use proxies such as `BufferRead<float>` and preserve their
 access contracts. Return types can be a primitive, `Struct`, or `void`, but not
-a device reference or a resource.
+a device reference, mutable Var, or a resource. A definition may borrow an
+immutable Value through `const Value<T>&`; this still records a value formal,
+never an alias of the caller's mutable position. Mutable state parameters
+require explicit Var references. When an ordinary C++ helper needs local state,
+initialize a Var from its immutable input rather than modifying a Float argument.
 
 Each callable has its own return domain. `return_(value)` inside DSL control
 flow exits that callable even from nested loops, then execution resumes after
@@ -434,8 +445,8 @@ Callable<float(float)> nonnegative = [](Float value) {
     if_(value < 0.0f, [&] { return_(def(0.0f)); });
     return value;
 };
-Callable<void(float&)> increment = [](Float &value) {
-    value += 1.0f;
+Callable<void(float&)> increment = [](Var<float> &value) {
+    value.store(value.load() + 1.0f);
     return_();
 };
 ```
@@ -447,6 +458,11 @@ used; a caller also propagates such failures. `recorded_ir()`,
 `dump_ir()` is an alias for the callable's recorded dump.
 Recursive call graphs are rejected. Calls must occur during recording and
 cannot share local values across function contexts except through arguments.
+
+`helper.call_at(std::source_location::current(), arguments...)` explicitly records
+the caller's source location for expansion diagnostics. Ordinary `helper(arguments...)`
+preserves the same value/effect behavior; its location is inside the library call
+operator because a variadic operator cannot capture a trailing default source location.
 
 `Struct<T...>` and `make_struct(values...)` group read-only member snapshots,
 accessed with `.get<I>()`. They are useful as callable arguments and results.

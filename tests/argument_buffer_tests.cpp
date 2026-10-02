@@ -142,13 +142,13 @@ void buffers_and_uniforms(Device &device) {
     Kernel1D kernel = [buffers](BufferRead<U32> input, BufferWrite<U32> output,
                                 Uniform<bool> flag, Uniform<float3> vector,
                                 Uniform<float3x3> matrix, BufferWrite<float> values) {
-        UInt sum = input.read(0);
+        Var<std::uint32_t> sum = input.read(0);
         for (const auto &buffer : buffers) {
             const auto previous = buffer->atomic_fetch_add(0, 1u);
-            sum += previous + buffer->size();
+            sum.store(sum.load() + (previous + buffer->size()));
             buffer->write(1, previous + 10u);
         }
-        output.write(0, sum);
+        output.write(0, sum.load());
         output.write(1, input.size());
         values.write(0, cast<float>(flag.value()));
         const auto v = vector.value();
@@ -216,9 +216,9 @@ void textures_and_samplers(Device &device) {
         textures.push_back(texture);
     }
     Kernel1D read_write = [textures](TextureWrite<float4> output) {
-        Float4 sum = float4{};
-        for (const auto &texture : textures) { sum += texture->read(uint2{0, 0}); }
-        output.write(uint2{0, 0}, sum);
+        Var<runes::float4> sum = float4{};
+        for (const auto &texture : textures) { sum.store(sum.load() + (texture->read(uint2{0, 0}))); }
+        output.write(uint2{0, 0}, sum.load());
     };
     check(!read_write.build_error() && read_write.ir_function().parameters.size() == 33u,
           "texture overflow test did not bind 33 distinct textures");
@@ -234,11 +234,11 @@ void textures_and_samplers(Device &device) {
     std::vector<Sampler> samplers;
     for (U32 i = 0; i < 17u; ++i) { samplers.push_back(device.create_sampler({})); }
     Kernel1D sample = [samplers](TextureRead<float4> input, BufferWrite<float4> output) {
-        Float4 sum = float4{};
+        Var<runes::float4> sum = float4{};
         for (const auto &sampler : samplers) {
-            sum += input.sample_level(sampler, float2{.5f, .5f}, 0.f);
+            sum.store(sum.load() + (input.sample_level(sampler, float2{.5f, .5f}, 0.f)));
         }
-        output.write(0, sum);
+        output.write(0, sum.load());
     };
     check(!sample.build_error() && sample.ir_function().parameters.size() == 19u,
           "sampler overflow test did not bind 17 distinct samplers");

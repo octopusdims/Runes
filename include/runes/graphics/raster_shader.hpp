@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <concepts>
 #include <exception>
 #include <functional>
@@ -12,6 +13,7 @@
 #include <runes/graphics/resource.hpp>
 #include <runes/graphics/stage_io.hpp>
 #include <runes/ir/recorded_function.hpp>
+#include <runes/ir/pipeline.hpp>
 
 namespace runes::graphics {
 
@@ -22,6 +24,7 @@ private:
     std::shared_ptr<const ir::RecordedFunction> _recorded;
     std::vector<ir::CapturedResource> _captures;
     std::optional<Error> _error;
+    ir::PreparationDiagnostics _preparation_diagnostics;
 
 public:
     using input_contract = Inputs;
@@ -39,6 +42,7 @@ public:
         function->dimensions = 0u;
         function->blocks.push_back(ir::Block{.id = 0u});
         try {
+            const auto recording_start = std::chrono::steady_clock::now();
             dsl::detail::FunctionBuilder builder{function};
             _recorded = builder.recorded_function();
             dsl::detail::BuilderScope scope{builder};
@@ -56,12 +60,17 @@ public:
                 std::invoke(definition, VertexInput<Inputs>{builder},
                             VertexOutput<Outputs>{builder}, resources);
             }
+            const double recording_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - recording_start).count();
+            _preparation_diagnostics.recording_ms = recording_ms;
             auto prepared = ir::finalize_entry(_recorded);
             if (!prepared) {
                 _error = prepared.error();
             } else {
                 _function = std::move(prepared->function);
                 _captures = std::move(prepared->captures);
+                _preparation_diagnostics = std::move(prepared->diagnostics);
+                _preparation_diagnostics.recording_ms = recording_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -72,6 +81,7 @@ public:
         }
     }
 
+    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
@@ -100,6 +110,7 @@ private:
     std::shared_ptr<const ir::RecordedFunction> _recorded;
     std::vector<ir::CapturedResource> _captures;
     std::optional<Error> _error;
+    ir::PreparationDiagnostics _preparation_diagnostics;
 
 public:
     using input_contract = Inputs;
@@ -117,6 +128,7 @@ public:
         function->dimensions = 0u;
         function->blocks.push_back(ir::Block{.id = 0u});
         try {
+            const auto recording_start = std::chrono::steady_clock::now();
             dsl::detail::FunctionBuilder builder{function};
             _recorded = builder.recorded_function();
             dsl::detail::BuilderScope scope{builder};
@@ -134,12 +146,17 @@ public:
                 std::invoke(definition, FragmentInput<Inputs>{builder},
                             FragmentOutput<Outputs>{builder}, resources);
             }
+            const double recording_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - recording_start).count();
+            _preparation_diagnostics.recording_ms = recording_ms;
             auto prepared = ir::finalize_entry(_recorded);
             if (!prepared) {
                 _error = prepared.error();
             } else {
                 _function = std::move(prepared->function);
                 _captures = std::move(prepared->captures);
+                _preparation_diagnostics = std::move(prepared->diagnostics);
+                _preparation_diagnostics.recording_ms = recording_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -150,6 +167,7 @@ public:
         }
     }
 
+    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }

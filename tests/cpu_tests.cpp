@@ -32,18 +32,18 @@ std::vector<float> arithmetic(Device &device) {
     Kernel1D kernel = [scale, polynomial](BufferWrite<float> out) {
         UInt id = dispatch_id().x;
         Float x = cast<float>(id) / 257.0f;
-        Float y = 0.0f;
+        Var<float> y = 0.0f;
         for_(0u, 9u, 1u, [&](UInt i) {
             if_(i == 4u, [&] { continue_(); });
-            y += polynomial(x) / cast<float>(i + 1u);
+            y.store(y.load() + (polynomial(x) / cast<float>(i + 1u)));
         });
-        UInt step = 0u;
-        while_([&] { return step < 3u; },
+        Var<std::uint32_t> step = 0u;
+        while_([&] { return step.load() < 3u; },
                [&] {
-                   y += sin(x);
-                   step += 1u;
+                   y.store(y.load() + (sin(x)));
+                   step.store(step.load() + (1u));
                });
-        out.write(id, y * scale->value());
+        out.write(id, y.load() * scale->value());
     };
     auto pipeline = check(device.compile(kernel));
     auto stream = check(device.default_stream());
@@ -67,15 +67,15 @@ std::vector<std::uint32_t> barriers(Device &device) {
         privates.write(0u, saved);
         shared.write(local, index + 1u);
         threadgroup_barrier();
-        UInt sum = 0u;
+        Var<std::uint32_t> sum = 0u;
         for_(size.x * size.y * size.z, [&](UInt i) {
             const auto x = i % size.x, y = i / size.x % size.y, z = i / (size.x * size.y);
             if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
                     (g.z * size.z + z < extent.z),
-                [&] { sum += shared.read(i); });
+                [&] { sum.store(sum.load() + (shared.read(i))); });
         });
         threadgroup_barrier();
-        out.write(index, sum + saved + privates.read(0u));
+        out.write(index, sum.load() + saved + privates.read(0u));
     };
     auto pipeline = check(device.compile(kernel));
     CommandEncoder commands;

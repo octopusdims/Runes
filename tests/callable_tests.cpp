@@ -3,6 +3,7 @@
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif
+#include <algorithm>
 #include <array>
 #include <iostream>
 
@@ -18,6 +19,27 @@ template<typename T> T require(std::expected<T, Error> value) {
 void require(std::expected<void, Error> value) {
     if (!value) { throw std::runtime_error{value.error().describe()}; }
 }
+void call_site_locations() {
+    Callable<float(float)> helper = [](Float value) { return value + 1.0f; };
+    std::source_location requested;
+    Kernel1D explicit_site = [&] {
+        requested = std::source_location::current();
+        (void)helper.call_at(requested, def(2.0f));
+    };
+    Kernel1D ordinary = [&] { (void)helper(def(2.0f)); };
+    check(!explicit_site.build_error() && !ordinary.build_error(), "explicit Callable call site failed recording");
+    const auto &calls = explicit_site.recorded_ir().calls;
+    check(calls.size() == 1u && calls[0].location.file == requested.file_name() &&
+          calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
+          calls[0].location.function == requested.function_name(), "call_at lost the supplied caller location");
+    check(explicit_site.ir_function().nodes.size() == ordinary.ir_function().nodes.size() &&
+          explicit_site.ir_function().blocks.size() == ordinary.ir_function().blocks.size(),
+          "call_at changed expanded code instead of only source diagnostics");
+    const auto &sources = explicit_site.preparation_diagnostics().expansion_sources;
+    check(std::any_of(sources.begin(), sources.end(), [&](const auto &source) {
+        return source.call_site.file == requested.file_name() && source.call_site.line == requested.line();
+    }), "expansion diagnostics lost the explicit call site");
+}
 template<typename K, typename... A>
 void dispatch(Device &device, const K &kernel, A &&...arguments) {
     auto pipeline = require(device.compile(kernel));
@@ -32,24 +54,25 @@ void dispatch(Device &device, const K &kernel, A &&...arguments) {
 
 void independent_recording(Device &device) {
     int recorded = 0;
-    Callable<float(float)> add = [&recorded](Float value) {
+    Callable<float(float)> add = [&recorded](Float input) {
+        Var<float> value = input;
         ++recorded;
-        value += 2.0f;
-        return value;
+        value.store(value.load() + (2.0f));
+        return value.load();
     };
     check(recorded == 1 && !add.build_error(), "Callable was not recorded independently");
     Callable twice = [add](Float value) { return add(value) + add(value); };
-    Callable<void(float&, float)> update = [](Float &target, Float value) { target = value + 1.0f; };
-    Callable<void(float&, float&)> alias = [](Float &a, Float &b) { a += 1.0f; b += 2.0f; };
+    Callable<void(float&, float)> update = [](Var<float> &target, Float value) { target.store(value + 1.0f); };
+    Callable<void(float&, float&)> alias = [](Var<float> &a, Var<float> &b) { a.store(a.load() + (1.0f)); b.store(b.load() + (2.0f)); };
     Kernel1D kernel = [add, twice, update, alias](BufferWrite<float> output) {
-        Float x = 3.0f;
-        auto saved = add(x);
-        update(x, x);
+        Var<float> x = 3.0f;
+        auto saved = add(x.load());
+        update(x, x.load());
         output.write(def(0u), saved);
-        output.write(def(1u), x);
+        output.write(def(1u), x.load());
         output.write(def(2u), twice(def(1.0f)));
         alias(x, x);
-        output.write(def(3u), x);
+        output.write(def(3u), x.load());
     };
     check(recorded == 1, "calling a Callable reran its host definition");
     check(kernel.recorded_ir().calls.size() == 4u, "entry lost its high-level call sites");
@@ -72,18 +95,18 @@ void lifetime_and_effects(Device &device) {
     Callable<std::uint32_t(BufferReadWrite<std::uint32_t>)> next = [](BufferReadWrite<std::uint32_t> counter) {
         return counter.atomic_fetch_add(def(0u), 1u);
     };
-    Callable<void(std::uint32_t&)> increment = [](UInt &value) {
-        value += 1u;
+    Callable<void(std::uint32_t&)> increment = [](Var<std::uint32_t> &value) {
+        value.store(value.load() + (1u));
         return_();
-        value += 100u;
+        value.store(value.load() + (100u));
     };
     Kernel1D effects = [next, increment](BufferReadWrite<std::uint32_t> counter, BufferWrite<std::uint32_t> output) {
         auto a = next(counter);
         auto b = next(counter);
         output.write(def(0u), a + a + b);
-        UInt value = 3u;
+        Var<std::uint32_t> value = 3u;
         increment(value);
-        output.write(def(1u), value);
+        output.write(def(1u), value.load());
     };
     const std::array<std::uint32_t, 1> initial{0};
     auto counter = require(device.create_buffer<std::uint32_t>(std::span{initial}));
@@ -94,23 +117,23 @@ void lifetime_and_effects(Device &device) {
 }
 
 void early_return(Device &device) {
-    Callable<std::uint32_t(std::uint32_t&, std::uint32_t)> find = [](UInt &steps, UInt limit) {
+    Callable<std::uint32_t(std::uint32_t&, std::uint32_t)> find = [](Var<std::uint32_t> &steps, UInt limit) {
         for_(3u, [&](auto i) {
             for_(4u, [&](auto j) {
-                steps += 1u;
+                steps.store(steps.load() + (1u));
                 if_(j == 0u, [&] { continue_(); });
                 if_(j == limit, [&] { return_(i * 10u + j); });
             });
-            steps += 100u;
+            steps.store(steps.load() + (100u));
         });
-        steps += 1000u;
+        steps.store(steps.load() + (1000u));
         return def(999u);
     };
     Kernel1D kernel = [find](BufferWrite<std::uint32_t> output) {
-        UInt steps = 0u;
+        Var<std::uint32_t> steps = 0u;
         auto value = find(steps, def(2u));
         output.write(def(0u), value);
-        output.write(def(1u), steps);
+        output.write(def(1u), steps.load());
         output.write(def(2u), 17u);
     };
     auto output = device.create_buffer<std::uint32_t>(3);
@@ -152,10 +175,10 @@ void wide_signatures(Device &device) {
                                                   BufferWrite<float> scalars,
                                                   BufferWrite<float2> vectors,
                                                   BufferWrite<float2x2> matrices) {
-        Float first = 1.0f;
-        auto original = make_struct(first, 2.0f, 3.0f, 4.0f,
+        Var<float> first = 1.0f;
+        auto original = make_struct(first.load(), 2.0f, 3.0f, 4.0f,
                                     Float2{float2{5.0f, 6.0f}}, matrix.read(0u));
-        first = 99.0f;
+        first.store(99.0f);
         auto result = copy(original);
         scalars.write(def(0u), sum(result.get<0>(), result.get<1>(), result.get<2>(),
                               result.get<3>(), 5.0f, 6.0f));
@@ -188,26 +211,26 @@ void predicate_calls(Device &device) {
     int definition_recordings = 0;
     int predicate_recordings = 0;
     Callable<bool(std::uint32_t&, std::uint32_t)> predicate =
-        [&definition_recordings](UInt &evaluations, UInt iteration) {
+        [&definition_recordings](Var<std::uint32_t> &evaluations, UInt iteration) {
             ++definition_recordings;
-            evaluations += 1u;
+            evaluations.store(evaluations.load() + (1u));
             return iteration < 3u;
         };
     Kernel1D kernel = [predicate, &predicate_recordings](BufferWrite<std::uint32_t> output) {
-        UInt evaluations = 0u;
-        UInt iteration = 0u;
-        UInt visited = 0u;
+        Var<std::uint32_t> evaluations = 0u;
+        Var<std::uint32_t> iteration = 0u;
+        Var<std::uint32_t> visited = 0u;
         while_([&] {
             ++predicate_recordings;
-            return predicate(evaluations, iteration);
+            return predicate(evaluations, iteration.load());
         }, [&] {
-            iteration += 1u;
-            if_(iteration == 2u, [&] { continue_(); });
-            visited += 1u;
+            iteration.store(iteration.load() + (1u));
+            if_(iteration.load() == 2u, [&] { continue_(); });
+            visited.store(visited.load() + (1u));
         });
-        output.write(def(0u), evaluations);
-        output.write(def(1u), iteration);
-        output.write(def(2u), visited);
+        output.write(def(0u), evaluations.load());
+        output.write(def(1u), iteration.load());
+        output.write(def(2u), visited.load());
     };
     check(definition_recordings == 1 && predicate_recordings == 1,
           "while predicate or Callable host definition was recorded repeatedly");
@@ -339,8 +362,8 @@ void diagnostics() {
     Callable<void()> wrong = [] { return_(def(1.0f)); };
     check(wrong.build_error().has_value(), "void Callable accepted a value return");
     Callable<float()> escaped = [] {
-        std::optional<Expr<float>> value;
-        if_(def(false), [&] { Float local = 1.0f; value.emplace(static_cast<Expr<float>>(local)); });
+        std::optional<Value<float>> value;
+        if_(def(false), [&] { Float local = def(1.0f) + 0.0f; value.emplace(local); });
         return *value;
     };
     check(escaped.build_error().has_value(), "Callable-local escape was not diagnosed during independent recording");
@@ -356,6 +379,9 @@ void diagnostics() {
     };
     check(!foreign_capture.build_error() && foreign_rejected,
           "Callable accepted a Var captured from another recording context");
+    Callable<float(float)> borrowed = [](const Float &value) { return value + 1.0f; };
+    check(!borrowed.build_error() && borrowed.recorded_ir().formals[0].mode == ir::PassingMode::value,
+          "const Value reference did not remain a by-value Callable formal");
     Callable<float(float)> valid = [](Float value) { return value; };
     auto graph = std::make_shared<ir::RecordedFunction>(valid.recorded_ir());
     auto body = std::make_shared<ir::Function>(*graph->body);
@@ -378,6 +404,7 @@ int main(int argc, char **argv) {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         source_resource_contracts();
+        call_site_locations();
         diagnostics();
         independent_recording(*selected);
         early_return(*selected);

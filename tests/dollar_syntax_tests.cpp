@@ -13,22 +13,22 @@ int main() {
     };
     Callable<std::uint32_t()> literal = [] { $return(5u); };
     Kernel1D kernel = [choose, literal](BufferWrite<std::uint32_t> output) {
-        UInt value = 0u;
-        $for (i, 4u) { value += i; };
-        $if (value < 6u) {
+        Var<std::uint32_t> value = 0u;
+        $for (i, 4u) { value.store(value.load() + i); };
+        $if (value.load() < 6u) {
             output.write(def(0u), 1u);
-        } $elif (value == 6u) {
+        } $elif (value.load() == 6u) {
             output.write(def(0u), 2u);
         } $else {
             output.write(def(0u), 3u);
         };
-        UInt repeat = 0u;
-        $while (repeat < 3u) {
-            repeat += 1u;
-            $if (repeat == 2u) { $continue; };
+        Var<std::uint32_t> repeat = 0u;
+        $while (repeat.load() < 3u) {
+            repeat.store(repeat.load() + (1u));
+            $if (repeat.load() == 2u) { $continue; };
         };
-        output.write(def(1u), repeat);
-        auto pair = choose(repeat);
+        output.write(def(1u), repeat.load());
+        auto pair = choose(repeat.load());
         output.write(def(2u), pair.get<0>() + pair.get<1>() + literal());
     };
     auto device = interpreter::create_device();
