@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/ir.hpp>
+#include <optional>
 
 namespace runes::ir {
 
@@ -46,6 +47,14 @@ struct CompilationDiagnostics {
     // Inclusive compile_impl wall time: backend codegen, driver compilation,
     // pipeline specialization and cache lookup. It is not shader-only timing.
     double backend_lowering_ms{};
+    // Per-request Vulkan compute stages; null means not reported/executed.
+    // Codegen includes IR validation, assembly, SPIR-V validation and text.
+    std::optional<double> spirv_codegen_and_validation_ms;
+    // Inclusive synchronous vkCreateComputePipelines wall time, not a
+    // driver-internal compiler-only metric. No timer is reused on cache hits.
+    std::optional<double> native_pipeline_creation_ms;
+    // Runes's in-process threadgroup variant lookup; not a driver cache hit.
+    std::optional<bool> specialization_cache_hit;
     bool backend_cache_hit{};
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};

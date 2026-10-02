@@ -248,6 +248,20 @@ node/local/allocation counts, and explicit Callable contributions. The expanded
 `ir_function()` remains available. `CompileOptions::diagnostics` reports optional
 optimization and inclusive backend wall time/cache information; that time also
 includes driver compilation and specialization, so it is not shader-only time.
+Vulkan compute additionally reports optional `spirv_codegen_and_validation_ms`
+(the entire `compile_spirv` call, including IR validation, binary assembly,
+SPIR-V validation and disassembly) and `native_pipeline_creation_ms` (the
+synchronous `vkCreateComputePipelines` call, including driver compilation and
+pipeline creation). `specialization_cache_hit` describes Runes's threadgroup
+variant lookup, not the driver's internal cache. Other backends leave these
+fields unreported. A same-group cache hit has no codegen/native duration;
+an unseen group can have a native duration without codegen. Timings belong to
+the current request, not the cached pipeline's original creation. Module/layout
+work and mutex waiting remain in the inclusive parent; these substages must
+not be summed into a second total. They report completed calls: killing a
+process inside a call produces no completed-stage timing. Later dispatch-only
+specializations are not measurements of this initial compile request.
+Diagnostics do not change shader IR, compilation options or cache identity.
 `call_at(std::source_location::current(), ...)` provides explicit caller locations.
 
 Callable contributions measure independently recorded functions; they do not

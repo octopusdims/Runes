@@ -1,5 +1,6 @@
 #include "vulkan_common.hpp"
 #include <algorithm>
+#include <chrono>
 
 namespace runes::vulkan {
 namespace {
@@ -204,11 +205,13 @@ VulkanPipeline::~VulkanPipeline() {
     if (layout)
         shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
 }
-VkPipeline VulkanPipeline::specialize(ThreadgroupSize group) {
+VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics) {
     std::scoped_lock lock{mutex};
     std::array<std::uint32_t, 3> key{group.x, group.y, group.z};
-    if (auto it = variants.find(key); it != variants.end())
+    if (auto it = variants.find(key); it != variants.end()) {
+        if (diagnostics) diagnostics->specialization_cache_hit = true;
         return it->second;
+    }
     const auto &ids = shader->artifact.local_size_specialization_ids;
     VkSpecializationMapEntry entries[]{{ids[0], 0, 4}, {ids[1], 4, 4}, {ids[2], 8, 4}};
     VkSpecializationInfo info{3, entries, sizeof(key), key.data()};
@@ -220,8 +223,13 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group) {
     create.stage.pName = "main";
     create.stage.pSpecializationInfo = &info;
     auto [entry, inserted] = variants.emplace(key, VK_NULL_HANDLE);
+    if (diagnostics) diagnostics->specialization_cache_hit = false;
+    const auto native_begin = diagnostics ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{};
     auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1,
                                                               &create, nullptr, &entry->second);
+    if (diagnostics) diagnostics->native_pipeline_creation_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - native_begin).count();
     if (status != VK_SUCCESS) {
         if (entry->second)
             shader->native->vk.vkDestroyPipeline(shader->native->device, entry->second, nullptr);
@@ -243,11 +251,15 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
                 if (options.diagnostics) options.diagnostics->backend_cache_hit = true;
                 if (options.diagnostics) options.diagnostics->local_storage = p->shader->artifact.local_storage;
                 diagnostic_source = p->generated_source;
-                p->specialize(options.initial_threadgroup);
+                p->specialize(options.initial_threadgroup, options.diagnostics);
                 return p;
             }
+        const auto codegen_begin = options.diagnostics ? std::chrono::steady_clock::now()
+                                                      : std::chrono::steady_clock::time_point{};
         auto a = codegen::compile_spirv(*f, {.fast_math = options.fast_math,
                                             .immutable_locals = options.spirv_immutable_locals});
+        if (options.diagnostics) options.diagnostics->spirv_codegen_and_validation_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
         if (!a) return std::unexpected(a.error());
         if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
         diagnostic_source = a->assembly;
@@ -264,7 +276,7 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         create.pSetLayouts = &p->shader->set_layout;
         check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout),
               "create compute layout");
-        p->specialize(options.initial_threadgroup);
+        p->specialize(options.initial_threadgroup, options.diagnostics);
         _cache[key] = p;
         return p;
     } catch (const Failure &e) {

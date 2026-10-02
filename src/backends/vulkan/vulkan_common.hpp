@@ -119,7 +119,7 @@ struct VulkanPipeline final : detail::PipelineImpl {
     std::map<std::array<std::uint32_t, 3>, VkPipeline> variants;
     std::mutex mutex;
     ~VulkanPipeline() override;
-    VkPipeline specialize(ThreadgroupSize group);
+    VkPipeline specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics = nullptr);
 };
 
 struct RasterOptions {
