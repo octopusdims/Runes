@@ -269,8 +269,15 @@ public:
             if (!c.callee || !c.callee->callable) { fail("call target is not a Callable", c.location); }
             try { visit(*c.callee, depth + 1); }
             catch (Failure &e) {
-                e.error.message = "call to " + (c.callee->body ? c.callee->body->name : "<invalid>") +
-                                  ": " + e.error.message;
+                std::string frame = "call to " + (c.callee->body ? c.callee->body->name : "<invalid>");
+                if (!c.location.file.empty()) {
+                    frame += " at " + c.location.file + ':' + std::to_string(c.location.line) + ':' +
+                             std::to_string(c.location.column);
+                    // Keep a more specific callee location when one exists;
+                    // location-less graph/depth errors belong to this edge.
+                    if (e.error.location.file.empty()) e.error.location = c.location;
+                }
+                e.error.message = std::move(frame) + ": " + e.error.message;
                 throw;
             }
             if (c.arguments.size() != c.callee->formals.size() ||

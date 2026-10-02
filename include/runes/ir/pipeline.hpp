@@ -36,6 +36,11 @@ struct PreparationDiagnostics {
     OptimizationStatistics optimizations;
     std::vector<ExpansionContribution> expansion_sources;
 };
+// Backend-local storage decisions, separate from logical IR private arrays.
+struct LocalStorageDiagnostics {
+    bool supported{}, enabled{}, control_flow_fallback{};
+    std::size_t eligible{}, lowered{}, retained{}, mutable_locals{}, function_variables{};
+};
 struct CompilationDiagnostics {
     PreparationDiagnostics preparation;
     // Inclusive compile_impl wall time: backend codegen, driver compilation,
@@ -44,6 +49,7 @@ struct CompilationDiagnostics {
     bool backend_cache_hit{};
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};
+    LocalStorageDiagnostics local_storage;
 };
 struct OptimizationOptions { bool enabled{true}; };
 struct PreparedFunction {

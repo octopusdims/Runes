@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 #include <runes/ir.hpp>
+#include <runes/ir/pipeline.hpp>
 
 namespace runes::codegen {
 
@@ -33,6 +34,8 @@ struct SpirvVarying {
 };
 struct SpirvOptions {
     bool fast_math{false};
+    // Bind proven write-once initialized locals at their declaration point.
+    bool immutable_locals{true};
     std::size_t vertex_stride{0};
     std::vector<SpirvAttribute> attributes;
     // The graphics linker supplies the same mapping to both stages.
@@ -47,6 +50,7 @@ struct SpirvArtifact {
     std::uint32_t metadata_binding{0};
     std::optional<std::uint32_t> vertices_binding;
     std::array<std::uint32_t, 3> local_size_specialization_ids{0, 1, 2};
+    ir::LocalStorageDiagnostics local_storage;
 };
 
 [[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,

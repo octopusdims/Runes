@@ -36,6 +36,80 @@ class Generator {
     bool uses_math{false};
     bool uses_ray_query{false};
     ir::detail::EvaluationCache<std::string> expression_cache;
+    std::vector<bool> immutable_locals;
+    std::vector<std::string> immutable_values;
+
+    void classify_locals() {
+        const auto count = f.nodes.size();
+        immutable_locals.resize(count);
+        immutable_values.resize(count);
+        std::vector<bool> written(count), declared(count), opaque(count);
+        std::vector<ir::NodeId> initializers(count, ir::invalid_node);
+        for (const auto &b : f.blocks) for (const auto &s : b.statements) {
+            if (s.kind == ir::StatementKind::declare_local) {
+                declared[s.operands[0]] = true;
+                initializers[s.operands[0]] = s.operands[1];
+            } else if (s.kind == ir::StatementKind::assign_local || s.kind == ir::StatementKind::for_) {
+                // for_ writes its induction local without assign_local statements.
+                written[s.operands[0]] = true;
+            }
+        }
+        auto &metrics = artifact.local_storage;
+        metrics.supported = true;
+        metrics.enabled = options.immutable_locals;
+        // Compute entries are split into separate selection(active) regions at
+        // top-level barriers. Lexical IR scope alone does not prove dominance
+        // between these generated regions; retain storage for the whole entry.
+        metrics.control_flow_fallback = f.entry == ir::EntryKind::compute &&
+            std::any_of(f.block(f.entry_block).statements.begin(), f.block(f.entry_block).statements.end(),
+                        [](const auto &s) { return s.kind == ir::StatementKind::barrier; });
+
+        // Keep effect-result storage and snapshots derived from it unchanged.
+        // This iterative walk is linear in the initializer graph and does not
+        // recurse through the potentially very long Value-anchor chains.
+        std::vector<unsigned char> visited(count);
+        struct Frame { ir::NodeId id; unsigned operand; };
+        std::vector<Frame> stack;
+        for (const auto &seed : f.nodes) {
+            if (visited[seed.id]) continue;
+            stack.push_back({seed.id, 0});
+            visited[seed.id] = 1;
+            while (!stack.empty()) {
+                auto &frame = stack.back();
+                const auto &n = f.node(frame.id);
+                if (n.kind == ir::NodeKind::atomic_fetch_add || n.kind == ir::NodeKind::trace_closest ||
+                    n.kind == ir::NodeKind::trace_occluded || n.kind == ir::NodeKind::trace_result) {
+                    opaque[n.id] = true;
+                    frame.operand = 5;
+                }
+                if (frame.operand == 5) {
+                    visited[n.id] = 2;
+                    stack.pop_back();
+                    continue;
+                }
+                const auto child = frame.operand < 4 ? n.operands[frame.operand]
+                    : (n.kind == ir::NodeKind::local ? initializers[n.id] : ir::invalid_node);
+                if (child == ir::invalid_node) { ++frame.operand; continue; }
+                if (!visited[child]) {
+                    visited[child] = 1;
+                    stack.push_back({child, 0});
+                    continue;
+                }
+                // Initializer cycles cannot establish an immutable binding.
+                opaque[n.id] = opaque[n.id] || visited[child] == 1 || opaque[child];
+                ++frame.operand;
+            }
+        }
+        for (const auto &n : f.nodes) if (n.kind == ir::NodeKind::local) {
+            if (written[n.id]) ++metrics.mutable_locals;
+            const bool eligible = declared[n.id] && initializers[n.id] != ir::invalid_node &&
+                                  !written[n.id] && !opaque[n.id];
+            if (eligible) ++metrics.eligible;
+            immutable_locals[n.id] = eligible && metrics.enabled && !metrics.control_flow_fallback;
+            if (immutable_locals[n.id]) ++metrics.lowered;
+            else ++metrics.retained;
+        }
+    }
 
     std::string id() { return "%r" + std::to_string(++next); }
     std::string type(T t) {
@@ -358,6 +432,12 @@ class Generator {
             return value("OpCompositeConstruct", n.type, parts);
         }
         case N::local:
+            if (immutable_locals[id_]) {
+                if (immutable_values[id_].empty())
+                    throw std::runtime_error{"immutable local used before its SPIR-V binding"};
+                return immutable_values[id_];
+            }
+            return load(n.type, locals.at(id_));
         case N::atomic_fetch_add:
             return load(n.type, locals.at(id_));
         case N::unary: {
@@ -502,6 +582,14 @@ class Generator {
         using K = ir::StatementKind;
         switch (s.kind) {
         case K::declare_local:
+            if (immutable_locals[s.operands[0]]) {
+                // Evaluate exactly here, even when the initializer reads
+                // mutable/resource storage. Never substitute its expression
+                // tree at later uses: that would lose the snapshot semantics.
+                immutable_values[s.operands[0]] = expression(s.operands[1]);
+                break;
+            }
+            [[fallthrough]];
         case K::assign_local:
             store(locals.at(s.operands[0]), s.operands[1] == ir::invalid_node
                                                 ? zero(type(f.node(s.operands[0]).type))
@@ -683,7 +771,9 @@ class Generator {
     }
 
   public:
-    Generator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {}
+    Generator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {
+        classify_locals();
+    }
     SpirvArtifact generate() {
         artifact.entry = f.entry;
         uses_ray_query = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &parameter) {
@@ -773,15 +863,18 @@ class Generator {
         for (auto &n : f.nodes)
             if (n.kind == ir::NodeKind::local || n.kind == ir::NodeKind::atomic_fetch_add ||
                 n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
+                if (n.kind == ir::NodeKind::local && immutable_locals[n.id]) continue;
                 auto p = pointer(type(n.type), "Function");
                 locals[n.id] = id();
                 body << locals[n.id] << " = OpVariable " << p << " Function\n";
+                ++artifact.local_storage.function_variables;
             }
         for (const auto &n : f.nodes) {
             if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
                 const auto p = pointer("%ray_query_type", "Function");
                 const auto query = id();
                 body << query << " = OpVariable " << p << " Function\n";
+                ++artifact.local_storage.function_variables;
                 ray_queries[n.id] = query;
                 if (n.kind == ir::NodeKind::trace_closest) {
                     constexpr std::array<T, 4> field_types{f32, u32, u32, T{S::f32, 2}};
@@ -790,6 +883,7 @@ class Generator {
                         const auto field_pointer = pointer(type(field_types[i]), "Function");
                         fields[i] = id();
                         body << fields[i] << " = OpVariable " << field_pointer << " Function\n";
+                        ++artifact.local_storage.function_variables;
                     }
                 }
             }
@@ -797,6 +891,7 @@ class Generator {
         for (auto &a : f.private_allocations) {
             auto t = array_type(a.element_type, a.count), p = pointer(t, "Function"), n = id();
             body << n << " = OpVariable " << p << " Function " << zero(t) << '\n';
+            ++artifact.local_storage.function_variables;
             private_arrays.push_back(n);
         }
         if (!position.empty())

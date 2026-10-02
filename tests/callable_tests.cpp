@@ -40,6 +40,28 @@ void call_site_locations() {
         return source.call_site.file == requested.file_name() && source.call_site.line == requested.line();
     }), "expansion diagnostics lost the explicit call site");
 }
+void expansion_limit_locations() {
+    // A valid depth-64 Callable graph crosses the unchanged limit only when
+    // the Kernel adds its outer edge. No million-node IR/driver work is needed.
+    const auto requested = std::source_location::current();
+    Callable<void()> nested = [] {};
+    for (unsigned depth = 0; depth < 64; ++depth) {
+        Callable<void()> next = [nested, requested] { nested.call_at(requested); };
+        nested = std::move(next);
+    }
+    check(!nested.build_error(), "depth fixture failed before the Kernel outer call was recorded");
+    const auto outer = std::source_location::current();
+    Kernel1D kernel = [nested, outer] { nested.call_at(outer); };
+    check(kernel.build_error().has_value(), "Callable expansion depth limit was not enforced");
+    const auto &error = *kernel.build_error();
+    const bool complete = error.message.find("call depth greater than 64") != std::string::npos &&
+          error.message.find("call to ") != std::string::npos &&
+          error.message.find(std::string{outer.file_name()} + ':' + std::to_string(outer.line())) != std::string::npos &&
+          error.message.find(std::string{requested.file_name()} + ':' + std::to_string(requested.line())) != std::string::npos &&
+          error.location.file == requested.file_name() && error.location.line == requested.line();
+    if (!complete) throw std::runtime_error{
+        "expansion limit lost its source chain or call_at caller location; actual error:\n" + error.describe()};
+}
 template<typename K, typename... A>
 void dispatch(Device &device, const K &kernel, A &&...arguments) {
     auto pipeline = require(device.compile(kernel));
@@ -405,6 +427,7 @@ int main(int argc, char **argv) {
         }
         source_resource_contracts();
         call_site_locations();
+        expansion_limit_locations();
         diagnostics();
         independent_recording(*selected);
         early_return(*selected);

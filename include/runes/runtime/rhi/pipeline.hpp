@@ -42,6 +42,8 @@ struct CompileOptions {
     // another size; backends without specialized variants only validate the hint.
     ThreadgroupSize initial_threadgroup{1, 1, 1};
     bool optimize_ir{true};
+    // Vulkan-only lowering; other backends retain their existing local storage.
+    bool spirv_immutable_locals{true};
     // Optional per-invocation sink; it is neither retained by a pipeline nor
     // part of cache identity. Kernel preparation diagnostics are separate.
     ir::CompilationDiagnostics *diagnostics{};

@@ -124,7 +124,7 @@ class VulkanGraphicsDevice final : public detail::GraphicsDeviceImpl {
             << ir::preparation_cache_hash(*fragment, descriptor.optimize_ir, false) << ':' << layout.stride() << ':'
             << int(descriptor.cull) << ':' << int(descriptor.front_face) << ':' << descriptor.blend.enabled
             << ':' << descriptor.depth.enabled << ':' << descriptor.depth.write_enabled << ':'
-            << int(descriptor.depth.compare);
+            << int(descriptor.depth.compare) << ':' << descriptor.spirv_immutable_locals;
         for (auto &a : layout.attributes())
             key << ':' << a.location << ':' << a.type.to_string() << ':' << a.offset;
         std::scoped_lock lock{_mutex};
@@ -132,6 +132,7 @@ class VulkanGraphicsDevice final : public detail::GraphicsDeviceImpl {
             if (auto p = it->second.lock())
                 return p;
         codegen::SpirvOptions options;
+        options.immutable_locals = descriptor.spirv_immutable_locals;
         options.vertex_stride = layout.stride();
         for (auto &a : layout.attributes())
             options.attributes.push_back({a.location, a.type, a.offset});

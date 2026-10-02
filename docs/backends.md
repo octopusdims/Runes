@@ -216,6 +216,31 @@ when the device exposes the required features; see
 [ray-tracing contracts](runtime.md#native-ray-tracing).
 There is no bindless API or on-disk Vulkan shader cache.
 
+### Immutable local bindings
+
+Vulkan can bind a proven write-once initialized local directly to a SPIR-V
+result ID. The initializer still executes at its declaration point; a later
+read returns that ID rather than reevaluating its expression. This is storage
+lowering, not expression substitution or a general SSA optimizer. Any local
+targeted by an assignment or a `for_` induction update remains stored. Atomic
+and trace result storage, and snapshots derived from those results, remain
+stored too; private/shared allocation layouts do not change. Ordinary expanded
+IR has no address-valued local or retained reference-call instruction, so
+Callable reference writes are included in the same whole-function write scan.
+
+Compute entries with a top-level barrier retain all local storage: the backend
+wraps each barrier-separated region in a distinct active-thread selection, so
+lexical IR scope alone does not prove cross-region SSA dominance. Use
+`CompileOptions::spirv_immutable_locals = false` (or
+`SpirvOptions::immutable_locals = false` for direct code generation) to compare
+the original lowering. Vulkan graphics has the corresponding
+`PipelineDesc::spirv_immutable_locals` switch. Both modes have distinct backend
+cache identities. `CompileOptions::diagnostics.local_storage` reports eligible,
+selected bindings, retained/mutable locals and emitted `OpVariable Function`
+counts; these counts describe generated declarations, not physical GPU memory.
+Other backends retain their existing local lowering. Native parity and measured
+compilation benefit must be verified independently of the logical IR counts.
+
 ### Vulkan submission and graphics
 
 Volk supplies per-device function tables; VMA owns allocations. Each Stream has an
