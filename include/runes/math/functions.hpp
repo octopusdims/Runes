@@ -51,11 +51,6 @@ template<ir::IntrinsicOp Op, typename Y, typename X> requires FloatMathOperands<
     auto a = detail::as_value<T>(std::forward<Y>(y));
     auto b = detail::as_value<T>(std::forward<X>(x));
     auto &builder = a.builder();
-    if (&builder != &b.builder()) {
-        throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                         .message = "math operands belong to different kernels",
-                                         .location = SourceLocation::current(where)}};
-    }
     const auto location = SourceLocation::current(where);
     return detail::materialize<T>(builder, builder.intrinsic(Op,
         {a.node(), b.node(), ir::invalid_node, ir::invalid_node}, ir::type_of<T>(), location), location);
@@ -122,12 +117,6 @@ template<typename A, typename B, typename C> requires detail::FloatMathArguments
                              detail::as_value<T>(std::forward<C>(c))};
     auto &builder = operands[0].builder();
     const auto location = SourceLocation::current(where);
-    for (const auto &operand : operands) {
-        if (&builder != &operand.builder()) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                .message = "math operands belong to different kernels", .location = location}};
-        }
-    }
     return detail::materialize<T>(builder, builder.intrinsic(ir::IntrinsicOp::fma,
         {operands[0].node(), operands[1].node(), operands[2].node(), ir::invalid_node},
         ir::type_of<T>(), location), location);

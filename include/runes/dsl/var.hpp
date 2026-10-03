@@ -63,10 +63,6 @@ template <DslPrimitive T> class Var {
     void store(U &&v, const std::source_location &where = std::source_location::current()) {
         auto value = detail::as_value<T>(std::forward<U>(v));
         auto &b = builder();
-        if (&b != &value.builder()) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                             .message = "stored value belongs to another recording context"}};
-        }
         b.assign(_node, value.node(), SourceLocation::current(where));
     }
 };
@@ -98,9 +94,8 @@ template <typename L, typename R>
         static_assert(std::same_as<dsl_value_type_t<L>, dsl_value_type_t<R>>, "Runes operands must have the same type");
     auto l = as_value<T>(std::forward<L>(lhs));
     auto r = as_value<T>(std::forward<R>(rhs));
-    if (&l.builder() != &r.builder())
-        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "values belong to different kernels"}};
-    return materialize<T>(l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<T>()));
+    auto &builder = l.builder();
+    return materialize<T>(builder, builder.binary(op, l.node(), r.node(), ir::type_of<T>()));
 }
 template <typename L, typename R>
     requires BinaryOperands<L, R>
@@ -109,9 +104,8 @@ template <typename L, typename R>
     static_assert(!is_vec_v<T> && !is_float_matrix_v<T>, "aggregate comparisons are not part of Runes v0.1");
     auto l = as_value<T>(std::forward<L>(lhs));
     auto r = as_value<T>(std::forward<R>(rhs));
-    if (&l.builder() != &r.builder())
-        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "values belong to different kernels"}};
-    return materialize<bool>(l.builder(), l.builder().binary(op, l.node(), r.node(), ir::type_of<bool>()));
+    auto &builder = l.builder();
+    return materialize<bool>(builder, builder.binary(op, l.node(), r.node(), ir::type_of<bool>()));
 }
 } // namespace detail
 template <typename U>

@@ -42,13 +42,9 @@ void record_callable_return(FunctionBuilder &builder, Value &&value) {
     using T = native_callable_type_t<R>;
     if constexpr (callable_struct<T>::value) {
         static_assert(std::same_as<T, std::remove_cvref_t<Value>>, "Callable Struct return type mismatch");
-        builder.return_values(callable_struct<T>::nodes(builder, std::forward<Value>(value)));
+        builder.return_values(callable_struct<T>::nodes(std::forward<Value>(value)));
     } else {
         auto expression = as_value<T>(std::forward<Value>(value));
-        if (&expression.builder() != &builder) {
-            throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                     .message = "Callable return belongs to another recording context"}};
-        }
         builder.return_values({expression.node()});
     }
 }
@@ -147,24 +143,16 @@ void callable_argument(FunctionBuilder &builder, std::vector<ir::CallArgument> &
         arguments.push_back({ir::PassingMode::resource, ir::invalid_node, proxy.parameter()});
     } else if constexpr (callable_struct<T>::value) {
         static_assert(std::same_as<T, std::remove_cvref_t<Actual>>, "Callable Struct argument type mismatch");
-        for (auto node : callable_struct<T>::nodes(builder, actual)) { arguments.push_back({ir::PassingMode::value, node, 0}); }
+        for (auto node : callable_struct<T>::nodes(actual)) { arguments.push_back({ir::PassingMode::value, node, 0}); }
     } else {
         constexpr bool reference = std::is_lvalue_reference_v<Formal> && !std::is_const_v<std::remove_reference_t<Formal>>;
         if constexpr (reference) {
             static_assert(is_var_v<Actual> && std::is_lvalue_reference_v<Actual &&> &&
                           !std::is_const_v<std::remove_reference_t<Actual>>,
                           "Callable reference arguments require mutable Var lvalues");
-            if (&actual.builder() != &builder) {
-                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                    .message = "Callable reference belongs to another recording context"}};
-            }
             arguments.push_back({ir::PassingMode::reference, actual.node(), 0});
         } else {
             auto expression = as_value<T>(std::forward<Actual>(actual));
-            if (&expression.builder() != &builder) {
-                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                    .message = "Callable argument belongs to another recording context"}};
-            }
             arguments.push_back({ir::PassingMode::value, expression.node(), 0});
         }
     }
@@ -287,7 +275,7 @@ Callable(Definition) -> Callable<detail::deduced_callable_signature_t<Definition
 template<DslPrimitive... T>
 inline void return_at(SourceLocation location, const Struct<T...> &value) {
     auto &builder = detail::FunctionBuilder::current();
-    builder.return_values(detail::callable_struct<Struct<T...>>::nodes(builder, value), std::move(location));
+    builder.return_values(detail::callable_struct<Struct<T...>>::nodes(value), std::move(location));
 }
 
 template<DslPrimitive... T>

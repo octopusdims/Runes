@@ -8,7 +8,7 @@ namespace runes::dsl {
 template<typename T> requires(std::same_as<T, Ray> || std::same_as<T, Hit>)
 inline void return_at(SourceLocation location, const T &value) {
     auto &builder = detail::FunctionBuilder::current();
-    builder.return_values(detail::callable_struct<T>::nodes(builder, value), std::move(location));
+    builder.return_values(detail::callable_struct<T>::nodes(value), std::move(location));
 }
 
 template<typename T> requires(std::same_as<T, Ray> || std::same_as<T, Hit>)

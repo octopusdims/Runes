@@ -141,16 +141,15 @@ template<DslPrimitive T>
 [[nodiscard]] Value<T> operator-(const Value<T> &value) {
     static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
-    return detail::materialize<T>(value.builder(), value.builder().unary(ir::UnaryOp::negate, value.node(),
-                                                          ir::type_of<T>()));
+    auto &builder = value.builder();
+    return detail::materialize<T>(builder, builder.unary(ir::UnaryOp::negate, value.node(), ir::type_of<T>()));
 }
 
 template<typename T>
     requires(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>)
 [[nodiscard]] Value<T> operator~(const Value<T> &value) {
-    return detail::materialize<T>(value.builder(), value.builder().unary(ir::UnaryOp::bit_not,
-                                                          value.node(),
-                                                          ir::type_of<T>()));
+    auto &builder = value.builder();
+    return detail::materialize<T>(builder, builder.unary(ir::UnaryOp::bit_not, value.node(), ir::type_of<T>()));
 }
 
 template<DslPrimitive To, typename From>
@@ -167,9 +166,9 @@ template<DslPrimitive To, typename From>
     static_assert(!source_type.is_matrix() && !target_type.is_matrix(),
                   "matrix element casts are deferred beyond v0.1");
     auto expression = detail::as_value<Source>(std::forward<From>(value));
-    return detail::materialize<To>(expression.builder(),
-                    expression.builder().cast(expression.node(), target_type,
-                                              SourceLocation::current(where)));
+    auto &builder = expression.builder();
+    const auto location = SourceLocation::current(where);
+    return detail::materialize<To>(builder, builder.cast(expression.node(), target_type, location), location);
 }
 
 template<DslPrimitive To, typename From>
@@ -183,13 +182,15 @@ template<DslPrimitive To, typename From>
     using Source = detail::dsl_value_type_t<From>;
     auto expression = detail::as_value<Source>(std::forward<From>(value));
     const auto location = SourceLocation::current(where);
-    return detail::materialize<To>(expression.builder(),
-        expression.builder().bitcast(expression.node(), ir::type_of<To>(), location), location);
+    auto &builder = expression.builder();
+    return detail::materialize<To>(builder,
+        builder.bitcast(expression.node(), ir::type_of<To>(), location), location);
 }
 
 [[nodiscard]] inline Value<bool> operator!(const Value<bool> &value) {
-    return detail::materialize<bool>(value.builder(), value.builder().unary(ir::UnaryOp::logical_not,
-                                                             value.node(), ir::type_of<bool>()));
+    auto &builder = value.builder();
+    return detail::materialize<bool>(builder,
+        builder.unary(ir::UnaryOp::logical_not, value.node(), ir::type_of<bool>()));
 }
 
 namespace detail {
@@ -203,10 +204,6 @@ template<typename Scalar, std::size_t N, typename... Values>
     std::array<ir::NodeId, 4> nodes{ir::invalid_node, ir::invalid_node,
                                     ir::invalid_node, ir::invalid_node};
     for (std::size_t i = 0; i < N; ++i) {
-        if (&expressions[i].builder() != &builder) {
-            throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                     .message = "vector components belong to different kernels"}};
-        }
         nodes[i] = expressions[i].node();
     }
     return detail::materialize<Vec<Scalar, N>>(
@@ -291,18 +288,17 @@ template<typename... Columns>
 template<std::size_t Index, typename T, std::size_t N>
     requires(Index < N)
 [[nodiscard]] Value<T> extract(const Value<Vec<T, N>> &vector) {
-    return detail::materialize<T>(vector.builder(),
-                   vector.builder().extract(vector.node(), static_cast<std::uint32_t>(Index),
-                                            ir::type_of<T>()));
+    auto &builder = vector.builder();
+    return detail::materialize<T>(builder,
+        builder.extract(vector.node(), static_cast<std::uint32_t>(Index), ir::type_of<T>()));
 }
 
 template<std::size_t Index, std::size_t N>
     requires(Index < N)
 [[nodiscard]] Value<FloatVec<N>> extract(const Value<FloatMatrix<N>> &matrix) {
-    return detail::materialize<FloatVec<N>>(
-        matrix.builder(),
-        matrix.builder().extract(matrix.node(), static_cast<std::uint32_t>(Index),
-                                 ir::type_of<FloatVec<N>>()));
+    auto &builder = matrix.builder();
+    return detail::materialize<FloatVec<N>>(builder,
+        builder.extract(matrix.node(), static_cast<std::uint32_t>(Index), ir::type_of<FloatVec<N>>()));
 }
 
 } // namespace runes::dsl

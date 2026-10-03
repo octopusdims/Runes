@@ -19,22 +19,13 @@ template<DslPrimitive... T> struct callable_struct<Struct<T...>> : std::true_typ
         return wrap(builder, nodes, std::index_sequence_for<T...>{});
     }
     template<typename Value, std::size_t... I>
-    static std::vector<ir::NodeId> nodes(FunctionBuilder &builder, Value &&value,
+    static std::vector<ir::NodeId> nodes(Value &&value,
                                         std::index_sequence<I...>) {
-        std::vector<ir::NodeId> result;
-        const auto member = [&](const auto &v) {
-            if (&v.builder() != &builder) {
-                throw BuildFailure{Error{.code = ErrorCode::invalid_program,
-                                         .message = "Callable value belongs to another recording context"}};
-            }
-            result.push_back(v.node());
-        };
-        (member(value.template get<I>()), ...);
-        return result;
+        return {value.template get<I>().node()...};
     }
     template<typename Value>
-    static std::vector<ir::NodeId> nodes(FunctionBuilder &builder, Value &&value) {
-        return nodes(builder, std::forward<Value>(value), std::index_sequence_for<T...>{});
+    static std::vector<ir::NodeId> nodes(Value &&value) {
+        return nodes(std::forward<Value>(value), std::index_sequence_for<T...>{});
     }
 };
 

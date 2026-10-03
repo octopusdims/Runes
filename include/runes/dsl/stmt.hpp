@@ -187,7 +187,7 @@ public:
             .kind = ir::StatementKind::for_,
             .operands = {local, _begin.node(), _end.node(), _step.node()},
             .body = block,
-            .location = std::move(_location),
+            .location = _location,
         });
         builder.push_block(block);
         // One immutable induction snapshot per device iteration; consumers
