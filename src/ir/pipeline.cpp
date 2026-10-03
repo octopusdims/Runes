@@ -73,12 +73,9 @@ class Optimizer {
         }
         return true;
     }
-    void fold(NodeId id) {
-        if (id == invalid_node || visited[id]) return;
-        visited[id] = 1;
+    void fold_node(NodeId id) {
         auto &n = f.node(id);
         if (n.kind == NodeKind::local && !writes[id] && initializers[id] != invalid_node) {
-            fold(initializers[id]);
             const auto source = resolve(initializers[id]);
             const auto &value = f.node(source);
             // A snapshot can be replaced only by an exact constant or another
@@ -89,10 +86,7 @@ class Optimizer {
             }
             return;
         }
-        for (auto &operand : n.operands) {
-            fold(operand);
-            operand = resolve(operand);
-        }
+        for (auto &operand : n.operands) operand = resolve(operand);
         if (!integer_or_bool(n.type)) return;
         std::array<std::uint32_t, 4> out{};
         auto constant = [&](unsigned i) { return n.operands[i] != invalid_node && f.node(n.operands[i]).kind == NodeKind::constant; };
@@ -122,6 +116,31 @@ class Optimizer {
             if (!integer_or_bool(a.type)) return;
             out[0] = a.immediate[n.index];
             make_constant(n, out);
+        }
+    }
+    void fold() {
+        std::vector<NodeId> pending;
+        for (NodeId root = 0; root < f.nodes.size(); ++root) {
+            pending.push_back(root);
+            while (!pending.empty()) {
+                const auto id = pending.back();
+                if (visited[id]) {
+                    pending.pop_back();
+                    if (visited[id] == 1) {
+                        fold_node(id);
+                        visited[id] = 2;
+                    }
+                    continue;
+                }
+                visited[id] = 1;
+                const auto &n = f.node(id);
+                // Process the validated dependencies before folding this node,
+                // independently of node order and snapshot-chain length.
+                if (n.kind == NodeKind::local && !writes[id] && initializers[id] != invalid_node)
+                    pending.push_back(initializers[id]);
+                else for (auto operand : n.operands)
+                    if (operand != invalid_node) pending.push_back(operand);
+            }
         }
     }
     // Memory reads are deliberately impure here: dropping an unused read could
@@ -192,20 +211,17 @@ class Optimizer {
         // Keep all writes and every anchored memory/effect operation.
         std::vector<std::uint8_t> needed(f.nodes.size()), blocks(f.blocks.size());
         std::vector<NodeId> remaining_initializers(f.nodes.size(), invalid_node);
-        for (const auto &b : f.blocks) for (const auto &s : b.statements)
-            if (s.kind == StatementKind::declare_local) remaining_initializers[s.operands[0]] = s.operands[1];
-        std::function<void(NodeId)> use = [&](NodeId id) {
+        std::vector<NodeId> pending;
+        auto use = [&](NodeId id) {
             if (id == invalid_node || needed[id]) return;
             needed[id] = 1;
-            for (auto operand : f.node(id).operands) use(operand);
-            // Immutable snapshots form dependencies between declarations. Mark
-            // their initializers only when a retained operation needs the value.
-            if (f.node(id).kind == NodeKind::local) use(remaining_initializers[id]);
+            pending.push_back(id);
         };
         std::function<void(BlockId)> scan = [&](BlockId id) {
             if (blocks[id]) return;
             blocks[id] = 1;
             for (const auto &s : f.block(id).statements) {
+                if (s.kind == StatementKind::declare_local) remaining_initializers[s.operands[0]] = s.operands[1];
                 if (s.kind != StatementKind::declare_local || writes[s.operands[0]] || !pure(s.operands[1], pure_memo))
                     for (auto operand : s.operands) use(operand);
                 if (s.body != invalid_block) scan(s.body);
@@ -213,6 +229,14 @@ class Optimizer {
             }
         };
         scan(f.entry_block);
+        // Follow snapshot dependencies without consuming one call frame per
+        // declaration: even shallow expressions can form very long chains.
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            for (auto operand : f.node(id).operands) use(operand);
+            if (f.node(id).kind == NodeKind::local) use(remaining_initializers[id]);
+        }
         for (auto &b : f.blocks) if (blocks[b.id]) {
             auto &ss = b.statements;
             ss.erase(std::remove_if(ss.begin(), ss.end(), [&](const Statement &s) {
@@ -282,7 +306,7 @@ public:
         }
     }
     void run() {
-        for (NodeId id = 0; id < f.nodes.size(); ++id) fold(id);
+        fold();
         for (auto init : initializers) if (init != invalid_node) {
             const auto kind = f.node(resolve(init)).kind;
             if (kind == NodeKind::constant || kind == NodeKind::local) ++stats.copy_candidates;

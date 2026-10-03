@@ -86,6 +86,39 @@ void folding_and_modes() {
 #endif
 }
 
+void long_snapshot_chain() {
+    Fixture x;
+    const auto type = ir::type_of<std::uint32_t>();
+    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, type, ir::Access::write});
+    auto value = x.node({.kind = ir::NodeKind::dispatch_id, .type = type});
+    const auto one = x.constant(1);
+    constexpr unsigned depth = 32'768;
+    for (unsigned i = 0; i < depth; ++i)
+        value = x.local(x.binary(ir::BinaryOp::add, value, one));
+    x.write(x.constant(0), value);
+
+    for (bool reverse_ids : {false, true}) {
+        auto source = std::make_shared<ir::Function>(x.f);
+        // Node IDs need not follow declaration order in valid ordinary IR.
+        if (reverse_ids) {
+            const auto remap = [&](ir::NodeId id) {
+                return id == ir::invalid_node ? id : static_cast<ir::NodeId>(source->nodes.size() - 1 - id);
+            };
+            std::reverse(source->nodes.begin(), source->nodes.end());
+            for (auto &node : source->nodes) {
+                node.id = remap(node.id);
+                for (auto &operand : node.operands) operand = remap(operand);
+            }
+            for (auto &statement : source->block(0).statements)
+                for (auto &operand : statement.operands) operand = remap(operand);
+        }
+        const auto prepared = require(ir::prepare_function(std::move(source)));
+        check(prepared.diagnostics.optimized.locals == depth &&
+              prepared.diagnostics.optimized.statements == depth + 1,
+              "long snapshot chain lost live declarations");
+    }
+}
+
 void invalid_and_error_preservation() {
     Fixture x;
     const auto min=x.constant(0x80000000u,ir::type_of<std::int32_t>()), minus_one=x.constant(0xffffffffu,ir::type_of<std::int32_t>());
@@ -287,7 +320,7 @@ void native_parity() {
 } // namespace
 int main(int argc,char **argv) {
     try {
-        folding_and_modes();invalid_and_error_preservation();exact_integer_conversions();ordered_operations();recorded_stages();
+        folding_and_modes();long_snapshot_chain();invalid_and_error_preservation();exact_integer_conversions();ordered_operations();recorded_stages();
         if(argc==2 && std::string_view{argv[1]}=="--vulkan") {
 #ifdef RUNES_TEST_VULKAN
             native_parity();
