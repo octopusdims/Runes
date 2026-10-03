@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 using namespace runes;
 namespace {
@@ -175,6 +176,56 @@ void adjacent_values(Device &device) {
     }
 }
 
+void adjacent_bit_patterns(Device &device) {
+    std::vector<uint2> inputs;
+    std::uint32_t state = 0x791afu;
+    const auto random_bits = [&] {
+        state = 1664525u * state + 1013904223u;
+        return state;
+    };
+    // Exercise both sides of every exponent transition, including zero,
+    // subnormal/normal boundaries, finite/infinite values and NaN payloads.
+    for (unsigned exponent = 0; exponent < 256; ++exponent)
+        for (unsigned sign = 0; sign < 2; ++sign)
+            for (int delta = -16; delta <= 16; ++delta)
+                inputs.push_back({(sign << 31u) + (exponent << 23u) + std::uint32_t(delta), random_bits()});
+    for (unsigned i = 0; i < 262144; ++i) {
+        const auto x = random_bits(), y = random_bits();
+        inputs.push_back({x, y});
+    }
+    Kernel1D kernel = [](BufferRead<uint2> in, BufferWrite<uint4> out) {
+        const auto i = dispatch_id().x;
+        const auto pair = in.read(i);
+        const auto x = bitcast<float>(extract<0>(pair)), y = bitcast<float>(extract<1>(pair));
+        out.write(i, make_uint4(bitcast<std::uint32_t>(next_float_up(x)),
+                               bitcast<std::uint32_t>(next_float_down(x)),
+                               bitcast<std::uint32_t>(nextafter(x, y)),
+                               bitcast<std::uint32_t>(nextafter(y, x))));
+    };
+    auto input = require(device.create_buffer<uint2>(std::span{inputs}));
+    auto output = device.create_buffer<uint4>(inputs.size());
+    for (const bool fast_math : {false, true}) {
+        auto pipeline = require(device.compile(kernel, {.fast_math = fast_math, .initial_threadgroup = {64, 1, 1}}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 64u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            const auto x = inputs[i][0], y = inputs[i][1];
+            const std::array expected{next_reference(x, 0x7f800000u), next_reference(x, 0xff800000u),
+                                      next_reference(x, y), next_reference(y, x)};
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                if (values[i][lane] != expected[lane])
+                    throw std::runtime_error("adjacent bit pattern=" + std::to_string(x) +
+                        " toward=" + std::to_string(y) + " lane=" + std::to_string(lane) +
+                        " fast_math=" + std::to_string(fast_math) +
+                        " actual=" + std::to_string(values[i][lane]) +
+                        " expected=" + std::to_string(expected[lane]));
+            }
+        }
+    }
+}
+
 template<typename U, typename I, typename F>
 void vector_roundtrip(Device &device, const std::array<U, 2> &inputs) {
     Kernel1D kernel = [](BufferRead<U> in, BufferWrite<U> out) {
@@ -236,6 +287,7 @@ int main(int argc, char **argv) {
         }
         shifts(*device);
         adjacent_values(*device);
+        adjacent_bit_patterns(*device);
         vectors_and_snapshots(*device);
         return 0;
     } catch (const std::exception &error) {

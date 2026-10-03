@@ -9,16 +9,20 @@ namespace detail {
 // Integer classification and stepping also preserve subnormal and NaN bit patterns.
 template<bool Up>
 [[nodiscard]] inline UInt adjacent_float_bits(const Value<std::uint32_t> &bits) {
-    Var<std::uint32_t> result = bits;
+    // Keep repeated directed-rounding calls out of the shader's control-flow
+    // graph. All candidates use unsigned arithmetic, so even discarded steps
+    // at zero, infinity and NaN are well-defined and preserve their bit patterns.
     const auto magnitude = bits & 0x7fffffffu;
-    if_((magnitude <= 0x7f800000u) & (bits != (Up ? 0x7f800000u : 0xff800000u)), [&] {
-        if_else(magnitude == 0u, [&] { result.store(Up ? 1u : 0x80000001u); }, [&] {
-            const auto negative = (bits & 0x80000000u) != 0u;
-            if_else(negative, [&] { result.store(Up ? bits - 1u : bits + 1u); },
-                             [&] { result.store(Up ? bits + 1u : bits - 1u); });
-        });
-    });
-    return result.load();
+    const auto negative = (bits & 0x80000000u) != 0u;
+    const auto negative_word = cast<std::uint32_t>(negative);
+    const auto step = Up ? (1u - 2u * negative_word) : (2u * negative_word - 1u);
+    const auto stepped = bits + step;
+    const auto zero_mask = 0u - cast<std::uint32_t>(magnitude == 0u);
+    const auto zero_value = Up ? 1u : 0x80000001u;
+    const auto candidate = (stepped & ~zero_mask) | (zero_value & zero_mask);
+    const auto valid = (magnitude <= 0x7f800000u) & (bits != (Up ? 0x7f800000u : 0xff800000u));
+    const auto valid_mask = 0u - cast<std::uint32_t>(valid);
+    return (candidate & valid_mask) | (bits & ~valid_mask);
 }
 
 } // namespace detail
