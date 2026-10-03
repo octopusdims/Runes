@@ -176,7 +176,10 @@ pipeline. Independent MSL emission is described in
 Native code caches use finalized IR and compilation options, including resource
 descriptors but excluding captured handle identities and contents. Each typed
 pipeline retains its own capture bindings even when it shares compiled code
-with another pipeline.
+with another pipeline. Cache identity includes IR preparation semantics; the
+nested-barrier execution change uses preparation version 2 and CPU object ABI
+version 2, preventing reuse of older continuation layouts. See
+[CPU cache details](backends.md#llvm-cpu-backend).
 
 ## Command recording
 
@@ -200,6 +203,18 @@ Use `DispatchSize::one/two/three` to construct extents. Every dispatch/group
 axis must be positive. For 1D kernels, y/z must be one; for 2D, z must be one.
 Submission checks device group/shared-memory limits and partial-group support;
 Metal also checks the concrete pipeline's maximum threads per group.
+
+A prepared kernel containing a barrier inside a branch or loop additionally
+requires `dispatch.axis % threadgroup.axis == 0` on every axis. This requirement
+applies on every backend, even when `non_uniform_threadgroups` is true. Recording
+rejects a partial group with `invalid_binding` before appending a command;
+submission validates the requirement again. `initial_threadgroup` is still a
+compile hint, so later dispatches may choose any valid group size that divides
+the dispatch. Round tails up to full groups and mask resource accesses while all
+lanes participate in synchronization. Existing partial-group behavior for
+barrier-free kernels and kernels with only top-level barriers is unchanged.
+The [DSL uniformity rules](dsl.md#simt-and-memory) describe which nested control
+flow is accepted.
 
 Copy ranges are checked without overflowing offset-plus-count arithmetic.
 Partially overlapping in-place copies at different offsets are rejected;
@@ -424,7 +439,7 @@ are populated where available, rather than guaranteed for every runtime error.
 | `invalid_program`, `type_mismatch`, `invalid_control_flow` | Malformed IR, incompatible operations, illegal recording/submission sequence |
 | `invalid_binding` | Invalid handles, ownership/type mismatch, capability or range-contract failure |
 | `out_of_bounds` | Buffer/array/index/texture access or copy range outside storage |
-| `divergent_barrier` | Unsupported barrier placement or early-exit interaction |
+| `divergent_barrier` | Barrier control flow cannot be proven group-uniform, or an unsupported early exit may skip synchronization |
 | `backend_unavailable` | Missing backend/device or invalid device operation |
 | `compilation_failed` | Native source or pipeline compilation |
 | `execution_failed` | Execution, dependency, conversion or native command failure |

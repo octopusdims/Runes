@@ -12,6 +12,7 @@ struct ExecutionRequest {
     const std::vector<BindingView> &bindings;
     DispatchSize dispatch;
     ThreadgroupSize threadgroup;
+    bool resumable{false};
 };
 [[nodiscard]] std::expected<void, Error> execute_dispatch(const ExecutionRequest &command);
 

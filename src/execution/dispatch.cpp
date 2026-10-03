@@ -45,6 +45,23 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id, DispatchWo
     }
 
     const auto lanes = std::span{workspace.lanes}.first(lane_count);
+    if (command.resumable) {
+        std::vector<LaneContinuation> continuations(lane_count);
+        for (auto &continuation : continuations)
+            continuation.frames.push_back({.block = function.entry_block});
+        while (true) {
+            const ir::Statement *rendezvous = nullptr;
+            for (std::size_t i = 0; i < lane_count; ++i) {
+                auto reached = resume_lane(lanes[i], continuations[i]);
+                if (!reached) return std::unexpected(reached.error());
+                if (i == 0) rendezvous = *reached;
+                else if (*reached != rendezvous)
+                    return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                        .message = "workgroup lanes reached different barriers"});
+            }
+            if (!rendezvous) return {};
+        }
+    }
     for (const auto segment : command.segments) {
         for (auto &lane : lanes) {
             auto signal = execute_block(function.entry_block, lane, segment.begin, segment.end);

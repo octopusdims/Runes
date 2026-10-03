@@ -1,6 +1,7 @@
 #pragma once
 
 #include <compare>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -57,6 +58,9 @@ struct PipelineImpl {
     DeviceId device_id{0};
     BackendKind backend{BackendKind::interpreter};
     std::shared_ptr<const ir::Function> function;
+    // Set by the shared compiler before publishing a pipeline. Atomic because
+    // backend caches may return the same pipeline to concurrent compile calls.
+    std::atomic<bool> requires_full_threadgroups{false};
     std::string generated_source;
     virtual ~PipelineImpl() = default;
 };

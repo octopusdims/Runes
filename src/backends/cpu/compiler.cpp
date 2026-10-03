@@ -1,5 +1,6 @@
 #include "compiler.hpp"
 #include "object_cache.hpp"
+#include "../../ir/uniformity.hpp"
 #include <runes/cpu/options.hpp>
 
 #include <llvm/Config/llvm-config.h>
@@ -15,6 +16,7 @@
 #include <llvm/TargetParser/Host.h>
 
 #include <bit>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -40,9 +42,18 @@ struct Lowering {
     llvm::Value *iterations{};
     std::size_t local_words{}, private_words{}, shared_words{};
     bool persistent{};
+    bool resumable{};
+    std::size_t iteration_word{}, continuation_word{};
+    std::unordered_map<const ir::Statement *, std::size_t> loop_offsets;
+    std::unordered_map<const ir::Statement *, std::array<llvm::Value *, 3>> loop_storage;
+    llvm::Value *continuation{};
+    llvm::SwitchInst *resume_switch{};
+    unsigned next_continuation{1};
 
     Lowering(const ir::Function &s, llvm::LLVMContext &c, llvm::Module &m)
         : source(s), context(c), module(m), b(c), locals(s.nodes.size()), offsets(s.nodes.size()) {
+        resumable = ir::detail::has_nested_barriers(source);
+        persistent = resumable;
         for (const auto &statement : source.block(source.entry_block).statements)
             persistent |= statement.kind == ir::StatementKind::barrier;
         for (const auto &node : source.nodes)
@@ -51,7 +62,16 @@ struct Lowering {
                 local_words += node.type.scalar_count();
             }
         if (persistent)
-            ++local_words; // per-lane loop budget survives barriers
+            iteration_word = local_words++; // per-lane loop budget survives barriers
+        if (resumable) {
+            continuation_word = local_words++;
+            for (const auto &block : source.blocks)
+                for (const auto &statement : block.statements)
+                    if (statement.kind == ir::StatementKind::for_) {
+                        loop_offsets.emplace(&statement, local_words);
+                        local_words += 3; // counter and captured end/step
+                    }
+        }
         for (const auto &allocation : source.private_allocations) {
             private_offsets.push_back(private_words);
             private_words += allocation.count * allocation.element_type.scalar_count();
@@ -474,11 +494,18 @@ struct Lowering {
         case S::loop:
         case S::for_: {
             llvm::Value *first{}, *last{}, *step{};
+            std::array<llvm::Value *, 3> storage{};
             if (s.kind == S::for_) {
                 first = expression(s.operands[1])[0];
                 last = expression(s.operands[2])[0];
                 step = expression(s.operands[3])[0];
                 guard(b.CreateICmpNE(step, b.getInt32(0)), 2);
+                if (resumable) {
+                    storage = loop_storage.at(&s);
+                    b.CreateStore(first, storage[0]);
+                    b.CreateStore(last, storage[1]);
+                    b.CreateStore(step, storage[2]);
+                }
             }
             auto *predecessor = b.GetInsertBlock();
             auto *head = llvm::BasicBlock::Create(context, "loop.test", function);
@@ -491,9 +518,14 @@ struct Lowering {
             llvm::PHINode *counter{};
             llvm::Value *condition = b.getTrue();
             if (s.kind == S::for_) {
-                counter = b.CreatePHI(b.getInt32Ty(), 2);
-                counter->addIncoming(first, predecessor);
-                condition = b.CreateICmpULT(counter, last);
+                if (resumable)
+                    condition = b.CreateICmpULT(b.CreateLoad(b.getInt32Ty(), storage[0]),
+                                               b.CreateLoad(b.getInt32Ty(), storage[1]));
+                else {
+                    counter = b.CreatePHI(b.getInt32Ty(), 2);
+                    counter->addIncoming(first, predecessor);
+                    condition = b.CreateICmpULT(counter, last);
+                }
             } else if (s.kind == S::while_)
                 condition = expression(s.operands[0])[0];
             b.CreateCondBr(condition, body, end);
@@ -501,6 +533,8 @@ struct Lowering {
             tick();
             if (counter)
                 assign(s.operands[0], {counter});
+            else if (s.kind == S::for_)
+                assign(s.operands[0], {b.CreateLoad(b.getInt32Ty(), storage[0])});
             loops.emplace_back(end, next);
             block(s.body);
             loops.pop_back();
@@ -509,6 +543,9 @@ struct Lowering {
             b.SetInsertPoint(next);
             if (counter)
                 counter->addIncoming(b.CreateAdd(counter, step), next);
+            else if (s.kind == S::for_)
+                b.CreateStore(b.CreateAdd(b.CreateLoad(b.getInt32Ty(), storage[0]),
+                                         b.CreateLoad(b.getInt32Ty(), storage[2])), storage[0]);
             b.CreateBr(head);
             b.SetInsertPoint(end);
             break;
@@ -520,6 +557,7 @@ struct Lowering {
             b.CreateBr(loops.back().second);
             break;
         case S::return_:
+            if (resumable) b.CreateStore(b.getInt32(UINT32_MAX), continuation);
             b.CreateRetVoid();
             break;
         case S::expression: {
@@ -536,6 +574,14 @@ struct Lowering {
             break;
         }
         case S::barrier:
+            if (resumable) {
+                auto *next = llvm::BasicBlock::Create(context, "barrier.resume", function);
+                auto *id = b.getInt32(next_continuation++);
+                b.CreateStore(id, continuation);
+                b.CreateRetVoid();
+                resume_switch->addCase(id, next);
+                b.SetInsertPoint(next);
+            }
             break;
         default:
             throw std::runtime_error("CPU code generation does not support this statement");
@@ -567,16 +613,40 @@ struct Lowering {
         }
         if (persistent)
             iterations =
-                word(pointer_field(offsetof(Invocation, locals)), b.getInt64(local_words - 1));
+                word(pointer_field(offsetof(Invocation, locals)), b.getInt64(iteration_word));
         else {
             iterations = b.CreateAlloca(b.getInt32Ty());
             b.CreateStore(b.getInt32(0), iterations);
         }
+        if (resumable) {
+            auto *scratch = pointer_field(offsetof(Invocation, locals));
+            continuation = word(scratch, b.getInt64(continuation_word));
+            // Stable source order also keeps the persistent object-cache key
+            // independent of host addresses and unordered-map iteration order.
+            for (const auto &block : source.blocks)
+                for (const auto &statement : block.statements)
+                    if (statement.kind == ir::StatementKind::for_) {
+                        const auto offset = loop_offsets.at(&statement);
+                        loop_storage.emplace(&statement, std::array<llvm::Value *, 3>{
+                            word(scratch, b.getInt64(offset)), word(scratch, b.getInt64(offset + 1)),
+                            word(scratch, b.getInt64(offset + 2))});
+                    }
+            auto *start = llvm::BasicBlock::Create(context, "start", function);
+            auto *invalid = llvm::BasicBlock::Create(context, "invalid.resume", function);
+            resume_switch = b.CreateSwitch(b.CreateLoad(b.getInt32Ty(), continuation), invalid);
+            resume_switch->addCase(b.getInt32(0), start);
+            b.SetInsertPoint(invalid);
+            b.CreateStore(b.getInt32(5), pointer_field(offsetof(Invocation, status)));
+            b.CreateRetVoid();
+            b.SetInsertPoint(start);
+        }
         const auto &statements = source.block(source.entry_block).statements;
         for (auto i = begin; i < end && !b.GetInsertBlock()->getTerminator(); ++i)
             statement(statements[i]);
-        if (!b.GetInsertBlock()->getTerminator())
+        if (!b.GetInsertBlock()->getTerminator()) {
+            if (resumable) b.CreateStore(b.getInt32(UINT32_MAX), continuation);
             b.CreateRetVoid();
+        }
     }
 };
 
@@ -659,18 +729,21 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         unsigned segments = 0;
         std::size_t begin = 0;
         const auto &statements = source.block(source.entry_block).statements;
-        for (std::size_t i = 0; i <= statements.size(); ++i)
-            if (i == statements.size() || statements[i].kind == ir::StatementKind::barrier) {
-                lower.segment(segments++, begin, i);
-                begin = i + 1;
-            }
+        if (lower.resumable)
+            lower.segment(segments++, 0, statements.size());
+        else
+            for (std::size_t i = 0; i <= statements.size(); ++i)
+                if (i == statements.size() || statements[i].kind == ir::StatementKind::barrier) {
+                    lower.segment(segments++, begin, i);
+                    begin = i + 1;
+                }
         std::string invalid;
         llvm::raw_string_ostream errors(invalid);
         if (llvm::verifyModule(*module, &errors))
             throw std::runtime_error("invalid CPU LLVM IR: " + invalid);
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi-1;ir-" << ir::preparation_version << ";opt=" << options.optimize_ir
+        key << "runes-cpu-abi-2;ir-" << ir::preparation_version << ";opt=" << options.optimize_ir
             << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity << ';'
             << options.fast_math << ';' << options.initial_threadgroup.x << ','
             << options.initial_threadgroup.y << ',' << options.initial_threadgroup.z << ';';
@@ -695,6 +768,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         result.local_words = lower.persistent ? lower.local_words : 0;
         result.private_words = lower.private_words;
         result.shared_words = lower.shared_words;
+        result.resumable = lower.resumable;
+        result.continuation_word = lower.continuation_word;
         llvm::raw_string_ostream output(result.generated_source);
         module->print(output, nullptr);
         if (auto error = jit->addIRModule(

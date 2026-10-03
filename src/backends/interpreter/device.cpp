@@ -3,6 +3,7 @@
 #include "resource.hpp"
 #include "stream.hpp"
 #include "../../execution/value.hpp"
+#include "../../ir/uniformity.hpp"
 #include <limits>
 
 namespace runes::interpreter::internal {
@@ -62,6 +63,7 @@ protected:
         pipeline->function = std::move(function);
         pipeline->generated_source = ir::dump(*pipeline->function);
         pipeline->segments = execution_segments(*pipeline->function);
+        pipeline->resumable = ir::detail::has_nested_barriers(*pipeline->function);
         return pipeline;
     }
 };

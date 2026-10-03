@@ -358,10 +358,11 @@ DSL loop bounds use `u32`; converted host bounds must be nonnegative and in
 range. Choose bounds and steps that avoid unsigned induction overflow. A
 zero/dynamic step is rejected during validation. Begin and end are captured as
 device value snapshots once on each entry to a `for_` loop; changing the original
-bound variables in the body does not change that loop's range. The interpreter additionally
-limits accumulated loop iterations per lane to 1,000,000 and reports an
-execution error when exceeded; that is an interpreter execution guard, not a
-GPU scheduling guarantee.
+bound variables in the body does not change that loop's range. Interpreter and
+LLVM CPU additionally limit accumulated loop iterations per lane to 1,000,000
+and report an execution error when exceeded. The counter spans nested loops
+and barrier resumptions; it is a host execution guard, not a GPU scheduling
+guarantee.
 
 ```cpp
 using namespace runes;
@@ -476,7 +477,8 @@ to create a mutable copy of a member.
 `threadgroup_size()` return `BuiltinUInt3` with `.x/.y/.z` unsigned snapshots.
 Dispatch extents describe the logical lanes; group sizes describe their grouping.
 Runtime validation checks dimensionality and device limits. Partial final groups
-are supported only when the device advertises `non_uniform_threadgroups`.
+are supported only when the device advertises `non_uniform_threadgroups` and
+the prepared kernel has no nested barriers.
 
 `Array<T, N>` allocates private per-lane storage. `ThreadgroupArray<T, N>`
 allocates storage shared within a group. Both expose `read(index)` and
@@ -485,13 +487,38 @@ have a nonzero count. Shared allocations contribute to the device's shared
 memory limit. There is no synchronization between different threadgroups in a
 single dispatch.
 
-`threadgroup_barrier()` is valid only as a top-level compute statement. A
-barrier inside a branch or any loop is rejected even if its condition appears
-uniform. A kernel containing a barrier cannot contain an explicit `return_()`
-anywhere in its finalized structured blocks; IR validation rejects that
-combination. Callable returns are lowered to local control flow, but a callable
-cannot bypass barrier placement rules: a barrier nested under a call site's
-branch/loop or guarded by an earlier callable return is still rejected.
+`threadgroup_barrier()` is compute-only. It can appear at top level or inside
+branches and loops whose control flow is proven uniform within each threadgroup.
+Different groups may take different branches or execute different iteration
+counts, including zero. All lanes of one group must encounter the same sequence
+of barriers.
+
+Uniformity is checked after Callable expansion, using the actual arguments and
+reference writes. Constants, uniforms, dispatch/group sizes, group IDs and
+resource sizes are uniform; pure operations preserve uniformity when their
+operands are uniform. Lane/global IDs and buffer, texture, private and shared
+memory reads are conservatively divergent, as are atomic and ray-query results.
+The analysis tracks mutable locals through assignments, branch joins and loop
+backedges. A later iteration becoming divergent is rejected even if the first
+iteration's condition is uniform. It does not prove equal values across distinct
+divergent branches or use memory contents to establish uniformity.
+
+Uniform `break_()` and `continue_()` are supported. Divergent exits from a loop
+containing a barrier are rejected, including exits after that barrier which
+could skip a later iteration. A kernel containing any barrier still cannot
+contain an explicit entry `return_()` in its finalized structured blocks.
+Callable returns lower to local control flow and are accepted only when any
+resulting barrier guards satisfy the same uniformity rules. Failed proofs report
+`divergent_barrier` at the relevant barrier or exit source location.
+
+Kernels with nested barriers require complete threadgroups on every axis,
+regardless of `non_uniform_threadgroups`. Runtime rejects a partial group during
+recording and checks again at submission. For a tail, round the dispatch up to
+whole groups and guard data accesses while keeping barriers outside lane-dependent
+conditions. Padded lanes must supply the algorithm's neutral values before
+participating. Kernels with only top-level barriers keep their existing partial
+group behavior. See [backend execution](backends.md#interpreter-execution) for
+host continuation state and [dispatch validation](runtime.md#command-recording).
 
 `BufferReadWrite<std::int32_t>` and `BufferReadWrite<std::uint32_t>` expose
 `atomic_fetch_add(index, value)`, returning the prior value. No shared-array

@@ -1,9 +1,11 @@
 #include <runes/ir.hpp>
 #include "validation_detail.hpp"
+#include "uniformity.hpp"
 
 #include <bit>
 #include <functional>
 #include <limits>
+#include <optional>
 
 namespace runes::ir {
 namespace {
@@ -717,7 +719,7 @@ validate_statement_types(const Function &f, const Statement &statement) {
 
 [[nodiscard]] std::expected<void, Error>
 validate_block(const Function &f, BlockId id, std::uint32_t loop_depth,
-               bool top_level, std::vector<bool> &active) {
+               std::vector<bool> &active) {
     if (id >= f.blocks.size()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "statement references an invalid block"});
@@ -769,15 +771,11 @@ validate_block(const Function &f, BlockId id, std::uint32_t loop_depth,
                                          .message = "break/continue must be inside a device loop",
                                          .location = stmt.location});
         }
-        if (stmt.kind == StatementKind::barrier &&
-            (f.entry != EntryKind::compute || !top_level)) {
+        if (stmt.kind == StatementKind::barrier && f.entry != EntryKind::compute) {
             active[id] = false;
             return std::unexpected(Error{
-                .code = f.entry == EntryKind::compute
-                            ? ErrorCode::divergent_barrier : ErrorCode::invalid_program,
-                .message = f.entry == EntryKind::compute
-                               ? "v0.1 requires threadgroup barriers at kernel top level"
-                               : "barriers are only valid in compute kernels",
+                .code = ErrorCode::invalid_program,
+                .message = "barriers are only valid in compute kernels",
                 .location = stmt.location});
         }
         if ((stmt.kind == StatementKind::set_position ||
@@ -819,14 +817,14 @@ validate_block(const Function &f, BlockId id, std::uint32_t loop_depth,
              stmt.kind == StatementKind::loop ? 1u : 0u);
         if (stmt.body != invalid_block) {
             if (auto result = validate_block(f, stmt.body, nested_loop_depth,
-                                             false, active); !result) {
+                                             active); !result) {
                 active[id] = false;
                 return result;
             }
         }
         if (stmt.else_body != invalid_block) {
             if (auto result = validate_block(f, stmt.else_body, loop_depth,
-                                             false, active); !result) {
+                                             active); !result) {
                 active[id] = false;
                 return result;
             }
@@ -948,6 +946,240 @@ std::expected<void, Error> validate_node_graph(const Function &function) {
     return {};
 }
 
+// This runs on expanded, structurally validated entry IR. A value is uniform
+// only when all active invocations in a threadgroup are proven to agree. Memory
+// loads remain divergent even with a uniform address: aliasing and intervening
+// writes are deliberately outside this analysis.
+class UniformityValidator {
+    using State = std::vector<std::uint8_t>;
+    struct Flow {
+        State values;
+        bool falls_through{true};
+        bool converged{true};
+        std::optional<State> breaks;
+        std::optional<State> continues;
+        bool divergent_break{false};
+        bool divergent_continue{false};
+    };
+
+    const Function &_function;
+    State _memo;
+    std::vector<std::uint64_t> _visited;
+    std::uint64_t _epoch{0};
+    std::vector<std::int8_t> _barriers;
+
+    static void join(State &left, const State &right) {
+        for (std::size_t i = 0; i < left.size(); ++i) left[i] &= right[i];
+    }
+    static void join(std::optional<State> &left, const State &right) {
+        if (left) join(*left, right);
+        else left = right;
+    }
+    static void merge_exits(Flow &into, const Flow &from) {
+        if (from.breaks) join(into.breaks, *from.breaks);
+        if (from.continues) join(into.continues, *from.continues);
+        into.divergent_break |= from.divergent_break;
+        into.divergent_continue |= from.divergent_continue;
+    }
+    static std::unexpected<Error> fail(const Statement &statement,
+                                       std::string message) {
+        return std::unexpected(Error{.code = ErrorCode::divergent_barrier,
+                                      .message = std::move(message),
+                                      .location = statement.location});
+    }
+    bool visit(NodeId id, const State &values) {
+        if (id == invalid_node) return true;
+        if (_visited[id] == _epoch) return _memo[id] != 0;
+        _visited[id] = _epoch;
+        const auto &node = _function.node(id);
+        bool uniform = false;
+        switch (node.kind) {
+            case NodeKind::constant:
+            case NodeKind::uniform_read:
+            case NodeKind::dispatch_size:
+            case NodeKind::threadgroup_id:
+            case NodeKind::threadgroup_size:
+            case NodeKind::buffer_size:
+            case NodeKind::texture_size:
+                uniform = true;
+                break;
+            case NodeKind::local:
+                uniform = values[id] != 0;
+                break;
+            case NodeKind::unary:
+            case NodeKind::binary:
+            case NodeKind::cast:
+            case NodeKind::construct:
+            case NodeKind::extract:
+            case NodeKind::intrinsic:
+            case NodeKind::bitcast:
+                uniform = true;
+                for (auto operand : node.operands) uniform &= visit(operand, values);
+                break;
+            default: break;
+        }
+        _memo[id] = static_cast<std::uint8_t>(uniform);
+        return uniform;
+    }
+    bool uniform(NodeId id, const State &values) {
+        // Nodes may depend on mutable locals, so expression memoization is valid
+        // for one evaluation only, never across assignments or loop iterations.
+        ++_epoch;
+        return visit(id, values);
+    }
+    bool contains_barrier(BlockId id) {
+        if (id == invalid_block) return false;
+        if (_barriers[id] >= 0) return _barriers[id] != 0;
+        bool found = false;
+        for (const auto &statement : _function.block(id).statements) {
+            found |= statement.kind == StatementKind::barrier ||
+                     contains_barrier(statement.body) ||
+                     contains_barrier(statement.else_body);
+        }
+        _barriers[id] = static_cast<std::int8_t>(found);
+        return found;
+    }
+    std::expected<Flow, Error> loop(const Statement &statement,
+                                     const State &input, bool converged) {
+        const bool has_barrier = contains_barrier(statement.body);
+        bool uniform_bounds = true;
+        if (statement.kind == StatementKind::for_) {
+            // For-loop bounds are evaluated once, before entering the loop.
+            for (std::size_t i = 1; i != 4; ++i)
+                uniform_bounds &= uniform(statement.operands[i], input);
+        }
+        State header = input;
+        bool divergent_iteration = false;
+        for (;;) {
+            auto body_input = header;
+            bool body_converged = converged && !divergent_iteration;
+            if (statement.kind == StatementKind::for_) {
+                body_converged &= uniform_bounds;
+                body_input[statement.operands[0]] =
+                    static_cast<std::uint8_t>(body_converged);
+            } else if (statement.kind == StatementKind::while_) {
+                body_converged &= uniform(statement.operands[0], header);
+            }
+            auto body = block(statement.body, std::move(body_input),
+                              body_converged, has_barrier);
+            if (!body) return std::unexpected(body.error());
+            auto next_header = input;
+            if (body->falls_through) join(next_header, body->values);
+            if (body->continues) join(next_header, *body->continues);
+            const bool next_divergent_iteration = divergent_iteration ||
+                body->divergent_break || body->divergent_continue;
+            if (header == next_header &&
+                divergent_iteration == next_divergent_iteration) {
+                Flow result{.values = std::move(next_header),
+                            .converged = converged};
+                if (statement.kind == StatementKind::loop) {
+                    // An unconditional loop has no zero-trip/condition exit.
+                    result.falls_through = body->breaks.has_value();
+                    if (body->breaks) result.values = std::move(*body->breaks);
+                } else if (body->breaks) {
+                    join(result.values, *body->breaks);
+                }
+                return result;
+            }
+            // The two-point lattice only loses uniformity at loop headers.
+            // Include continue edges, but keep break environments separate so
+            // a later assignment cannot hide a divergent value on an exit.
+            header = std::move(next_header);
+            divergent_iteration = next_divergent_iteration;
+        }
+    }
+    std::expected<Flow, Error> block(BlockId id, State input, bool converged,
+                                      bool loop_has_barrier) {
+        Flow result{.values = std::move(input), .converged = converged};
+        if (id == invalid_block) return result;
+        for (const auto &statement : _function.block(id).statements) {
+            if (!result.falls_through) break;
+            switch (statement.kind) {
+                case StatementKind::declare_local:
+                case StatementKind::assign_local:
+                    result.values[statement.operands[0]] =
+                        static_cast<std::uint8_t>(result.converged &&
+                            uniform(statement.operands[1], result.values));
+                    break;
+                case StatementKind::barrier:
+                    if (!result.converged) {
+                        return fail(statement,
+                            "threadgroup barrier requires provably uniform control flow");
+                    }
+                    break;
+                case StatementKind::break_:
+                case StatementKind::continue_: {
+                    const bool is_break = statement.kind == StatementKind::break_;
+                    if (loop_has_barrier && !result.converged) {
+                        return fail(statement, is_break
+                            ? "divergent break may skip a threadgroup barrier iteration"
+                            : "divergent continue may skip a threadgroup barrier");
+                    }
+                    if (is_break) {
+                        join(result.breaks, result.values);
+                        result.divergent_break |= !result.converged;
+                    } else {
+                        join(result.continues, result.values);
+                        result.divergent_continue |= !result.converged;
+                    }
+                    result.falls_through = false;
+                    break;
+                }
+                case StatementKind::if_: {
+                    const bool arm_converged = result.converged &&
+                        uniform(statement.operands[0], result.values);
+                    auto yes = block(statement.body, result.values,
+                                     arm_converged, loop_has_barrier);
+                    if (!yes) return std::unexpected(yes.error());
+                    auto no = block(statement.else_body, result.values,
+                                    arm_converged, loop_has_barrier);
+                    if (!no) return std::unexpected(no.error());
+                    if (yes->falls_through && no->falls_through) {
+                        result.values = std::move(yes->values);
+                        join(result.values, no->values);
+                    } else if (yes->falls_through) {
+                        result.values = std::move(yes->values);
+                    } else if (no->falls_through) {
+                        result.values = std::move(no->values);
+                    }
+                    result.falls_through = yes->falls_through || no->falls_through;
+                    // Structured branches reconverge at their merge only if
+                    // no subset of the group escaped through break/continue.
+                    result.converged &= !yes->divergent_break &&
+                        !yes->divergent_continue && !no->divergent_break &&
+                        !no->divergent_continue;
+                    merge_exits(result, *yes);
+                    merge_exits(result, *no);
+                    break;
+                }
+                case StatementKind::for_:
+                case StatementKind::while_:
+                case StatementKind::loop: {
+                    auto nested = loop(statement, result.values, result.converged);
+                    if (!nested) return std::unexpected(nested.error());
+                    result.values = std::move(nested->values);
+                    result.falls_through = nested->falls_through;
+                    // A loop consumes its own exits. Its merge restores the
+                    // surrounding control; lane-dependent values stay tainted.
+                    break;
+                }
+                default: break;
+            }
+        }
+        return result;
+    }
+public:
+    explicit UniformityValidator(const Function &function)
+        : _function{function}, _memo(function.nodes.size()),
+          _visited(function.nodes.size()), _barriers(function.blocks.size(), -1) {}
+    std::expected<void, Error> run() {
+        auto result = block(_function.entry_block,
+                            State(_function.nodes.size()), true, false);
+        if (!result) return std::unexpected(result.error());
+        return {};
+    }
+};
+
 } // namespace
 
 std::expected<void, Error> detail::validate_recorded_resources(const Function &f) {
@@ -1050,11 +1282,15 @@ std::expected<void, Error> validate(const Function &f) {
             .location = kernel_return->location,
         });
     }
-    if (auto result = validate_block(f, f.entry_block, 0u, true, active); !result) {
+    if (auto result = validate_block(f, f.entry_block, 0u, active); !result) {
         return result;
     }
     if (auto result = validate_node_graph(f); !result) { return result; }
-    return ScopeValidator{f}.run();
+    if (auto result = ScopeValidator{f}.run(); !result) { return result; }
+    // Preserve the legacy flat-barrier path, and avoid allocating any dataflow
+    // state for the overwhelmingly common barrier-free graphics kernels.
+    if (barrier == nullptr || !detail::has_nested_barriers(f)) return {};
+    return UniformityValidator{f}.run();
 }
 
 } // namespace runes::ir

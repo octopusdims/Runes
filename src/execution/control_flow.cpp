@@ -190,4 +190,95 @@ std::expected<Signal, Error> execute_block(ir::BlockId block_id,
     return Signal::none;
 }
 
+std::expected<const ir::Statement *, Error>
+resume_lane(LaneContext &context, LaneContinuation &continuation) {
+    auto &frames = continuation.frames;
+    while (!frames.empty()) {
+        auto &frame = frames.back();
+        if (frame.loop) {
+            const auto &loop = *frame.loop;
+            bool active = true;
+            if (loop.kind == ir::StatementKind::for_) {
+                if (frame.entered) frame.counter += frame.step;
+                active = frame.counter < frame.end;
+            } else if (loop.kind == ir::StatementKind::while_) {
+                auto condition = evaluate(loop.operands[0], context);
+                if (!condition) return std::unexpected(condition.error());
+                active = as_bool(*condition);
+            }
+            if (!active) {
+                frames.pop_back();
+                continue;
+            }
+            if (++context.loop_iterations > 1'000'000u)
+                return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                    .message = "interpreter loop iteration limit exceeded",
+                    .location = loop.location});
+            if (loop.kind == ir::StatementKind::for_)
+                context.locals[loop.operands[0]] = Value{
+                    .type = ir::type_of<std::uint32_t>(),
+                    .words = {frame.counter, 0u, 0u, 0u}};
+            frame.entered = true;
+            frames.push_back({.block = loop.body});
+            continue;
+        }
+        const auto &statements = context.function->block(frame.block).statements;
+        if (frame.next == statements.size()) {
+            frames.pop_back();
+            continue;
+        }
+        const auto &statement = statements[frame.next++];
+        using S = ir::StatementKind;
+        switch (statement.kind) {
+        case S::barrier:
+            return &statement;
+        case S::if_: {
+            auto condition = evaluate(statement.operands[0], context);
+            if (!condition) return std::unexpected(condition.error());
+            const auto body = as_bool(*condition) ? statement.body : statement.else_body;
+            if (body != ir::invalid_block) frames.push_back({.block = body});
+            break;
+        }
+        case S::for_:
+        case S::while_:
+        case S::loop: {
+            ContinuationFrame next{.loop = &statement};
+            if (statement.kind == S::for_) {
+                auto first = evaluate(statement.operands[1], context);
+                auto last = evaluate(statement.operands[2], context);
+                auto step = evaluate(statement.operands[3], context);
+                if (!first) return std::unexpected(first.error());
+                if (!last) return std::unexpected(last.error());
+                if (!step) return std::unexpected(step.error());
+                next.counter = as_u32(*first);
+                next.end = as_u32(*last);
+                next.step = as_u32(*step);
+                if (!next.step)
+                    return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+                        .message = "$for step must not be zero", .location = statement.location});
+            }
+            frames.push_back(next);
+            break;
+        }
+        case S::break_:
+        case S::continue_:
+            while (!frames.empty() && !frames.back().loop) frames.pop_back();
+            if (frames.empty())
+                return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+                    .message = "loop exit has no enclosing loop", .location = statement.location});
+            if (statement.kind == S::break_) frames.pop_back();
+            break;
+        case S::return_:
+            frames.clear();
+            break;
+        default: {
+            auto signal = execute_statement(statement, context);
+            if (!signal) return std::unexpected(signal.error());
+            break;
+        }
+        }
+    }
+    return nullptr;
+}
+
 } // namespace runes::interpreter::internal

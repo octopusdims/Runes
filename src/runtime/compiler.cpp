@@ -1,4 +1,5 @@
 #include <runes/runtime/rhi/device_interface.hpp>
+#include "../ir/uniformity.hpp"
 #include <chrono>
 
 namespace runes::detail {
@@ -26,7 +27,9 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
     if (!prepared) return std::unexpected(prepared.error());
     if (options.diagnostics) options.diagnostics->preparation = std::move(prepared->diagnostics);
     const auto begin = std::chrono::steady_clock::now();
+    const bool full_groups = ir::detail::has_nested_barriers(*prepared->function);
     auto result = compile_impl(std::move(prepared->function), options);
+    if (result) (*result)->requires_full_threadgroups.store(full_groups, std::memory_order_relaxed);
     if (options.diagnostics) options.diagnostics->backend_lowering_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     return result;

@@ -135,6 +135,39 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                               nullptr,
                               shared.data(),
                               &status};
+        if (program.resumable) {
+            const auto entry = program.segments.front();
+            while (true) {
+                std::uint32_t rendezvous = 0;
+                std::size_t lane = 0;
+                for (std::uint32_t z = 0; z < active.z; ++z)
+                    for (std::uint32_t y = 0; y < active.y; ++y)
+                        for (std::uint32_t x = 0; x < active.x; ++x, ++lane) {
+                            invocation.ids[0] = origin.x + x;
+                            invocation.ids[1] = origin.y + y;
+                            invocation.ids[2] = origin.z + z;
+                            invocation.ids[6] = x;
+                            invocation.ids[7] = y;
+                            invocation.ids[8] = z;
+                            invocation.locals = locals.data() + lane * program.local_words;
+                            invocation.private_memory =
+                                privates.empty() ? nullptr
+                                                 : privates.data() + lane * program.private_words;
+                            entry(&invocation);
+                            if (status) {
+                                failure.store(status, std::memory_order_relaxed);
+                                return;
+                            }
+                            const auto reached = invocation.locals[program.continuation_word];
+                            if (lane == 0) rendezvous = reached;
+                            else if (reached != rendezvous) {
+                                failure.store(5, std::memory_order_relaxed);
+                                return;
+                            }
+                        }
+                if (rendezvous == UINT32_MAX) return;
+            }
+        }
         for (const auto entry : program.segments) {
             std::size_t lane = 0;
             for (std::uint32_t z = 0; z < active.z; ++z)
@@ -164,7 +197,9 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
             Error{.code = status == 1u   ? ErrorCode::out_of_bounds
                           : status == 4u ? ErrorCode::unsupported
                                          : ErrorCode::execution_failed,
-                  .message = "CPU kernel failed: status=" + std::to_string(status)});
+                  .message = status == 3u ? "CPU kernel loop iteration limit exceeded"
+                           : status == 5u ? "CPU kernel reached inconsistent barrier continuations"
+                                          : "CPU kernel failed: status=" + std::to_string(status)});
     return {};
 }
 

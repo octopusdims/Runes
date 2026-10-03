@@ -30,6 +30,10 @@ struct NativeProgram {
     std::shared_ptr<void> executable;
     std::vector<Entry> segments;
     std::size_t local_words{}, private_words{}, shared_words{};
+    // Nested-barrier kernels have one native entry. Its continuation word is
+    // zero initially, a static barrier ID on yield, and UINT32_MAX on completion.
+    bool resumable{};
+    std::size_t continuation_word{};
     std::string generated_source;
 };
 

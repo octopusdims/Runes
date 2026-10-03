@@ -9,7 +9,8 @@
 | Compute DSL execution | Deterministic host evaluation | Generated MSL | Native SPIR-V, specialized workgroups | LLVM ORC JIT for the host CPU |
 | Device-owned resources | Host bytes | Native buffers, images, samplers | VMA buffers/images, native samplers | Host allocations |
 | Ordered streams / events | Worker queue | Shared-event timeline | Per-stream timeline semaphores | Ordered commands and shared worker pool |
-| Partial threadgroups | Active lanes | Device dependent | Barrier-separated active-lane segments | Barrier-separated active-lane segments |
+| Partial threadgroups without nested barriers | Active lanes | Device dependent | Barrier-separated active-lane segments | Barrier-separated active-lane segments |
+| Uniform nested barriers | Per-lane continuation | Native MSL control flow | Native SPIR-V control flow | Resumable native entry |
 | Raster execution | Unsupported | Optional Graphics module | Optional Graphics module, dynamic rendering | Unsupported |
 | Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime | Unsupported |
 | GPU timestamps | Absent | Optional command-buffer timing | Optional command-buffer timing | Absent |
@@ -19,7 +20,9 @@ backend capabilities. Metal's `native_graphics` capability describes backend
 support; the application must also have built and linked the Graphics module.
 Capability flags do not guarantee that each operation succeeds or each
 submission supplies a valid GPU timestamp. Unsupported functionality must
-remain distinguishable from a successful empty result.
+remain distinguishable from a successful empty result. Uniform nested barriers
+require full threadgroups on all four backends; the partial-group capability
+does not override this per-kernel requirement.
 
 ## Interpreter execution
 
@@ -39,11 +42,17 @@ A dispatch visits groups in a fixed z/y/x traversal. It owns reusable scratch
 storage sized to the largest active group, and executes only active x/y/z lanes
 in each group, including partial final groups. Shared/private arrays, locals,
 effect results and loop budgets start fresh for each invocation; scratch capacity
-is reused without sharing mutable state through a pipeline. Its top-level
-statement list is partitioned at compile time into immutable barrier segments,
-and all lanes execute each segment
-before the next segment begins. Validation excludes nested barriers and kernels
-combining early return with barriers. Atomics consequently have a deterministic
+is reused without sharing mutable state through a pipeline. Kernels with only
+top-level barriers keep the compile-time partition into immutable statement
+segments; all active lanes finish a segment before the next begins.
+
+For nested barriers, each lane retains a structured continuation stack. Branch
+positions, loop positions and captured `for_` bounds survive a yield; local,
+private and effect snapshots remain in the lane workspace. The scheduler resumes
+every lane to its next barrier before continuing the group, and checks that all
+lanes reached the same barrier or completed together. This path requires full
+groups and uses the common post-Callable uniformity validation. Explicit entry
+returns combined with barriers remain rejected. Atomics have a deterministic
 group/lane order, useful for reproducible diagnostics but not representative of
 concurrent GPU ordering.
 
@@ -87,14 +96,23 @@ private and shared arrays, structured control flow, and level-zero texture
 reads/writes/sampling are supported. Graphics and ray tracing are not exposed.
 
 A device owns a persistent worker pool. Workgroups run concurrently; lanes
-within a group execute in barrier-separated segments. Locals, private arrays,
-and each lane's loop budget survive barriers. Scratch allocations are reused
-by pool workers. Streams retain command resources until completion and honor
+within a group execute in barrier-separated segments for kernels with only
+top-level barriers. Nested-barrier kernels instead use one native entry with
+an explicit continuation word and resume switch. Locals, atomic snapshots,
+private arrays, captured loop bounds/counters and each lane's loop budget
+survive barriers. Each resume round checks that lanes reach the same barrier or
+finish together. The accumulated loop limit is 1,000,000 iterations per lane,
+including nested loops and all resume rounds. Scratch allocations are reused by
+pool workers. Streams retain command resources until completion and honor
 explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
 
 The object cache key contains lowered IR, target triple and CPU features,
-LLVM version, compiler options, optimization policy, and the backend ABI.
+LLVM version, compiler options, optimization policy, IR preparation version and
+the backend ABI. Nested-barrier continuation storage uses CPU ABI version 2;
+the common preparation version is also 2. Old objects are not reused across
+this change, even if preparation leaves a function's structural hash unchanged.
+Loop storage is assigned in stable IR order rather than host-address order.
 Resource addresses are runtime bindings. Entries include a checksum;
 truncated or corrupt entries trigger compilation. Only use a cache directory
 you control, since its contents are native executable code.
@@ -203,7 +221,11 @@ integer atomic addition, direct image access and explicit-level sampling follow
 the existing DSL. A single texture parameter cannot mix sampling with direct access.
 Workgroup sizes specialize and cache compute pipelines. Partial groups execute
 each top-level code segment only on valid lanes, while every physical lane executes
-the separating barriers. Requested threadgroup dimensions remain visible to builtins.
+the separating barriers. Nested-barrier kernels require full groups and emit
+the original structured control flow without that lane-dependent wrapper.
+Standalone `compile_spirv` callers must enforce the same complete-group dispatch
+contract themselves; Runtime enforces it for compiled Runes pipelines.
+Requested threadgroup dimensions remain visible to builtins.
 As with Metal, shader out-of-bounds access and invalid arithmetic are not Interpreter
 diagnostics; callers must keep shader accesses within resource bounds.
 
@@ -238,9 +260,11 @@ change. Ordinary expanded IR has no address-valued local or retained
 reference-call instruction, so Callable reference writes are included in the
 same whole-function write scan.
 
-Compute entries with a top-level barrier retain all local storage: the backend
-wraps each barrier-separated region in a distinct active-thread selection, so
-lexical IR scope alone does not prove cross-region SSA dominance. Use
+Compute entries with a top-level barrier conservatively retain all local
+storage. The legacy partial-group path wraps each barrier-separated region in
+a distinct active-thread selection, so lexical IR scope alone does not prove
+cross-region SSA dominance. Entries mixing top-level and nested barriers retain
+this storage fallback even though full groups allow unwrapped control flow. Use
 `CompileOptions::spirv_immutable_locals = false` (or
 `SpirvOptions::immutable_locals = false` for direct code generation) to compare
 the original lowering. Vulkan graphics has the corresponding
@@ -306,9 +330,17 @@ Implement `DeviceImpl` with these obligations:
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
 Its non-virtual `compile` entry rejects null functions, non-compute entries and
 invalid IR before calling `compile_impl`, including before backend cache lookup.
+After preparation, it records whether the pipeline contains nested barriers;
+command recording and submission enforce full groups for those pipelines.
+This metadata is atomic because concurrent compilations may receive the same
+backend-cached pipeline. Backend authors must preserve the validated control
+flow and execute group-wide barrier rendezvous, including repeated occurrences
+inside uniform loops.
 Custom compute backends override `compile_impl` rather than `compile`. Capability
 limits, cache policy and native compilation remain backend responsibilities;
 standalone Codegen APIs continue to validate their own inputs.
+Standalone Codegen users must also honor the full-group dispatch contract for
+nested-barrier kernels when integrating the emitted MSL or SPIR-V themselves.
 Every allocated `ResourceState` must set `owner` and `device_id` consistently.
 The `initialize_resource` overloads apply buffer/texture/sampler descriptors and
 device ownership before publication; use them in backend allocation paths.

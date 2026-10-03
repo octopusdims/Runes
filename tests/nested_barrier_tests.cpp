@@ -1,0 +1,236 @@
+#include "backend_device.hpp"
+#include <runes/compute.hpp>
+#include <runes/codegen/msl.hpp>
+#ifdef RUNES_TEST_VULKAN
+#include <runes/codegen/spirv.hpp>
+#endif
+#include <array>
+#include <iostream>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+using namespace runes;
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error{message};
+}
+template<class T> T take(std::expected<T, Error> result) {
+    if (!result) throw std::runtime_error{result.error().describe()};
+    return std::move(*result);
+}
+void take(std::expected<void, Error> result) {
+    if (!result) throw std::runtime_error{result.error().describe()};
+}
+void submit(Device &device, CommandEncoder encoder) {
+    take(take(device.submit(std::move(encoder))).wait());
+}
+
+void repeated_sync(Device &device) {
+    // Bounds become uniform only after Callable expansion. Groups execute
+    // different iteration counts, including zero; lanes within a group agree.
+    Callable<std::uint32_t(std::uint32_t)> bound = [](UInt group) { return group % 4u; };
+    Kernel1D kernel = [bound](Uniform<std::uint32_t> extra, BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 4> shared;
+        Array<std::uint32_t, 2> saved;
+        const auto lane = thread_id().x, global = dispatch_id().x;
+        const auto rounds = bound(threadgroup_id().x) + extra.value();
+        Var<std::uint32_t> value = global + 1u;
+        saved.write(0u, global + 7u);
+        for_(rounds, [&](UInt iteration) {
+            shared.write(lane, value.load());
+            threadgroup_barrier();
+            const auto neighbor = shared.read((lane + 1u) % 4u);
+            value.store(neighbor + iteration + saved.read(0u));
+            threadgroup_barrier();
+        });
+        // Mixed nested and top-level synchronization uses the same lane state.
+        shared.write(lane, value.load());
+        threadgroup_barrier();
+        out.write(global, shared.read(lane) + saved.read(0u));
+    };
+    for (const bool optimize : {false, true}) {
+        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1},
+                                                          .optimize_ir = optimize}));
+        auto output = device.create_buffer<std::uint32_t>(16);
+        for (const auto extra : {0u, 1u, 3u}) {
+            auto parameter = device.create_uniform(extra);
+            CommandEncoder encoder;
+            take(encoder.dispatch(pipeline(parameter, output), 16u, 4u));
+            submit(device, std::move(encoder));
+            const auto actual = take(output.download());
+            for (std::uint32_t group = 0; group < 4; ++group) {
+                std::array<std::uint32_t, 4> value{};
+                for (std::uint32_t lane = 0; lane < 4; ++lane) value[lane] = group * 4 + lane + 1;
+                for (std::uint32_t iteration = 0; iteration < group % 4 + extra; ++iteration) {
+                    const auto previous = value;
+                    for (std::uint32_t lane = 0; lane < 4; ++lane)
+                        value[lane] = previous[(lane + 1) % 4] + iteration + group * 4 + lane + 7;
+                }
+                for (std::uint32_t lane = 0; lane < 4; ++lane)
+                    check(actual[group * 4 + lane] == value[lane] + group * 4 + lane + 7,
+                          "repeated barrier lost local/private/loop state");
+            }
+        }
+        auto parameter = device.create_uniform(1u);
+        CommandEncoder rejected;
+        const auto partial = rejected.dispatch(pipeline(parameter, output), 15u, 4u);
+        check(!partial && partial.error().code == ErrorCode::invalid_binding,
+              "nested synchronization accepted a partial group");
+        check(!device.submit(std::move(rejected)), "rejected partial dispatch recorded work");
+    }
+}
+
+void uniform_branches_and_exits(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 4> shared;
+        const auto lane = thread_id().x, group = threadgroup_id().x;
+        Var<std::uint32_t> value = dispatch_id().x;
+        if_((group % 2u) == 0u, [&] {
+            shared.write(lane, value.load() + 10u);
+            threadgroup_barrier();
+            value.store(shared.read(3u - lane));
+            threadgroup_barrier();
+        });
+        Var<std::uint32_t> step = 0u;
+        while_([&] { return step.load() < group % 3u; }, [&] {
+            shared.write(lane, value.load());
+            threadgroup_barrier();
+            value.store(shared.read((lane + 1u) % 4u) + 1u);
+            step.store(step.load() + 1u);
+            threadgroup_barrier();
+        });
+        for_(4u, [&](UInt iteration) {
+            if_(iteration == 1u, [&] { continue_(); });
+            if_(iteration == 3u, [&] { break_(); });
+            shared.write(lane, value.load());
+            threadgroup_barrier();
+            value.store(shared.read(lane) + 2u);
+            threadgroup_barrier();
+        });
+        out.write(dispatch_id().x, value.load());
+    };
+    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    auto output = device.create_buffer<std::uint32_t>(16);
+    CommandEncoder encoder;
+    take(encoder.dispatch(pipeline(output), 16u, 4u));
+    submit(device, std::move(encoder));
+    const auto actual = take(output.download());
+    for (std::uint32_t group = 0; group < 4; ++group) {
+        std::array<std::uint32_t, 4> values{};
+        for (std::uint32_t lane = 0; lane < 4; ++lane)
+            values[lane] = group * 4 + (group % 2 == 0 ? 3 - lane + 10 : lane);
+        for (std::uint32_t iteration = 0; iteration < group % 3; ++iteration) {
+            const auto previous = values;
+            for (std::uint32_t lane = 0; lane < 4; ++lane) values[lane] = previous[(lane + 1) % 4] + 1;
+        }
+        for (std::uint32_t lane = 0; lane < 4; ++lane)
+            check(actual[group * 4 + lane] == values[lane] + 4, "uniform branch/loop exit synchronization failed");
+    }
+}
+
+void atomic_snapshot(Device &device) {
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> counter, BufferWrite<std::uint32_t> out) {
+        for_(2u, [&](UInt iteration) {
+            const auto ticket = counter.atomic_fetch_add(0u, 1u);
+            threadgroup_barrier();
+            out.write(dispatch_id().x * 2u + iteration, ticket);
+            threadgroup_barrier();
+        });
+    };
+    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    const std::array<std::uint32_t, 1> zero{0};
+    auto counter = take(device.create_buffer<std::uint32_t>(std::span{zero}));
+    auto output = device.create_buffer<std::uint32_t>(16);
+    CommandEncoder encoder;
+    take(encoder.dispatch(pipeline(counter, output), 8u, 4u));
+    submit(device, std::move(encoder));
+    const auto tickets = take(output.download());
+    std::array<bool, 16> seen{};
+    for (const auto ticket : tickets) {
+        check(ticket < 16 && !seen[ticket], "atomic snapshot reevaluated or lost across a barrier");
+        seen[ticket] = true;
+    }
+    check(take(counter.read(0)) == 16, "atomic executed more than once per logical statement");
+}
+
+void nested_loop_state(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 4> shared;
+        const auto lane = thread_id().x;
+        Var<std::uint32_t> value = lane;
+        for_(threadgroup_id().x + 1u, [&](UInt outer) {
+            for_(outer + 2u, [&](UInt inner) {
+                shared.write(lane, value.load());
+                threadgroup_barrier();
+                value.store(shared.read((lane + 1u) % 4u) + outer * 10u + inner);
+                threadgroup_barrier();
+            });
+            value.store(value.load() + outer * 100u);
+        });
+        out.write(dispatch_id().x, value.load());
+    };
+    for (const bool optimize : {false, true}) {
+        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1},
+                                                     .optimize_ir = optimize}));
+        auto output = device.create_buffer<std::uint32_t>(16);
+        CommandEncoder encoder;
+        take(encoder.dispatch(pipeline(output), 16u, 4u));
+        submit(device, std::move(encoder));
+        const auto actual = take(output.download());
+        for (std::uint32_t group = 0; group < 4; ++group) {
+            std::array<std::uint32_t, 4> values{0, 1, 2, 3};
+            for (std::uint32_t outer = 0; outer < group + 1; ++outer) {
+                for (std::uint32_t inner = 0; inner < outer + 2; ++inner) {
+                    const auto previous = values;
+                    for (std::uint32_t lane = 0; lane < 4; ++lane)
+                        values[lane] = previous[(lane + 1) % 4] + outer * 10 + inner;
+                }
+                for (auto &value : values) value += outer * 100;
+            }
+            for (std::uint32_t lane = 0; lane < 4; ++lane)
+                check(actual[group * 4 + lane] == values[lane],
+                      "nested loops lost an outer counter or captured inner bound");
+        }
+    }
+}
+
+void persistent_loop_budget(Device &device, std::string_view backend) {
+    if (!(backend.empty() || backend == "--interpreter" || backend == "--cpu")) return;
+    Kernel1D kernel = [] {
+        for_(2u, [](UInt) {
+            for_(600000u, [](UInt) {});
+            threadgroup_barrier();
+        });
+    };
+    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {1, 1, 1},
+                                                 .optimize_ir = false}));
+    CommandEncoder encoder;
+    take(encoder.dispatch(pipeline(), 1u, 1u));
+    auto completion = take(device.submit(std::move(encoder)));
+    const auto result = completion.wait();
+    check(!result, "resuming a barrier reset the cumulative lane loop budget");
+    check(result.error().describe().find("loop iteration limit") != std::string::npos,
+          "loop budget exhaustion did not preserve its failure diagnostic");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        auto result = tests::create_device(argc > 1 ? argv[1] : "");
+        if (!result) {
+            std::cerr << result.error().describe() << '\n';
+            return result.error().code == ErrorCode::backend_unavailable ? 77 : 1;
+        }
+        auto device = std::move(*result);
+        repeated_sync(device);
+        uniform_branches_and_exits(device);
+        atomic_snapshot(device);
+        nested_loop_state(device);
+        persistent_loop_budget(device, argc > 1 ? argv[1] : "");
+        std::cout << device.name() << ": nested barrier execution passed\n";
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

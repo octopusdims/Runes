@@ -1,5 +1,6 @@
 #include <runes/codegen/spirv.hpp>
 #include "../ir/evaluation_cache.hpp"
+#include "../ir/uniformity.hpp"
 #include <spirv-tools/libspirv.hpp>
 
 #include <algorithm>
@@ -935,7 +936,12 @@ class Generator {
         if (f.entry == ir::EntryKind::vertex)
             for (auto &v : options.varyings)
                 store(varyings.at(v.logical_location), zero(type(io_type(v.type))));
-        if (f.entry == ir::EntryKind::compute) {
+        if (f.entry == ir::EntryKind::compute && ir::detail::has_nested_barriers(f)) {
+            // Runtime enforces full groups for this execution model. Wrapping
+            // nested barriers in a lane-dependent active selection would
+            // invalidate uniform control flow, even when every lane is active.
+            block(f.entry_block);
+        } else if (f.entry == ir::EntryKind::compute) {
             auto gid = load({S::u32, 3}, global_id);
             active = constant(1, boolean);
             for (unsigned k = 0; k < 3; ++k) {

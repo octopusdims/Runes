@@ -17,7 +17,8 @@ std::expected<void, Error> execute_command(const detail::RecordedCommand &record
             }
             auto bindings = resolve_bindings(command.bindings);
             if (!bindings) return std::unexpected(bindings.error());
-            return execute_dispatch({*pipeline->function, pipeline->segments, *bindings, command.dispatch, command.threadgroup});
+            return execute_dispatch({*pipeline->function, pipeline->segments, *bindings,
+                                     command.dispatch, command.threadgroup, pipeline->resumable});
         } else if constexpr (std::same_as<T, detail::BufferCopyCommand>) {
             auto target = storage(*command.target), source = storage(*command.source);
             if (!target) return std::unexpected(target.error());
