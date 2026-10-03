@@ -223,10 +223,11 @@ result ID. The initializer still executes at its declaration point; a later
 read returns that ID rather than reevaluating its expression. This is storage
 lowering, not expression substitution or a general SSA optimizer. Any local
 targeted by an assignment or a `for_` induction update remains stored. Atomic
-and trace result storage, and snapshots derived from those results, remain
-stored too; private/shared allocation layouts do not change. Ordinary expanded
-IR has no address-valued local or retained reference-call instruction, so
-Callable reference writes are included in the same whole-function write scan.
+and trace nodes retain their result storage; immutable snapshots of those
+results bind at their declarations. Private/shared allocation layouts do not
+change. Ordinary expanded IR has no address-valued local or retained
+reference-call instruction, so Callable reference writes are included in the
+same whole-function write scan.
 
 Compute entries with a top-level barrier retain all local storage: the backend
 wraps each barrier-separated region in a distinct active-thread selection, so

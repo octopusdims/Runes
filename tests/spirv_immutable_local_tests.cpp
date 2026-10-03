@@ -137,7 +137,7 @@ void lowering_contracts() {
           "disabled lowering diagnostics are incorrect");
     check(on.local_storage.enabled && !on.local_storage.control_flow_fallback &&
           on.local_storage.lowered == on.local_storage.eligible && on.local_storage.lowered > 0 &&
-          on.local_storage.mutable_locals > 0 && on.local_storage.retained >= on.local_storage.mutable_locals,
+          on.local_storage.mutable_locals > 0 && on.local_storage.retained == on.local_storage.mutable_locals,
           "write-once/mutable local classification is incorrect");
     check(function_variables(off.assembly) == off.local_storage.function_variables &&
           function_variables(on.assembly) == on.local_storage.function_variables &&
@@ -171,7 +171,8 @@ void lowering_contracts() {
     };
     const auto ray_off = require(codegen::compile_spirv(ray.ir_function(), {.immutable_locals = false}));
     const auto ray_on = require(codegen::compile_spirv(ray.ir_function(), {.immutable_locals = true}));
-    check(ray_on.local_storage.retained > 0 && occurrences(ray_off.assembly, "OpRayQueryInitializeKHR") == 2 &&
+    check(ray_on.local_storage.retained == 0 && ray_on.local_storage.lowered > 0 &&
+          occurrences(ray_off.assembly, "OpRayQueryInitializeKHR") == 2 &&
           occurrences(ray_on.assembly, "OpRayQueryInitializeKHR") == 2 &&
           ray_off.local_storage.function_variables - ray_on.local_storage.function_variables == ray_on.local_storage.lowered,
           "trace storage/effects changed");

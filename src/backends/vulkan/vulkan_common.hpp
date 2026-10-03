@@ -144,7 +144,7 @@ std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<Nat
 
 class VulkanDevice final : public detail::DeviceImpl {
     std::mutex _cache_mutex;
-    std::map<std::pair<std::uint64_t, std::array<bool, 2>>, std::weak_ptr<VulkanPipeline>> _cache;
+    std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<VulkanPipeline>> _cache;
 
   public:
     std::shared_ptr<NativeDevice> native;

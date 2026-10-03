@@ -43,12 +43,10 @@ class Generator {
         const auto count = f.nodes.size();
         immutable_locals.resize(count);
         immutable_values.resize(count);
-        std::vector<bool> written(count), declared(count), opaque(count);
-        std::vector<ir::NodeId> initializers(count, ir::invalid_node);
+        std::vector<bool> written(count), initialized(count);
         for (const auto &b : f.blocks) for (const auto &s : b.statements) {
             if (s.kind == ir::StatementKind::declare_local) {
-                declared[s.operands[0]] = true;
-                initializers[s.operands[0]] = s.operands[1];
+                initialized[s.operands[0]] = s.operands[1] != ir::invalid_node;
             } else if (s.kind == ir::StatementKind::assign_local || s.kind == ir::StatementKind::for_) {
                 // for_ writes its induction local without assign_local statements.
                 written[s.operands[0]] = true;
@@ -64,46 +62,12 @@ class Generator {
             std::any_of(f.block(f.entry_block).statements.begin(), f.block(f.entry_block).statements.end(),
                         [](const auto &s) { return s.kind == ir::StatementKind::barrier; });
 
-        // Keep effect-result storage and snapshots derived from it unchanged.
-        // This iterative walk is linear in the initializer graph and does not
-        // recurse through the potentially very long Value-anchor chains.
-        std::vector<unsigned char> visited(count);
-        struct Frame { ir::NodeId id; unsigned operand; };
-        std::vector<Frame> stack;
-        for (const auto &seed : f.nodes) {
-            if (visited[seed.id]) continue;
-            stack.push_back({seed.id, 0});
-            visited[seed.id] = 1;
-            while (!stack.empty()) {
-                auto &frame = stack.back();
-                const auto &n = f.node(frame.id);
-                if (n.kind == ir::NodeKind::atomic_fetch_add || n.kind == ir::NodeKind::trace_closest ||
-                    n.kind == ir::NodeKind::trace_occluded || n.kind == ir::NodeKind::trace_result) {
-                    opaque[n.id] = true;
-                    frame.operand = 5;
-                }
-                if (frame.operand == 5) {
-                    visited[n.id] = 2;
-                    stack.pop_back();
-                    continue;
-                }
-                const auto child = frame.operand < 4 ? n.operands[frame.operand]
-                    : (n.kind == ir::NodeKind::local ? initializers[n.id] : ir::invalid_node);
-                if (child == ir::invalid_node) { ++frame.operand; continue; }
-                if (!visited[child]) {
-                    visited[child] = 1;
-                    stack.push_back({child, 0});
-                    continue;
-                }
-                // Initializer cycles cannot establish an immutable binding.
-                opaque[n.id] = opaque[n.id] || visited[child] == 1 || opaque[child];
-                ++frame.operand;
-            }
-        }
+        // Atomic and trace nodes retain their own result storage. A local
+        // snapshot reads that storage at its declaration, just like any other
+        // initializer; its dependencies do not affect write-once eligibility.
         for (const auto &n : f.nodes) if (n.kind == ir::NodeKind::local) {
             if (written[n.id]) ++metrics.mutable_locals;
-            const bool eligible = declared[n.id] && initializers[n.id] != ir::invalid_node &&
-                                  !written[n.id] && !opaque[n.id];
+            const bool eligible = initialized[n.id] && !written[n.id];
             if (eligible) ++metrics.eligible;
             immutable_locals[n.id] = eligible && metrics.enabled && !metrics.control_flow_fallback;
             if (immutable_locals[n.id]) ++metrics.lowered;
@@ -432,11 +396,7 @@ class Generator {
             return value("OpCompositeConstruct", n.type, parts);
         }
         case N::local:
-            if (immutable_locals[id_]) {
-                if (immutable_values[id_].empty())
-                    throw std::runtime_error{"immutable local used before its SPIR-V binding"};
-                return immutable_values[id_];
-            }
+            if (immutable_locals[id_]) return immutable_values[id_];
             return load(n.type, locals.at(id_));
         case N::atomic_fetch_add:
             return load(n.type, locals.at(id_));

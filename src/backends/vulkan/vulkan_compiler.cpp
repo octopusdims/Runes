@@ -241,15 +241,17 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiag
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
     const auto key = std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math),
-                               std::array{options.fast_math, options.spirv_immutable_locals}};
+                               options.spirv_immutable_locals};
     if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     std::scoped_lock lock{_cache_mutex};
     std::string diagnostic_source;
     try {
         if (auto it = _cache.find(key); it != _cache.end())
             if (auto p = it->second.lock()) {
-                if (options.diagnostics) options.diagnostics->backend_cache_hit = true;
-                if (options.diagnostics) options.diagnostics->local_storage = p->shader->artifact.local_storage;
+                if (options.diagnostics) {
+                    options.diagnostics->backend_cache_hit = true;
+                    options.diagnostics->local_storage = p->shader->artifact.local_storage;
+                }
                 diagnostic_source = p->generated_source;
                 p->specialize(options.initial_threadgroup, options.diagnostics);
                 return p;
