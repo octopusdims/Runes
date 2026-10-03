@@ -519,16 +519,18 @@ class Generator {
     }
     void selection(const std::string &condition, const std::function<void()> &yes,
                    const std::function<void()> &no = {}) {
-        auto a = id(), b = id(), merge = id();
+        auto a = id(), merge = id();
+        const auto b = no ? id() : merge;
         body << "OpSelectionMerge " << merge << " None\nOpBranchConditional " << condition << ' ' << a << ' '
              << b << '\n';
         label(a);
         yes();
         branch(merge);
-        label(b);
-        if (no)
+        if (no) {
+            label(b);
             no();
-        branch(merge);
+            branch(merge);
+        }
         label(merge);
     }
     void block(ir::BlockId b) {
@@ -577,12 +579,10 @@ class Generator {
         }
         case K::if_: {
             auto c = expression(s.operands[0]);
-            selection(
-                c, [&] { block(s.body); },
-                [&] {
-                    if (s.else_body != ir::invalid_block)
-                        block(s.else_body);
-                });
+            std::function<void()> otherwise;
+            if (s.else_body != ir::invalid_block && !f.block(s.else_body).statements.empty())
+                otherwise = [&] { block(s.else_body); };
+            selection(c, [&] { block(s.body); }, otherwise);
             break;
         }
         case K::for_:

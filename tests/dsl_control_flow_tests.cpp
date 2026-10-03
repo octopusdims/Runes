@@ -1,5 +1,8 @@
 #include "backend_device.hpp"
 #include "msl_local_cases.hpp"
+#ifdef RUNES_TEST_VULKAN
+#include <runes/codegen/spirv.hpp>
+#endif
 
 #include <array>
 #include <iostream>
@@ -267,6 +270,38 @@ void eager_boolean_values(Device &device) {
     check(run(device, kernel, 3) == std::vector<std::uint32_t>{4u, 0u, 1u},
           "scalar boolean & and | must evaluate both operands and retain their values");
 }
+
+void single_arm_branches(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> value = 0u;
+        if_(id % 2u == 0u, [&] { value.store(1u); });
+        if_else(id % 3u == 0u, [&] { value.store(value.load() + 2u); }, [] {});
+        if_else(id % 5u == 0u, [&] { value.store(value.load() + 4u); },
+                [&] { value.store(value.load() + 8u); });
+        output.write(id, value.load());
+    };
+#ifdef RUNES_TEST_VULKAN
+    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    std::istringstream instructions{artifact.assembly};
+    unsigned labels = 0;
+    for (std::string line; std::getline(instructions, line);)
+        labels += line.find("OpLabel") != std::string::npos;
+    // Entry + dispatch guard + two one-arm selections + one two-arm selection.
+    check(labels == 10u, "single-arm selections retained empty branch blocks");
+#endif
+    constexpr unsigned count = 17u, group = 8u;
+    auto output = device.create_buffer<std::uint32_t>(count);
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}}));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), count, group));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned id = 0; id < count; ++id)
+        check(values[id] == (id % 2u == 0u ? 1u : 0u) + (id % 3u == 0u ? 2u : 0u) +
+                               (id % 5u == 0u ? 4u : 8u),
+              "single-arm branch or partial dispatch changed output");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -276,6 +311,7 @@ int main(int argc, char **argv) {
             std::cerr << selected.error().describe() << '\n';
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        single_arm_branches(*selected);
         predicate_recording_and_execution(*selected);
         nested_continue_and_break(*selected);
         branch_condition_values(*selected);
