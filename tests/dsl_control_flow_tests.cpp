@@ -271,7 +271,7 @@ void eager_boolean_values(Device &device) {
           "scalar boolean & and | must evaluate both operands and retain their values");
 }
 
-void single_arm_branches(Device &device) {
+void local_assignment_selections(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
         const auto id = dispatch_id().x;
         Var<std::uint32_t> value = 0u;
@@ -284,11 +284,13 @@ void single_arm_branches(Device &device) {
 #ifdef RUNES_TEST_VULKAN
     const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
     std::istringstream instructions{artifact.assembly};
-    unsigned labels = 0;
-    for (std::string line; std::getline(instructions, line);)
+    unsigned labels = 0, selects = 0;
+    for (std::string line; std::getline(instructions, line);) {
         labels += line.find("OpLabel") != std::string::npos;
-    // Entry + dispatch guard + two one-arm selections + one two-arm selection.
-    check(labels == 10u, "single-arm selections retained empty branch blocks");
+        selects += line.find("OpSelect ") != std::string::npos;
+    }
+    check(labels == 3u && selects == 3u,
+          "simple local assignments were not lowered to selections without branches");
 #endif
     constexpr unsigned count = 17u, group = 8u;
     auto output = device.create_buffer<std::uint32_t>(count);
@@ -302,6 +304,83 @@ void single_arm_branches(Device &device) {
                                (id % 5u == 0u ? 4u : 8u),
               "single-arm branch or partial dispatch changed output");
 }
+
+void guarded_operations(Device &device) {
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory, BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> read = 7u, quotient = 0u, previous = 99u, hash = 0u;
+        if_(id != 0u, [&] { read.store(memory.read(id)); });
+        if_else(id != 0u, [&] { quotient.store(42u / id); }, [] {});
+        if_else(id == 0u, [&] { previous.store(memory.atomic_fetch_add(0u, 1u)); },
+                [&] { previous.store(98u); });
+        if_(id == 0u, [&] {
+            std::vector<UInt> values{id};
+            for (unsigned i = 0; i < 20u; ++i) values.push_back(values.back() * 1664525u + 1013904223u);
+            hash.store(values.back());
+        });
+        output.write(id * 4u, read.load());
+        output.write(id * 4u + 1u, quotient.load());
+        output.write(id * 4u + 2u, previous.load());
+        output.write(id * 4u + 3u, hash.load());
+    };
+#ifdef RUNES_TEST_VULKAN
+    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    std::istringstream instructions{artifact.assembly};
+    unsigned labels = 0;
+    for (std::string line; std::getline(instructions, line);)
+        labels += line.find("OpLabel") != std::string::npos;
+    // Entry + dispatch guard + three one-arm selections + one two-arm selection.
+    check(labels == 12u, "guarded/expensive operations were speculated or empty else blocks were retained");
+#endif
+    constexpr unsigned count = 17u, group = 8u;
+    std::array<std::uint32_t, count> initial;
+    for (unsigned i = 0; i < count; ++i) initial[i] = 100u + i;
+    auto memory = device.create_buffer<std::uint32_t>(count);
+    auto output = device.create_buffer<std::uint32_t>(count * 4u);
+    require(memory.upload(std::span<const std::uint32_t>{initial}));
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}}));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(memory, output), count, group));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    const auto stored = require(memory.download());
+    std::uint32_t expected_hash = 0;
+    for (unsigned i = 0; i < 20u; ++i) expected_hash = expected_hash * 1664525u + 1013904223u;
+    for (unsigned i = 0; i < count; ++i) {
+        check(values[i * 4u] == (i ? initial[i] : 7u) &&
+              values[i * 4u + 1u] == (i ? 42u / i : 0u) &&
+              values[i * 4u + 2u] == (i ? 98u : 100u) &&
+              values[i * 4u + 3u] == (i ? 0u : expected_hash), "guarded load/divide/atomic/hash changed");
+        check(stored[i] == initial[i] + (i == 0u), "guarded atomic executed an extra time");
+    }
+}
+
+void vector_selection_bits(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        Var<runes::float3> selected = runes::float3{};
+        if_else(id % 2u == 0u,
+                [&] { selected.store(make_float3(bitcast<float>(def(0x80000000u)),
+                    bitcast<float>(def(0x7fc12345u)), bitcast<float>(def(1u)))); },
+                [&] { selected.store(make_float3(bitcast<float>(def(0u)),
+                    bitcast<float>(def(0xffc12345u)), bitcast<float>(def(0x7f800000u)))); });
+        output.write(id * 3u, bitcast<std::uint32_t>(extract<0>(selected.load())));
+        output.write(id * 3u + 1u, bitcast<std::uint32_t>(extract<1>(selected.load())));
+        output.write(id * 3u + 2u, bitcast<std::uint32_t>(extract<2>(selected.load())));
+    };
+#ifdef RUNES_TEST_VULKAN
+    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    check(artifact.assembly.find("OpSelect %v3float") != std::string::npos,
+          "vector local assignment did not use OpSelect");
+#endif
+    auto output = device.create_buffer<std::uint32_t>(6);
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 1, 1}}));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 2u, 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    check_values(require(output.download()), {0x80000000u, 0x7fc12345u, 1u, 0u, 0xffc12345u, 0x7f800000u},
+                 "vector selection changed raw bits");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -311,7 +390,9 @@ int main(int argc, char **argv) {
             std::cerr << selected.error().describe() << '\n';
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
-        single_arm_branches(*selected);
+        local_assignment_selections(*selected);
+        guarded_operations(*selected);
+        vector_selection_bits(*selected);
         predicate_recording_and_execution(*selected);
         nested_continue_and_break(*selected);
         branch_condition_values(*selected);

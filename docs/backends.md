@@ -207,6 +207,15 @@ the separating barriers. Requested threadgroup dimensions remain visible to buil
 As with Metal, shader out-of-bounds access and invalid arithmetic are not Interpreter
 diagnostics; callers must keep shader accesses within resource bounds.
 
+Small branches that only assign one local lower to `OpSelect`.
+Each arm has a budget of 16 snapshot declarations and value operations. Both
+arms must assign the same scalar or vector local; a missing arm selects its
+incoming value. Only immutable snapshots and total value operations can move
+out of the branch. Resource accesses, effects, division/remainder, floating
+arithmetic, float-to-integer conversions and larger bodies retain control flow.
+Floating values can be selected without changing their bits. This happens
+during SPIR-V emission and does not add a SPIRV-Tools optimizer dependency.
+
 `ComputePipeline::generated_source()` and raster generated source contain SPIR-V
 disassembly. Validation errors retain the emitted instructions in
 `Error::generated_source`. `fast_math=false` preserves floating constant bits and

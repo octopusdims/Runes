@@ -517,6 +517,79 @@ class Generator {
         }
         throw std::runtime_error{"unhandled SPIR-V expression"};
     }
+    static constexpr std::size_t selection_budget = 16;
+    bool speculatable(ir::NodeId node, std::size_t &cost) const {
+        std::vector<ir::NodeId> pending{node};
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            const auto &n = f.node(id);
+            using K = ir::NodeKind;
+            if (n.kind == K::constant || n.kind == K::local) continue;
+            if (++cost > selection_budget) return false;
+            switch (n.kind) {
+            case K::unary:
+                if (n.type.scalar == S::f32) return false;
+                break;
+            case K::binary:
+                if (f.node(n.operands[0]).type.scalar == S::f32 ||
+                    n.binary == ir::BinaryOp::divide || n.binary == ir::BinaryOp::modulo)
+                    return false;
+                break;
+            case K::cast:
+                if (f.node(n.operands[0]).type.scalar == S::f32) return false;
+                break;
+            case K::construct:
+            case K::extract:
+            case K::bitcast:
+                break;
+            default:
+                return false;
+            }
+            for (auto operand : n.operands)
+                if (operand != ir::invalid_node) pending.push_back(operand);
+        }
+        return true;
+    }
+    const ir::Statement *selection_assignment(ir::BlockId block) const {
+        const auto &statements = f.block(block).statements;
+        // Bound speculation by counting snapshot
+        // declarations and value operations per arm.
+        if (statements.empty() || statements.size() > selection_budget) return nullptr;
+        auto cost = statements.size();
+        const auto &assignment = statements.back();
+        if (assignment.kind != ir::StatementKind::assign_local ||
+            f.node(assignment.operands[0]).type.is_matrix() || !speculatable(assignment.operands[1], cost))
+            return nullptr;
+        for (std::size_t i = 0; i + 1 < statements.size(); ++i) {
+            const auto &s = statements[i];
+            if (s.kind != ir::StatementKind::declare_local || !immutable_locals[s.operands[0]] ||
+                !speculatable(s.operands[1], cost))
+                return nullptr;
+        }
+        return &assignment;
+    }
+    bool select_assignment(const ir::Statement &s, const std::string &condition) {
+        const auto *yes = selection_assignment(s.body);
+        if (!yes) return false;
+        const bool has_else = s.else_body != ir::invalid_block && !f.block(s.else_body).statements.empty();
+        const auto *no = has_else ? selection_assignment(s.else_body) : nullptr;
+        if (has_else && (!no || no->operands[0] != yes->operands[0])) return false;
+
+        // Only branch-local snapshots and one local assignment move here.
+        // Resource reads/effects, integer division and FP arithmetic retain
+        // their control flow; both alternatives see the same incoming locals.
+        auto incoming = [&](ir::BlockId block, const ir::Statement &assignment) {
+            const auto &statements = f.block(block).statements;
+            for (std::size_t i = 0; i + 1 < statements.size(); ++i) statement(statements[i]);
+            return expression(assignment.operands[1]);
+        };
+        const auto y = incoming(s.body, *yes);
+        const auto n = no ? incoming(s.else_body, *no) : expression(yes->operands[0]);
+        const auto target = yes->operands[0];
+        store(locals[target], value("OpSelect", f.node(target).type, condition + ' ' + y + ' ' + n));
+        return true;
+    }
     void selection(const std::string &condition, const std::function<void()> &yes,
                    const std::function<void()> &no = {}) {
         auto a = id(), merge = id();
@@ -579,6 +652,7 @@ class Generator {
         }
         case K::if_: {
             auto c = expression(s.operands[0]);
+            if (select_assignment(s, c)) break;
             std::function<void()> otherwise;
             if (s.else_body != ir::invalid_block && !f.block(s.else_body).statements.empty())
                 otherwise = [&] { block(s.else_body); };
