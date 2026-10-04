@@ -245,6 +245,7 @@ validate_node_types(const Function &f, const Node &node) {
             required_operands = 3u;
             if (node.operands[3] != invalid_node) { return fail("ray trace has unexpected operands"); }
             break;
+        case NodeKind::subgroup_sum:
         case NodeKind::trace_result:
             required_operands = 1u;
             for (std::size_t i = 1; i < node.operands.size(); ++i) {
@@ -287,6 +288,10 @@ validate_node_types(const Function &f, const Node &node) {
             }
             break;
         default: break;
+    }
+    if (node.kind == NodeKind::subgroup_size || node.kind == NodeKind::subgroup_lane_id) {
+        for (auto operand : node.operands)
+            if (operand != invalid_node) return fail("subgroup query has unexpected operands");
     }
     for (std::uint32_t i = 0u; i < required_operands; ++i) {
         if (node.operands[i] == invalid_node || node.operands[i] >= f.nodes.size()) {
@@ -464,6 +469,15 @@ validate_node_types(const Function &f, const Node &node) {
             }
             break;
         }
+        case NodeKind::subgroup_sum:
+            if (!is_scalar(node.type, ScalarKind::f32) || type_of_operand(0u) != node.type)
+                return fail("subgroup sum requires one scalar f32 operand and result");
+            break;
+        case NodeKind::subgroup_size:
+        case NodeKind::subgroup_lane_id:
+            if (!is_scalar(node.type, ScalarKind::u32) || node.index != 0u)
+                return fail("subgroup query must return scalar u32 with index zero");
+            break;
         case NodeKind::dispatch_id:
         case NodeKind::dispatch_size:
         case NodeKind::thread_id:
@@ -852,7 +866,7 @@ class ScopeValidator {
         if (id == invalid_node || _visited[id] == _epoch) { return {}; }
         _visited[id] = _epoch;
         const auto &node = _function.node(id);
-        if (node.kind == NodeKind::local || node.kind == NodeKind::atomic_fetch_add ||
+        if (node.kind == NodeKind::local || is_collective(node.kind) || node.kind == NodeKind::atomic_fetch_add ||
             node.kind == NodeKind::trace_closest || node.kind == NodeKind::trace_occluded) {
             if (!_available[id]) {
                 return fail(id, "value is used before its declaration or outside its scope");
@@ -884,7 +898,8 @@ class ScopeValidator {
                 continue;
             }
             if (statement.kind == StatementKind::expression &&
-                (_function.node(operands[0]).kind == NodeKind::atomic_fetch_add ||
+                (is_collective(_function.node(operands[0]).kind) ||
+                 _function.node(operands[0]).kind == NodeKind::atomic_fetch_add ||
                  _function.node(operands[0]).kind == NodeKind::trace_closest ||
                  _function.node(operands[0]).kind == NodeKind::trace_occluded)) {
                 for (auto operand : _function.node(operands[0]).operands) {
@@ -920,7 +935,13 @@ public:
     explicit ScopeValidator(const Function &function)
         : _function{function}, _available(function.nodes.size()),
           _declared(function.nodes.size()), _visited(function.nodes.size()) {}
-    std::expected<void, Error> run() { return block(_function.entry_block); }
+    std::expected<void, Error> run() {
+        if (auto result = block(_function.entry_block); !result) return result;
+        for (const auto &node : _function.nodes)
+            if (is_collective(node.kind) && !_declared[node.id])
+                return fail(node.id, "collective result requires one anchored expression statement");
+        return {};
+    }
 };
 
 std::expected<void, Error> validate_node_graph(const Function &function) {
@@ -1033,6 +1054,8 @@ class UniformityValidator {
         bool found = false;
         for (const auto &statement : _function.block(id).statements) {
             found |= statement.kind == StatementKind::barrier ||
+                     (statement.kind == StatementKind::expression &&
+                      is_collective(_function.node(statement.operands[0]).kind)) ||
                      contains_barrier(statement.body) ||
                      contains_barrier(statement.else_body);
         }
@@ -1101,6 +1124,10 @@ class UniformityValidator {
                         static_cast<std::uint8_t>(result.converged &&
                             uniform(statement.operands[1], result.values));
                     break;
+                case StatementKind::expression:
+                    if (is_collective(_function.node(statement.operands[0]).kind) && !result.converged)
+                        return fail(statement, "subgroup collective requires provably workgroup-uniform control flow");
+                    break;
                 case StatementKind::barrier:
                     if (!result.converged) {
                         return fail(statement,
@@ -1112,8 +1139,8 @@ class UniformityValidator {
                     const bool is_break = statement.kind == StatementKind::break_;
                     if (loop_has_barrier && !result.converged) {
                         return fail(statement, is_break
-                            ? "divergent break may skip a threadgroup barrier iteration"
-                            : "divergent continue may skip a threadgroup barrier");
+                            ? "divergent break may skip a synchronization or collective iteration"
+                            : "divergent continue may skip a synchronization or collective");
                     }
                     if (is_break) {
                         join(result.breaks, result.values);
@@ -1247,6 +1274,9 @@ std::expected<void, Error> validate(const Function &f) {
                                                  .node_id = node.id});
                 }
                 break;
+            case NodeKind::subgroup_size:
+            case NodeKind::subgroup_lane_id:
+            case NodeKind::subgroup_sum:
             case NodeKind::dispatch_id:
             case NodeKind::dispatch_size:
             case NodeKind::thread_id:
@@ -1275,10 +1305,11 @@ std::expected<void, Error> validate(const Function &f) {
             }
         }
     }
-    if (barrier != nullptr && kernel_return != nullptr) {
+    const bool collective = has_collectives(f);
+    if ((barrier != nullptr || collective) && kernel_return != nullptr) {
         return std::unexpected(Error{
             .code = ErrorCode::divergent_barrier,
-            .message = "v0.1 forbids early return in kernels that use a barrier",
+            .message = "early return is forbidden in kernels with barriers or subgroup collectives",
             .location = kernel_return->location,
         });
     }
@@ -1289,7 +1320,7 @@ std::expected<void, Error> validate(const Function &f) {
     if (auto result = ScopeValidator{f}.run(); !result) { return result; }
     // Preserve the legacy flat-barrier path, and avoid allocating any dataflow
     // state for the overwhelmingly common barrier-free graphics kernels.
-    if (barrier == nullptr || !detail::has_nested_barriers(f)) return {};
+    if (!collective && (barrier == nullptr || !detail::has_nested_barriers(f))) return {};
     return UniformityValidator{f}.run();
 }
 

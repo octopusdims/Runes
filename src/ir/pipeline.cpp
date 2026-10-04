@@ -154,6 +154,7 @@ class Optimizer {
             case NodeKind::constant: case NodeKind::local:
             case NodeKind::dispatch_id: case NodeKind::dispatch_size:
             case NodeKind::thread_id: case NodeKind::threadgroup_id: case NodeKind::threadgroup_size:
+            case NodeKind::subgroup_size: case NodeKind::subgroup_lane_id:
             case NodeKind::stage_input: case NodeKind::vertex_id: case NodeKind::instance_id:
                 result = true; break;
             case NodeKind::unary: case NodeKind::binary: case NodeKind::cast:
@@ -167,6 +168,9 @@ class Optimizer {
                          f.node(n.operands[0]).type.scalar == ScalarKind::f32) result = false;
                 else result = std::all_of(n.operands.begin(), n.operands.end(), [&](NodeId operand) { return pure(operand, memo); });
                 break;
+            // Subgroup reductions are anchored collective effects, including
+            // unused results; never propagate or discard the operation.
+            case NodeKind::subgroup_sum: result = false; break;
             default: result = false; break;
         }
         memo[id] = static_cast<std::int8_t>(result);

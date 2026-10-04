@@ -24,7 +24,7 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
     if (kernel._pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
         (size.x % group.x || size.y % group.y || size.z % group.z)) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-            .message = "kernels with nested barriers require full threadgroups; pad the dispatch and mask data accesses"});
+            .message = "kernels with nested barriers or subgroup collectives require full threadgroups; pad the dispatch and mask data accesses"});
     }
     const auto dimensions = kernel._pipeline->function->dimensions;
     if ((dimensions < 2u && (size.y != 1u || group.y != 1u)) ||

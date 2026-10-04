@@ -1,6 +1,8 @@
 #include "metal_device.hpp"
 #include "metal_stream.hpp"
 #include <runes/metal.hpp>
+#include <runes/compute/features.hpp>
+#include <runes/compute/detail/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing/device.hpp"
 #endif
@@ -14,6 +16,55 @@ create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &
 #endif
 
 namespace runes::metal {
+std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
+create_cooperative_matmul_extension(const std::shared_ptr<detail::DeviceImpl> &owner);
+
+namespace {
+ComputeFeatures compute_features(id<MTLDevice> device) {
+    ComputeFeatures result;
+    const auto native = [](bool value) {
+        // Metal has no separate logical-device feature-enable mask. This says
+        // the native API is available, not that generated Runes MSL uses it.
+        return ComputeFeature{.known = true, .supported = value, .enabled = value};
+    };
+    const bool apple6 = [device supportsFamily:MTLGPUFamilyApple6];
+    const bool mac2 = [device supportsFamily:MTLGPUFamilyMac2];
+    auto &s = result.subgroup;
+    s.size_is_pipeline_specific = true;
+    s.basic = native(true);
+    s.shuffle = s.shuffle_relative = native(apple6 || mac2);
+    s.quad = native([device supportsFamily:MTLGPUFamilyApple4] || mac2);
+    s.size_control = native(false);
+    s.size_query = s.lane_id_query = s.basic;
+    s.size_query.lowered = s.lane_id_query.lowered = true;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 110000
+    if (@available(macOS 11.0, *)) {
+        const bool apple7 = [device supportsFamily:MTLGPUFamilyApple7];
+        s.arithmetic = native(apple7 || mac2);
+        s.sum_f32 = s.arithmetic;
+        s.sum_f32.lowered = s.sum_f32.enabled;
+        result.cooperative_matrix.multiply_add = native(apple7);
+        result.cooperative_matrix.compute_stage = apple7;
+    }
+#endif
+    auto &p = result.precision;
+    // MSL char/uchar, short/ushort and half are baseline scalar types. These
+    // properties concern native language availability, not arithmetic speed.
+    p.storage_buffer_16bit = p.uniform_buffer_16bit = native(true);
+    p.storage_buffer_8bit = p.uniform_buffer_8bit = native(true);
+    p.float16_arithmetic = p.int16_arithmetic = p.int8_arithmetic = native(true);
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
+    if (@available(macOS 14.0, *)) p.bfloat16_type = native(apple6 || mac2);
+#endif
+    result.cooperative_matrix.native_api = "Metal SIMD-group matrix (no device mode enumeration)";
+    result.query_notes = "Metal GPU-family query with Apple's feature tables; no shader is compiled by this query. "
+        "SIMD width must be read from the actual MTLComputePipelineState.threadExecutionWidth. "
+        "Matrix dimensions/types are not enumerated by MTLDevice, so modes remain unknown and empty. "
+        "Unmapped operation/type combinations remain unknown; per-pipeline MSL version checks are still required. "
+        "Only the named subgroup size/lane/FP32-sum operations have scalar-DSL lowerings.";
+    return result;
+}
+} // namespace
 
 std::string MetalDevice::name() const { return "Metal: " + from_ns(_device.name); }
 
@@ -64,6 +115,11 @@ std::expected<Device, Error> create_device() {
 
 std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
 MetalDevice::extension(std::string_view name) {
+    if (name == detail::CooperativeMatmulDeviceImpl::extension_name)
+        return create_cooperative_matmul_extension(shared_from_this());
+    if (name == detail::ComputeFeaturesExtension::extension_name) {
+        return std::make_shared<detail::ComputeFeaturesExtension>(compute_features(_device));
+    }
 #ifdef RUNES_BACKEND_RAYTRACING
     if (name == raytracing::detail::RayTracingDeviceImpl::extension_name && supports_ray_queries()) {
         return create_metal_raytracing_extension(shared_from_this());

@@ -32,6 +32,7 @@ class Generator {
     std::map<std::uint32_t, std::string> varyings;
     std::vector<std::pair<std::string, std::string>> loops;
     std::string global_id, local_id, group_id, vertex_id, instance_id, position, color, active;
+    std::string subgroup_size_id, subgroup_lane_id;
     std::uint32_t next{0};
     bool terminated{false};
     bool uses_math{false};
@@ -399,6 +400,7 @@ class Generator {
         case N::local:
             if (immutable_locals[id_]) return immutable_values[id_];
             return load(n.type, locals.at(id_));
+        case N::subgroup_sum:
         case N::atomic_fetch_add:
             return load(n.type, locals.at(id_));
         case N::unary: {
@@ -455,6 +457,8 @@ class Generator {
         }
         case N::extract:
             return extract(n.type, expression(n.operands[0]), n.index);
+        case N::subgroup_size: return load(u32, subgroup_size_id);
+        case N::subgroup_lane_id: return load(u32, subgroup_lane_id);
         case N::dispatch_id:
             return extract(u32, load({S::u32, 3}, global_id), n.index);
         case N::thread_id:
@@ -719,6 +723,10 @@ class Generator {
             const auto &n = f.node(s.operands[0]);
             if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
                 trace(n);
+            } else if (n.kind == ir::NodeKind::subgroup_sum) {
+                const auto operand = expression(n.operands[0]);
+                store(locals[n.id], value("OpGroupNonUniformFAdd", f32,
+                    constant(3u) + " Reduce " + operand));
             } else if (n.kind == ir::NodeKind::atomic_fetch_add) {
                 auto p = word_pointer(args[n.index], expression(n.operands[0]));
                 auto operand = expression(n.operands[1]);
@@ -865,6 +873,12 @@ class Generator {
             global_id = builtin({S::u32, 3}, "GlobalInvocationId");
             local_id = builtin({S::u32, 3}, "LocalInvocationId");
             group_id = builtin({S::u32, 3}, "WorkgroupId");
+            for (const auto &node : f.nodes) {
+                if (node.kind == ir::NodeKind::subgroup_size && subgroup_size_id.empty())
+                    subgroup_size_id = builtin(u32, "SubgroupSize");
+                if (node.kind == ir::NodeKind::subgroup_lane_id && subgroup_lane_id.empty())
+                    subgroup_lane_id = builtin(u32, "SubgroupLocalInvocationId");
+            }
             for (int k = 0; k < 3; ++k) {
                 declarations << "%local" << k << " = OpSpecConstant " << uint_type << " 1\n";
                 annotations << "OpDecorate %local" << k << " SpecId " << k << '\n';
@@ -896,7 +910,7 @@ class Generator {
         label(id());
         locals.resize(f.nodes.size());
         for (auto &n : f.nodes)
-            if (n.kind == ir::NodeKind::local || n.kind == ir::NodeKind::atomic_fetch_add ||
+            if (n.kind == ir::NodeKind::local || ir::is_collective(n.kind) || n.kind == ir::NodeKind::atomic_fetch_add ||
                 n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
                 if (n.kind == ir::NodeKind::local && immutable_locals[n.id]) continue;
                 auto p = pointer(type(n.type), "Function");
@@ -936,7 +950,7 @@ class Generator {
         if (f.entry == ir::EntryKind::vertex)
             for (auto &v : options.varyings)
                 store(varyings.at(v.logical_location), zero(type(io_type(v.type))));
-        if (f.entry == ir::EntryKind::compute && ir::detail::has_nested_barriers(f)) {
+        if (f.entry == ir::EntryKind::compute && ir::detail::requires_full_threadgroups(f)) {
             // Runtime enforces full groups for this execution model. Wrapping
             // nested barriers in a lane-dependent active selection would
             // invalidate uniform control flow, even when every lane is active.
@@ -970,6 +984,8 @@ class Generator {
         body << "OpFunctionEnd\n";
         std::ostringstream module;
         module << "OpCapability Shader\nOpCapability ImageQuery\n";
+        if (ir::has_subgroup_nodes(f)) module << "OpCapability GroupNonUniform\n";
+        if (ir::has_collectives(f)) module << "OpCapability GroupNonUniformArithmetic\n";
         if (uses_ray_query) { module << "OpCapability RayQueryKHR\nOpExtension \"SPV_KHR_ray_query\"\n"; }
         if (uses_math) { module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n"; }
         module << "OpMemoryModel Logical GLSL450\nOpEntryPoint "

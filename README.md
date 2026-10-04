@@ -17,6 +17,10 @@ shares resources and command submission with compute.
   matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
 - Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered
   streams, events, and asynchronous readback.
+- Portable strict FP16/BF16 storage conversions, queried native subgroup
+  primitives and optional prepared FP16 matrix commands. See
+  [precision](docs/precision.md), [subgroups](docs/subgroups.md) and
+  [native compute contracts](docs/compute.md).
 - Deterministic interpreter execution with source-located diagnostics; runtime
   MSL compilation and device-local pipeline caching on Metal.
 - Optional indexed raster drawing, typed stage I/O, named resource contracts,

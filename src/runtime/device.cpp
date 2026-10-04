@@ -175,7 +175,7 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                     }
                     if (command.pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
                         (command.dispatch.x % g.x || command.dispatch.y % g.y || command.dispatch.z % g.z)) {
-                        return std::unexpected(invalid("kernels with nested barriers require full threadgroups"));
+                        return std::unexpected(invalid("kernels with nested barriers or subgroup collectives require full threadgroups"));
                     }
                     std::size_t shared = 0;
                     for (const auto &a : command.pipeline->function->shared_allocations) {

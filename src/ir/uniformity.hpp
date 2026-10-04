@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/ir.hpp>
+#include <runes/ir/collective.hpp>
 
 namespace runes::ir::detail {
 
@@ -14,6 +15,10 @@ namespace runes::ir::detail {
         }
     }
     return false;
+}
+
+[[nodiscard]] inline bool requires_full_threadgroups(const Function &function) noexcept {
+    return has_nested_barriers(function) || has_collectives(function);
 }
 
 } // namespace runes::ir::detail

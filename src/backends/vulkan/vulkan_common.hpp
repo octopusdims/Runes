@@ -17,6 +17,7 @@
 #undef Bool
 #endif
 #include <runes/vulkan.hpp>
+#include <runes/compute/features.hpp>
 #include <runes/codegen/spirv.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <array>
@@ -56,6 +57,9 @@ struct NativeDevice {
     std::vector<VkQueueFamilyProperties> families;
     std::uint32_t family{};
     DeviceCapabilities capabilities;
+    std::mutex compute_features_mutex;
+    bool compute_features_queried{false};
+    ComputeFeatures compute_features;
     bool swapchain_supported{false};
     bool linear_filter{false};
     bool vertex_stores{false}, fragment_stores{false};

@@ -16,6 +16,9 @@ contains a complete executable example.
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
 | [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
 | [Backends](backends.md) | Backend capabilities, implementation contracts and extension requirements |
+| [Precision](precision.md) | Strict FP16/BF16 storage conversion and unchanged scalar ABI |
+| [Subgroups](subgroups.md) | Native subgroup queries/reduction, uniformity and participation |
+| [Native compute](compute.md) | Optional capability discovery and retained cooperative matrix commands |
 | [Examples and benchmarks](examples.md) | Runnable examples, benchmark commands, timing definitions and interpretation |
 
 The optional [LLVM CPU backend](backends.md#llvm-cpu-backend) provides native

@@ -147,6 +147,9 @@ enum class NodeKind : std::uint8_t {
     trace_closest,
     trace_occluded,
     trace_result,
+    subgroup_size,
+    subgroup_lane_id,
+    subgroup_sum,
 };
 
 enum class TraceResultKind : std::uint8_t { distance, instance_id, primitive_id, barycentric };

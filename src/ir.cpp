@@ -99,6 +99,9 @@ namespace {
         case NodeKind::trace_closest: return "trace_closest";
         case NodeKind::trace_occluded: return "trace_occluded";
         case NodeKind::trace_result: return "trace_result";
+        case NodeKind::subgroup_size: return "subgroup_size";
+        case NodeKind::subgroup_lane_id: return "subgroup_lane_id";
+        case NodeKind::subgroup_sum: return "subgroup_sum";
     }
     return "unknown";
 }

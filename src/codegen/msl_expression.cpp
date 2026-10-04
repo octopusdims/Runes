@@ -141,6 +141,8 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
                 return reference(node.operands[0]) + '[' + std::to_string(node.index) + ']';
             }
             return reference(node.operands[0]) + '.' + component_name(node.index);
+        case ir::NodeKind::subgroup_size: return "runes_subgroup_size";
+        case ir::NodeKind::subgroup_lane_id: return "runes_subgroup_lane_id";
         case ir::NodeKind::dispatch_id:
             return "runes_dispatch_id." + component_name(node.index);
         case ir::NodeKind::dispatch_size:
@@ -183,6 +185,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         case ir::NodeKind::shared_read:
             return "shared" + std::to_string(node.index) + '[' +
                    reference(node.operands[0]) + ']';
+        case ir::NodeKind::subgroup_sum:
         case ir::NodeKind::atomic_fetch_add:
             return "v" + std::to_string(node.id);
         case ir::NodeKind::cast:
@@ -229,7 +232,7 @@ std::string MslExpressions::reference(ir::NodeId id) {
     auto value = emit_node(id);
     const auto &node = _function.node(id);
     if (node.kind != ir::NodeKind::constant && node.kind != ir::NodeKind::local &&
-        node.kind != ir::NodeKind::atomic_fetch_add &&
+        node.kind != ir::NodeKind::atomic_fetch_add && node.kind != ir::NodeKind::subgroup_sum &&
         node.kind != ir::NodeKind::trace_closest && node.kind != ir::NodeKind::trace_occluded) {
         auto name = "runes_expr" + std::to_string(_temporaries.size());
         _temporaries.emplace_back(node.type, name);

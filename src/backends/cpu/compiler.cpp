@@ -1,4 +1,5 @@
 #include "compiler.hpp"
+#include <runes/ir/collective.hpp>
 #include "object_cache.hpp"
 #include "../../ir/uniformity.hpp"
 #include <runes/cpu/options.hpp>
@@ -657,6 +658,9 @@ std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(er
 std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileOptions options,
                                             const CpuOptions &cpu_options) {
     try {
+        if (ir::has_subgroup_nodes(source))
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                .message = "CPU JIT does not emulate native subgroup operations"});
         for (const auto &parameter : source.parameters)
             if (parameter.kind == ir::ParameterKind::acceleration_structure)
                 return std::unexpected(

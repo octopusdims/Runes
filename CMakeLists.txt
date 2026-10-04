@@ -38,7 +38,7 @@ set_target_properties(runes_core PROPERTIES
 add_library(runes_runtime
     src/runtime/command.cpp src/runtime/device.cpp
     src/runtime/completion.cpp src/runtime/swapchain.cpp src/runtime/resource.cpp
-    src/runtime/compiler.cpp)
+    src/runtime/compiler.cpp src/runtime/compute_features.cpp src/runtime/cooperative_matmul.cpp)
 add_library(Runes::Runtime ALIAS runes_runtime)
 target_link_libraries(runes_runtime PUBLIC Runes::Core Threads::Threads)
 set_target_properties(runes_runtime PROPERTIES OUTPUT_NAME runes-runtime EXPORT_NAME Runtime)
@@ -154,6 +154,7 @@ if(RUNES_ENABLE_VULKAN)
     set_target_properties(runes_codegen_spirv PROPERTIES OUTPUT_NAME runes-codegen-spirv EXPORT_NAME CodegenSPIRV)
     add_library(runes_vulkan
         src/backends/vulkan/vulkan_device.cpp
+        src/backends/vulkan/vulkan_cooperative_matmul.cpp
         src/backends/vulkan/vulkan_resource.cpp
         src/backends/vulkan/vulkan_resource_state.cpp
         src/backends/vulkan/vulkan_compiler.cpp
@@ -161,7 +162,7 @@ if(RUNES_ENABLE_VULKAN)
         src/backends/vulkan/vulkan_stream.cpp
         src/backends/vulkan/vulkan_swapchain.cpp)
     add_library(Runes::Vulkan ALIAS runes_vulkan)
-    target_link_libraries(runes_vulkan PUBLIC Runes::Runtime PRIVATE Runes::CodegenSPIRV volk::volk GPUOpen::VulkanMemoryAllocator)
+    target_link_libraries(runes_vulkan PUBLIC Runes::Runtime PRIVATE Runes::CodegenSPIRV SPIRV-Tools-static volk::volk GPUOpen::VulkanMemoryAllocator)
     target_compile_definitions(runes_vulkan PRIVATE VK_NO_PROTOTYPES NOMINMAX)
     if(WIN32)
         target_compile_definitions(runes_vulkan PRIVATE VK_USE_PLATFORM_WIN32_KHR)
@@ -185,6 +186,7 @@ if(RUNES_ENABLE_METAL)
     enable_language(OBJCXX)
     add_library(runes_metal
         src/backends/metal/metal_device.mm
+        src/backends/metal/metal_cooperative_matmul.mm
         src/backends/metal/metal_resource.mm
         src/backends/metal/metal_compiler.mm
         src/backends/metal/metal_command_encoder.mm

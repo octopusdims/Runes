@@ -70,6 +70,11 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             if (!rhs) { return std::unexpected(rhs.error()); }
             return apply_binary(node, *lhs, *rhs);
         }
+        case ir::NodeKind::subgroup_size:
+        case ir::NodeKind::subgroup_lane_id:
+        case ir::NodeKind::subgroup_sum:
+            return std::unexpected(node_error(ErrorCode::unsupported,
+                "the interpreter does not emulate native subgroup operations", node));
         case ir::NodeKind::trace_closest:
         case ir::NodeKind::trace_occluded:
         case ir::NodeKind::trace_result:

@@ -185,6 +185,10 @@ private:
                     if (node.kind == ir::NodeKind::trace_closest ||
                         node.kind == ir::NodeKind::trace_occluded) {
                         emit_trace(node, depth);
+                    } else if (node.kind == ir::NodeKind::subgroup_sum) {
+                        _locals.add(node.id);
+                        indent(depth);
+                        _out << "v" << node.id << " = simd_sum(" << expression(node.operands[0]) << ");\n";
                     } else if (node.kind == ir::NodeKind::atomic_fetch_add) {
                         emit_atomic(node, depth);
                     } else {
@@ -264,7 +268,15 @@ public:
                 "    uint3 runes_dispatch_id [[thread_position_in_grid]],\n"
                 "    uint3 runes_thread_id [[thread_position_in_threadgroup]],\n"
                 "    uint3 runes_threadgroup_id [[threadgroup_position_in_grid]],\n"
-                "    uint3 runes_threadgroup_size [[threads_per_threadgroup]]) {\n";
+                "    uint3 runes_threadgroup_size [[threads_per_threadgroup]]";
+        for (const auto kind : {ir::NodeKind::subgroup_size, ir::NodeKind::subgroup_lane_id}) {
+            if (std::any_of(_function.nodes.begin(), _function.nodes.end(),
+                            [&](const auto &node) { return node.kind == kind; }))
+                _out << (kind == ir::NodeKind::subgroup_size
+                    ? ",\n    uint runes_subgroup_size [[threads_per_simdgroup]]"
+                    : ",\n    uint runes_subgroup_lane_id [[thread_index_in_simdgroup]]");
+        }
+        _out << ") {\n";
         if (indirect) {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];

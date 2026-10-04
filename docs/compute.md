@@ -1,0 +1,98 @@
+# Optional native compute capabilities
+
+`<runes/compute/features.hpp>` provides
+`query_compute_features(const Device&)`. It uses an optional device extension;
+existing backends and custom `DeviceImpl` implementations acquire no new pure
+virtual method. Unsupported backends return `ErrorCode::unsupported`, rather
+than a fabricated capability snapshot.
+
+Each `ComputeFeature` separates `known`, `supported`, `enabled`, and `lowered`.
+Unknown is different from unsupported. Native hardware support does not imply
+that device creation enabled a feature, or that Runes exposes a corresponding
+DSL operation. Storage, arithmetic, BF16 type support, BF16 dot products, and
+matrix operations are separate capabilities.
+
+Vulkan's default `DeviceOptions` leaves optional feature enabling disabled.
+Explicit discovery is lazy and cached under a mutex; ordinary device creation
+and ordinary kernels do not enumerate cooperative matrix modes. Set
+`enable_optional_compute_features = true` when creating a Vulkan device to
+enable the supported dependencies used by the optional compute paths.
+This does not enable every advertised extension: BF16 native enabling remains
+deferred. Query failure is reported to the explicit caller; unused discovery
+does not add a failure condition to default graphics device creation.
+
+Vulkan reports the driver's actual subgroup properties and cooperative matrix
+mode list, including component types, dimensions, scope, and saturation mode.
+Unrecognized native component tokens are retained. Metal reports conservative
+GPU-family support; it does not fabricate a Vulkan-style enumerated mode list.
+Metal subgroup width is pipeline-specific, so the device snapshot leaves the
+width unknown. A prepared matrix pipeline reports its actual execution width.
+
+The exact DSL operations `size_query`, `lane_id_query`, and `sum_f32` have
+individual lowering flags. Their implementation does not make the whole
+`basic` or `arithmetic` operation family lowered. See [subgroups.md](subgroups.md)
+for control-flow, active-lane, and full-threadgroup requirements.
+
+# Prepared cooperative matrix multiplication
+
+`<runes/compute/cooperative_matmul.hpp>` adds a reusable prepared operation:
+
+```cpp
+auto prepared = runes::prepare_cooperative_matmul(device, {m, n, k});
+if (!prepared) return std::unexpected(prepared.error());
+auto encoded = prepared->encode(encoder, packed_a, packed_b, output);
+```
+
+The inputs are contiguous row-major FP16 matrices `A[M,K]` and `B[K,N]`, packed
+as two IEEE FP16 storage encodings per `Buffer<uint32_t>` element, low half
+first. The output is a contiguous row-major `Buffer<float>` matrix `C[M,N]`.
+All matrices begin at storage offset zero. Dimensions must be positive; element
+counts must fit the current u32 addressing contract. The operation overwrites
+the output with the product; it does not consume a prior accumulator buffer.
+
+FP32 specifies accumulator and result **types**, not a strict scalar IEEE
+evaluation sequence. Internal precision, FMA/reassociation, and exceptional or
+subnormal behavior follow the native matrix API. Bitwise parity with a SIMT
+reduction is not promised. In particular, Vulkan permits implementation-dependent
+internal precision for cooperative multiply-add operations; see the
+[Vulkan SPIR-V environment](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html).
+Higher layers must select a suitable numerical tolerance and preserve their
+portable fallback when this arithmetic contract is unsuitable.
+
+The initial Metal implementation uses full 8x8x8 tiles and a single native SIMD
+group per threadgroup. The Vulkan implementation selects an actual enumerated
+non-saturating subgroup mode with FP16 inputs and FP32 accumulator/result,
+verifies enabled dependencies including Vulkan memory model, FP16 arithmetic,
+16-bit storage, subgroup size control and full subgroups, and requires complete
+tiles. It checks dispatch and storage-buffer limits before creating the native
+pipeline. Vulkan instructions obey the collective participation and uniform
+operand requirements of
+[SPV_KHR_cooperative_matrix](https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_cooperative_matrix.html).
+
+`selection()` describes the implementation actually prepared: backend, tile,
+subgroup width, dispatch count, and staging allocation/byte counts.
+`generated_source()` exposes the dedicated MSL or SPIR-V assembly for inspection.
+This prepared operation is an optional command extension; general matrix
+fragment DSL values and arbitrary fragment composition remain future work.
+Accordingly, the generic matrix family's `lowered` flag remains false.
+
+Preparation retains the device and pipeline, but no input tensors. Each
+successful `encode` records one extension command which retains its pipeline
+and all three buffers. Resource usages are compute-read for inputs and
+compute-write for output, integrated into the existing Metal fence or Vulkan
+resource tracker. There is no hidden submission, host wait, readback, upload,
+or tensor staging allocation. Input buffers may alias each other; output must
+have distinct storage. Invalid device, type, capacity, or output aliasing is
+rejected before recording the command.
+
+The Runes operation itself reports unsupported cases; it does not silently
+choose a fallback. Ansuz owns automatic-versus-required selection policy and
+portable handling of tails, strided views, nonzero offsets, BF16, and unsupported
+devices. Performance is workload-dependent: availability of native matrix
+execution does not imply that it is faster for every shape.
+
+`compute_features_tests` covers discovery and default/opt-in behavior.
+`cooperative_matmul_tests` covers supported native execution, unsupported
+devices/shapes, device/capacity/alias rejection, command dependencies and retained
+lifetimes. Its finite-value numerical checks do not establish exceptional-value
+or subnormal equivalence to scalar arithmetic.
