@@ -211,7 +211,12 @@ int main(int argc, char **argv) {
         reduction_semantics(device);
         fractal_semantics(device);
 #ifdef RUNES_TEST_GRAPHICS
-        texture_semantics(device, !backend.empty() && backend != "--interpreter");
+        texture_semantics(device, backend == "--metal" || backend == "--vulkan");
+        if (backend == "--cpu") {
+            auto raster = graphics::create_device(device);
+            check(!raster && raster.error().code == ErrorCode::unsupported,
+                  "CPU unexpectedly provided a native raster extension");
+        }
 #endif
         std::cout << "real example workload semantics passed\n";
     } catch (const std::exception &error) {

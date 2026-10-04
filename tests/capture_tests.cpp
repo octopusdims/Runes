@@ -437,7 +437,13 @@ int main(int argc, char **argv) {
         rejected_captures(device);
 #ifdef RUNES_TEST_GRAPHICS
         graphics_captures(device);
-        if (!backend.empty() && backend != "--interpreter") { native_graphics_captures(device); }
+        if (backend == "--metal" || backend == "--vulkan") {
+            native_graphics_captures(device);
+        } else if (backend == "--cpu") {
+            auto raster = graphics::create_device(device);
+            check(!raster && raster.error().code == ErrorCode::unsupported,
+                  "CPU unexpectedly provided a native raster extension");
+        }
 #endif
         std::cout << "capture contracts passed\n";
     } catch (const std::exception &error) {
