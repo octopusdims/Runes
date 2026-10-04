@@ -12,6 +12,7 @@ contains a complete executable example.
 | [Build and integration](build.md) | Requirements, CMake options, exported components, installation, verification |
 | [API index](api.md) | Header entry points and major types and functions |
 | [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
+| [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
 | [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
 | [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
@@ -76,6 +77,6 @@ manual pages or commit attachments. Extract an enduring contract or regression
 test before discarding a diagnostic experiment. Do not add dated reports to
 the manual; record measurements separately with their source and build context.
 
-The installed manual contains this index and the eight topic pages above.
+The installed manual contains this index and its topic pages above.
 Adding a manual page requires updating this index and the explicit CMake
 install list.

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(RunesConsumer LANGUAGES CXX)
 
 find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax
-    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing)
+    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing Autodiff)
 
 enable_testing()
 if(RUNES_TEST_CPU)
@@ -23,6 +23,12 @@ endif()
 add_executable(runes-portable-consumer portable.cpp)
 target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
 add_test(NAME external.portable_consumer COMMAND runes-portable-consumer)
+
+if(TARGET Runes::Autodiff)
+    add_executable(runes-autodiff-consumer autodiff.cpp)
+    target_link_libraries(runes-autodiff-consumer PRIVATE Runes::Autodiff Runes::Interpreter)
+    add_test(NAME external.autodiff_consumer COMMAND runes-autodiff-consumer)
+endif()
 
 if(TARGET Runes::RayTracing)
     add_executable(runes-raytracing-consumer raytracing.cpp)

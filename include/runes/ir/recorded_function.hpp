@@ -18,6 +18,10 @@ struct CapturedResource {
 
 enum class PassingMode : std::uint8_t { value, reference, resource };
 
+// Frontend provenance only; ordinary backend IR and its cache identity do not
+// depend on this metadata. AD rejects derivative sources, including callees.
+enum class DerivativeOrigin : std::uint8_t { none, jvp, vjp, grad };
+
 struct FormalParameter {
     PassingMode mode{PassingMode::value};
     Type type;
@@ -61,6 +65,8 @@ struct RecordedFunction {
     std::vector<CallSite> calls;
     std::vector<ReturnSite> returns;
     std::vector<CapturedResource> captures;
+    DerivativeOrigin derivative_origin{DerivativeOrigin::none};
+    std::uint32_t derivative_version{0};
 };
 
 struct PreparedEntry {

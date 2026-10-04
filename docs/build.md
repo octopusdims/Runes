@@ -104,6 +104,7 @@ These are the project-defined build options:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `RUNES_ENABLE_CPU` | `OFF` | Build the LLVM 22 JIT backend; requires `LLVM_DIR` |
+| `RUNES_ENABLE_AUTODIFF` | `OFF` | Build pure Callable JVP, VJP and gradient transforms over Core |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
@@ -148,6 +149,7 @@ with `find_package`. The matching build option controls optional components.
 | Component | Header entry | Library dependencies and purpose |
 | --- | --- | --- |
 | `Core` | `runes/dsl.hpp`, `runes/ir.hpp` | DSL recording, IR, diagnostics, validation and hashing |
+| `Autodiff` | `runes/autodiff.hpp` | Core only; optional first-order transforms for pure scalar/vector Callables; see [contracts and limits](autodiff.md) |
 | `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |
 | `Window` | `runes/window.hpp` | Core, GLFW and Threads; optional native windows and events, with no graphics context |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |

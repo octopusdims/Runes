@@ -146,7 +146,7 @@ cmake --build ../runes-app/build --parallel
 The program prints `2 4 6 8` and exits successfully. Exported targets carry the
 C++23 requirement and their dependencies. Other targets include `Runes::Core`,
 `Runes::Runtime`, `Runes::CodegenMSL`, `Runes::CodegenSPIRV`, `Runes::Metal`,
-`Runes::CPU`, `Runes::Vulkan`, `Runes::GraphicsCore`, `Runes::Graphics`, and
+`Runes::CPU`, `Runes::Vulkan`, `Runes::GraphicsCore`, `Runes::Graphics`, `Runes::Autodiff`, and
 `Runes::DollarSyntax`; optional targets must be enabled in the installed build.
 
 ## Documentation
@@ -155,6 +155,8 @@ The [developer manual](docs/README.md) covers the [API index](docs/api.md),
 [DSL](docs/dsl.md), [runtime](docs/runtime.md), [graphics](docs/graphics.md),
 [architecture and IR](docs/architecture.md), and
 [backend implementation](docs/backends.md).
+Optional [Callable automatic differentiation](docs/autodiff.md) provides host-side
+JVP, VJP and gradient transforms whose generated DSL executes on the existing backends.
 [Examples and benchmarks](docs/examples.md) describes the existing executables,
 including the live fractal window and its headless benchmark.
 

@@ -14,6 +14,7 @@ option(RUNES_BUILD_WINDOW_EXAMPLE "Build real-time fractal and native window exa
 option(RUNES_ENABLE_WINDOW "Build the optional portable window component" OFF)
 option(RUNES_ENABLE_METAL "Build the Metal backend" ${APPLE})
 option(RUNES_ENABLE_CPU "Build the LLVM 22 CPU backend" OFF)
+option(RUNES_ENABLE_AUTODIFF "Build optional pure Callable automatic differentiation" OFF)
 option(RUNES_ENABLE_GRAPHICS "Build the optional graphics layer" ON)
 option(RUNES_ENABLE_RAYTRACING "Build the optional hardware ray tracing layer" ON)
 option(RUNES_ENABLE_VULKAN "Build the Vulkan 1.3 backend and native SPIR-V generator" OFF)
@@ -90,6 +91,13 @@ endif()
 set_target_properties(runes_dollar_syntax PROPERTIES EXPORT_NAME DollarSyntax)
 
 set(_runes_install_targets runes_core runes_runtime runes_codegen_msl runes_interpreter runes_dollar_syntax)
+if(RUNES_ENABLE_AUTODIFF)
+    add_library(runes_autodiff src/autodiff/normalize.cpp src/autodiff/transform.cpp)
+    add_library(Runes::Autodiff ALIAS runes_autodiff)
+    target_link_libraries(runes_autodiff PUBLIC Runes::Core)
+    set_target_properties(runes_autodiff PROPERTIES OUTPUT_NAME runes-autodiff EXPORT_NAME Autodiff)
+    list(APPEND _runes_install_targets runes_autodiff)
+endif()
 
 if(RUNES_ENABLE_CPU)
     # LLVM's package may export its own CRT selection into the caller scope.
@@ -297,10 +305,14 @@ install(FILES
     docs/build.md
     docs/api.md
     docs/dsl.md
+    docs/autodiff.md
     docs/runtime.md
     docs/graphics.md
     docs/architecture.md
     docs/backends.md
+    docs/precision.md
+    docs/subgroups.md
+    docs/compute.md
     docs/examples.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes/docs)
 

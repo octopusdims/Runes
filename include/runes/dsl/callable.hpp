@@ -14,6 +14,8 @@
 #include <runes/dsl/stmt.hpp>
 #include <runes/raytracing/detail/callable.hpp>
 
+namespace runes::ad::detail { struct CallableAccess; }
+
 namespace runes::dsl {
 
 namespace detail {
@@ -181,6 +183,7 @@ template<typename Signature> class Callable;
 
 template<typename R, typename... Args>
 class Callable<R(Args...)> {
+    friend struct runes::ad::detail::CallableAccess;
     static_assert(!std::is_reference_v<R>, "Callable cannot return a device reference");
     static_assert(!detail::is_var_v<R>, "Callable returns immutable Values, not mutable Vars");
     static_assert(((!detail::is_var_v<Args> || std::is_lvalue_reference_v<Args>) && ...),
