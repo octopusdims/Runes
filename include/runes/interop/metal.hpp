@@ -40,10 +40,13 @@ public:
 };
 
 template<runes::interop::BufferElement T> class BufferLease;
+// Explicit allocator contract: retain the allocation owner for the full lease,
+// never make the resource aliasable, and use tracked automatic heaps only.
+enum class HeapImportPolicy : std::uint8_t { reject, retained_automatic };
 namespace detail {
 [[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
 import_buffer_state(const Context&, const NativeDeviceLease&, void*, std::size_t,
-                    const std::shared_ptr<void>& allocation_owner, ir::Type);
+                    const std::shared_ptr<void>& allocation_owner, ir::Type, HeapImportPolicy);
 [[nodiscard]] std::expected<std::shared_ptr<const BufferLeaseState>, Error>
 export_buffer_state(const Context&, const std::shared_ptr<runes::detail::BufferState>&, ir::Type);
 [[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
@@ -60,6 +63,7 @@ struct BufferImport {
     void* buffer{}; // id<MTLBuffer>, retained strongly by successful import.
     std::size_t count{};
     std::shared_ptr<void> allocation_owner; // Optional extra allocator owner.
+    HeapImportPolicy heap_policy{HeapImportPolicy::reject};
 };
 
 template<runes::interop::BufferElement T>
@@ -126,7 +130,7 @@ using ComputeCallback = std::function<std::expected<void, Error>(const ComputeCo
 template<runes::interop::BufferElement T>
 [[nodiscard]] std::expected<Buffer<T>, Error> import_buffer(const Context& context, const BufferImport<T>& desc) {
     auto state = detail::import_buffer_state(context, desc.device, desc.buffer, desc.count,
-                                             desc.allocation_owner, ir::type_of<T>());
+                                             desc.allocation_owner, ir::type_of<T>(), desc.heap_policy);
     if (!state) return std::unexpected(state.error());
     return runes::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
 }

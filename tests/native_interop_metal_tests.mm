@@ -344,6 +344,67 @@ void aliases_and_preflight(const Device& device) {
     std::cout << "canonical aliases, native storage restrictions and unchanged-encoder preflight passed\n";
 }
 
+void automatic_heap_import(const Device& device) {
+    const auto context=require(interop::open(device));
+    const auto token=require(interop::native_device(context));
+    const auto native=(__bridge id<MTLDevice>)token.device();
+    struct Allocation {
+        __strong id<MTLHeap> heap;
+        __strong id<MTLBuffer> buffer;
+    };
+    auto allocation=std::make_shared<Allocation>();
+    auto desc=[[MTLHeapDescriptor alloc] init];
+    desc.storageMode=MTLStorageModePrivate;
+    desc.hazardTrackingMode=MTLHazardTrackingModeTracked;
+    desc.type=MTLHeapTypeAutomatic;
+    auto required=[native heapBufferSizeAndAlignWithLength:count*4 options:MTLResourceStorageModePrivate|MTLResourceHazardTrackingModeTracked];
+    desc.size=required.size+required.align;
+    allocation->heap=[native newHeapWithDescriptor:desc];
+    allocation->buffer=[allocation->heap newBufferWithLength:count*4 options:MTLResourceStorageModePrivate|MTLResourceHazardTrackingModeTracked];
+    check(allocation->heap && allocation->buffer,"automatic heap fixture allocation failed");
+    interop::BufferImport<float> import{.device=token,.buffer=(__bridge void*)allocation->buffer,
+        .count=count,.allocation_owner=allocation,.heap_policy=interop::HeapImportPolicy::retained_automatic};
+    auto input=require(interop::import_buffer<float>(context,import));
+    auto alias=require(interop::import_buffer<float>(context,import));
+    check(input.state()==alias.state(),"automatic heap import lost canonical aliases");
+    auto missing=import;missing.allocation_owner={};
+    check(!interop::import_buffer<float>(context,missing),"heap import without allocator owner accepted");
+    missing=import;missing.heap_policy=static_cast<interop::HeapImportPolicy>(255);
+    check(!interop::import_buffer<float>(context,missing),"invalid heap policy accepted");
+    missing=import;missing.allocation_owner=std::make_shared<int>(1);
+    check(!interop::import_buffer<float>(context,missing),"heap import with conflicting allocator owner accepted");
+    auto lease=require(interop::export_buffer(context,input));
+    check(require(interop::reimport_buffer(context,lease)).state()==input.state(),"heap export/reimport changed canonical state");
+    const std::array<float,count> values=[] { std::array<float,count> data{};data.fill(2.f);return data; }();
+    require(input.upload(values));
+    auto output=device.create_buffer<float>(count);
+    Kernel1D add=[](BufferRead<float> x,BufferWrite<float> y) { auto i=dispatch_id().x;y.write(i,x.read(i)+1.f); };
+    auto pipeline=require(device.compile(add));
+    std::weak_ptr<Allocation> lifetime=allocation;
+    CommandEncoder commands;require(commands.dispatch(pipeline(input,output),count,1));
+    auto readback=require(commands.download(output));
+    import.allocation_owner={};missing.allocation_owner={};allocation.reset();input={};alias={};lease={};
+    check(!lifetime.expired(),"pending heap command lost its allocator owner");
+    require(require(device.submit(std::move(commands))).wait());
+    for(auto value:require(readback.wait())) check(value==3.f,"automatic heap GPU execution differed");
+    // Aliasing after adoption violates the contract and is diagnosed at a
+    // subsequent interop boundary, rather than silently exposing a new alias.
+    auto other_heap=[native newHeapWithDescriptor:desc];
+    auto raw=[other_heap newBufferWithLength:count*4 options:MTLResourceStorageModePrivate|MTLResourceHazardTrackingModeTracked];
+    [raw makeAliasable];
+    check(!interop::import_buffer<float>(context,{.device=token,.buffer=(__bridge void*)raw,.count=count,
+        .allocation_owner=std::make_shared<int>(1),.heap_policy=interop::HeapImportPolicy::retained_automatic}),
+        "aliasable automatic heap accepted");
+    desc.type=MTLHeapTypePlacement;
+    auto placement=[native newHeapWithDescriptor:desc];
+    auto placed=[placement newBufferWithLength:count*4 options:MTLResourceStorageModePrivate|MTLResourceHazardTrackingModeTracked offset:0];
+    check(placed!=nil,"placement heap negative fixture failed");
+    check(!interop::import_buffer<float>(context,{.device=token,.buffer=(__bridge void*)placed,.count=count,
+        .allocation_owner=std::make_shared<int>(1),.heap_policy=interop::HeapImportPolicy::retained_automatic}),
+        "placement heap imported through automatic policy");
+    std::cout<<"retained automatic heap execution, aliases and explicit policy passed\n";
+}
+
 void registry_lifetime() {
     std::weak_ptr<runes::detail::DeviceImpl> weak_device;
     std::weak_ptr<void> weak_owner;
@@ -526,6 +587,7 @@ int main() {
         try {
             auto device = require(runes::metal::create_device());
             aliases_and_preflight(device);
+            automatic_heap_import(device);
             registry_lifetime();
             inside_list_and_errors(device);
             ready_failure_and_acquire(device);

@@ -27,6 +27,7 @@ struct MetalInteropRegistry {
         std::size_t count{}, byte_extent{};
         std::uint64_t storage_mode{}, hazard_mode{};
         bool imported{};
+        bool automatic_heap{};
     };
     std::mutex mutex;
     std::unordered_map<std::uintptr_t, Entry> buffers;
@@ -88,7 +89,7 @@ bool same_context(const std::shared_ptr<detail::ContextState>& a,
 }
 
 Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device,
-                           ir::Type type, std::size_t count) {
+                           ir::Type type, std::size_t count, bool automatic_heap = false) {
     if (!buffer || ![buffer conformsToProtocol:@protocol(MTLBuffer)] || !device || buffer.device != device)
         return failure("Metal interop requires a valid buffer on the exact native device");
     if (!supported_type(type) || count > std::numeric_limits<std::uint32_t>::max() ||
@@ -101,8 +102,12 @@ Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device,
     const auto hazards = buffer.hazardTrackingMode;
     if (hazards != MTLHazardTrackingModeDefault && hazards != MTLHazardTrackingModeTracked)
         return failure("Metal interop requires tracked buffer hazards", ErrorCode::unsupported);
-    if (buffer.heap != nil)
-        return failure("Metal heap buffers are outside the interop contract", ErrorCode::unsupported);
+    if (buffer.heap != nil) {
+        if (!automatic_heap || buffer.heap.type != MTLHeapTypeAutomatic || [buffer isAliasable] ||
+            buffer.heap.device != device || buffer.heap.hazardTrackingMode != MTLHazardTrackingModeTracked)
+            return failure("Metal heap import requires a retained non-aliasable tracked automatic allocation",
+                           ErrorCode::unsupported);
+    }
     return {};
 }
 
@@ -113,7 +118,8 @@ Result check_buffer_state(const std::shared_ptr<MetalDevice>& device,
         buffer->element_size != sizeof(float) || buffer->usage != BufferUsage::ordinary)
         return failure("Metal interop buffer state does not belong to this context");
     return check_native_buffer(buffer->handle, (__bridge id<MTLDevice>)device->native_handle(),
-                               buffer->type, buffer->count);
+                               buffer->type, buffer->count,
+                               buffer->interop_automatic_heap && bool(buffer->allocation_owner));
 }
 
 Result check_uses(const std::shared_ptr<MetalDevice>& device, std::span<const BufferUse> uses) {
@@ -253,16 +259,23 @@ std::expected<NativeDeviceLease, Error> native_device(const Context& context) {
 namespace detail {
 std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
 import_buffer_state(const Context& context, const NativeDeviceLease& token, void* address,
-                    std::size_t count, const std::shared_ptr<void>& allocation_owner, ir::Type type) {
+                    std::size_t count, const std::shared_ptr<void>& allocation_owner, ir::Type type,
+                    HeapImportPolicy heap_policy) {
     const auto& owner = Access::context(context);
     if (!same_context(owner, Access::context(token)))
         return failure("Metal buffer import requires the exact context's native-device lease");
+    if (heap_policy != HeapImportPolicy::reject && heap_policy != HeapImportPolicy::retained_automatic)
+        return failure("Metal heap import policy is invalid");
+    if (heap_policy == HeapImportPolicy::retained_automatic && !allocation_owner)
+        return failure("Metal automatic heap import requires an allocation owner");
     @autoreleasepool {
         const id<MTLBuffer> native = (__bridge id<MTLBuffer>)address;
-        if (auto checked = check_native_buffer(native, (__bridge id<MTLDevice>)token.device(), type, count); !checked)
+        const bool automatic_heap = heap_policy == HeapImportPolicy::retained_automatic;
+        if (auto checked = check_native_buffer(native, (__bridge id<MTLDevice>)token.device(), type, count, automatic_heap); !checked)
             return std::unexpected(checked.error());
         auto candidate = std::make_shared<MetalBuffer>();
         candidate->allocation_owner = allocation_owner;
+        candidate->interop_automatic_heap = automatic_heap;
         candidate->handle = native;
         runes::detail::initialize_resource(*candidate,
             {.type = type, .element_size = sizeof(float), .count = count}, owner->device);
@@ -271,7 +284,7 @@ import_buffer_state(const Context& context, const NativeDeviceLease& token, void
             .state = candidate, .type = type,
             .count = count, .byte_extent = native.length,
             .storage_mode = std::uint64_t(native.storageMode), .hazard_mode = std::uint64_t(native.hazardTrackingMode),
-            .imported = true};
+            .imported = true, .automatic_heap = automatic_heap};
         // Strong resources are declared before the lock so losing candidates
         // and owner tokens cannot run their destruction under the registry lock.
         std::shared_ptr<runes::detail::BufferState> existing;
@@ -286,7 +299,7 @@ import_buffer_state(const Context& context, const NativeDeviceLease& token, void
                     return failure("raw import of an exported Runes buffer is forbidden; use reimport_buffer");
                 if (entry.type != descriptor.type || entry.count != descriptor.count ||
                     entry.byte_extent != descriptor.byte_extent || entry.storage_mode != descriptor.storage_mode ||
-                    entry.hazard_mode != descriptor.hazard_mode ||
+                    entry.hazard_mode != descriptor.hazard_mode || entry.automatic_heap != descriptor.automatic_heap ||
                     !runes::interop::detail::same_owner(
                         std::static_pointer_cast<MetalBuffer>(existing)->allocation_owner, allocation_owner))
                     return failure("Metal native buffer already has a conflicting live import descriptor/owner");

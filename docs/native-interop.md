@@ -46,7 +46,14 @@ Metal descriptors contain the device lease, a bridged `id<MTLBuffer>`, logical
 count, and an optional allocator owner. Import strongly retains the Metal
 object. The buffer must belong to the exact native device, have sufficient
 length, use shared/private storage and default/tracked hazards, and have no
-heap. Managed, memoryless, untracked, and heap resources are outside this slice.
+heap by default. `HeapImportPolicy::retained_automatic` explicitly opts into a
+tracked automatic heap allocation with a mandatory retained allocator owner.
+The resource must not be aliasable, and the owner must prevent the allocator
+from freeing, recycling or making it aliasable throughout all live leases and
+in-flight commands. Placement heaps and untracked/aliasable resources remain
+unsupported. Interop uses and exports revalidate the resource policy; callers
+must not mutate native allocation metadata behind a live imported buffer.
+Managed and memoryless resources remain unsupported.
 
 Vulkan descriptors contain the device lease, `VkBuffer`, logical count, native
 `byte_extent`, usage/flags/sharing metadata, queue families/current family, and

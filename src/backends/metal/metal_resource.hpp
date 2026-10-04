@@ -28,6 +28,7 @@ class MetalBuffer final : public detail::BufferState {
     // Declared before handle so the Metal object is released before its
     // optional allocator owner when the imported state is destroyed.
     std::shared_ptr<void> allocation_owner;
+    bool interop_automatic_heap{false};
 #endif
     __strong id<MTLBuffer> handle{nil};
     void *native_handle() const noexcept override { return (__bridge void *)handle; }
