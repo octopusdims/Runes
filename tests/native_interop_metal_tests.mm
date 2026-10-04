@@ -544,6 +544,14 @@ void ready_failure_and_acquire(const Device& device) {
     auto status = require(runes::interop::ProducerStatus::create());
     auto signal = require(interop::import_signal(context,
         {.device = native, .shared_event = (__bridge void*)event, .value = 1, .terminal_status = status}));
+    auto other_device = require(runes::metal::create_device());
+    auto other_context = require(interop::open(other_device));
+    check(!interop::import_signal(other_context,
+        {.device = native, .shared_event = (__bridge void*)event, .value = 1, .terminal_status = status}),
+        "shared event with a foreign context lease was accepted");
+    CommandEncoder foreign_acquire;
+    check(!interop::acquire(other_context, foreign_acquire, {}, std::array{signal}) && foreign_acquire.empty(),
+        "shared event lease crossed Runes device identity or mutated the encoder");
     CommandEncoder acquired;
     require(interop::acquire(context, acquired, {}, std::array{signal}));
     check(!acquired.empty(), "wait-only acquire did not record a marker");

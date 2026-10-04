@@ -132,6 +132,9 @@ terminal status, native owner, and predecessor `SignalLease` objects. Metal
 strongly retains its shared event. Vulkan requires an owner retaining its
 timeline semaphore and device. Foreign work must already be submitted before
 its point is imported, and declared predecessors must match its native waits.
+Metal shared events can report a nil `device`, because they synchronize across
+devices. The context lease and completion device identity still bind the imported
+point to one Runes device; a nonnil event device must match that native device.
 
 `ProducerStatus` copies share one single-assignment state. Empty and duplicate
 completion calls return errors; concurrent first claims admit exactly one

@@ -210,7 +210,7 @@ Result check_signal(const std::shared_ptr<detail::ContextState>& context,
         return failure("Metal interop signal belongs to another or empty context");
     const auto point = std::dynamic_pointer_cast<MetalCompletion>(detail::Access::completion(signal));
     if (!point || !point->event || !point->value || point->device_id != context->device->device_id() ||
-        point->event.device != (__bridge id<MTLDevice>)context->device->native_handle())
+        (point->event.device && point->event.device != (__bridge id<MTLDevice>)context->device->native_handle()))
         return failure("Metal interop signal has an invalid native point");
     return check_ready_failure ? RuntimeAccess::validate_completion(point, context->device->device_id()) : Result{};
 }
@@ -386,7 +386,7 @@ std::expected<SignalLease, Error> export_signal(const Context& context, const Su
     if (!valid_context(owner)) return failure("Metal interop context is empty");
     const auto point = std::dynamic_pointer_cast<MetalCompletion>(RuntimeAccess::completion(submission));
     if (!point || !point->event || !point->value || point->device_id != context.device_id() ||
-        point->event.device != (__bridge id<MTLDevice>)owner->device->native_handle())
+        (point->event.device && point->event.device != (__bridge id<MTLDevice>)owner->device->native_handle()))
         return failure("submission is not a point on this Metal device");
     if (auto checked = RuntimeAccess::validate_completion(point, context.device_id()); !checked)
         return std::unexpected(checked.error());
@@ -400,9 +400,12 @@ std::expected<SignalLease, Error> import_signal(const Context& context, const Si
         return failure("Metal signal import requires an exact device lease, nonzero point and terminal status");
     @autoreleasepool {
         const id<MTLSharedEvent> event = (__bridge id<MTLSharedEvent>)description.shared_event;
+        // Shared events span devices and may report nil for MTLEvent.device.
+        // The authenticated device lease above establishes this submission's
+        // Runes context; a nonnil native device must still match it exactly.
         if (![event conformsToProtocol:@protocol(MTLSharedEvent)] ||
-            event.device != (__bridge id<MTLDevice>)description.device.device())
-            return failure("Metal shared event does not belong to the exact native device");
+            (event.device && event.device != (__bridge id<MTLDevice>)description.device.device()))
+            return failure("Metal shared event has an incompatible native device");
         auto completion = std::make_shared<MetalCompletion>();
         completion->device_id = context.device_id();
         completion->interop_device = owner->device;
