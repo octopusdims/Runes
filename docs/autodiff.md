@@ -143,6 +143,19 @@ signed-zero derivative expressions have no cross-backend bitwise promise.
 
 ## Limits, diagnostics, and reports
 
+`TransformOptions::primal_storage` selects `PrimalStorage::save_all` (the
+default) or `PrimalStorage::recompute_bounded`. The latter emits computed
+non-boolean primals as pure expressions when their expanded tree contains at
+most eight operations. Repeated operands count separately toward this bound;
+longer chains materialize a new snapshot rather than expanding exponentially.
+Inputs and materialized snapshots remain immutable. Branch predicates and
+merge snapshots are always saved, so reverse traversal follows the original
+control decisions and only evaluates the selected branch. The policy also
+applies to JVP. It trades logical local storage for possible repeated arithmetic;
+it does not guarantee fewer physical registers or faster device execution.
+Unknown policies fail before publishing a derivative. Algorithm version 2
+distinguishes these generated recordings from earlier transformations.
+
 `TransformOptions` bounds expansion before backend compilation:
 
 | Option | Default |
@@ -169,6 +182,9 @@ Source positions and nested-call context are attached where available.
 algorithm version and mode, distinct source function/node counts, expanded
 calls, unrolled loop iterations, normalized scalar values, active float lanes,
 generated nodes/statements, and wall-clock `transform_ms`.
+It also records `primal_storage` and `recomputed_primal_lanes`, the number of
+normalized computed values represented by replayable expressions. This count
+is not a runtime arithmetic counter; backend optimization may change execution.
 
 `saved_primal_lanes` counts saved non-boolean normalized computed scalar slots,
 including passive integer slots. `saved_predicates` counts saved boolean

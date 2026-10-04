@@ -10,9 +10,10 @@ using namespace runes;
 
 int main() {
     dsl::Callable<float(float)> square = [](dsl::Float x) { return x * x; };
-    auto jvp = ad::jvp(square);
-    auto vjp = ad::vjp(square);
-    auto grad = ad::grad(square);
+    const ad::TransformOptions options{.primal_storage = ad::PrimalStorage::recompute_bounded};
+    auto jvp = ad::jvp(square, options);
+    auto vjp = ad::vjp(square, options);
+    auto grad = ad::grad(square, options);
     if (!jvp || !vjp || !grad) {
         std::cerr << (!jvp ? jvp.error().describe() :
                       !vjp ? vjp.error().describe() : grad.error().describe()) << '\n';

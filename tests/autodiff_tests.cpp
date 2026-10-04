@@ -76,9 +76,11 @@ template<class K, class... A> void dispatch(Device &device, const K &kernel, std
 // Runtime buffer inputs prevent these kernels from becoming constant-only tests.
 template<class F, class D>
 void scalar_case(Device &device, std::string_view label, const Callable<float(float)> &source,
-                 const std::vector<float> &samples, F oracle, D derivative) {
-    auto jvp = take(ad::jvp(source)); auto vjp = take(ad::vjp(source)); auto grad = take(ad::grad(source));
+                 const std::vector<float> &samples, F oracle, D derivative, ad::TransformOptions options = {}) {
+    auto jvp = take(ad::jvp(source, options)); auto vjp = take(ad::vjp(source, options)); auto grad = take(ad::grad(source, options));
     report(jvp.report(), ad::Mode::jvp); report(vjp.report(), ad::Mode::vjp); report(grad.report(), ad::Mode::grad);
+    check(jvp.report().primal_storage == options.primal_storage && vjp.report().primal_storage == options.primal_storage &&
+          grad.report().primal_storage == options.primal_storage, "AD storage policy report mismatch");
     auto input = take(device.create_buffer<float>(std::span<const float>{samples}));
     auto output = device.create_buffer<float>(samples.size() * 6);
     Kernel1D kernel = [jvp, vjp, grad, source](BufferRead<float> input, BufferWrite<float> output) {
@@ -100,6 +102,9 @@ void scalar_case(Device &device, std::string_view label, const Callable<float(fl
     }
     std::cout << "scalar=" << label << " samples=" << samples.size() << " generated_jvp=" << jvp.report().generated_nodes
               << " generated_vjp=" << vjp.report().generated_nodes << '\n';
+    if (options.primal_storage == ad::PrimalStorage::save_all)
+        scalar_case(device, label, source, samples, oracle, derivative,
+                    {.primal_storage = ad::PrimalStorage::recompute_bounded});
 }
 
 void elementary_and_storage(Device &device) {
@@ -174,12 +179,12 @@ void branches_and_loops(Device &device) {
 std::array<double, 3> vector_function(std::array<double, 3> x) {
     return {x[0] * x[1] + x[2], x[0] * x[2], x[1] * x[1] + x[2] * x[2]};
 }
-void vectors(Device &device) {
+void vectors(Device &device, ad::TransformOptions options = {}) {
     Callable<float3(float2, float)> source = [](Float2 a, Float z) {
         const auto x = extract<0>(a), y = extract<1>(a);
         return make_float3(x * y + z, x * z, y * y + z * z);
     };
-    const auto jvp = take(ad::jvp(source)); const auto vjp = take(ad::vjp(source));
+    const auto jvp = take(ad::jvp(source, options)); const auto vjp = take(ad::vjp(source, options));
     const std::vector<float3> samples{{1.f, 2.f, .5f}, {-.75f, .25f, 1.5f}};
     auto input = take(device.create_buffer<float3>(std::span<const float3>{samples}));
     auto output = device.create_buffer<float>(samples.size() * 12);
@@ -225,14 +230,14 @@ void vectors(Device &device) {
         const auto packed = make_float4(x, y, x, y);
         return make_float3(extract<0>(packed), extract<2>(packed), extract<1>(packed) * extract<3>(packed));
     };
-    const auto repeated_vjp = take(ad::vjp(repeated));
+    const auto repeated_vjp = take(ad::vjp(repeated, options));
     Callable<float(float3)> inactive = [](Float3 value) {
         const auto packed = make_float3(extract<0>(value) * extract<0>(value), sqrt(extract<1>(value)), log2(extract<2>(value)));
         return extract<0>(packed);
     };
-    const auto inactive_jvp = take(ad::jvp(inactive)); const auto inactive_vjp = take(ad::vjp(inactive));
+    const auto inactive_jvp = take(ad::jvp(inactive, options)); const auto inactive_vjp = take(ad::vjp(inactive, options));
     Callable<float4(float4)> wide = [](Float4 x) { return fma(x, x, Float4{float4{1, 2, 3, 4}}); };
-    const auto wide_jvp = take(ad::jvp(wide)); const auto wide_vjp = take(ad::vjp(wide));
+    const auto wide_jvp = take(ad::jvp(wide, options)); const auto wide_vjp = take(ad::vjp(wide, options));
     auto special = device.create_buffer<float>(18);
     Kernel1D special_kernel = [repeated_vjp, inactive_jvp, inactive_vjp, wide_jvp, wide_vjp](BufferWrite<float> output) {
         const auto r = repeated_vjp(Float2{float2{2, 3}}, Float3{float3{1, 4, 2}});
@@ -255,6 +260,42 @@ void vectors(Device &device) {
     for (std::size_t i = 0; i != s.size(); ++i) near(s[i], wanted[i]);
     check(std::bit_cast<std::uint32_t>(s[5]) == 0 && std::bit_cast<std::uint32_t>(s[6]) == 0,
           "structurally inactive lanes must return positive zero, not singular derivative arithmetic");
+    if (options.primal_storage == ad::PrimalStorage::save_all)
+        vectors(device, {.primal_storage = ad::PrimalStorage::recompute_bounded});
+}
+
+void primal_storage_policy(Device &device) {
+    Callable<float(float)> square = [](Float x) { return x * x; };
+    const auto saved = take(ad::vjp(square));
+    const auto replayed = take(ad::vjp(square, {.primal_storage = ad::PrimalStorage::recompute_bounded}));
+    check(saved.report().recomputed_primal_lanes == 0 && replayed.report().recomputed_primal_lanes != 0,
+          "storage report lost the chosen policy");
+    check(replayed.report().saved_primal_lanes < saved.report().saved_primal_lanes &&
+          replayed.report().saved_bytes < saved.report().saved_bytes, "bounded replay did not reduce logical storage");
+    unsupported(ad::vjp(square, {.max_saved_bytes = replayed.report().saved_bytes}), "save-all storage budget");
+    check(bool(ad::vjp(square, {.max_saved_bytes = replayed.report().saved_bytes,
+                               .primal_storage = ad::PrimalStorage::recompute_bounded})),
+          "replay failed its measured storage budget");
+    unsupported(ad::vjp(square, {.primal_storage = static_cast<ad::PrimalStorage>(255)}), "invalid storage policy");
+    Callable<float(float)> repeated = [](Float x) {
+        Var<float> value = x;
+        for_(4u, [&](UInt) { value.store(value.load() * value.load()); });
+        return value.load();
+    };
+    scalar_case(device, "replay-tree-bound", repeated, {-.95f, .75f, 1.05f},
+        [](double x) { return std::pow(x, 16); }, [](double x) { return 16 * std::pow(x, 15); });
+    const auto bounded = take(ad::vjp(repeated, {.primal_storage = ad::PrimalStorage::recompute_bounded}));
+    check(bounded.report().saved_primal_lanes != 0 && bounded.report().recomputed_primal_lanes != 0,
+          "repeated operands bypassed bounded materialization");
+    Callable<float(float)> deep = [](Float x) {
+        Var<float> value = x;
+        for_(64u, [&](UInt) { value.store(value.load() * value.load()); });
+        return value.load();
+    };
+    const auto limited = take(ad::vjp(deep, {.max_generated_nodes = 20'000,
+                                           .primal_storage = ad::PrimalStorage::recompute_bounded}));
+    check(limited.report().generated_nodes < 20'000 && limited.report().saved_primal_lanes != 0,
+          "bounded replay expanded a repeated-operand tree exponentially");
 }
 
 std::shared_ptr<const ir::RecordedFunction> raw_versioned_source() {
@@ -549,7 +590,8 @@ int main(int argc, char **argv) {
         if (!device) { std::cerr << device.error().describe() << '\n'; return device.error().code == ErrorCode::backend_unavailable ? 77 : 1; }
         std::cout << "autodiff device=" << device->name() << '\n';
         elementary_and_storage(*device); branches_and_loops(*device); vectors(*device); raw_ir(*device);
-        malformed_operation_codes(); unsupported_sources(*device); reverse_first_contribution(*device); limits_and_context(*device);
+        malformed_operation_codes(); unsupported_sources(*device); reverse_first_contribution(*device);
+        primal_storage_policy(*device); limits_and_context(*device);
         std::cout << "autodiff tests passed\n";
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

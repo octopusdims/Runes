@@ -24,6 +24,8 @@ class Lowering {
     std::vector<NodeId> primal, derivative, written;
     std::vector<Accumulation> accumulated;
     std::vector<bool> active, needed;
+    std::vector<std::size_t> expression_cost;
+    std::vector<bool> recomputed;
     std::vector<const Instruction *> definitions;
     std::size_t statement_count{}, private_slots{};
     SourceLocation location;
@@ -175,10 +177,42 @@ class Lowering {
             if (e.operands[i] != invalid_value) result.operands[i] = primal.at(e.operands[i]);
         return node(std::move(result));
     }
+    void save_primal(ValueId id) {
+        origin_value(id);
+        primal.at(id) = local(source.values.at(id).scalar);
+        if (source.values.at(id).scalar == Scalar::bool_) ++report.saved_predicates;
+        else ++report.saved_primal_lanes;
+    }
+    // Keep control decisions and merge snapshots materialized. Other pure
+    // expressions may be replayed from immutable inputs/snapshots, with a
+    // tree-cost bound that also counts repeated operands (e.g. x*x).
+    void prepare_primals(RegionId region) {
+        constexpr std::size_t max_expression_cost = 8;
+        for (const auto &instruction : source.regions.at(region).instructions) {
+            if (const auto *e = std::get_if<Evaluate>(&instruction)) {
+                std::size_t cost = 1;
+                for (const auto operand : e->operands) if (operand != invalid_value)
+                    cost += expression_cost.at(operand);
+                if (request.options.primal_storage == PrimalStorage::recompute_bounded &&
+                    source.values.at(e->result).scalar != Scalar::bool_ && cost <= max_expression_cost) {
+                    origin_value(e->result);
+                    primal.at(e->result) = primal_expression(*e);
+                    expression_cost.at(e->result) = cost;
+                    recomputed.at(e->result) = true;
+                    ++report.recomputed_primal_lanes;
+                } else save_primal(e->result);
+            } else {
+                const auto &c = std::get<Conditional>(instruction);
+                prepare_primals(c.then_region); prepare_primals(c.else_region);
+                for (const auto &merge : c.merges) save_primal(merge.result);
+            }
+        }
+    }
     void forward(RegionId region, BlockId destination) {
         for (const auto &instruction : source.regions.at(region).instructions) {
             if (const auto *e = std::get_if<Evaluate>(&instruction)) {
-                origin_value(e->result); assign(destination, primal.at(e->result), primal_expression(*e));
+                origin_value(e->result);
+                if (!recomputed.at(e->result)) assign(destination, primal.at(e->result), primal_expression(*e));
                 if (request.mode == Mode::jvp && live(e->result)) {
                     NodeId value = ir::invalid_node;
                     const auto operands = differentiable_operands(*e);
@@ -290,13 +324,15 @@ public:
     Lowering(const NormalizedFunction &s, const TransformRequest &r)
         : source(s), request(r), primal(s.values.size(), ir::invalid_node), derivative(s.values.size(), ir::invalid_node),
           written(s.values.size(), ir::invalid_node), accumulated(s.values.size(), Accumulation::empty),
-          active(s.values.size()), needed(s.values.size()), definitions(s.values.size()) {}
+          active(s.values.size()), needed(s.values.size()), expression_cost(s.values.size()),
+          recomputed(s.values.size()), definitions(s.values.size()) {}
     TransformProduct run() {
         recorded->callable = true; recorded->body = body;
         recorded->derivative_origin = request.mode == Mode::jvp ? ir::DerivativeOrigin::jvp :
             request.mode == Mode::vjp ? ir::DerivativeOrigin::vjp : ir::DerivativeOrigin::grad;
         recorded->derivative_version = algorithm_version;
         report.mode = request.mode;
+        report.primal_storage = request.options.primal_storage;
         body->name = request.mode == Mode::jvp ? "ad_jvp" : request.mode == Mode::vjp ? "ad_vjp" : "ad_grad";
         if (block() != 0) fail("invalid derivative entry block", ErrorCode::invalid_program);
         if (request.mode == Mode::grad && (source.output_leaves.size() != 1 ||
@@ -316,13 +352,9 @@ public:
         if (request.mode == Mode::vjp) for (const auto &leaf : source.output_leaves) {
             const auto values = formal(leaf.source_type); seeds.insert(seeds.end(), values.begin(), values.end());
         }
+        prepare_primals(source.entry);
         for (ValueId id = 0; id < source.values.size(); ++id) {
             origin_value(id);
-            if (primal[id] == ir::invalid_node) {
-                primal[id] = local(source.values[id].scalar);
-                if (source.values[id].scalar == Scalar::bool_) ++report.saved_predicates;
-                else ++report.saved_primal_lanes;
-            }
             if (live(id)) {
                 ++report.active_float_lanes;
                 if (derivative[id] == ir::invalid_node) derivative[id] = local(Scalar::f32);
@@ -371,6 +403,9 @@ std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const 
             return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Callable AD transforms must run outside active DSL recording"});
         if (request.mode != Mode::jvp && request.mode != Mode::vjp && request.mode != Mode::grad)
             return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD transform mode"});
+        if (request.options.primal_storage != PrimalStorage::save_all &&
+            request.options.primal_storage != PrimalStorage::recompute_bounded)
+            return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD primal storage policy"});
         const auto float_value = [](ir::Type type) {
             return type.scalar == ir::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
         };
