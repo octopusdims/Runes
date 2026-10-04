@@ -1,6 +1,7 @@
 #include "metal_compiler.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
+#include <runes/compute/features.hpp>
 #include <algorithm>
 
 namespace runes::metal {
@@ -40,6 +41,17 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
+        if (artifact->uses_float_atomic_add) {
+            auto queried = owner->extension(detail::ComputeFeaturesExtension::extension_name);
+            if (!queried) return std::unexpected(queried.error());
+            const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+            if (!features) return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                .message = "compute feature extension has an incompatible type"});
+            const auto &feature = features->features.atomics.buffer_f32_add;
+            if (!feature.known || !feature.supported || !feature.enabled || !feature.lowered)
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                    .message = "Metal buffer FP32 atomic add requires macOS 13/MSL 3.0 and verified Apple7-family support"});
+        }
         if (artifact->bindings.uses_argument_buffer &&
             device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
             return std::unexpected(Error{.code = ErrorCode::unsupported,
@@ -54,6 +66,11 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (uses_ray_queries) {
             if (@available(macOS 12.0, *)) { compile_options.languageVersion = MTLLanguageVersion2_4; }
         }
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
+        if (artifact->uses_float_atomic_add) {
+            if (@available(macOS 13.0, *)) compile_options.languageVersion = MTLLanguageVersion3_0;
+        }
+#endif
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
         if (@available(macOS 15.0, *)) {
             compile_options.mathMode = options.fast_math ? MTLMathModeFast : MTLMathModeSafe;

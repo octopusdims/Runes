@@ -48,6 +48,12 @@ struct LowPrecisionFeatures {
     ComputeFeature bfloat16_type, bfloat16_dot_product, bfloat16_matrix;
 };
 
+struct AtomicFeatures {
+    // Scalar FP32 device-buffer fetch-add only: relaxed per-location atomicity.
+    // This does not promise threadgroup, image, FP16 or BF16 atomics.
+    ComputeFeature buffer_f32_add;
+};
+
 enum class MatrixComponent : std::uint8_t {
     unknown, float16, float32, float64, sint8, uint8, sint16, uint16,
     sint32, uint32, sint64, uint64, bfloat16
@@ -81,6 +87,7 @@ struct ComputeFeatures {
     LowPrecisionFeatures precision;
     CooperativeMatrixFeatures cooperative_matrix;
     std::string query_notes;
+    AtomicFeatures atomics;
 };
 
 // Returns unsupported for backends that do not implement this optional

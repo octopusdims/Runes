@@ -239,7 +239,7 @@ see [resource creation](runtime.md#resource-creation).
 | --- | --- | --- |
 | `BufferRead<T>` | `Buffer<T>` | `size`, `read` |
 | `BufferWrite<T>` | `Buffer<T>` | `size`, `write` |
-| `BufferReadWrite<T>` | `Buffer<T>` | `size`, `read`, `write`; integer `atomic_fetch_add` |
+| `BufferReadWrite<T>` | `Buffer<T>` | `size`, `read`, `write`; scalar integer or compute FP32 `atomic_fetch_add` |
 | `Uniform<T>` | `UniformValue<T>` | `value()` or conversion to `Value<T>` |
 | `TextureRead<float4>` | `Texture2D<float4>` | `size`, `read`, `sample_level` |
 | `TextureWrite<float4>` | `Texture2D<float4>` | `size`, `write` |
@@ -521,15 +521,18 @@ group behavior. See [backend execution](backends.md#interpreter-execution) for
 host continuation state and [dispatch validation](runtime.md#command-recording).
 
 `BufferReadWrite<std::int32_t>` and `BufferReadWrite<std::uint32_t>` expose
-`atomic_fetch_add(index, value)`, returning the prior value. No shared-array
-atomic API is exposed. The interpreter executes groups and lanes in a fixed
+`atomic_fetch_add(index, value)`, returning the prior value. Compute kernels
+also expose this operation on `BufferReadWrite<float>` and captured float
+buffers. Host backends provide reference execution; native GPU support requires
+the exact [FP32 buffer atomic capability](compute.md#fp32-buffer-atomic-addition).
+No shared-array atomic API is exposed. The interpreter executes groups and lanes in a fixed
 order; GPU lanes are concurrent. Interpreter determinism does not make an
 unsynchronized GPU program race-free.
 
 ## Current limits
 
 The language has no f16/f64/i64 types, aggregate comparisons, matrix division,
-bool buffers, buffer-stored structs, dynamic device allocation, subgroups,
+bool buffers, buffer-stored structs, dynamic device allocation, general subgroup operations,
 bindless resources, procedural ray geometry, automatic differentiation, device function
 pointers, or GPU coroutines. Texture sampling is limited to explicit constant
 LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).

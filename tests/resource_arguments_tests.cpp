@@ -77,7 +77,9 @@ static_assert(CanRead<ReadBuffer, int> && !CanWrite<ReadBuffer, int> &&
               !CanAtomic<ReadBuffer, int>);
 static_assert(!CanRead<WriteBuffer, int> && CanWrite<WriteBuffer, int> &&
               !CanAtomic<WriteBuffer, int>);
-static_assert(!CanAtomic<BufferReadWrite<float>, int>);
+static_assert(CanAtomic<BufferReadWrite<float>, int>);
+static_assert(CanArrowAtomic<BufferReadWrite<float>, int>);
+static_assert(!CanAtomic<BufferReadWrite<float2>, int>);
 
 template<typename R, typename C>
 concept CanTextureRead = requires(const R &resource, C &&coordinate) {

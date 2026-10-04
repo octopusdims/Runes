@@ -32,7 +32,54 @@ void rejected(const auto &kernel, const char *message) {
     check(kernel.build_error()->code == ErrorCode::divergent_barrier, "wrong collective control error");
     check(kernel.build_error()->location.line != 0, "collective error lost source location");
 }
+void collective_diagnostic_order() {
+    Kernel1D kernel = [] {
+        (void)subgroup_sum(def(1.f));
+        (void)subgroup_sum(def(2.f));
+    };
+    auto body = std::make_shared<ir::Function>(kernel.ir_function());
+    std::vector<ir::NodeId> sums;
+    for (auto &node : body->nodes) {
+        if (!ir::is_collective(node.kind)) continue;
+        node.location = {.file = "collective-diagnostics", .line = 101u + std::uint32_t(sums.size()),
+                         .column = 7, .function = "ordered_validation"};
+        sums.push_back(node.id);
+    }
+    check(sums.size() == 2, "collective diagnostic fixture changed");
+    ir::RecordedFunction recorded{.body = body};
+    take(ir::validate(*body));
+    take(ir::validate_recorded(recorded));
+    const auto check_error = [&](const auto &result, const char *message, bool ordinary) {
+        check(!result, "invalid collective fixture was accepted");
+        const auto &error = result.error();
+        check(error.code == ErrorCode::invalid_program && error.message == message,
+              "collective diagnostic code/message changed");
+        check(error.location.file == "collective-diagnostics" && error.location.line == 101 &&
+                  error.location.column == 7 && error.location.function == "ordered_validation",
+              "collective diagnostic lost first-node source location");
+        check(error.node_id == (ordinary ? sums[0] : ir::invalid_node),
+              "collective diagnostic node attribution changed");
+    };
+    auto &statements = body->blocks[body->entry_block].statements;
+    const ir::Statement anchor{.kind = ir::StatementKind::expression,
+                              .operands = {sums[0], ir::invalid_node, ir::invalid_node, ir::invalid_node}};
+    statements = {anchor, anchor};
+    check_error(ir::validate(*body), "value has multiple declarations", true);
+    check_error(ir::validate_recorded(recorded), "recorded local has multiple declarations", false);
+    statements.clear();
+    check_error(ir::validate(*body), "collective result requires one anchored expression statement", true);
+    check_error(ir::validate_recorded(recorded), "collective result requires one anchored expression statement", false);
+    // Existing type errors must still precede orphan-anchor detection.
+    body->nodes[sums[0]].type = ir::type_of<std::uint32_t>();
+    const auto ordinary_type = ir::validate(*body);
+    const auto recorded_type = ir::validate_recorded(recorded);
+    check(!ordinary_type && !recorded_type && ordinary_type.error().code == ErrorCode::type_mismatch &&
+              recorded_type.error().code == ErrorCode::type_mismatch &&
+              ordinary_type.error().node_id == sums[0] && recorded_type.error().node_id == sums[0],
+          "collective orphan scan took precedence over type validation");
+}
 void validation() {
+    collective_diagnostic_order();
     rejected(Kernel1D{[] { if_(thread_id().x == 0u, [] { (void)subgroup_sum(def(1.f)); }); }},
              "divergent branch collective accepted");
     rejected(Kernel1D{[] { for_(thread_id().x, [](UInt) { (void)subgroup_sum(def(1.f)); }); }},

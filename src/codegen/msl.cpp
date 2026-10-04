@@ -22,6 +22,7 @@ private:
     detail::MslLocals _locals{_function};
     std::vector<ir::NodeId> _closest_traces;
     bool _uses_occluded{false};
+    bool _uses_float_atomic_add{false};
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -39,9 +40,10 @@ private:
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
         _locals.add(node.id);
-        const auto atomic_type = node.type.scalar == ir::ScalarKind::i32
-                                     ? "atomic_int"
-                                     : "atomic_uint";
+        const bool float_atomic = node.type.scalar == ir::ScalarKind::f32;
+        _uses_float_atomic_add |= float_atomic;
+        const auto atomic_type = float_atomic ? "atomic_float" :
+            node.type.scalar == ir::ScalarKind::i32 ? "atomic_int" : "atomic_uint";
         indent(depth);
         _out << "v" << node.id << " = atomic_fetch_add_explicit((device "
              << atomic_type << " *)(arg" << node.index << " + "
@@ -202,6 +204,8 @@ private:
     }
 
 public:
+    [[nodiscard]] bool uses_float_atomic_add() const noexcept { return _uses_float_atomic_add; }
+
     Generator(const ir::Function &function, const BindingLayout &layout)
         : _function{function}, _layout{layout}, _expressions{function, _error} {}
 
@@ -388,9 +392,10 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) {
     }
     auto layout = msl_binding_layout(function);
     if (!layout) { return std::unexpected(layout.error()); }
-    auto source = Generator{function, *layout}.run();
+    auto generator = Generator{function, *layout};
+    auto source = generator.run();
     if (!source) { return std::unexpected(source.error()); }
-    return MslArtifact{std::move(*source), std::move(*layout)};
+    return MslArtifact{std::move(*source), std::move(*layout), generator.uses_float_atomic_add()};
 }
 
 std::expected<std::string, Error> generate_msl(const ir::Function &function) {

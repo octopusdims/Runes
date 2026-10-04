@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace runes::ir {
 namespace {
@@ -161,10 +162,19 @@ validate_node_resources(const Function &f, const Node &node) {
             if (node.index >= f.parameters.size() ||
                 f.parameters[node.index].kind != ParameterKind::buffer ||
                 f.parameters[node.index].access != Access::read_write ||
-                !node.type.is_scalar() || !node.type.is_integer()) {
+                !node.type.is_scalar() ||
+                !(node.type.is_integer() || node.type.scalar == ScalarKind::f32)) {
                 return std::unexpected(Error{
                     .code = ErrorCode::invalid_binding,
-                    .message = "atomic operation requires a read-write i32/u32 buffer",
+                    .message = "atomic operation requires a read-write i32/u32/f32 buffer",
+                    .location = node.location,
+                    .node_id = node.id,
+                });
+            }
+            if (node.type.scalar == ScalarKind::f32 && f.entry != EntryKind::compute) {
+                return std::unexpected(Error{
+                    .code = ErrorCode::unsupported,
+                    .message = "floating-point buffer atomic add is only supported in compute kernels",
                     .location = node.location,
                     .node_id = node.id,
                 });
@@ -935,11 +945,11 @@ public:
     explicit ScopeValidator(const Function &function)
         : _function{function}, _available(function.nodes.size()),
           _declared(function.nodes.size()), _visited(function.nodes.size()) {}
-    std::expected<void, Error> run() {
+    std::expected<void, Error> run(std::span<const NodeId> collective_nodes) {
         if (auto result = block(_function.entry_block); !result) return result;
-        for (const auto &node : _function.nodes)
-            if (is_collective(node.kind) && !_declared[node.id])
-                return fail(node.id, "collective result requires one anchored expression statement");
+        for (const auto id : collective_nodes)
+            if (!_declared[id])
+                return fail(id, "collective result requires one anchored expression statement");
         return {};
     }
 };
@@ -1244,6 +1254,7 @@ std::expected<void, Error> validate(const Function &f) {
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                      .message = "shared memory is only valid in compute kernels"});
     }
+    std::vector<NodeId> collective_nodes;
     for (std::size_t i = 0; i < f.nodes.size(); ++i) {
         if (f.nodes[i].id != i) {
             return std::unexpected(Error{.code = ErrorCode::invalid_program,
@@ -1274,9 +1285,11 @@ std::expected<void, Error> validate(const Function &f) {
                                                  .node_id = node.id});
                 }
                 break;
+            case NodeKind::subgroup_sum:
+                collective_nodes.push_back(node.id);
+                [[fallthrough]];
             case NodeKind::subgroup_size:
             case NodeKind::subgroup_lane_id:
-            case NodeKind::subgroup_sum:
             case NodeKind::dispatch_id:
             case NodeKind::dispatch_size:
             case NodeKind::thread_id:
@@ -1305,7 +1318,7 @@ std::expected<void, Error> validate(const Function &f) {
             }
         }
     }
-    const bool collective = has_collectives(f);
+    const bool collective = !collective_nodes.empty();
     if ((barrier != nullptr || collective) && kernel_return != nullptr) {
         return std::unexpected(Error{
             .code = ErrorCode::divergent_barrier,
@@ -1317,7 +1330,7 @@ std::expected<void, Error> validate(const Function &f) {
         return result;
     }
     if (auto result = validate_node_graph(f); !result) { return result; }
-    if (auto result = ScopeValidator{f}.run(); !result) { return result; }
+    if (auto result = ScopeValidator{f}.run(collective_nodes); !result) { return result; }
     // Preserve the legacy flat-barrier path, and avoid allocating any dataflow
     // state for the overwhelmingly common barrier-free graphics kernels.
     if (!collective && (barrier == nullptr || !detail::has_nested_barriers(f))) return {};

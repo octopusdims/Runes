@@ -337,7 +337,10 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             std::scoped_lock lock{*buffer.mutex};
             auto *address = buffer.storage.data() + *index * buffer.element_size;
             std::memcpy(previous.words.data(), address, buffer.element_size);
-            const auto next = previous.words[0] + increment->words[0];
+            const auto next = node.type.scalar == ir::ScalarKind::f32
+                ? std::bit_cast<std::uint32_t>(std::bit_cast<float>(previous.words[0]) +
+                                               std::bit_cast<float>(increment->words[0]))
+                : previous.words[0] + increment->words[0];
             std::memcpy(address, &next, sizeof(next));
             context.effects[id] = previous;
             return previous;

@@ -83,7 +83,8 @@ public:
     }
 
     template<detail::ResourceIndexArgument I, typename V>
-        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
+        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> ||
+                  std::same_as<T, float>) &&
                  Access == ir::Access::read_write &&
                  (detail::is_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] Value<T> atomic_fetch_add(

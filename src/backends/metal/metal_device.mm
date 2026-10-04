@@ -47,6 +47,16 @@ ComputeFeatures compute_features(id<MTLDevice> device) {
         result.cooperative_matrix.compute_stage = apple7;
     }
 #endif
+    // The published Apple-family table establishes support starting at Apple7.
+    // Other families remain unknown rather than claiming a hardware absence.
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
+    if (@available(macOS 13.0, *)) {
+        if ([device supportsFamily:MTLGPUFamilyApple7]) {
+            result.atomics.buffer_f32_add = native(true);
+            result.atomics.buffer_f32_add.lowered = true;
+        }
+    }
+#endif
     auto &p = result.precision;
     // MSL char/uchar, short/ushort and half are baseline scalar types. These
     // properties concern native language availability, not arithmetic speed.
@@ -61,7 +71,8 @@ ComputeFeatures compute_features(id<MTLDevice> device) {
         "SIMD width must be read from the actual MTLComputePipelineState.threadExecutionWidth. "
         "Matrix dimensions/types are not enumerated by MTLDevice, so modes remain unknown and empty. "
         "Unmapped operation/type combinations remain unknown; per-pipeline MSL version checks are still required. "
-        "Only the named subgroup size/lane/FP32-sum operations have scalar-DSL lowerings.";
+        "Named subgroup operations and buffer FP32 atomic-add have scalar-DSL lowerings. "
+        "FP32 atomic-add requires macOS 13/MSL 3.0 and verified Apple7-family support; other families remain unknown.";
     return result;
 }
 } // namespace

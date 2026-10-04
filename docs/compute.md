@@ -33,6 +33,60 @@ individual lowering flags. Their implementation does not make the whole
 `basic` or `arithmetic` operation family lowered. See [subgroups.md](subgroups.md)
 for control-flow, active-lane, and full-threadgroup requirements.
 
+# FP32 buffer atomic addition
+
+`BufferArg<float, ir::Access::read_write>::atomic_fetch_add(index, value)` is a
+compute operation returning a snapshot of the value before its addition. It
+extends the existing scalar integer fetch-add API and anchored effect node.
+The result is evaluated once at the recorded operation, including when it is
+used more than once later. Unused results do not remove the side effect.
+
+`ComputeFeatures::atomics.buffer_f32_add` is the exact native capability.
+Vulkan queries `VK_EXT_shader_atomic_float` and the independent
+`shaderBufferFloat32AtomicAdd` feature, enabling it only through
+`enable_optional_compute_features`. Buffer atomic float load/store/exchange,
+threadgroup atomics, image atomics, FP16 and BF16 are separate capabilities and
+are not implied. The lowering uses a typed float storage-buffer array and
+`OpAtomicFAddEXT`; it does not reinterpret a uint pointer as a float pointer.
+Normal loads/stores of that parameter use the same typed array. Other buffer
+parameters retain their existing representation. The native gate runs before
+shader-module/pipeline creation. See
+[VK_EXT_shader_atomic_float](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_shader_atomic_float.html)
+and [SPV_EXT_shader_atomic_float_add](https://github.khronos.org/SPIRV-Registry/extensions/EXT/SPV_EXT_shader_atomic_float_add.html).
+
+Optional Vulkan memory-model enablement requires both `vulkanMemoryModel` and
+`vulkanMemoryModelDeviceScope`, preserving the Device-scope contract of integer
+and floating buffer atomics. If DeviceScope is unavailable, that memory model
+and its dependent cooperative-matrix path remain disabled; float atomic-add
+extension availability remains independent. See the
+[memory-model feature definitions](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceVulkanMemoryModelFeatures.html).
+
+The initial Metal lowering is available on macOS 13 or later with verified
+Apple7-or-newer family support. Other GPU families remain unknown in this
+capability snapshot. Only a function containing float atomic addition selects
+MSL 3.0; ordinary functions retain their previous language options. The Metal
+operation uses `device atomic_float` and `memory_order_relaxed`. MSL 3.0 float
+fetch-add supports device memory; threadgroup float fetch-add is a later MSL
+4.1 feature outside this contract. See the
+[MSL specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf)
+sections 2.6 and 6.16.4.5, and Apple's
+[GPU feature table](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
+
+The operation guarantees relaxed atomicity for one storage location. It is not
+a collective: divergent branches and partially occupied final threadgroups
+are allowed. It is not a barrier for unrelated locations, and concurrent
+non-atomic accesses to the same location are not made safe by this API. Floating
+addition order, rounding, subnormal and exceptional behavior follow the backend;
+contention does not provide a deterministic reduction order. Graphics entries
+and non-scalar float atomics are rejected in this first implementation.
+
+Interpreter and LLVM CPU execution provide host reference semantics (a buffer
+mutex and LLVM atomic floating add respectively). This does not add a native
+GPU-capability extension to those backends or promise a particular CPU hardware
+instruction. Unsupported native GPU configurations return an explicit error;
+there is no hidden GPU CAS fallback. Higher-level deterministic or portable
+reductions remain an Ansuz scheduling choice.
+
 # Prepared cooperative matrix multiplication
 
 `<runes/compute/cooperative_matmul.hpp>` adds a reusable prepared operation:

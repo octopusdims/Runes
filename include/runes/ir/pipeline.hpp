@@ -7,7 +7,7 @@ namespace runes::ir {
 
 // Change this whenever preparation semantics change. Backend caches include it,
 // even when preparation leaves the structural Function hash unchanged.
-inline constexpr std::uint32_t preparation_version = 3;
+inline constexpr std::uint32_t preparation_version = 4;
 
 struct StageMetrics {
     std::size_t functions{}, nodes{}, locals{}, blocks{}, statements{}, parameters{};

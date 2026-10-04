@@ -39,6 +39,12 @@ ComputeFeatures inspect(const Device &device) {
         check(!f.enabled || f.supported, "unsupported feature was enabled");
         check(!f.lowered, "discovery-only extension claimed a native lowering");
     }
+    for (const auto &f : std::array{value->subgroup.size_query, value->subgroup.lane_id_query,
+                                  value->subgroup.sum_f32, value->atomics.buffer_f32_add}) {
+        check(!f.supported || f.known, "unknown operation was reported as supported");
+        check(!f.enabled || f.supported, "unsupported operation was enabled");
+        check(f.lowered == f.enabled, "named operation lowering does not match enabled support");
+    }
     const auto again = query_compute_features(device);
     check(again && again->device_id == device.id(), "repeated query failed");
     check(again->cooperative_matrix.modes.size() == value->cooperative_matrix.modes.size(),
@@ -74,7 +80,8 @@ int main(int argc, char **argv) {
             check(!original.precision.float16_arithmetic.enabled &&
                   !original.precision.storage_buffer_16bit.enabled &&
                   !original.precision.int8_arithmetic.enabled &&
-                  !original.cooperative_matrix.multiply_add.enabled,
+                  !original.cooperative_matrix.multiply_add.enabled &&
+                  !original.atomics.buffer_f32_add.enabled,
                   "default Vulkan device silently enabled optional features");
             vulkan::DeviceOptions options{.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr,
                                          .enable_optional_compute_features = true};
@@ -94,10 +101,17 @@ int main(int argc, char **argv) {
                       "opt-in changed reported hardware support");
             check(enabled.precision.float16_arithmetic.enabled == enabled.precision.float16_arithmetic.supported &&
                   enabled.precision.storage_buffer_16bit.enabled == enabled.precision.storage_buffer_16bit.supported &&
-                  enabled.cooperative_matrix.multiply_add.enabled == enabled.cooperative_matrix.multiply_add.supported,
+                  enabled.cooperative_matrix.multiply_add.enabled ==
+                      (enabled.cooperative_matrix.multiply_add.supported &&
+                       enabled.cooperative_matrix.vulkan_memory_model.enabled),
                   "requested supported optional feature was not enabled");
+            check(original.atomics.buffer_f32_add.known == enabled.atomics.buffer_f32_add.known &&
+                  original.atomics.buffer_f32_add.supported == enabled.atomics.buffer_f32_add.supported &&
+                  enabled.atomics.buffer_f32_add.enabled == enabled.atomics.buffer_f32_add.supported,
+                  "FP32 atomic-add opt-in changed discovery or failed to enable supported operation");
             std::cout << device->name() << ": subgroup=" << original.subgroup.default_size
-                      << ", matrix modes=" << original.cooperative_matrix.modes.size() << '\n';
+                      << ", matrix modes=" << original.cooperative_matrix.modes.size()
+                      << ", buffer FP32 atomic add=" << enabled.atomics.buffer_f32_add.enabled << '\n';
         }
 #endif
 #ifdef RUNES_TEST_METAL

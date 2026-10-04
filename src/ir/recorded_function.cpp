@@ -6,6 +6,7 @@
 #include <chrono>
 #include <functional>
 #include <sstream>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -107,12 +108,12 @@ public:
     explicit RecordedScopeValidator(const RecordedFunction &f)
         : function{f}, available(f.body->nodes.size()), declared(f.body->nodes.size()),
           visited(f.body->nodes.size()) {}
-    void run() {
+    void run(std::span<const NodeId> collective_nodes) {
         for (const auto &p : function.formals) { if (p.mode != PassingMode::resource) { declare(p.node); } }
         block(function.body->entry_block);
-        for (const auto &node : function.body->nodes)
-            if (is_collective(node.kind) && !declared[node.id])
-                fail("collective result requires one anchored expression statement", node.location);
+        for (const auto id : collective_nodes)
+            if (!declared[id])
+                fail("collective result requires one anchored expression statement", function.body->node(id).location);
     }
 };
 
@@ -195,6 +196,7 @@ public:
                 }
             }
         }
+        std::vector<NodeId> collective_nodes;
         for (std::size_t i = 0; i < body.nodes.size(); ++i) {
             if (body.nodes[i].id != i) { fail("recorded node ids are not contiguous"); }
             for (auto operand : body.nodes[i].operands) {
@@ -205,6 +207,7 @@ public:
             if (auto valid = detail::validate_recorded_node_types(body, body.nodes[i]); !valid) {
                 throw Failure{valid.error()};
             }
+            if (is_collective(body.nodes[i].kind)) { collective_nodes.push_back(body.nodes[i].id); }
         }
         std::vector<std::uint8_t> marks(body.nodes.size());
         std::function<void(NodeId)> node_graph = [&](NodeId id) {
@@ -320,7 +323,7 @@ public:
         if (f.callable && !f.return_types.empty() && flow.next) {
             fail("non-void Callable has a path with no return value");
         }
-        RecordedScopeValidator{f}.run();
+        RecordedScopeValidator{f}.run(collective_nodes);
         visiting.erase(&f);
         visited.insert(&f);
     }

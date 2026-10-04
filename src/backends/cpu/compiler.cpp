@@ -568,7 +568,10 @@ struct Lowering {
                 auto *increment = expression(n.operands[1])[0];
                 auto *address = buffer(n.index, index);
                 assign(n.id,
-                       {b.CreateAtomicRMW(llvm::AtomicRMWInst::Add, address, increment,
+                       {b.CreateAtomicRMW(n.type.scalar == Kind::f32
+                                              ? llvm::AtomicRMWInst::FAdd
+                                              : llvm::AtomicRMWInst::Add,
+                                          address, increment,
                                           llvm::MaybeAlign(4), llvm::AtomicOrdering::Monotonic)});
             } else
                 (void)expression(s.operands[0]);

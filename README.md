@@ -15,6 +15,8 @@ shares resources and command submission with compute.
   `Var` positions with explicit `load/store`, and owned resource captures.
 - 32-bit integer and floating-point values, booleans, vectors, square float
   matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
+  Compute kernels also support FP32 buffer atomic add with host reference and
+  capability-gated native GPU execution.
 - Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered
   streams, events, and asynchronous readback.
 - Portable strict FP16/BF16 storage conversions, queried native subgroup

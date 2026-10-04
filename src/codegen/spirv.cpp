@@ -40,11 +40,13 @@ class Generator {
     ir::detail::EvaluationCache<std::string> expression_cache;
     std::vector<bool> immutable_locals;
     std::vector<std::string> immutable_values;
+    std::vector<bool> float_atomic_buffers;
 
     void classify_locals() {
         const auto count = f.nodes.size();
         immutable_locals.resize(count);
         immutable_values.resize(count);
+        float_atomic_buffers.resize(f.parameters.size());
         std::vector<bool> written(count), initialized(count);
         for (const auto &b : f.blocks) for (const auto &s : b.statements) {
             if (s.kind == ir::StatementKind::declare_local) {
@@ -67,7 +69,12 @@ class Generator {
         // Atomic and trace nodes retain their own result storage. A local
         // snapshot reads that storage at its declaration, just like any other
         // initializer; its dependencies do not affect write-once eligibility.
-        for (const auto &n : f.nodes) if (n.kind == ir::NodeKind::local) {
+        for (const auto &n : f.nodes) {
+            if (n.kind == ir::NodeKind::atomic_fetch_add && n.type == f32) {
+                float_atomic_buffers.at(n.index) = true;
+                artifact.uses_float_atomic_add = true;
+            }
+            if (n.kind != ir::NodeKind::local) continue;
             if (written[n.id]) ++metrics.mutable_locals;
             const bool eligible = initialized[n.id] && !written[n.id];
             if (eligible) ++metrics.eligible;
@@ -202,6 +209,10 @@ class Generator {
     }
     std::string word_pointer(const std::string &buffer, const std::string &index) {
         return result("OpAccessChain", pointer(type(u32), "StorageBuffer"),
+                      buffer + ' ' + constant(0) + ' ' + index);
+    }
+    std::string float_pointer(const std::string &buffer, const std::string &index) {
+        return result("OpAccessChain", pointer(type(f32), "StorageBuffer"),
                       buffer + ' ' + constant(0) + ' ' + index);
     }
     std::string word(const std::string &buffer, const std::string &index) {
@@ -472,6 +483,8 @@ class Generator {
         case N::buffer_size:
             return word("%metadata", constant(4 + n.index));
         case N::buffer_read: {
+            if (float_atomic_buffers.at(n.index))
+                return load(f32, float_pointer(args.at(n.index), expression(n.operands[0])));
             auto offset = value("OpIMul", u32,
                                 expression(n.operands[0]) + ' ' +
                                     constant(static_cast<std::uint32_t>(n.type.size_bytes())));
@@ -636,6 +649,12 @@ class Generator {
                                                 : expression(s.operands[1]));
             break;
         case K::buffer_write: {
+            if (float_atomic_buffers.at(s.index)) {
+                const auto index = expression(s.operands[0]);
+                const auto operand = expression(s.operands[1]);
+                store(float_pointer(args.at(s.index), index), operand);
+                break;
+            }
             const auto t = f.parameters[s.index].element_type;
             auto index = value("OpIMul", u32,
                                expression(s.operands[0]) + ' ' +
@@ -728,6 +747,14 @@ class Generator {
                 store(locals[n.id], value("OpGroupNonUniformFAdd", f32,
                     constant(3u) + " Reduce " + operand));
             } else if (n.kind == ir::NodeKind::atomic_fetch_add) {
+                if (n.type == f32) {
+                    const auto index = expression(n.operands[0]);
+                    const auto operand = expression(n.operands[1]);
+                    const auto p = float_pointer(args.at(n.index), index);
+                    store(locals[n.id], value("OpAtomicFAddEXT", f32,
+                        p + ' ' + constant(1) + ' ' + constant(0) + ' ' + operand));
+                    break;
+                }
                 auto p = word_pointer(args[n.index], expression(n.operands[0]));
                 auto operand = expression(n.operands[1]);
                 if (n.type.scalar == S::i32)
@@ -790,8 +817,9 @@ class Generator {
         }
     }
 
-    void resource(const std::string &n, SpirvResourceKind kind, unsigned binding) {
-        std::string t = "%words_block", storage = "StorageBuffer";
+    void resource(const std::string &n, SpirvResourceKind kind, unsigned binding,
+                  bool float_buffer = false) {
+        std::string t = float_buffer ? "%floats_block" : "%words_block", storage = "StorageBuffer";
         if (kind == SpirvResourceKind::sampled_image) {
             t = "%texture_sampled";
             storage = "UniformConstant";
@@ -834,6 +862,13 @@ class Generator {
             << "%sampled_image = OpTypeSampledImage %texture_sampled\n%sampler_type = OpTypeSampler\n";
         annotations << "OpDecorate %word_array ArrayStride 4\nOpMemberDecorate %words_block 0 Offset "
                        "0\nOpDecorate %words_block Block\n";
+        if (artifact.uses_float_atomic_add) {
+            declarations << "%float_array = OpTypeRuntimeArray " << float_type
+                         << "\n%floats_block = OpTypeStruct %float_array\n";
+            annotations << "OpDecorate %float_array ArrayStride 4\n"
+                           "OpMemberDecorate %floats_block 0 Offset 0\n"
+                           "OpDecorate %floats_block Block\n";
+        }
         artifact.descriptor_set = f.entry == ir::EntryKind::fragment ? 1 : 0;
         for (unsigned k = 0; k < f.parameters.size(); ++k) {
             auto &p = f.parameters[k];
@@ -854,7 +889,7 @@ class Generator {
                 kind = sampled ? SpirvResourceKind::sampled_image : SpirvResourceKind::storage_image;
             }
             auto n = "%arg" + std::to_string(k);
-            resource(n, kind, k);
+            resource(n, kind, k, float_atomic_buffers[k]);
             args.push_back(n);
             image_types.push_back(kind == SpirvResourceKind::sampled_image ? "%texture_sampled"
                                                                            : "%texture_storage");
@@ -986,7 +1021,11 @@ class Generator {
         module << "OpCapability Shader\nOpCapability ImageQuery\n";
         if (ir::has_subgroup_nodes(f)) module << "OpCapability GroupNonUniform\n";
         if (ir::has_collectives(f)) module << "OpCapability GroupNonUniformArithmetic\n";
+        if (artifact.uses_float_atomic_add)
+            module << "OpCapability AtomicFloat32AddEXT\n";
         if (uses_ray_query) { module << "OpCapability RayQueryKHR\nOpExtension \"SPV_KHR_ray_query\"\n"; }
+        if (artifact.uses_float_atomic_add)
+            module << "OpExtension \"SPV_EXT_shader_atomic_float_add\"\n";
         if (uses_math) { module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n"; }
         module << "OpMemoryModel Logical GLSL450\nOpEntryPoint "
                << (f.entry == ir::EntryKind::compute  ? "GLCompute"

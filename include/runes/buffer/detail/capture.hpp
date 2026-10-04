@@ -46,7 +46,8 @@ public:
                     std::forward<V>(value), where);
     }
     template<dsl::detail::ResourceIndexArgument I, typename V>
-        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t>) &&
+        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> ||
+                  std::same_as<T, float>) &&
                  (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
         const std::source_location &where = std::source_location::current()) const {

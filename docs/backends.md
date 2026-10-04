@@ -91,7 +91,7 @@ counts for benchmark reporting.
 
 Validated Runes IR is lowered to LLVM IR, optimized at O3, and compiled with
 ORC for the host CPU. Fast math is off unless explicitly requested in
-`CompileOptions`. Buffers, uniforms, vectors, matrices, integer atomics,
+`CompileOptions`. Buffers, uniforms, vectors, matrices, integer and FP32 buffer atomics,
 private and shared arrays, structured control flow, and level-zero texture
 reads/writes/sampling are supported. Graphics and ray tracing are not exposed.
 
@@ -218,7 +218,9 @@ linker assigns matrix-aware physical varying locations to both stages.
 
 Scalar/vector/matrix operations, structured control flow, private/shared arrays,
 integer atomic addition, direct image access and explicit-level sampling follow
-the existing DSL. A single texture parameter cannot mix sampling with direct access.
+the existing DSL. Optional FP32 buffer atomic addition requires its enabled
+[compute feature](compute.md#fp32-buffer-atomic-addition). A single texture
+parameter cannot mix sampling with direct access.
 Workgroup sizes specialize and cache compute pipelines. Partial groups execute
 each top-level code segment only on valid lanes, while every physical lane executes
 the separating barriers. Nested-barrier kernels require full groups and emit

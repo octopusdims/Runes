@@ -263,6 +263,17 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         if (options.diagnostics) options.diagnostics->spirv_codegen_and_validation_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
         if (!a) return std::unexpected(a.error());
+        if (a->uses_float_atomic_add) {
+            auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
+            if (!queried) return std::unexpected(queried.error());
+            const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+            if (!features) return std::unexpected(error("compute feature extension has an incompatible type",
+                                                       ErrorCode::invalid_program));
+            const auto &feature = features->features.atomics.buffer_f32_add;
+            if (!feature.known || !feature.supported || !feature.enabled || !feature.lowered)
+                return std::unexpected(error("Vulkan buffer FP32 atomic add requires supported optional compute features",
+                                             ErrorCode::unsupported));
+        }
         if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
         diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});

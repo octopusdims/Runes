@@ -51,6 +51,8 @@ struct SpirvArtifact {
     std::optional<std::uint32_t> vertices_binding;
     std::array<std::uint32_t, 3> local_size_specialization_ids{0, 1, 2};
     ir::LocalStorageDiagnostics local_storage;
+    // StorageBuffer FP32 atomic add requires the corresponding device feature.
+    bool uses_float_atomic_add{false};
 };
 
 [[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,

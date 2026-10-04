@@ -69,6 +69,12 @@ struct OptionalComputeFeatures {
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+#ifdef VK_EXT_shader_atomic_float
+    VkPhysicalDeviceShaderAtomicFloatFeaturesEXT atomics{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+    VkPhysicalDeviceShaderAtomicFloatFeaturesEXT enabled_atomics{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+#endif
 #ifdef VK_KHR_cooperative_matrix
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
@@ -85,6 +91,10 @@ struct OptionalComputeFeatures {
         supported.pNext = &f11;
         f11.pNext = &f12;
         f12.pNext = &f13;
+#ifdef VK_EXT_shader_atomic_float
+        const bool has_atomics = has(extensions, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
+        if (has_atomics) { atomics.pNext = f13.pNext; f13.pNext = &atomics; }
+#endif
 #ifdef VK_KHR_cooperative_matrix
         const bool has_matrix = has(extensions, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
         if (has_matrix) { matrix.pNext = f13.pNext; f13.pNext = &matrix; }
@@ -127,6 +137,10 @@ struct OptionalComputeFeatures {
             (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT), enable);
         s.full_subgroups = feature(f13.computeFullSubgroups, enable);
         s.extended_types = feature(f12.shaderSubgroupExtendedTypes, enable);
+#ifdef VK_EXT_shader_atomic_float
+        result.atomics.buffer_f32_add = feature(has_atomics && atomics.shaderBufferFloat32AtomicAdd, enable);
+        result.atomics.buffer_f32_add.lowered = result.atomics.buffer_f32_add.enabled;
+#endif
         auto &p = result.precision;
         p.storage_buffer_16bit = feature(f11.storageBuffer16BitAccess, enable);
         p.uniform_buffer_16bit = feature(f11.uniformAndStorageBuffer16BitAccess, enable);
@@ -143,10 +157,15 @@ struct OptionalComputeFeatures {
         p.bfloat16_matrix = feature(has_bfloat && bfloat.shaderBFloat16CooperativeMatrix, false);
 #endif
         auto &m = result.cooperative_matrix;
-        m.vulkan_memory_model = feature(f12.vulkanMemoryModel, enable);
+        // Existing buffer atomics use Device scope, including on opt-in devices.
+        // Enabling the Vulkan memory model without its DeviceScope feature
+        // would invalidate those shaders even when they use GLSL450 semantics.
+        m.vulkan_memory_model = feature(f12.vulkanMemoryModel,
+                                       enable && f12.vulkanMemoryModelDeviceScope);
         m.native_api = "VK_KHR_cooperative_matrix";
 #ifdef VK_KHR_cooperative_matrix
-        m.multiply_add = feature(has_matrix && matrix.cooperativeMatrix, enable);
+        m.multiply_add = feature(has_matrix && matrix.cooperativeMatrix,
+                                 m.vulkan_memory_model.enabled);
         if (has_matrix) {
             VkPhysicalDeviceCooperativeMatrixPropertiesKHR limits{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
@@ -186,7 +205,8 @@ struct OptionalComputeFeatures {
 #endif
         result.query_notes = "Vulkan compute-stage properties and feature bits; matrix modes are driver-enumerated. "
             "Optional device features require explicit opt-in; BF16 remains discovery-only and disabled. "
-            "Only the named subgroup size/lane/FP32-sum operations have scalar-DSL lowerings; "
+            "Vulkan memory model and matrix enablement also require DeviceScope support for buffer atomics. "
+            "Named subgroup operations and buffer FP32 atomic-add have scalar-DSL lowerings; "
             "mode scalar types and scope need independent validation before shader use.";
     }
 
@@ -200,10 +220,19 @@ struct OptionalComputeFeatures {
         out12.shaderFloat16 = f12.shaderFloat16;
         out12.shaderInt8 = f12.shaderInt8;
         out12.shaderSubgroupExtendedTypes = f12.shaderSubgroupExtendedTypes;
-        out12.vulkanMemoryModel = f12.vulkanMemoryModel;
+        out12.vulkanMemoryModel = result.cooperative_matrix.vulkan_memory_model.enabled;
+        out12.vulkanMemoryModelDeviceScope = out12.vulkanMemoryModel;
         out13.subgroupSizeControl = f13.subgroupSizeControl;
         out13.computeFullSubgroups = f13.computeFullSubgroups;
         core.shaderInt16 = supported.features.shaderInt16;
+#ifdef VK_EXT_shader_atomic_float
+        if (result.atomics.buffer_f32_add.enabled) {
+            extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
+            enabled_atomics.shaderBufferFloat32AtomicAdd = VK_TRUE;
+            enabled_atomics.pNext = out13.pNext;
+            out13.pNext = &enabled_atomics;
+        }
+#endif
 #ifdef VK_KHR_cooperative_matrix
         if (result.cooperative_matrix.multiply_add.enabled) {
             extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
