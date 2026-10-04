@@ -95,7 +95,10 @@ On Windows, use the same MSVC runtime as the LLVM distribution. The official
 22.1.8 development archive uses the static release CRT; configure Release
 with `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`. For distributions with a
 stale DIA library path, Runes searches the selected Visual Studio DIA SDK;
-`RUNES_DIAGUIDS_LIBRARY` can explicitly select the installed library.
+`RUNES_DIAGUIDS_LIBRARY` can explicitly select the installed library. This
+relocation also applies to Clang's GNU-style driver targeting the Windows
+MSVC ABI. With Ninja, pass the installed DIA library explicitly when neither
+the generator nor `VSINSTALLDIR` identifies a Visual Studio instance.
 
 ## CMake options
 
