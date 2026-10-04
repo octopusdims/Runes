@@ -60,11 +60,17 @@ Vulkan descriptors contain the device lease, `VkBuffer`, logical count, native
 a required `allocation_owner`. That owner must retain the buffer, bound memory,
 and native device. `byte_extent` is the `VkBufferCreateInfo::size`, not the memory
 block size. The implementation requires storage, transfer-source,
-transfer-destination, and index-buffer usage; zero create flags; sufficient
+transfer-destination usage, plus index-buffer usage for u32 imports; zero create flags; sufficient
 extent within the device storage-buffer limit; and ownership/access by the
 selected family. The descriptor is a caller declaration: Vulkan cannot recover
 the parent logical device or all creation/binding facts from an arbitrary raw
 buffer handle. Never pass a foreign-device handle to probe whether it is valid.
+
+The device lease exposes the retained `instance()` and
+`get_instance_proc_addr()` for initializing an external dynamic dispatcher.
+It does not transfer instance/device ownership. External libraries must avoid
+conflicting global function symbols and dispatch with the correct device on
+every calling thread, including asynchronous destruction.
 
 Both element counts and addressable shapes obey the existing checked u32
 limits. Empty logical buffers still require a real nonzero native allocation.

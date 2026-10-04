@@ -55,6 +55,7 @@ struct Buffer {
     VkBuffer handle{};
     VkDeviceMemory memory{};
     VkDeviceSize extent{};
+    VkBufferUsageFlags native_usage{};
     std::shared_ptr<std::atomic<unsigned>> destroyed;
     explicit Buffer(std::shared_ptr<Api> a) : api{std::move(a)} {}
     ~Buffer() {
@@ -64,11 +65,12 @@ struct Buffer {
     }
     static constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    static std::shared_ptr<Buffer> create(std::shared_ptr<Api> api, std::size_t count) {
+    static std::shared_ptr<Buffer> create(std::shared_ptr<Api> api, std::size_t count, VkBufferUsageFlags flags=usage) {
         auto out = std::make_shared<Buffer>(std::move(api));
         out->extent = std::max<std::size_t>(4, count * 4);
         VkBufferCreateInfo create{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        create.size = out->extent; create.usage = usage;
+        out->native_usage=flags;
+        create.size = out->extent; create.usage = flags;
         create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         vk_check(out->api->CreateBuffer(out->api->lease.device(), &create, nullptr, &out->handle), "create external buffer");
         VkMemoryRequirements requirements{};
@@ -89,7 +91,7 @@ struct Buffer {
     }
     template<class T> vi::BufferImport<T> descriptor(std::size_t count, const std::shared_ptr<Buffer> &self) const {
         return {.device = api->lease, .buffer = handle, .count = count, .byte_extent = extent,
-                .usage = usage, .current_family = api->lease.queue_family(), .allocation_owner = self};
+                .usage = native_usage, .current_family = api->lease.queue_family(), .allocation_owner = self};
     }
 };
 struct Timeline {

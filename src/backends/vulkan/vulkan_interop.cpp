@@ -201,12 +201,16 @@ DeviceId Context::device_id() const noexcept { return valid() ? _state->device->
 bool NativeDeviceLease::valid() const noexcept { return _state && _state->device; }
 DeviceId NativeDeviceLease::device_id() const noexcept { return valid() ? _state->device->device_id() : 0; }
 VkDevice NativeDeviceLease::device() const noexcept { return valid() ? _state->device->native->device : VK_NULL_HANDLE; }
+VkInstance NativeDeviceLease::instance() const noexcept { return valid() ? _state->device->native->instance : VK_NULL_HANDLE; }
 VkPhysicalDevice NativeDeviceLease::physical_device() const noexcept {
     return valid() ? _state->device->native->physical : VK_NULL_HANDLE;
 }
 std::uint32_t NativeDeviceLease::queue_family() const noexcept { return valid() ? _state->device->native->family : 0; }
 PFN_vkGetDeviceProcAddr NativeDeviceLease::get_device_proc_addr() const noexcept {
     return valid() ? _state->device->native->instance_api.vkGetDeviceProcAddr : nullptr;
+}
+PFN_vkGetInstanceProcAddr NativeDeviceLease::get_instance_proc_addr() const noexcept {
+    return valid() ? vkGetInstanceProcAddr : nullptr;
 }
 VkPhysicalDeviceMemoryProperties NativeDeviceLease::memory_properties() const noexcept {
     VkPhysicalDeviceMemoryProperties properties{};
@@ -248,8 +252,9 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
         auto state = checked_context(context);
         check_token(*state, token);
         const auto &native = *state->device->native;
-        constexpr auto required = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                  VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        const auto required = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                              VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                              (type == ir::type_of<std::uint32_t>() ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
         if (!handle || !owner || !buffer_element(type) || count > std::numeric_limits<std::uint32_t>::max() ||
             count > std::numeric_limits<std::size_t>::max() / 4 ||
             extent < std::max<std::size_t>(4, count * 4) || extent > std::numeric_limits<std::size_t>::max() ||

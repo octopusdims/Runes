@@ -37,9 +37,11 @@ public:
     [[nodiscard]] DeviceId device_id() const noexcept;
     // Empty inspection methods return null/zero. Retain the lease during use.
     [[nodiscard]] VkDevice device() const noexcept;
+    [[nodiscard]] VkInstance instance() const noexcept;
     [[nodiscard]] VkPhysicalDevice physical_device() const noexcept;
     [[nodiscard]] std::uint32_t queue_family() const noexcept;
     [[nodiscard]] PFN_vkGetDeviceProcAddr get_device_proc_addr() const noexcept;
+    [[nodiscard]] PFN_vkGetInstanceProcAddr get_instance_proc_addr() const noexcept;
     [[nodiscard]] VkPhysicalDeviceMemoryProperties memory_properties() const noexcept;
 };
 

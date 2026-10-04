@@ -13,6 +13,16 @@ using nt::check;
 using nt::take;
 
 namespace {
+void instance_dispatch(const Device& device) {
+    const vi::NativeDeviceLease empty;
+    check(!empty.instance() && !empty.get_instance_proc_addr(),"empty instance inspection returned handles");
+    auto lease=take(vi::native_device(take(vi::open(device))));
+    check(lease.instance()!=VK_NULL_HANDLE && lease.get_instance_proc_addr(),"instance lease has no dispatch entry point");
+    auto query=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(lease.get_instance_proc_addr()(lease.instance(),"vkGetPhysicalDeviceProperties"));
+    check(query!=nullptr,"instance lease cannot resolve physical-device queries");
+    VkPhysicalDeviceProperties properties{};query(lease.physical_device(),&properties);
+    check(properties.apiVersion>=VK_API_VERSION_1_3,"leased instance resolved a wrong physical device");
+}
 template<class T> constexpr T initial() {
     if constexpr (std::same_as<T, float>) return .25f;
     else return 0x80000003u;
@@ -22,11 +32,11 @@ template<class T> std::shared_ptr<nt::Pipeline> native_pipeline(const std::share
     return nt::Pipeline::create(api, lease.buffer(), lease.byte_extent(),
         std::make_shared<vi::BufferLease<T>>(lease), std::same_as<T, float>, initialize);
 }
-template<class T> void inside_list(Device &device) {
+template<class T> void inside_list(Device &device,VkBufferUsageFlags usage=nt::Buffer::usage) {
     constexpr std::uint32_t count = 17;
     auto context = take(vi::open(device));
     auto api = std::make_shared<nt::Api>(take(vi::native_device(context)));
-    auto external = nt::Buffer::create(api, count);
+    auto external = nt::Buffer::create(api, count,usage);
     auto buffer = take(vi::import_buffer(context, external->descriptor<T>(count, external)));
     auto lease = take(vi::export_buffer(context, buffer));
     auto init = native_pipeline(api, lease, true);
@@ -147,6 +157,8 @@ void contracts(Device &device, const vulkan::DeviceOptions &options) {
     check(take(vi::reimport_buffer(context, lease)).state() == first.state(), "reimport did not retain original buffer state");
     check(take(vi::import_buffer(context, desc)).state() == first.state(), "export changed imported buffer identity policy");
     auto bad = desc; --bad.count; check(!vi::import_buffer(context, bad), "conflicting import count accepted");
+    auto compute_only=nt::Buffer::create(api,7,nt::Buffer::usage & ~VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    check(!vi::import_buffer(context,compute_only->descriptor<std::uint32_t>(7,compute_only)),"u32 import without index usage accepted");
     bad = desc; bad.allocation_owner = std::make_shared<int>(1); check(!vi::import_buffer(context, bad), "conflicting owner accepted");
     bad = desc; bad.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; check(!vi::import_buffer(context, bad), "missing native usage accepted");
     bad = desc; bad.flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT; check(!vi::import_buffer(context, bad), "sparse native buffer accepted");
@@ -345,8 +357,10 @@ int main(int argc, char **argv) {
         auto created = vulkan::create_device(options);
         if (!created) { std::cerr << created.error().describe() << '\n'; return created.error().code == ErrorCode::backend_unavailable ? 77 : 1; }
         auto device = std::move(*created);
+        instance_dispatch(device);
         contracts(device, options);
         inside_list<float>(device); inside_list<std::uint32_t>(device);
+        inside_list<float>(device,nt::Buffer::usage & ~VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         external_chain<float>(device, false); external_chain<std::uint32_t>(device, false);
         external_chain<std::uint32_t>(device, true);
         failures_and_reentry(device);
