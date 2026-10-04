@@ -70,6 +70,27 @@ if(TARGET Runes::Autodiff)
     endforeach()
 endif()
 set_tests_properties(runes.precision PROPERTIES TIMEOUT 180)
+if(TARGET Runes::NativeInterop)
+    add_executable(runes-native-interop-tests native_interop_tests.cpp)
+    target_link_libraries(runes-native-interop-tests PRIVATE Runes::NativeInterop Runes::Interpreter)
+    add_test(NAME runes.native_interop COMMAND runes-native-interop-tests)
+    set_tests_properties(runes.native_interop PROPERTIES TIMEOUT 60)
+endif()
+
+if(TARGET Runes::VulkanInterop)
+    add_executable(runes-native-interop-vulkan-tests native_interop_vulkan_tests.cpp)
+    target_link_libraries(runes-native-interop-vulkan-tests PRIVATE Runes::VulkanInterop SPIRV-Tools-static)
+    add_test(NAME runes.native_interop.vulkan COMMAND runes-native-interop-vulkan-tests)
+    set_tests_properties(runes.native_interop.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+endif()
+if(TARGET Runes::MetalInterop)
+    add_executable(runes-native-interop-metal-tests native_interop_metal_tests.mm)
+    target_link_libraries(runes-native-interop-metal-tests PRIVATE Runes::MetalInterop Runes::Interpreter "-framework Foundation" "-framework Metal")
+    target_compile_options(runes-native-interop-metal-tests PRIVATE -fobjc-arc)
+    set_target_properties(runes-native-interop-metal-tests PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
+    add_test(NAME runes.native_interop.metal COMMAND runes-native-interop-metal-tests)
+    set_tests_properties(runes.native_interop.metal PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+endif()
 add_executable(runes-ray-ir-tests ray_ir_tests.cpp)
 target_link_libraries(runes-ray-ir-tests PRIVATE Runes::Interpreter Runes::CodegenMSL)
 if(TARGET Runes::CodegenSPIRV)
@@ -91,6 +112,9 @@ if(TARGET Runes::Metal AND TARGET Runes::RayTracing)
     set_tests_properties(runes.ray.metal PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     add_executable(runes-ray-metal-build-tests ray_metal_build_tests.mm)
     target_link_libraries(runes-ray-metal-build-tests PRIVATE Runes::Metal Runes::RayTracing)
+    if(RUNES_ENABLE_NATIVE_INTEROP)
+        target_compile_definitions(runes-ray-metal-build-tests PRIVATE RUNES_ENABLE_NATIVE_INTEROP=1)
+    endif()
     target_compile_options(runes-ray-metal-build-tests PRIVATE -fobjc-arc)
     add_test(NAME runes.ray.metal.build COMMAND runes-ray-metal-build-tests)
     set_tests_properties(runes.ray.metal.build PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
@@ -236,6 +260,9 @@ if(TARGET Runes::Metal)
     set_tests_properties(runes.metal PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(runes-metal-compiler-tests metal_compiler_tests.mm)
     target_link_libraries(runes-metal-compiler-tests PRIVATE Runes::Metal)
+    if(RUNES_ENABLE_NATIVE_INTEROP)
+        target_compile_definitions(runes-metal-compiler-tests PRIVATE RUNES_ENABLE_NATIVE_INTEROP=1)
+    endif()
     target_compile_options(runes-metal-compiler-tests PRIVATE -fobjc-arc)
     set_target_properties(runes-metal-compiler-tests PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
     add_test(NAME runes.compiler.metal COMMAND runes-metal-compiler-tests)
@@ -347,6 +374,10 @@ add_test(NAME runes.install_consumer
         "-DRUNES_MSVC_RUNTIME_LIBRARY=${CMAKE_MSVC_RUNTIME_LIBRARY}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_install_consumer.cmake)
 
+set(_runes_vulkan_header_include "")
+if(TARGET Vulkan::Headers)
+    set(_runes_vulkan_header_include "$<JOIN:$<TARGET_PROPERTY:Vulkan::Headers,INTERFACE_INCLUDE_DIRECTORIES>,|>")
+endif()
 add_test(NAME runes.public_headers
     COMMAND ${CMAKE_COMMAND}
         -DRUNES_CXX_COMPILER=${CMAKE_CXX_COMPILER}
@@ -354,6 +385,7 @@ add_test(NAME runes.public_headers
         -DRUNES_INCLUDE_DIR=${PROJECT_SOURCE_DIR}/include
         -DRUNES_BINARY_DIR=${PROJECT_BINARY_DIR}
         -DRUNES_DOLLAR_SYNTAX_SUPPORTED=${RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS}
+        "-DRUNES_VULKAN_HEADER_INCLUDE=${_runes_vulkan_header_include}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_public_header_tests.cmake)
 
 get_property(_runes_tests DIRECTORY PROPERTY TESTS)

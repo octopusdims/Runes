@@ -13,6 +13,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
 | `runes/math.hpp` | Numeric types and available mathematical DSL helpers | `Runes::Core` |
 | `runes/autodiff.hpp` | `ad::jvp`, `ad::vjp`, `ad::grad`, retained derivative Callables and transform reports; [contracts](autodiff.md) | Optional `Runes::Autodiff` |
+| `runes/interop/common.hpp`, `runes/interop/metal.hpp`, `runes/interop/vulkan.hpp` | Exact-device buffer/signal leases, native compute recording and acquire; [contracts](native-interop.md) | Optional `Runes::NativeInterop`, `Runes::MetalInterop`, `Runes::VulkanInterop` |
 | `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |
 | `runes/buffer.hpp`, `runes/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; access headers alone use `Runes::Core` |
 | `runes/presentation.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |

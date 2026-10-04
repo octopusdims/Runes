@@ -31,6 +31,11 @@
 
 namespace runes::vulkan {
 
+#if defined(RUNES_ENABLE_NATIVE_INTEROP)
+struct VulkanInteropRegistry;
+bool native_interop_callback_running() noexcept;
+#endif
+
 struct Failure : std::exception {
     Error error;
     explicit Failure(Error e) : error{std::move(e)} {}
@@ -79,6 +84,9 @@ struct VulkanBuffer final : detail::BufferState {
     VmaAllocation allocation{};
     VkDeviceSize allocation_size{};
     void *mapped{};
+    // Borrowed imports retain their allocator without asking VMA to destroy it.
+    bool owns_native{true};
+    std::shared_ptr<void> external_owner;
     ResourceHistory history;
     ~VulkanBuffer() override;
     void *native_handle() const noexcept override { return reinterpret_cast<void *>(buffer); }
@@ -152,6 +160,10 @@ class VulkanDevice final : public detail::DeviceImpl {
 
   public:
     std::shared_ptr<NativeDevice> native;
+#if defined(RUNES_ENABLE_NATIVE_INTEROP)
+    std::mutex interop_mutex;
+    std::shared_ptr<VulkanInteropRegistry> interop_registry;
+#endif
     explicit VulkanDevice(std::shared_ptr<NativeDevice> n) : native{std::move(n)} {}
     detail::BackendKind kind() const noexcept override { return detail::BackendKind::vulkan; }
     std::string name() const override { return "Vulkan: " + std::string{native->properties.deviceName}; }
@@ -175,6 +187,8 @@ protected:
 struct Timeline {
     std::shared_ptr<NativeDevice> native;
     VkSemaphore semaphore{};
+    bool owns_native{true};
+    std::shared_ptr<void> external_owner;
     ~Timeline();
 };
 struct VulkanCompletion final : detail::Completion {
@@ -229,6 +243,7 @@ class VulkanCommandEncoder {
     NativeDevice &native() { return *work.native; }
     VkCommandBuffer cb() const { return work.context->command_buffer; }
     void buffer(VulkanBuffer &b, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
+    void acquire(VulkanBuffer &b) { _resources.acquire(b); }
     void texture(VulkanTexture &t, VkImageLayout layout, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
     void commit();
     void flush() { _resources.flush(native(), cb()); }

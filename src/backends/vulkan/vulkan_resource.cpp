@@ -8,7 +8,7 @@
 
 namespace runes::vulkan {
 VulkanBuffer::~VulkanBuffer() {
-    if (buffer)
+    if (buffer && owns_native)
         vmaDestroyBuffer(native->allocator, buffer, allocation);
 }
 VulkanTexture::~VulkanTexture() {
@@ -22,7 +22,7 @@ VulkanSampler::~VulkanSampler() {
         native->vk.vkDestroySampler(native->device, sampler, nullptr);
 }
 Timeline::~Timeline() {
-    if (semaphore)
+    if (semaphore && owns_native)
         native->vk.vkDestroySemaphore(native->device, semaphore, nullptr);
 }
 

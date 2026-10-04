@@ -8,6 +8,12 @@
 
 namespace runes::metal {
 
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+// Applies only while invoking a native compute-encoding callback. Ordinary
+// completion callbacks must remain free to submit follow-up work.
+[[nodiscard]] bool native_interop_callback_running() noexcept;
+#endif
+
 class MetalPipeline final : public detail::PipelineImpl {
   public:
     codegen::BindingLayout binding_layout;
@@ -18,6 +24,11 @@ class MetalPipeline final : public detail::PipelineImpl {
 
 class MetalBuffer final : public detail::BufferState {
   public:
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    // Declared before handle so the Metal object is released before its
+    // optional allocator owner when the imported state is destroyed.
+    std::shared_ptr<void> allocation_owner;
+#endif
     __strong id<MTLBuffer> handle{nil};
     void *native_handle() const noexcept override { return (__bridge void *)handle; }
 };
@@ -36,6 +47,10 @@ class MetalSampler final : public detail::SamplerState {
 
 class MetalCompletion final : public detail::Completion {
   public:
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    std::shared_ptr<detail::DeviceImpl> interop_device;
+    std::shared_ptr<void> external_owner;
+#endif
     __strong id<MTLSharedEvent> event{nil};
     std::uint64_t value{0};
 };

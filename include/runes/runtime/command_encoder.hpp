@@ -14,6 +14,8 @@
 
 namespace runes {
 
+namespace detail { struct InteropAccess; }
+
 class Swapchain;
 
 class CommandEncoder {
@@ -22,6 +24,7 @@ class CommandEncoder {
     bool _finished{false};
     friend class Device;
     friend class Stream;
+    friend struct detail::InteropAccess;
 
     void record(detail::RecordedCommand command);
 

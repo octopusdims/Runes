@@ -27,6 +27,12 @@ AccessScope transition(ResourceHistory &history, AccessScope use, bool layout_ch
 }
 } // namespace
 
+void VulkanResourceTracker::acquire(VulkanBuffer &buffer) {
+    if (_pending_buffers.contains(&buffer) || _buffers.contains(&buffer))
+        throw Failure{error("native acquire must precede all buffer uses", ErrorCode::invalid_binding)};
+    _buffers.emplace(&buffer, ResourceHistory{});
+}
+
 void VulkanResourceTracker::buffer(VulkanBuffer &buffer, AccessScope scope) {
     _pending_buffers[&buffer].merge(scope);
 }

@@ -5,9 +5,18 @@
 
 namespace runes::metal {
 
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+struct MetalInteropRegistry;
+#endif
+
 class MetalDevice final : public detail::DeviceImpl {
     __strong id<MTLDevice> _device;
     MetalCompiler _compiler;
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    // Lazily allocated, weak-resource bookkeeping only; no owner cycle.
+    std::mutex _interop_mutex;
+    std::shared_ptr<MetalInteropRegistry> _interop_registry;
+#endif
 
   public:
     explicit MetalDevice(id<MTLDevice> device) : _device{device} {}
@@ -16,6 +25,9 @@ class MetalDevice final : public detail::DeviceImpl {
     void *native_handle() const noexcept override { return (__bridge void *)_device; }
     DeviceCapabilities capabilities() const noexcept override;
     [[nodiscard]] bool supports_ray_queries() const noexcept;
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    [[nodiscard]] std::shared_ptr<MetalInteropRegistry> interop_registry();
+#endif
     std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
     extension(std::string_view name) override;
     std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override;

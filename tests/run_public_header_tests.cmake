@@ -18,6 +18,22 @@ file(GLOB_RECURSE headers LIST_DIRECTORIES FALSE
 
 foreach(header IN LISTS headers)
     set(extra_options)
+    if(header MATCHES "/interop/vulkan\\.hpp$")
+        # This deliberately opt-in native header requires the Vulkan SDK.
+        # Core and backend-disabled consumers do not acquire that dependency.
+        if(NOT RUNES_VULKAN_HEADER_INCLUDE)
+            message(STATUS "Native Vulkan interop header requires VulkanHeaders; portable headers remain checked")
+            continue()
+        endif()
+        string(REPLACE "|" ";" vulkan_includes "${RUNES_VULKAN_HEADER_INCLUDE}")
+        foreach(directory IN LISTS vulkan_includes)
+            if(RUNES_CXX_COMPILER_ID STREQUAL "MSVC")
+                list(APPEND extra_options /I "${directory}")
+            else()
+                list(APPEND extra_options -I "${directory}")
+            endif()
+        endforeach()
+    endif()
     if(header MATCHES "/dsl/sugar\\.hpp$")
         if(NOT RUNES_DOLLAR_SYNTAX_SUPPORTED)
             continue()

@@ -1,0 +1,132 @@
+#include <runes/interop/detail/access.hpp>
+#include <runes/runtime/rhi/device_interface.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <limits>
+#include <type_traits>
+
+namespace runes::detail {
+struct InteropProducerState {
+    std::shared_ptr<Completion> completion{std::make_shared<Completion>()};
+    std::atomic_bool claimed{false};
+};
+
+namespace {
+Error invalid(std::string message) {
+    return {.code = ErrorCode::invalid_binding, .message = std::move(message)};
+}
+bool valid_access(ir::Access access) noexcept {
+    return access == ir::Access::read || access == ir::Access::write || access == ir::Access::read_write;
+}
+}
+
+std::expected<interop::BufferUse, Error>
+InteropAccess::make_use(std::shared_ptr<BufferState> state, ir::Type type, ir::Access access) {
+    if (!valid_access(access)) return std::unexpected(invalid("native interop requires a valid buffer access"));
+    if (!state || !state->owner || state->device_id == 0 ||
+        state->device_id != state->owner->device_id())
+        return std::unexpected(invalid("native interop requires a valid retained buffer device"));
+    if ((type != ir::type_of<float>() && type != ir::type_of<std::uint32_t>()) ||
+        state->type != type || state->element_size != 4 ||
+        state->count > std::numeric_limits<std::uint32_t>::max() ||
+        state->count > std::numeric_limits<std::size_t>::max() / 4)
+        return std::unexpected(invalid("native interop buffer descriptor must be whole scalar float/u32 storage"));
+    return interop::BufferUse{std::move(state), access};
+}
+
+std::expected<std::vector<interop::BufferUse>, Error>
+InteropAccess::normalize_uses(DeviceId device, std::span<const interop::BufferUse> uses) {
+    if (device == 0) return std::unexpected(invalid("native interop requires a valid device"));
+    std::vector<interop::BufferUse> result;
+    result.reserve(uses.size());
+    for (const auto& use : uses) {
+        if (!use._buffer || use._buffer->device_id != device)
+            return std::unexpected(invalid("native interop buffer belongs to a different device"));
+        auto checked = make_use(use._buffer, use._buffer->type, use._access);
+        if (!checked) return std::unexpected(checked.error());
+        auto found = std::find_if(result.begin(), result.end(), [&](const auto& old) {
+            return old._buffer == use._buffer;
+        });
+        if (found == result.end()) result.push_back(std::move(*checked));
+        else if (found->_access != use._access) found->_access = ir::Access::read_write;
+    }
+    return result;
+}
+
+std::vector<ResourceUsage>
+InteropAccess::resource_usages(std::span<const interop::BufferUse> uses, bool acquire) {
+    std::vector<ResourceUsage> result;
+    result.reserve(uses.size());
+    for (const auto& use : uses)
+        result.push_back({use._buffer, acquire ? ir::Access::read_write : use._access, PipelineStage::compute});
+    return result;
+}
+
+std::shared_ptr<Completion>
+InteropAccess::completion(const interop::ProducerStatus& status) noexcept {
+    return status._state ? status._state->completion : nullptr;
+}
+
+std::expected<void, Error>
+InteropAccess::validate_completion(const std::shared_ptr<Completion>& completion, DeviceId device) {
+    if (!completion || device == 0 || completion->device_id != device)
+        return std::unexpected(invalid("native interop signal belongs to a different device"));
+    if (completion->ready()) return completion->wait();
+    return {};
+}
+
+bool InteropAccess::can_acquire(const CommandEncoder& encoder) noexcept {
+    return !encoder._finished && encoder._list.commands.empty() && encoder._list.waits.empty();
+}
+
+std::expected<void, Error>
+InteropAccess::publish_acquire(CommandEncoder& encoder, DeviceId device,
+    std::shared_ptr<ExtensionCommand> command, std::span<const std::shared_ptr<Completion>> waits) {
+    if (!can_acquire(encoder))
+        return std::unexpected(invalid("native interop acquire requires an empty open encoder"));
+    if (!command || waits.empty())
+        return std::unexpected(invalid("native interop acquire requires a marker and at least one signal"));
+    CommandList pending;
+    pending.waits.reserve(waits.size());
+    for (const auto& wait : waits) {
+        if (auto valid = validate_completion(wait, device); !valid) return valid;
+        if (std::find(pending.waits.begin(), pending.waits.end(), wait) == pending.waits.end())
+            pending.waits.push_back(wait);
+    }
+    if (auto valid = command->validate(device); !valid) return valid;
+    pending.commands.emplace_back(std::move(command));
+    pending.usages.emplace_back(command_usages(pending.commands.front()));
+    // No operations below this line can allocate. The ordinary submission path
+    // rebuilds usages/dependencies and repeats ExtensionCommand::validate.
+    static_assert(std::is_nothrow_move_assignable_v<CommandList>);
+    encoder._list = std::move(pending);
+    return {};
+}
+} // namespace runes::detail
+
+namespace runes::interop {
+std::expected<ProducerStatus, Error> ProducerStatus::create() {
+    return ProducerStatus{std::make_shared<runes::detail::InteropProducerState>()};
+}
+
+std::expected<void, Error> ProducerStatus::complete(std::expected<void, Error> status) const {
+    if (!_state)
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+            .message = "cannot complete an empty native producer status"});
+    if (_state->claimed.exchange(true))
+        return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+            .message = "native producer status was already completed"});
+    // Match Runtime's allocation-failure boundary: do not catch bad_alloc and
+    // pretend publication can be retried after Completion has claimed its state.
+    _state->completion->finish(std::move(status));
+    return {};
+}
+
+namespace detail {
+std::expected<BufferUse, Error>
+make_buffer_use(std::shared_ptr<runes::detail::BufferState> state, ir::Type type, ir::Access access) {
+    return runes::detail::InteropAccess::make_use(std::move(state), type, access);
+}
+}
+} // namespace runes::interop

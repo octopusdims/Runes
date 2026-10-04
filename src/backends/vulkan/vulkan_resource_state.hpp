@@ -39,6 +39,9 @@ class VulkanResourceTracker {
     std::map<VulkanTexture *, ImageUse> _pending_images;
 
 public:
+    // A native semaphore wait supplies the external memory dependency. Reset
+    // only this encoder's provisional history; commit still follows submission.
+    void acquire(VulkanBuffer &buffer);
     void buffer(VulkanBuffer &buffer, AccessScope scope);
     void texture(VulkanTexture &texture, VkImageLayout layout, AccessScope scope);
     void flush(NativeDevice &device, VkCommandBuffer command_buffer);

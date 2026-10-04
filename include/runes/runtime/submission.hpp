@@ -10,6 +10,8 @@
 
 namespace runes {
 
+namespace detail { struct InteropAccess; }
+
 class Submission {
 private:
     std::shared_ptr<detail::Completion> _state;
@@ -17,6 +19,7 @@ private:
         : _state{std::move(state)} {}
     friend class Device;
     friend class Stream;
+    friend struct detail::InteropAccess;
 
 public:
     Submission() = default;

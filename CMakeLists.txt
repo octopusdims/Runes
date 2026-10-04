@@ -15,6 +15,7 @@ option(RUNES_ENABLE_WINDOW "Build the optional portable window component" OFF)
 option(RUNES_ENABLE_METAL "Build the Metal backend" ${APPLE})
 option(RUNES_ENABLE_CPU "Build the LLVM 22 CPU backend" OFF)
 option(RUNES_ENABLE_AUTODIFF "Build optional pure Callable automatic differentiation" OFF)
+option(RUNES_ENABLE_NATIVE_INTEROP "Build optional same-device native buffer interoperability" OFF)
 option(RUNES_ENABLE_GRAPHICS "Build the optional graphics layer" ON)
 option(RUNES_ENABLE_RAYTRACING "Build the optional hardware ray tracing layer" ON)
 option(RUNES_ENABLE_VULKAN "Build the Vulkan 1.3 backend and native SPIR-V generator" OFF)
@@ -97,6 +98,13 @@ if(RUNES_ENABLE_AUTODIFF)
     target_link_libraries(runes_autodiff PUBLIC Runes::Core)
     set_target_properties(runes_autodiff PROPERTIES OUTPUT_NAME runes-autodiff EXPORT_NAME Autodiff)
     list(APPEND _runes_install_targets runes_autodiff)
+endif()
+if(RUNES_ENABLE_NATIVE_INTEROP)
+    add_library(runes_native_interop src/interop/common.cpp)
+    add_library(Runes::NativeInterop ALIAS runes_native_interop)
+    target_link_libraries(runes_native_interop PUBLIC Runes::Runtime)
+    set_target_properties(runes_native_interop PROPERTIES OUTPUT_NAME runes-native-interop EXPORT_NAME NativeInterop)
+    list(APPEND _runes_install_targets runes_native_interop)
 endif()
 
 if(RUNES_ENABLE_CPU)
@@ -185,6 +193,16 @@ if(RUNES_ENABLE_VULKAN)
     endif()
     set_target_properties(runes_vulkan PROPERTIES OUTPUT_NAME runes-vulkan EXPORT_NAME Vulkan)
     list(APPEND _runes_install_targets runes_codegen_spirv runes_vulkan)
+    if(RUNES_ENABLE_NATIVE_INTEROP)
+        target_sources(runes_vulkan PRIVATE src/backends/vulkan/vulkan_interop.cpp)
+        target_compile_definitions(runes_vulkan PRIVATE RUNES_ENABLE_NATIVE_INTEROP=1)
+        target_link_libraries(runes_vulkan PRIVATE Runes::NativeInterop)
+        add_library(runes_vulkan_interop INTERFACE)
+        add_library(Runes::VulkanInterop ALIAS runes_vulkan_interop)
+        target_link_libraries(runes_vulkan_interop INTERFACE Runes::Vulkan Runes::NativeInterop Vulkan::Headers)
+        set_target_properties(runes_vulkan_interop PROPERTIES EXPORT_NAME VulkanInterop)
+        list(APPEND _runes_install_targets runes_vulkan_interop)
+    endif()
 endif()
 
 if(RUNES_ENABLE_METAL)
@@ -211,6 +229,16 @@ if(RUNES_ENABLE_METAL)
         OUTPUT_NAME runes-metal
         EXPORT_NAME Metal)
     list(APPEND _runes_install_targets runes_metal)
+    if(RUNES_ENABLE_NATIVE_INTEROP)
+        target_sources(runes_metal PRIVATE src/backends/metal/metal_interop.mm)
+        target_compile_definitions(runes_metal PRIVATE RUNES_ENABLE_NATIVE_INTEROP=1)
+        target_link_libraries(runes_metal PRIVATE Runes::NativeInterop)
+        add_library(runes_metal_interop INTERFACE)
+        add_library(Runes::MetalInterop ALIAS runes_metal_interop)
+        target_link_libraries(runes_metal_interop INTERFACE Runes::Metal Runes::NativeInterop)
+        set_target_properties(runes_metal_interop PROPERTIES EXPORT_NAME MetalInterop)
+        list(APPEND _runes_install_targets runes_metal_interop)
+    endif()
 endif()
 
 if(RUNES_ENABLE_GRAPHICS)
@@ -306,6 +334,7 @@ install(FILES
     docs/api.md
     docs/dsl.md
     docs/autodiff.md
+    docs/native-interop.md
     docs/runtime.md
     docs/graphics.md
     docs/architecture.md

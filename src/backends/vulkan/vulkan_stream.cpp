@@ -115,6 +115,11 @@ VulkanStream::~VulkanStream() {
 std::expected<std::shared_ptr<detail::Completion>, Error>
 VulkanStream::enqueue(detail::CommandList commands) {
     try {
+#if defined(RUNES_ENABLE_NATIVE_INTEROP)
+        if (native_interop_callback_running())
+            throw Failure{error("native interop callbacks cannot submit Runes work recursively",
+                                ErrorCode::invalid_control_flow)};
+#endif
         auto work = std::make_shared<NativeSubmission>();
         work->native = _native;
         work->commands = std::move(commands);

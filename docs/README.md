@@ -13,6 +13,7 @@ contains a complete executable example.
 | [API index](api.md) | Header entry points and major types and functions |
 | [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
 | [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
+| [Native buffer interoperability](native-interop.md) | Optional exact-device buffer leases, native compute, ownership and two-way synchronization |
 | [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
 | [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |

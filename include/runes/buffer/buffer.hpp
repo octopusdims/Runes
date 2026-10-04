@@ -15,6 +15,8 @@
 
 namespace runes {
 
+namespace detail { struct InteropAccess; }
+
 template<DslPrimitive T>
 class Buffer {
 private:
@@ -24,6 +26,7 @@ private:
 
     explicit Buffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
     friend class Device;
+    friend struct detail::InteropAccess;
 
 public:
     using value_type = T;

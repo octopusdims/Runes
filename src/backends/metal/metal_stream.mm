@@ -3,15 +3,26 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace runes::metal {
 
 std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue(detail::CommandList list) {
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    if (native_interop_callback_running()) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+            .message = "native interop callbacks cannot submit Runes work recursively"});
+    }
+#endif
     @autoreleasepool {
         auto completion = std::make_shared<MetalCompletion>();
         completion->device_id = _device_id;
         completion->dependencies = list.waits;
         std::scoped_lock lock{_mutex};
+        if (_value == std::numeric_limits<std::uint64_t>::max()) {
+            return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                .message = "Metal stream timeline is exhausted"});
+        }
         auto cb = [_queue commandBuffer];
         if (cb == nil) {
             return std::unexpected(Error{.code = ErrorCode::execution_failed,
