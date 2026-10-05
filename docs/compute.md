@@ -113,8 +113,18 @@ internal precision for cooperative multiply-add operations; see the
 Higher layers must select a suitable numerical tolerance and preserve their
 portable fallback when this arithmetic contract is unsuitable.
 
-The initial Metal implementation uses full 8x8x8 tiles and a single native SIMD
-group per threadgroup. The Vulkan implementation selects an actual enumerated
+On macOS 26 with a Metal 4 device, complete 16x16x16 tiles use
+`mpp::tensor_ops::matmul2d` in MSL 4.0, with a FP32 cooperative accumulator,
+an explicit K-tile loop and one native SIMD group per threadgroup. The separate
+`tensor_multiply_add` capability identifies this API. The shader overwrites
+the output without loading its previous contents. This path uses shader
+execution on the validated Apple M4; availability does not promise neural
+accelerator execution. See Apple's [inline tensor operations](https://developer.apple.com/documentation/metal/running-inline-ml-operations-in-a-shader-with-metal-4).
+
+Other complete Metal tiles use the existing 8x8x8 SIMD-group API, including
+devices or SDKs without Metal 4. Both paths obtain SIMD width from the compiled
+pipeline and retain the same one-command, zero-staging resource contract.
+The Vulkan implementation selects an actual enumerated
 non-saturating subgroup mode with FP16 inputs and FP32 accumulator/result,
 verifies enabled dependencies including Vulkan memory model, FP16 arithmetic,
 16-bit storage, subgroup size control and full subgroups, and requires complete

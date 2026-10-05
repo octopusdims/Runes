@@ -17,7 +17,7 @@ namespace detail { class CooperativeMatmulImpl; }
 struct CooperativeMatmulDesc {
     std::uint32_t m{}, n{}, k{};
 };
-enum class CooperativeMatmulBackend : std::uint8_t { metal_simdgroup, vulkan_cooperative };
+enum class CooperativeMatmulBackend : std::uint8_t { metal_simdgroup, vulkan_cooperative, metal_tensor };
 struct CooperativeMatmulSelection {
     CooperativeMatmulBackend backend{};
     std::uint32_t tile_m{}, tile_n{}, tile_k{}, subgroup_size{};

@@ -79,6 +79,9 @@ struct CooperativeMatrixFeatures {
     bool modes_enumerated{false};
     std::vector<CooperativeMatrixMode> modes;
     std::string native_api;
+    // Metal 4 inline tensor matmul, distinct from legacy SIMD-group matrices.
+    // Availability still requires successful per-pipeline MSL compilation.
+    ComputeFeature tensor_multiply_add;
 };
 
 struct ComputeFeatures {

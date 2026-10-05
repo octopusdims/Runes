@@ -57,6 +57,7 @@ void execute(Device &device, CooperativeMatmulDesc d, bool aliased_inputs) {
         check(d.m % selected.tile_m == 0 && d.n % selected.tile_n == 0 && d.k % selected.tile_k == 0,
               "selected matrix tile does not divide workload");
         check(pipeline.generated_source().find("simdgroup_multiply_accumulate") != std::string::npos ||
+              pipeline.generated_source().find("matmul2d<desc, execution_simdgroup>") != std::string::npos ||
               pipeline.generated_source().find("OpCooperativeMatrixMulAddKHR") != std::string::npos,
               "native path lacks an actual native matrix operation");
         auto a = device.create_buffer<std::uint32_t>(words_a.size());
@@ -131,6 +132,15 @@ int main(int argc, char **argv) {
         execute(device, {16,16,32}, false);
         execute(device, {32,48,64}, false);
         execute(device, {16,16,16}, true);
+        if (backend == "--metal") {
+            const auto chosen = take(prepare_cooperative_matmul(device, {16,16,32})).selection();
+            check((chosen.backend == CooperativeMatmulBackend::metal_tensor) ==
+                  capabilities->cooperative_matrix.tensor_multiply_add.enabled,
+                  "Metal tensor capability does not match actual selected implementation");
+            check(take(prepare_cooperative_matmul(device, {8,24,8})).selection().backend ==
+                  CooperativeMatmulBackend::metal_simdgroup, "legacy Metal matrix fallback was lost");
+            execute(device, {8,24,8}, false);
+        }
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

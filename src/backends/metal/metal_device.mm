@@ -67,6 +67,15 @@ ComputeFeatures compute_features(id<MTLDevice> device) {
     if (@available(macOS 14.0, *)) p.bfloat16_type = native(apple6 || mac2);
 #endif
     result.cooperative_matrix.native_api = "Metal SIMD-group matrix (no device mode enumeration)";
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+    if (@available(macOS 26.0, *)) {
+        auto &tensor = result.cooperative_matrix.tensor_multiply_add;
+        tensor = native([device supportsFamily:MTLGPUFamilyMetal4]);
+        tensor.lowered = tensor.enabled;
+        if (tensor.enabled)
+            result.cooperative_matrix.native_api = "Metal 4 inline tensor and SIMD-group matrices (no device mode enumeration)";
+    }
+#endif
     result.query_notes = "Metal GPU-family query with Apple's feature tables; no shader is compiled by this query. "
         "SIMD width must be read from the actual MTLComputePipelineState.threadExecutionWidth. "
         "Matrix dimensions/types are not enumerated by MTLDevice, so modes remain unknown and empty. "

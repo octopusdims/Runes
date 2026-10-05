@@ -58,7 +58,8 @@ std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandCont
     [encoder setBuffer:a->handle offset:0 atIndex:0];
     [encoder setBuffer:b->handle offset:0 atIndex:1];
     [encoder setBuffer:output->handle offset:0 atIndex:2];
-    [encoder dispatchThreadgroups:MTLSizeMake(pipeline->descriptor.n / 8, pipeline->descriptor.m / 8, 1)
+    [encoder dispatchThreadgroups:MTLSizeMake(pipeline->descriptor.n / pipeline->selection.tile_n,
+                                             pipeline->descriptor.m / pipeline->selection.tile_m, 1)
            threadsPerThreadgroup:MTLSizeMake(pipeline->selection.subgroup_size, 1, 1)];
     if (context.signal_fence) [encoder updateFence:(__bridge id<MTLFence>)context.signal_fence];
     [encoder endEncoding];
@@ -82,8 +83,37 @@ public:
             result->owner = _owner;
             result->device_id = _owner->device_id();
             result->descriptor = d;
+            const bool tensor = features->cooperative_matrix.tensor_multiply_add.enabled &&
+                                d.m % 16 == 0 && d.n % 16 == 0 && d.k % 16 == 0;
             std::ostringstream source;
-            source << "#include <metal_stdlib>\n#include <metal_simdgroup_matrix>\nusing namespace metal;\n"
+            if (tensor) {
+                source << "#include <metal_stdlib>\n"
+                    "#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\n"
+                    "using namespace metal;\nusing namespace mpp::tensor_ops;\n"
+                    // MPP's tensor trait does not accept const-qualified element
+                    // types. These pointers are only read; hazards remain read-only.
+                    "kernel void runes_cooperative_matmul(device half* a [[buffer(0)]], "
+                    "device half* b [[buffer(1)]], device float* output [[buffer(2)]], "
+                    "uint3 tile [[threadgroup_position_in_grid]]) {\n"
+                    "  auto av = tensor(a, dextents<int,2>{16,16}, array<int,2>{1," << d.k << "});\n"
+                    "  auto bv = tensor(b, dextents<int,2>{16,16}, array<int,2>{1," << d.n << "});\n"
+                    "  constexpr auto desc = matmul2d_descriptor(16,16,16,false,false,false, "
+                    "matmul2d_descriptor::mode::multiply_accumulate);\n"
+                    "  matmul2d<desc, execution_simdgroup> op;\n"
+                    "  auto acc = op.get_destination_cooperative_tensor<decltype(av),decltype(bv),float>();\n"
+                    "  #pragma unroll\n"
+                    "  for (uint i = 0; i < acc.get_capacity(); ++i) acc[i] = 0.0f;\n"
+                    "  for (uint k = 0; k < " << d.k << "u; k += 16u) {\n"
+                    "    auto ak = tensor(a + tile.y * 16u * " << d.k << "u + k, "
+                    "dextents<int,2>{16,16}, array<int,2>{1," << d.k << "});\n"
+                    "    auto bk = tensor(b + k * " << d.n << "u + tile.x * 16u, "
+                    "dextents<int,2>{16,16}, array<int,2>{1," << d.n << "});\n"
+                    "    op.run(ak, bk, acc);\n"
+                    "  }\n"
+                    "  auto destination = tensor(output + tile.y * 16u * " << d.n << "u + tile.x * 16u, "
+                    "dextents<int,2>{16,16}, array<int,2>{1," << d.n << "});\n"
+                    "  acc.store(destination);\n}\n";
+            } else source << "#include <metal_stdlib>\n#include <metal_simdgroup_matrix>\nusing namespace metal;\n"
                 "kernel void runes_cooperative_matmul(device const half* a [[buffer(0)]], "
                 "device const half* b [[buffer(1)]], device float* output [[buffer(2)]], "
                 "uint3 tile [[threadgroup_position_in_grid]]) {\n"
@@ -99,6 +129,11 @@ public:
             const auto native = (__bridge id<MTLDevice>)_owner->native_handle();
             auto options = [[MTLCompileOptions alloc] init];
             options.languageVersion = MTLLanguageVersion2_3;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+            if (@available(macOS 26.0, *)) {
+                if (tensor) options.languageVersion = MTLLanguageVersion4_0;
+            }
+#endif
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
             if (@available(macOS 15.0, *)) options.mathMode = MTLMathModeSafe;
             else
@@ -121,8 +156,9 @@ public:
             const auto width = result->state.threadExecutionWidth;
             if (!width || width > result->state.maxTotalThreadsPerThreadgroup)
                 return std::unexpected(matrix_error("Metal matrix pipeline has no valid full SIMD group"));
-            result->selection = {.backend = CooperativeMatmulBackend::metal_simdgroup,
-                .tile_m = 8, .tile_n = 8, .tile_k = 8, .subgroup_size = std::uint32_t(width)};
+            const auto tile = tensor ? 16u : 8u;
+            result->selection = {.backend = tensor ? CooperativeMatmulBackend::metal_tensor : CooperativeMatmulBackend::metal_simdgroup,
+                .tile_m = tile, .tile_n = tile, .tile_k = tile, .subgroup_size = std::uint32_t(width)};
             return result;
         }
     }
