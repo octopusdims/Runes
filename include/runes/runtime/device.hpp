@@ -62,6 +62,17 @@ public:
         return Buffer<T>{std::move(state)};
     }
 
+    // No initialization submission or host wait. The caller must initialize
+    // elements before reading them; ordinary create_buffer remains zero-filled.
+    template<DslPrimitive T>
+    [[nodiscard]] Buffer<T> create_uninitialized_buffer(std::size_t count, BufferUsage usage = BufferUsage::ordinary) const {
+        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+        if (count > std::vector<std::byte>{}.max_size() / sizeof(T))
+            throw std::length_error{"buffer allocation size exceeds the storage limit"};
+        auto state = require_impl().create_buffer({ir::type_of<T>(), sizeof(T), count, usage, BufferInitialization::uninitialized});
+        return Buffer<T>{std::move(state)};
+    }
+
     template<typename T = float4>
     [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width,
                                                 std::uint32_t height) const {

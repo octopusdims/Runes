@@ -16,7 +16,8 @@ std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDe
         if (state->handle == nil) {
             throw std::runtime_error{"Metal buffer allocation failed"};
         }
-        std::memset(state->handle.contents, 0, state->handle.length);
+        if (desc.initialization == BufferInitialization::zero)
+            std::memset(state->handle.contents, 0, state->handle.length);
         return state;
     }
 }

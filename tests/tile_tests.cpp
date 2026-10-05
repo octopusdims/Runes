@@ -30,7 +30,9 @@ void dynamic_signature(const Device &device) {
     auto kernel=require(RecordedKernel::create(b.recorded_function()));
     check(kernel.parameter_count()==17,"runtime signature lost parameters");
     auto pipeline=require(device.compile(kernel,{.initial_threadgroup={32,1,1}}));
-    auto input=device.create_buffer<float>(9), output=device.create_buffer<float>(9);
+    auto input=device.create_uninitialized_buffer<float>(9), output=device.create_uninitialized_buffer<float>(9);
+    const auto zeros=require(device.create_buffer<float>(3).download());
+    check(std::all_of(zeros.begin(),zeros.end(),[](float v){return v==0.f;}),"ordinary buffers lost zero initialization");
     std::vector<detail::ResourceBinding> bindings(16,input.binding()); bindings.push_back(output.binding());
     check(!pipeline.bind(std::span{bindings}.first(16)),"wrong runtime arity was accepted");
     std::vector<float> values(9,2.f);

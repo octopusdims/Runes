@@ -16,6 +16,7 @@
 namespace runes {
 
 enum class BufferUsage : std::uint8_t { ordinary, acceleration_build_input };
+enum class BufferInitialization : std::uint8_t { zero, uninitialized };
 
 namespace detail {
 
@@ -32,6 +33,7 @@ struct BufferDesc {
     std::size_t element_size{0};
     std::size_t count{0};
     BufferUsage usage{BufferUsage::ordinary};
+    BufferInitialization initialization{BufferInitialization::zero};
 };
 
 enum class TextureFormat : std::uint8_t { rgba32float, depth32float };

@@ -103,10 +103,12 @@ std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferD
                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     auto b = allocate_buffer(native, d.element_size * d.count, false, extra);
     detail::initialize_resource(*b, d, shared_from_this());
-    std::vector<std::byte> zeros(b->size_bytes());
-    if (!zeros.empty())
-        if (auto r = detail::upload_buffer(b, zeros); !r)
-            throw Failure{r.error()};
+    if (d.initialization == BufferInitialization::zero) {
+        std::vector<std::byte> zeros(b->size_bytes());
+        if (!zeros.empty())
+            if (auto r = detail::upload_buffer(b, zeros); !r)
+                throw Failure{r.error()};
+    }
     return b;
 }
 std::shared_ptr<detail::TextureState> VulkanDevice::create_texture(detail::TextureDesc d) {
