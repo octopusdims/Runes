@@ -71,8 +71,9 @@ reproducible example and benchmark instructions, licenses, and third-party
 notices. Keep regression tests and reusable benchmark programs in their source
 directories.
 
-Keep local investigation notes, review reports, acceptance tables, machine
-snapshots, timing samples, logs, generated IR/assembly, and one-off diagnostic
+Keep implementation roadmaps, local investigation notes, review reports,
+acceptance tables, machine snapshots, timing samples, logs, generated IR/assembly,
+and one-off diagnostic
 scripts under the ignored `out/` directory. They are working artifacts, not
 manual pages or commit attachments. Extract an enduring contract or regression
 test before discarding a diagnostic experiment. Do not add dated reports to
