@@ -208,6 +208,91 @@ void staging_padding(Device device) {
     }
 }
 
+void parameter_buffer_reuse(Device device) {
+    vulkan::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    work.context->initialize();
+    vulkan::VulkanCommandEncoder encoder{work};
+    const std::vector<std::byte> first(7, std::byte{0xa5}), second(9, std::byte{0xb6});
+    auto a = encoder.parameters(first), b = encoder.parameters(second);
+    check(a.buffer == b.buffer && b.offset >= a.size && work.context->parameter_pages.size() == 1,
+          "parameter page did not provide disjoint ranges");
+    const auto alignment = work.native->properties.limits.minStorageBufferOffsetAlignment;
+    check(b.offset % alignment == 0 && a.size == 8 && b.size == 12,
+          "parameter descriptor offset or range is not aligned");
+    check(static_cast<const std::byte *>(a.buffer->mapped)[0] == std::byte{0xa5} &&
+          static_cast<const std::byte *>(b.buffer->mapped)[b.offset] == std::byte{0xb6},
+          "later parameter data overwrote an earlier dispatch");
+    work.context->reset();
+    work.retained.clear();
+    a.buffer->history = {.writer = {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT},
+                  .readers = {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT}};
+    const std::vector<std::byte> smaller(5, std::byte{0xc7});
+    auto reused = encoder.parameters(smaller);
+    check(reused.buffer == a.buffer && reused.offset == 0 && work.context->parameter_pages.size() == 1,
+          "retired parameter capacity was not reused");
+    const auto *mapped = static_cast<const std::byte *>(reused.buffer->mapped);
+    for (std::size_t i = 0; i < reused.size; ++i)
+        check(mapped[i] == (i < smaller.size() ? std::byte{0xc7} : std::byte{0}),
+              "reused parameter payload or padding retained old bytes");
+    check(reused.buffer->history.writer.access == VK_ACCESS_2_HOST_WRITE_BIT && !reused.buffer->history.readers.access,
+          "reused parameter storage retained a retired access history");
+    work.context->reset();
+    auto grown = encoder.parameters(std::vector<std::byte>(17, std::byte{0xd8}));
+    check(grown.buffer == a.buffer && grown.offset == 0 && grown.size == 20,
+          "larger parameter data did not adjust its descriptor range");
+    const auto before = work.context->parameter_pages.size();
+    auto oversized = encoder.parameters(std::vector<std::byte>(vulkan::SubmissionContext::parameter_page_bytes + 1));
+    check(work.context->parameter_pages.size() == before && !oversized.pooled && oversized.buffer != grown.buffer,
+          "oversized parameter data expanded retained storage");
+    work.context->parameter_cursor = vulkan::SubmissionContext::max_parameter_pages;
+    auto overflow = encoder.parameters(first), next = encoder.parameters(first);
+    check(overflow.buffer != next.buffer && !overflow.pooled && work.context->parameter_pages.size() == before,
+          "parameter cache limit lost distinct uncached storage");
+    work.context->reset();
+    auto full = encoder.parameters(std::vector<std::byte>(vulkan::SubmissionContext::parameter_page_bytes));
+    auto extra = encoder.parameters(first);
+    check(full.buffer != extra.buffer && extra.offset == 0 && work.context->parameter_pages.size() == 2,
+          "full parameter page overlapped the next dispatch");
+    work.context->flush_parameters();
+}
+
+void parameter_metadata_isolation(Device device) {
+    Kernel1D copy = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, input.read(i) + input.size());
+    };
+    const auto pipeline = require(device.compile(copy));
+    const std::array streams{require(device.create_stream()), require(device.create_stream())};
+    struct Expected {
+        Readback<std::uint32_t> readback;
+        unsigned count, value;
+    };
+    std::vector<Expected> expected;
+    std::vector<Submission> pending;
+    // Vary both dispatch extent and resource length within a batch, across
+    // concurrent streams, and across retired contexts without waiting per batch.
+    for (unsigned batch = 0; batch < 6; ++batch) {
+        CommandEncoder commands;
+        for (unsigned item = 0; item < 33; ++item) {
+            const unsigned count = (item * 17 + batch * 31) % 129 + 1, value = 1000 * batch + item;
+            const auto input = require(device.create_buffer<std::uint32_t>(std::vector<std::uint32_t>(count, value)));
+            const auto output = device.create_buffer<std::uint32_t>(129);
+            require(commands.dispatch(pipeline(input, output), count, 8u));
+            expected.push_back({require(commands.download(output)), count, value});
+        }
+        pending.push_back(require(streams[batch % 2].submit(std::move(commands))));
+    }
+    for (const auto &submission : pending) require(submission.wait());
+    for (const auto &item : expected) {
+        const auto values = require(item.readback.wait());
+        for (unsigned i = 0; i < values.size(); ++i)
+            check(values[i] == (i < item.count ? item.value + item.count : 0u),
+                  "dispatch extent or resource count metadata leaked between invocations");
+    }
+}
+
 void concurrent_retirement(Device device) {
     Kernel1D increment = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
         const auto i = dispatch_id().x;
@@ -654,6 +739,8 @@ int main() {
         auto device = std::move(*selected);
         empty_texture_transfers(device);
         staging_padding(device);
+        parameter_buffer_reuse(device);
+        parameter_metadata_isolation(device);
         submission_context_reuse(device);
         concurrent_retirement(device);
         check(partial_groups(device) == partial_groups(interpreter::create_device()),

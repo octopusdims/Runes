@@ -207,6 +207,7 @@ VulkanStream::enqueue(detail::CommandList commands) {
         VulkanCommandEncoder encoder{*work};
         for (auto &command : work->commands.commands)
             encoder.encode(command, _device);
+        context.flush_parameters();
         if (context.queries)
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                              context.queries, 1);

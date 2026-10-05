@@ -215,11 +215,27 @@ struct SubmissionContext {
     VkCommandBuffer command_buffer{};
     VkQueryPool queries{};
     std::vector<DescriptorPool> descriptor_pools;
+    struct ParameterPage {
+        std::shared_ptr<VulkanBuffer> buffer;
+        std::size_t used{};
+    };
+    struct ParameterRange {
+        std::shared_ptr<VulkanBuffer> buffer;
+        VkDeviceSize offset{}, size{};
+        bool pooled{};
+    };
+    // Distinct aligned ranges per dispatch; recycle only after the GPU wait.
+    static constexpr std::size_t max_parameter_pages = 8;
+    static constexpr std::size_t parameter_page_bytes = 65536;
+    std::vector<ParameterPage> parameter_pages;
+    std::size_t parameter_cursor{};
     explicit SubmissionContext(std::shared_ptr<NativeDevice> device) : native{std::move(device)} {}
     void initialize();
     void reset();
     VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout,
                                         std::span<const VkDescriptorPoolSize> sizes);
+    ParameterRange allocate_parameters(std::size_t bytes);
+    void flush_parameters();
     ~SubmissionContext();
 };
 struct NativeSubmission {
@@ -254,6 +270,7 @@ class VulkanCommandEncoder {
     void encode(const detail::RecordedCommand &command, DeviceId device);
     void retain(std::shared_ptr<void> resource) { work.retained.push_back(std::move(resource)); }
     std::shared_ptr<VulkanBuffer> staging(std::span<const std::byte> bytes);
+    SubmissionContext::ParameterRange parameters(std::span<const std::byte> bytes);
 };
 
 class VulkanStream final : public detail::StreamImpl {

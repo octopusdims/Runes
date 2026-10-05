@@ -46,6 +46,33 @@ void SubmissionContext::reset() {
             p.used_sets = 0;
         }
     }
+    parameter_cursor = 0;
+    for (auto &page : parameter_pages) page.used = 0;
+}
+SubmissionContext::ParameterRange SubmissionContext::allocate_parameters(std::size_t bytes) {
+    if (bytes > std::numeric_limits<std::size_t>::max() - 3)
+        throw Failure{error("parameter buffer size overflows", ErrorCode::invalid_binding)};
+    const auto size = std::max<std::size_t>(4, (bytes + 3) & ~std::size_t{3});
+    const auto alignment = std::max<VkDeviceSize>(4, native->properties.limits.minStorageBufferOffsetAlignment);
+    if (size <= parameter_page_bytes) {
+        while (parameter_cursor < max_parameter_pages) {
+            if (parameter_cursor == parameter_pages.size())
+                parameter_pages.push_back({allocate_buffer(native, parameter_page_bytes, true)});
+            auto &page = parameter_pages[parameter_cursor];
+            const auto offset = (page.used + alignment - 1) / alignment * alignment;
+            if (offset <= parameter_page_bytes && size <= parameter_page_bytes - offset) {
+                page.used = static_cast<std::size_t>(offset) + size;
+                return {page.buffer, offset, size, true};
+            }
+            ++parameter_cursor;
+        }
+    }
+    return {allocate_buffer(native, size, true), 0, size, false};
+}
+void SubmissionContext::flush_parameters() {
+    for (const auto &page : parameter_pages)
+        if (page.used)
+            check(vmaFlushAllocation(native->allocator, page.buffer->allocation, 0, page.used), "flush parameters");
 }
 VkDescriptorSet SubmissionContext::allocate_descriptors(VkDescriptorSetLayout layout,
                                                         std::span<const VkDescriptorPoolSize> sizes) {
@@ -115,6 +142,23 @@ std::shared_ptr<VulkanBuffer> VulkanCommandEncoder::staging(std::span<const std:
     retain(b);
     return b;
 }
+SubmissionContext::ParameterRange VulkanCommandEncoder::parameters(std::span<const std::byte> bytes) {
+    auto range = work.context->allocate_parameters(bytes.size());
+    auto &b = *range.buffer;
+    auto *mapped = static_cast<std::byte *>(b.mapped) + range.offset;
+    if (!bytes.empty())
+        std::memcpy(mapped, bytes.data(), bytes.size());
+    std::memset(mapped + bytes.size(), 0, static_cast<std::size_t>(range.size) - bytes.size());
+    // The first range follows retirement; subsequent ranges are distinct and
+    // all host writes precede queue submission and its single host dependency.
+    if (!range.offset)
+        b.history = {.writer = {VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT}};
+    if (!range.pooled) {
+        check(vmaFlushAllocation(native().allocator, b.allocation, 0, VK_WHOLE_SIZE), "flush parameters");
+        retain(range.buffer);
+    }
+    return range;
+}
 VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
                                            std::span<const detail::ResourceBinding> resources,
                                            DispatchSize dispatch,
@@ -152,9 +196,10 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
                : access == ir::Access::write ? VK_ACCESS_2_SHADER_WRITE_BIT
                                             : VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
     };
-    auto write_buffer = [&](std::uint32_t slot, VulkanBuffer &b, ir::Access access = ir::Access::read) {
+    auto write_buffer = [&](std::uint32_t slot, VulkanBuffer &b, ir::Access access = ir::Access::read,
+                            VkDeviceSize offset = 0, VkDeviceSize range = VK_WHOLE_SIZE) {
         buffer(b, stage, shader_access(access));
-        buffers.push_back({b.buffer, 0, b.allocation_size});
+        buffers.push_back({b.buffer, offset, range == VK_WHOLE_SIZE ? b.allocation_size : range});
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstSet = set;
         w.dstBinding = slot;
@@ -205,8 +250,8 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
             writes.push_back(w);
         }
     }
-    auto params = staging(std::as_bytes(std::span{metadata}));
-    write_buffer(shader.artifact.metadata_binding, *params);
+    auto params = parameters(std::as_bytes(std::span{metadata}));
+    write_buffer(shader.artifact.metadata_binding, *params.buffer, ir::Access::read, params.offset, params.size);
     if (shader.artifact.vertices_binding) {
         if (!vertices) {
             auto dummy = staging({});
