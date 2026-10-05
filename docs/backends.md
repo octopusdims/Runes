@@ -138,6 +138,13 @@ Compute metadata must retain its uint3 alignment and tail padding. Native
 encoding checks the actual pipeline's maximum threads per group in addition
 to common device-capability validation.
 
+The Metal encoder checks actual compute bindings for aliases. Overlapping
+buffers use a lazily compiled argument-buffer variant; independent bindings
+retain their direct ABI. Aliased textures combine access modes, and stores to
+read/write textures emit `fence()` so the same thread can observe its writes.
+The pipeline retains variants across submissions, and a per-pipeline mutex
+protects first compilation. See [MSL sections 5.2 and 6.13.17](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
+
 A stream has its own command queue, shared-event timeline and submit mutex.
 Enqueue records event waits, builds fence waits/updates from command
 resource dependencies, encodes each command and signals a new timeline value.
@@ -248,6 +255,21 @@ Static triangle and instance acceleration structures support compute ray queries
 when the device exposes the required features; see
 [ray-tracing contracts](runtime.md#native-ray-tracing).
 There is no bindless API or on-disk Vulkan shader cache.
+
+Buffer and texture parameters may bind the same resource through different
+arguments. Their SPIR-V declarations carry `Aliased`; a read-only parameter
+receives `NonWritable` only when the module has no writable parameter of that
+resource kind. Uniforms and internal metadata remain read-only allocations.
+This preserves snapshot order around stores and atomic operations without
+forcing every ordinary access to be coherent. The tests cover both aliasing
+and independent bindings, pipeline reuse, and local/IR optimization switches.
+See [SPIR-V's aliasing rules](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html#_aliasing).
+
+Runes uses range reduction for strict `acos`, with Taylor
+coefficients through degree 15. It evaluates `asin` only on
+[0, 1/2] and uses `2*asin(sqrt((1-abs(x))/2))` near the endpoints. The default
+path is checked against a host double reference on a dense grid and adjacent
+FP32 endpoint/branch values; fast math retains native `Acos`.
 
 ### Immutable local bindings
 

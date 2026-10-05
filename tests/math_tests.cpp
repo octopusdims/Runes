@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 using namespace runes;
 namespace {
@@ -416,6 +417,60 @@ void scalar_values(Device &device) {
 }
 
 template<typename V>
+void acos_accuracy(Device &device) {
+    constexpr auto lanes = ir::type_of<V>().lanes;
+    std::vector<float> samples;
+    for (int i = -16384; i <= 16384; ++i) samples.push_back(static_cast<float>(i) / 16384.f);
+    for (const auto boundary : {-1.f, -.5f, 0.f, .5f, 1.f}) {
+        for (const auto direction : {-1.f, 1.f}) {
+            const auto adjacent = std::nextafter(boundary, direction);
+            if (adjacent >= -1.f && adjacent <= 1.f) samples.push_back(adjacent);
+        }
+    }
+    samples.push_back(-0.f);
+    std::vector<V> packed((samples.size() + lanes - 1) / lanes);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        if constexpr (lanes == 1) packed[i] = samples[i];
+        else packed[i / lanes][i % lanes] = samples[i];
+    }
+    Kernel1D kernel = [](BufferRead<V> input, BufferWrite<V> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, acos(input.read(i)));
+    };
+#ifdef RUNES_TEST_VULKAN
+    const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto fast = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
+    check(strict.assembly.find(" Acos ") == std::string::npos &&
+          strict.assembly.find("NoContraction") != std::string::npos &&
+          fast.assembly.find(" Acos ") != std::string::npos,
+          "acos did not select the requested strict/native lowering");
+#endif
+    auto input = require(device.create_buffer<V>(std::span{packed}));
+    auto output = device.create_buffer<V>(packed.size());
+    double maximum_error = 0.;
+    for (const bool optimize : {false, true}) {
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(packed.size()), 64u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const float actual = [&] {
+                if constexpr (lanes == 1) return values[i];
+                else return values[i / lanes][i % lanes];
+            }();
+            const double expected = std::acos(static_cast<double>(samples[i]));
+            const auto error = std::abs(static_cast<double>(actual) - expected);
+            maximum_error = std::max(maximum_error, error);
+            check(std::isfinite(actual) && error <= 2e-6 * std::abs(expected),
+                  "acos exceeded the double-reference error bound near an endpoint or across its domain");
+        }
+    }
+    std::cout << "acos lanes=" << static_cast<unsigned>(lanes) << " samples=" << samples.size()
+              << " max_abs_error=" << maximum_error << '\n';
+}
+
+template<typename V>
 void vector_math(Device &device, const std::array<V, 2> &inputs) {
     Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
         const auto i = dispatch_id().x;
@@ -551,6 +606,10 @@ int main(int argc, char **argv) {
         composed_vectors<float4>(*device);
         composed_contracts(*device);
         scalar_values(*device);
+        acos_accuracy<float>(*device);
+        acos_accuracy<float2>(*device);
+        acos_accuracy<float3>(*device);
+        acos_accuracy<float4>(*device);
         fused_values<float>(*device);
         fused_values<float2>(*device);
         fused_values<float3>(*device);

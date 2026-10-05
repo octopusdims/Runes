@@ -1,4 +1,5 @@
 #include "metal_command_encoder.hpp"
+#include "metal_compiler.hpp"
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing/resource.hpp"
 #endif
@@ -16,6 +17,11 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
     }
     if (const auto *command = std::get_if<detail::DispatchCommand>(&recorded)) {
         auto pipeline = std::dynamic_pointer_cast<MetalPipeline>(command->pipeline);
+        if (pipeline) {
+            auto specialized = specialize_aliases(pipeline, command->bindings);
+            if (!specialized) return std::unexpected(specialized.error());
+            pipeline = std::move(*specialized);
+        }
         if (!pipeline || command->threadgroup.volume() > pipeline->state.maxTotalThreadsPerThreadgroup) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "invalid Metal pipeline or threadgroup size"});

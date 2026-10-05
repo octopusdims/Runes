@@ -15,7 +15,15 @@ struct MslArtifact {
     bool uses_float_atomic_add{false};
 };
 
+struct MslOptions {
+    // Device pointers in separate Metal kernel arguments cannot overlap.
+    // Place resources in one argument buffer when overlapping bindings are used.
+    bool force_argument_buffer{false};
+};
+
 [[nodiscard]] std::expected<MslArtifact, Error> compile_msl(const ir::Function &function);
+[[nodiscard]] std::expected<MslArtifact, Error> compile_msl(const ir::Function &function,
+                                                         MslOptions options);
 
 [[nodiscard]] std::expected<std::string, Error> generate_msl(const ir::Function &function);
 

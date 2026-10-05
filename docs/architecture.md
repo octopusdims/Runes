@@ -344,7 +344,8 @@ does not replay host definitions or implicitly bind captured resources.
 `metadata_buffer_slot` identifies the extra runtime parameter block.
 `msl_binding_layout` normally assigns separate buffer, texture and sampler
 namespaces; uniforms and acceleration structures occupy buffer slots. Compute
-entries exceeding 29 buffer slots, 31 textures or 16 samplers instead set
+entries exceeding 29 buffer slots, 31 textures or 16 samplers, and calls using
+`compile_msl(function, {.force_argument_buffer = true})`, instead set
 `uses_argument_buffer`: each parameter's slot becomes its `[[id(N)]]` within
 `RunesArguments`, bound at `[[buffer(0)]]`, with metadata at `[[buffer(1)]]`.
 The backend consumes the layout returned with that exact source instead of
@@ -356,8 +357,16 @@ preserving host layouts and updates. Each dispatch creates its own argument
 encoder and storage, and declares indirectly accessed resources with
 `useResource`, including root and child acceleration structures. Metadata larger
 than `setBytes`' 4 KiB limit uses a buffer allocation. Native execution of the
-overflow path requires Tier 2 argument buffers; smaller compute kernels retain
-their direct bindings. Graphics binding limits remain stage-specific.
+argument-buffer path requires Tier 2 support. Smaller compute kernels retain
+direct bindings when their buffer arguments do not overlap. At encoding time,
+Metal specializes overlapping buffer bindings into the argument-buffer ABI,
+because separate device-pointer kernel arguments cannot overlap in MSL.
+Texture aliases combine their access modes, and read/write texture stores emit
+`fence()` for subsequent reads by the same thread. Variants are cached by the
+binding equality pattern, with no resource addresses in the key; normal,
+independent bindings continue to use the original pipeline. Sampling through
+a writable texture alias is rejected by the existing sampled-access contract.
+Graphics binding limits remain stage-specific.
 
 Compute lowering emits typed operations, structured statements, explicit
 resource parameters and metadata use. Sampled textures use an MSL sampling

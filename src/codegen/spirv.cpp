@@ -1,4 +1,5 @@
 #include <runes/codegen/spirv.hpp>
+#include <bit>
 #include "../ir/evaluation_cache.hpp"
 #include "../ir/uniformity.hpp"
 #include <spirv-tools/libspirv.hpp>
@@ -393,6 +394,30 @@ class Generator {
             t.scalar = S::u32;
         return t;
     }
+    std::string accurate_acos(T t, const std::string &x) {
+        const auto fp = [&](float c) { return constant(std::bit_cast<std::uint32_t>(c), t); };
+        const auto add = [&](const std::string &a, const std::string &b) { return value("OpFAdd", t, a + ' ' + b); };
+        const auto sub = [&](const std::string &a, const std::string &b) { return value("OpFSub", t, a + ' ' + b); };
+        const auto mul = [&](const std::string &a, const std::string &b) { return value("OpFMul", t, a + ' ' + b); };
+        const T condition{S::bool_, t.lanes};
+        const auto magnitude = value("OpExtInst", t, "%glsl FAbs " + x);
+        const auto complement = value("OpFOrdGreaterThan", condition, magnitude + ' ' + fp(.5f));
+        const auto root = value("OpExtInst", t, "%glsl Sqrt " + mul(fp(.5f), sub(fp(1.f), magnitude)));
+        const auto reduced = value("OpSelect", t, complement + ' ' + root + ' ' + magnitude);
+        const auto squared = mul(reduced, reduced);
+        // asin Taylor coefficients through x^15. Range reduction confines
+        // the polynomial argument to [0, 1/2], including both acos endpoints.
+        constexpr std::array coefficients{1.f / 6.f, 3.f / 40.f, 5.f / 112.f,
+            35.f / 1152.f, 63.f / 2816.f, 231.f / 13312.f, 143.f / 10240.f};
+        auto polynomial = fp(coefficients.back());
+        for (std::size_t i = coefficients.size() - 1; i > 0; --i)
+            polynomial = add(mul(polynomial, squared), fp(coefficients[i - 1]));
+        const auto asin = add(reduced, mul(mul(reduced, squared), polynomial));
+        const auto positive = value("OpSelect", t, complement + ' ' + mul(fp(2.f), asin) + ' ' +
+            sub(fp(1.57079632679489661923f), asin));
+        const auto negative = value("OpFOrdLessThan", condition, x + ' ' + fp(0.f));
+        return value("OpSelect", t, negative + ' ' + sub(fp(3.14159265358979323846f), positive) + ' ' + positive);
+    }
     std::string expression(ir::NodeId id_) {
         return expression_cache.evaluate(id_, [&] { return emit_expression(id_); });
     }
@@ -435,6 +460,8 @@ class Generator {
                 return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
             }
             uses_math = true;
+            if (n.intrinsic == ir::IntrinsicOp::acos && !options.fast_math)
+                return accurate_acos(n.type, x);
             constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos", "Exp", "", "Pow", "Exp2", "Log2", "Fma"};
             std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
             for (unsigned i = 1; i < ir::intrinsic_arity(n.intrinsic); ++i) {
@@ -870,6 +897,12 @@ class Generator {
                            "OpDecorate %floats_block Block\n";
         }
         artifact.descriptor_set = f.entry == ir::EntryKind::fragment ? 1 : 0;
+        const bool writable_buffers = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
+            return p.kind == ir::ParameterKind::buffer && p.access != ir::Access::read;
+        });
+        const bool writable_textures = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
+            return p.kind == ir::ParameterKind::texture && p.access != ir::Access::read;
+        });
         for (unsigned k = 0; k < f.parameters.size(); ++k) {
             auto &p = f.parameters[k];
             auto kind = SpirvResourceKind::storage_buffer;
@@ -890,6 +923,10 @@ class Generator {
             }
             auto n = "%arg" + std::to_string(k);
             resource(n, kind, k, float_atomic_buffers[k]);
+            // Runtime bindings may use the same allocation for different parameters.
+            // GLSL450 otherwise permits the consumer to assume distinct storage.
+            if (p.kind == ir::ParameterKind::buffer || p.kind == ir::ParameterKind::texture)
+                annotations << "OpDecorate " << n << " Aliased\n";
             args.push_back(n);
             image_types.push_back(kind == SpirvResourceKind::sampled_image ? "%texture_sampled"
                                                                            : "%texture_storage");
@@ -897,8 +934,15 @@ class Generator {
             artifact.parameters.push_back(
                 {k, kind, p.element_type, p.access, p.element_type.storage_scalar_count() * scalar_bytes,
                  p.element_type.column_stride() * scalar_bytes, p.element_type.is_bool()});
+            // NonWritable describes the backing memory for the whole module,
+            // not just stores through this parameter. A write via an alias
+            // invalidates it. Uniforms and metadata have separate allocations.
+            const bool readonly_memory = p.kind == ir::ParameterKind::uniform ||
+                (p.access == ir::Access::read &&
+                 ((p.kind == ir::ParameterKind::buffer && !writable_buffers) ||
+                  (p.kind == ir::ParameterKind::texture && !writable_textures)));
             if ((kind == SpirvResourceKind::storage_buffer || kind == SpirvResourceKind::storage_image) &&
-                (p.kind == ir::ParameterKind::uniform || p.access == ir::Access::read))
+                readonly_memory)
                 annotations << "OpDecorate " << n << " NonWritable\n";
         }
         artifact.metadata_binding = static_cast<std::uint32_t>(f.parameters.size());

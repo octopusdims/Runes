@@ -105,6 +105,12 @@ private:
                     _out << "arg" << statement.index << ".write("
                          << expression(statement.operands[1]) << ", "
                          << expression(statement.operands[0]) << ");\n";
+                    // Make this thread's writes visible to its later reads,
+                    // including reads through another binding of this texture.
+                    if (_function.parameters[statement.index].access == ir::Access::read_write) {
+                        indent(depth);
+                        _out << "arg" << statement.index << ".fence();\n";
+                    }
                     break;
                 case ir::StatementKind::private_write:
                     indent(depth);
@@ -332,6 +338,15 @@ public:
 } // namespace
 
 std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &function) {
+    return msl_binding_layout(function, false);
+}
+
+std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &function,
+                                                    bool force_argument_buffer) {
+    if (force_argument_buffer && function.entry != ir::EntryKind::compute) {
+        return std::unexpected(Error{.code = ErrorCode::unsupported,
+            .message = "MSL argument-buffer specialization requires a compute entry"});
+    }
     BindingLayout layout;
     std::uint32_t buffer = function.entry == ir::EntryKind::vertex ? 1u : 0u;
     std::uint32_t texture = 0;
@@ -347,7 +362,7 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
         layout.parameters.push_back({parameter.kind, slot++});
     }
     layout.metadata_buffer_slot = function.entry == ir::EntryKind::compute ? buffer : 30;
-    if (buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) ||
+    if (force_argument_buffer || buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) ||
         texture > 31u || sampler > 16u ||
         (function.entry != ir::EntryKind::compute && function.parameters.size() > 32u)) {
         if (function.entry == ir::EntryKind::compute) {
@@ -365,6 +380,10 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
 }
 
 std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) {
+    return compile_msl(function, {});
+}
+
+std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslOptions options) {
     if (function.entry != ir::EntryKind::compute) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "this MSL entry generator currently accepts compute kernels"});
@@ -390,7 +409,7 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) {
             });
         }
     }
-    auto layout = msl_binding_layout(function);
+    auto layout = msl_binding_layout(function, options.force_argument_buffer);
     if (!layout) { return std::unexpected(layout.error()); }
     auto generator = Generator{function, *layout};
     auto source = generator.run();

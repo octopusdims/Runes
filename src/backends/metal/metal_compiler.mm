@@ -1,4 +1,5 @@
 #include "metal_compiler.hpp"
+#include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/compute/features.hpp>
@@ -8,7 +9,8 @@ namespace runes::metal {
 
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> device,
-                       std::shared_ptr<const ir::Function> function, CompileOptions options) {
+                       std::shared_ptr<const ir::Function> function, CompileOptions options,
+                       bool force_argument_buffer) {
     @autoreleasepool {
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
             if (options.initial_threadgroup.volume() > state.maxTotalThreadsPerThreadgroup) {
@@ -23,7 +25,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                 .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
-        auto key = ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math);
+        const auto key = std::pair{
+            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math),
+            force_argument_buffer};
         if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
             std::scoped_lock lock{_cache_mutex};
@@ -37,7 +41,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             }
         }
 
-        auto artifact = codegen::compile_msl(*function);
+        auto artifact = codegen::compile_msl(*function, {.force_argument_buffer = force_argument_buffer});
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
@@ -55,7 +59,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (artifact->bindings.uses_argument_buffer &&
             device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
             return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "compute resources exceed direct Metal bindings and require Tier 2 argument buffers"});
+                .message = "Metal compute argument buffers require Tier 2 support"});
         }
         auto *source = &artifact->source;
         NSString *source_string = [[NSString alloc] initWithBytes:source->data()
@@ -129,12 +133,79 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             pipeline->argument_function = metal_function;
         }
         pipeline->state = state;
+        pipeline->compile_options = options;
+        pipeline->compile_options.diagnostics = nullptr;
         {
             std::scoped_lock lock{_cache_mutex};
             _cache[key] = pipeline;
         }
         return pipeline;
     }
+}
+
+std::expected<std::shared_ptr<MetalPipeline>, Error>
+specialize_aliases(std::shared_ptr<MetalPipeline> pipeline,
+                  std::span<const detail::ResourceBinding> bindings) {
+    const auto &parameters = pipeline->function->parameters;
+    if (bindings.size() != parameters.size()) return std::unexpected(Error{
+        .code = ErrorCode::invalid_binding, .message = "Metal alias bindings do not match the pipeline"});
+    const auto same_resource = [&](std::size_t i, std::size_t j) {
+        if (parameters[i].kind != parameters[j].kind) return false;
+        if (parameters[i].kind == ir::ParameterKind::buffer)
+            return bindings[i].buffer->native_handle() == bindings[j].buffer->native_handle();
+        if (parameters[i].kind == ir::ParameterKind::texture)
+            return bindings[i].texture->native_handle() == bindings[j].texture->native_handle();
+        return false;
+    };
+    bool buffer_alias = false;
+    bool texture_alias = false;
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+            if (!same_resource(i, j)) continue;
+            buffer_alias |= parameters[i].kind == ir::ParameterKind::buffer &&
+                            !pipeline->binding_layout.uses_argument_buffer;
+            texture_alias |= parameters[i].kind == ir::ParameterKind::texture &&
+                             parameters[i].access != parameters[j].access;
+        }
+    }
+    if (!buffer_alias && !texture_alias) return pipeline;
+
+    // Key by the equality pattern, never by resource addresses: the same
+    // variant can be rebound safely to other allocations and used by streams.
+    std::vector<std::uint32_t> groups(parameters.size());
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+        groups[i] = static_cast<std::uint32_t>(i);
+        for (std::size_t j = 0; j < i; ++j) {
+            if (!same_resource(i, j)) continue;
+            groups[i] = groups[j];
+            break;
+        }
+    }
+    std::scoped_lock lock{pipeline->alias_mutex};
+    if (const auto found = pipeline->alias_variants.find(groups);
+        found != pipeline->alias_variants.end()) return found->second;
+    auto function = std::make_shared<ir::Function>(*pipeline->function);
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+        if (parameters[i].kind == ir::ParameterKind::texture) {
+            auto &access = function->parameters[groups[i]].access;
+            if (access != parameters[i].access) access = ir::Access::read_write;
+        }
+    }
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+        if (parameters[i].kind == ir::ParameterKind::texture)
+            function->parameters[i].access = function->parameters[groups[i]].access;
+    }
+    auto device = std::dynamic_pointer_cast<MetalDevice>(pipeline->owner);
+    if (!device) return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+        .message = "Metal alias specialization requires the owning Metal device"});
+    auto compiled = device->compile_alias_variant(std::move(function), pipeline->compile_options,
+        pipeline->binding_layout.uses_argument_buffer || buffer_alias);
+    if (!compiled) return std::unexpected(compiled.error());
+    auto variant = std::static_pointer_cast<MetalPipeline>(*compiled);
+    variant->requires_full_threadgroups.store(
+        pipeline->requires_full_threadgroups.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    pipeline->alias_variants.emplace(std::move(groups), variant);
+    return variant;
 }
 
 } // namespace runes::metal

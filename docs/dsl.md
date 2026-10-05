@@ -153,6 +153,15 @@ Results near underflow follow backend subnormal rules. Transcendentals follow ba
 rules, so compare numerical results with a tolerance. `isfinite` explicitly
 classifies infinities and NaNs as false.
 
+For Vulkan FP32 `acos`, `fast_math=false` selects a range-reduced polynomial
+implementation that avoids cancellation near +1. Scalar and vector inputs use
+the same formula. `fast_math=true` selects the native `GLSL.std.450 Acos`
+instruction, whose accuracy follows
+[Vulkan's instruction precision table](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-op-prec).
+This improves the default path's accuracy; it is not a correctly rounded
+transcendental or a bitwise equality guarantee across devices. Other native
+transcendentals retain their backend accuracy rules.
+
 The same header provides composed f32 operations `min`, `max`, `abs`, `clamp`,
 `splat<N>`, `scale`, `dot` and `cross`. Scalar/vector shapes must match;
 matrices and DSL integers are rejected. `min/max` accept a matching host value

@@ -1,9 +1,14 @@
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
+#ifdef RUNES_TEST_VULKAN
+#include <runes/codegen/spirv.hpp>
+#endif
 
 #include <array>
+#include <future>
 #include <iostream>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -45,6 +50,11 @@ void codegen_boundaries() {
         const auto direct = require(codegen::compile_msl(resources(kind, limit)));
         check(!direct.bindings.uses_argument_buffer && direct.source.find("[[id(") == std::string::npos,
               "small compute kernels changed their direct binding ABI");
+        const auto forced = require(codegen::compile_msl(resources(kind, 2u),
+                                                       {.force_argument_buffer = true}));
+        check(forced.bindings.uses_argument_buffer && forced.bindings.metadata_buffer_slot == 1u &&
+              forced.source.find("arg1 [[id(1)]]") != std::string::npos,
+              "alias specialization did not use the requested argument-buffer ABI");
         for (const auto count : {limit + 1u, 64u}) {
             const auto packed = require(codegen::compile_msl(resources(kind, count)));
             check(packed.bindings.uses_argument_buffer &&
@@ -63,6 +73,171 @@ void codegen_boundaries() {
     graphics.entry = ir::EntryKind::fragment;
     graphics.dimensions = 0;
     check(!codegen::msl_binding_layout(graphics), "graphics overflow unexpectedly changed its ABI");
+    check(!codegen::msl_binding_layout(graphics, true),
+          "compute alias specialization changed the graphics binding ABI");
+}
+
+#ifdef RUNES_TEST_VULKAN
+bool resource_decoration(const std::string &assembly, U32 binding, const char *decoration) {
+    std::istringstream lines{assembly};
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.ends_with(" Binding " + std::to_string(binding))) continue;
+        const auto start = line.find('%');
+        const auto id = line.substr(start, line.find(' ', start) - start);
+        return assembly.find("OpDecorate " + id + ' ' + decoration + '\n') != std::string::npos;
+    }
+    throw std::runtime_error{"SPIR-V resource binding was not emitted"};
+}
+
+void alias_decorations() {
+    for (const auto kind : {ir::ParameterKind::buffer, ir::ParameterKind::texture}) {
+        auto function = resources(kind, 2u);
+        const auto readonly = require(codegen::compile_spirv(function));
+        for (U32 i = 0; i < 2; ++i) {
+            check(resource_decoration(readonly.assembly, i, "Aliased") &&
+                  resource_decoration(readonly.assembly, i, "NonWritable"),
+                  "read-only resources lost their alias or read-only contract");
+        }
+        function.parameters[1].access = ir::Access::read_write;
+        function.parameters.push_back({.name = "uniform", .kind = ir::ParameterKind::uniform,
+                                       .element_type = ir::type_of<U32>()});
+        const auto writable = require(codegen::compile_spirv(function));
+        for (U32 i = 0; i < 2; ++i) {
+            check(resource_decoration(writable.assembly, i, "Aliased") &&
+                  !resource_decoration(writable.assembly, i, "NonWritable"),
+                  "potentially modified alias was declared immutable");
+        }
+        check(resource_decoration(writable.assembly, 2u, "NonWritable") &&
+              !resource_decoration(writable.assembly, 2u, "Aliased") &&
+              resource_decoration(writable.assembly, writable.metadata_binding, "NonWritable"),
+              "uniform/metadata allocations lost their read-only contract");
+    }
+}
+#endif
+
+void buffer_alias_snapshots(Device &device) {
+    Kernel1D kernel = [](BufferRead<U32> input, BufferReadWrite<U32> memory, BufferWrite<U32> output) {
+        const auto i = dispatch_id().x;
+        const auto before = input.read(i);
+        memory.write(i, before + 3u);
+        const auto after_store = input.read(i);
+        const auto previous = memory.atomic_fetch_add(i, 5u);
+        const auto after_atomic = input.read(i);
+        output.write(i * 4u, before);
+        output.write(i * 4u + 1u, after_store);
+        output.write(i * 4u + 2u, previous);
+        output.write(i * 4u + 3u, after_atomic);
+    };
+    std::vector<U32> initial(19);
+    for (U32 i = 0; i < initial.size(); ++i) initial[i] = i + 101u;
+    for (const bool optimize : {false, true}) {
+        for (const bool immutable : {false, true}) {
+            auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize,
+                .spirv_immutable_locals = immutable}));
+            auto input = require(device.create_buffer<U32>(std::span{initial}));
+            auto memory = device.create_buffer<U32>(initial.size());
+            auto aliased_output = device.create_buffer<U32>(initial.size() * 4u);
+            auto distinct_output = device.create_buffer<U32>(initial.size() * 4u);
+            CommandEncoder commands;
+            require(commands.dispatch(pipeline(input, input, aliased_output), 19u, 4u));
+            // Rebind the same pipeline to independent storage within one submission.
+            require(commands.dispatch(pipeline(input, memory, distinct_output), 19u, 4u));
+            require(require(device.submit(std::move(commands))).wait());
+            const auto aliased = require(aliased_output.download());
+            const auto distinct = require(distinct_output.download());
+            const auto updated_input = require(input.download());
+            const auto updated_memory = require(memory.download());
+            for (U32 i = 0; i < initial.size(); ++i) {
+                const std::array expected_alias{initial[i], initial[i] + 3u, initial[i] + 3u, initial[i] + 8u};
+                const std::array expected_distinct{initial[i] + 8u, initial[i] + 8u,
+                                                   initial[i] + 11u, initial[i] + 8u};
+                for (U32 field = 0; field < 4; ++field) {
+                    check(aliased[i * 4u + field] == expected_alias[field],
+                          "buffer alias snapshot crossed a store or atomic effect");
+                    check(distinct[i * 4u + field] == expected_distinct[field],
+                          "independent binding retained a previous alias");
+                }
+                check(updated_input[i] == initial[i] + 8u && updated_memory[i] == initial[i] + 16u,
+                      "alias stores or atomics did not execute exactly once");
+            }
+        }
+    }
+}
+
+void texture_alias_snapshots(Device &device) {
+    Kernel1D kernel = [](TextureRead<float4> input, TextureWrite<float4> memory, BufferWrite<float4> output) {
+        const auto before = input.read(uint2{0, 0});
+        memory.write(uint2{0, 0}, before + float4{1, 2, 3, 4});
+        output.write(0u, before);
+        output.write(1u, input.read(uint2{0, 0}));
+    };
+    const std::array initial{float4{11, 13, 17, 19}};
+    for (const bool optimize : {false, true}) {
+        auto input = device.create_texture2d<float4>(1u, 1u);
+        require(input.upload(std::span{initial}));
+        auto output = device.create_buffer<float4>(2u);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, input, output), 1u, 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(output.download()) == std::vector<float4>{initial[0], float4{12, 15, 20, 23}},
+              "texture alias snapshot crossed a store");
+    }
+    Kernel1D inplace = [](TextureReadWrite<float4> memory, BufferWrite<float4> output) {
+        const auto before = memory.read(uint2{0, 0});
+        memory.write(uint2{0, 0}, before + float4{1, 2, 3, 4});
+        output.write(0u, before);
+        output.write(1u, memory.read(uint2{0, 0}));
+    };
+    check(require(codegen::compile_msl(inplace.ir_function())).source.find(".fence();") != std::string::npos,
+          "read/write texture lowering omitted same-thread synchronization");
+    auto input = device.create_texture2d<float4>(1u, 1u);
+    require(input.upload(std::span{initial}));
+    auto output = device.create_buffer<float4>(2u);
+    auto pipeline = require(device.compile(inplace));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, output), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()) == std::vector<float4>{initial[0], float4{12, 15, 20, 23}},
+          "read/write texture did not observe its own store");
+}
+
+void concurrent_alias_bindings(Device &device) {
+    Kernel1D kernel = [](BufferRead<U32> input, BufferWrite<U32> left,
+                         BufferWrite<U32> right, BufferWrite<U32> output) {
+        const auto i = dispatch_id().x;
+        const auto before = input.read(i);
+        left.write(i, before + 3u);
+        const auto middle = input.read(i);
+        right.write(i, middle + 5u);
+        output.write(i * 3u, before);
+        output.write(i * 3u + 1u, middle);
+        output.write(i * 3u + 2u, input.read(i));
+    };
+    auto pipeline = require(device.compile(kernel));
+    const std::array streams{require(device.create_stream()), require(device.create_stream())};
+    std::vector<std::future<void>> jobs;
+    for (U32 job = 0; job < 6; ++job) {
+        jobs.push_back(std::async(std::launch::async, [&, job] {
+            std::vector<U32> initial(19u, 101u + job);
+            auto input = require(device.create_buffer<U32>(std::span{initial}));
+            auto independent = device.create_buffer<U32>(initial.size());
+            auto output = device.create_buffer<U32>(initial.size() * 3u);
+            const bool alias_left = job % 2u == 0u;
+            CommandEncoder commands;
+            require(commands.dispatch(pipeline(input, alias_left ? input : independent,
+                alias_left ? independent : input, output), 19u, 4u));
+            require(require(streams[job % streams.size()].submit(std::move(commands))).wait());
+            const auto actual = require(output.download());
+            for (U32 i = 0; i < initial.size(); ++i) {
+                check(actual[i * 3u] == initial[i] &&
+                      actual[i * 3u + 1u] == initial[i] + (alias_left ? 3u : 0u) &&
+                      actual[i * 3u + 2u] == initial[i] + (alias_left ? 3u : 5u),
+                      "concurrent alias variants mixed their bindings or resource state");
+            }
+        }));
+    }
+    for (auto &job : jobs) job.get();
 }
 
 void dispatch_raw(Device &device, std::shared_ptr<detail::PipelineImpl> pipeline,
@@ -83,7 +258,7 @@ bool unused_arguments(Device &device) {
         std::make_shared<const ir::Function>(resources(ir::ParameterKind::buffer, 34u)), {});
     if (!compiled && device.implementation()->kind() == detail::BackendKind::metal &&
         compiled.error().code == ErrorCode::unsupported && compiled.error().message ==
-            "compute resources exceed direct Metal bindings and require Tier 2 argument buffers") {
+            "Metal compute argument buffers require Tier 2 support") {
         std::cerr << compiled.error().describe() << '\n';
         return false;
     }
@@ -256,11 +431,17 @@ void textures_and_samplers(Device &device) {
 int main(int argc, char **argv) {
     try {
         codegen_boundaries();
+#ifdef RUNES_TEST_VULKAN
+        alias_decorations();
+#endif
         auto selected = tests::create_device(argc > 1 ? argv[1] : "");
         if (!selected) {
             std::cerr << selected.error().describe() << '\n';
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        buffer_alias_snapshots(*selected);
+        texture_alias_snapshots(*selected);
+        concurrent_alias_bindings(*selected);
         if (!unused_arguments(*selected)) { return 77; }
         buffers_and_uniforms(*selected);
         textures_and_samplers(*selected);

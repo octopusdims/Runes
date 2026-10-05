@@ -5,6 +5,8 @@
 #include <runes/runtime/rhi/pipeline.hpp>
 #include <runes/runtime/rhi/resource.hpp>
 #include <runes/runtime/rhi/completion.hpp>
+#include <map>
+#include <mutex>
 
 namespace runes::metal {
 
@@ -20,6 +22,11 @@ class MetalPipeline final : public detail::PipelineImpl {
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLFunction> argument_function{nil};
     __strong id<MTLComputePipelineState> state{nil};
+    CompileOptions compile_options;
+    // Variants retain only their device, not the original pipeline. Each
+    // pipeline owns its immutable variants until its last dispatch completes.
+    std::mutex alias_mutex;
+    std::map<std::vector<std::uint32_t>, std::shared_ptr<MetalPipeline>> alias_variants;
 };
 
 class MetalBuffer final : public detail::BufferState {
