@@ -48,10 +48,13 @@ void Completion::finish(std::expected<void, Error> result, std::optional<double>
         std::size_t remaining;
         std::expected<void, Error> result;
     };
+    // Finished events must not retain the entire history of a queued loop.
+    // Pending upstream callbacks retain this completion until the join publishes.
+    auto upstream = std::move(dependencies);
     auto join = std::make_shared<Join>();
-    join->remaining = dependencies.size();
+    join->remaining = upstream.size();
     join->result = std::move(result);
-    for (const auto &dependency : dependencies) {
+    for (const auto &dependency : upstream) {
         dependency->on_complete([self = shared_from_this(), join, gpu_ms](auto status) {
             std::unique_lock lock{join->mutex};
             if (!status && join->result) {

@@ -30,6 +30,15 @@ void require(std::expected<void, Error> value) {
 }
 
 void completion_contract() {
+    auto producer = std::make_shared<detail::Completion>();
+    std::weak_ptr<detail::Completion> previous = producer;
+    auto consumer = std::make_shared<detail::Completion>();
+    consumer->dependencies.push_back(producer);
+    consumer->finish();
+    check(!consumer->ready(), "dependency join published before its producer");
+    producer->finish(); producer.reset();
+    require(consumer->wait());
+    check(previous.expired(), "finished event retains an upstream completion chain");
     auto state = std::make_shared<detail::Completion>();
     int callbacks = 0;
     state->on_complete([&](auto result) {
