@@ -266,6 +266,12 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
         return fail(invalid("cannot submit to an invalid stream"));
     }
     try {
+        std::lock_guard ordering_lock{stream->ordering_mutex};
+        const bool explicit_wait = commands.commands.empty() && !commands.waits.empty();
+        for (const auto &wait : stream->pending_waits)
+            if (std::find(commands.waits.begin(), commands.waits.end(), wait) == commands.waits.end())
+                commands.waits.push_back(wait);
+        const auto waits = commands.waits;
         commands.usages.clear();
         for (const auto &command : commands.commands) {
             commands.usages.emplace_back(command_usages(command));
@@ -278,6 +284,8 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
         if (!completion) {
             return fail(completion.error());
         }
+        if (explicit_wait) stream->pending_waits = waits;
+        else stream->pending_waits.clear();
         attach(*completion);
         return completion;
     } catch (const std::exception &error) {

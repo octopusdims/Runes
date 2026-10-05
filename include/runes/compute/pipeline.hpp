@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include <runes/compute/kernel.hpp>
+#include <runes/compute/recorded_kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/runtime/detail/binding.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
@@ -25,6 +26,31 @@ private:
     template<unsigned, typename>
     friend class ComputePipeline;
     friend class CommandEncoder;
+    friend class RecordedPipeline;
+};
+
+class RecordedPipeline {
+    std::shared_ptr<detail::PipelineImpl> _impl;
+    std::vector<ir::CapturedResource> _captures;
+    std::size_t _explicit_count{};
+    RecordedPipeline(std::shared_ptr<detail::PipelineImpl> impl,
+                     std::vector<ir::CapturedResource> captures, std::size_t count)
+        : _impl{std::move(impl)}, _captures{std::move(captures)}, _explicit_count{count} {}
+    friend class Device;
+
+public:
+    RecordedPipeline() = default;
+    [[nodiscard]] std::expected<BoundKernel, Error>
+    bind(std::span<const detail::ResourceBinding> bindings) const {
+        if (!_impl || bindings.size() != _explicit_count)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "recorded pipeline resource count does not match its signature"});
+        return BoundKernel{_impl, detail::merge_captured_bindings(
+            std::vector<detail::ResourceBinding>{bindings.begin(), bindings.end()}, _captures)};
+    }
+    [[nodiscard]] std::string_view generated_source() const noexcept {
+        return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
+    }
 };
 
 template<unsigned Dimensions, typename ParameterTuple>

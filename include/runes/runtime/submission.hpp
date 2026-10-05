@@ -10,7 +10,7 @@
 
 namespace runes {
 
-namespace detail { struct InteropAccess; }
+namespace detail { struct InteropAccess; class CompletionSource; }
 
 class Submission {
 private:
@@ -20,6 +20,7 @@ private:
     friend class Device;
     friend class Stream;
     friend struct detail::InteropAccess;
+    friend class detail::CompletionSource;
 
 public:
     Submission() = default;

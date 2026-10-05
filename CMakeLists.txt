@@ -26,6 +26,8 @@ add_library(runes_core
     src/ir/validation.cpp
     src/ir/recorded_function.cpp
     src/ir/pipeline.cpp
+    src/ir/tile.cpp
+    src/ir/tile_native.cpp
     src/dsl/builder.cpp)
 add_library(Runes::Core ALIAS runes_core)
 target_compile_features(runes_core PUBLIC cxx_std_23)

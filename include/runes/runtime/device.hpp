@@ -127,6 +127,18 @@ public:
 
     [[nodiscard]] std::expected<Submission, Error> submit(CommandEncoder encoder) const;
 
+    [[nodiscard]] std::expected<RecordedPipeline, Error>
+    compile(const RecordedKernel &kernel, CompileOptions options = {}) const {
+        if (!_impl) return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
+            .message = "cannot compile with an invalid device"});
+        if (auto validation = detail::validate_captures(kernel.captures(),
+                kernel.ir_function(), kernel.parameter_count(), id()); !validation)
+            return std::unexpected(validation.error());
+        auto compiled = _impl->compile(kernel.ir_ptr(), options);
+        if (!compiled) return std::unexpected(compiled.error());
+        return RecordedPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
+    }
+
 private:
     template<unsigned Dimensions, typename Tuple, typename Kernel>
     [[nodiscard]] std::expected<ComputePipeline<Dimensions, Tuple>, Error>
