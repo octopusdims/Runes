@@ -296,7 +296,7 @@ void native_parity() {
     hit.native_pipeline_creation_ms = 17.;
     hit.specialization_cache_hit = false;
     const auto cached=require(device.implementation()->compile(source,{.fast_math=false,.initial_threadgroup={16,1,1},.optimize_ir=true,.diagnostics=&hit}));
-    check(cached==pipelines[1] && hit.backend_cache_lookup && hit.backend_cache_hit,"versioned optimization cache did not reuse pipeline");
+    check(cached==pipelines[1] && hit.backend_cache_lookup && hit.backend_cache_hit,"optimization cache did not reuse pipeline");
     check(hit.specialization_cache_hit == true && !hit.spirv_codegen_and_validation_ms &&
           !hit.native_pipeline_creation_ms, "cache hit incorrectly reused historical compilation timing");
     // A shader-object hit can still require an unseen threadgroup variant.

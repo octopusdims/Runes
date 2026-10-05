@@ -176,9 +176,9 @@ pipeline. Independent MSL emission is described in
 Native code caches use finalized IR and compilation options, including resource
 descriptors but excluding captured handle identities and contents. Each typed
 pipeline retains its own capture bindings even when it shares compiled code
-with another pipeline. Cache identity includes IR preparation semantics; the
-nested-barrier execution change uses preparation version 2 and CPU object ABI
-version 2, preventing reuse of older continuation layouts. See
+with another pipeline. Preparation cache identity includes structural IR and
+optimization options; CPU object identity also includes generated LLVM IR and
+target identity. See
 [CPU cache details](backends.md#llvm-cpu-backend).
 
 ## Command recording

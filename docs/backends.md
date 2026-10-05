@@ -108,10 +108,9 @@ explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
 
 The object cache key contains lowered IR, target triple and CPU features,
-LLVM version, compiler options, optimization policy, IR preparation version and
-the backend ABI. Nested-barrier continuation storage uses CPU ABI version 2;
-the common preparation version is also 2. Old objects are not reused across
-this change, even if preparation leaves a function's structural hash unchanged.
+LLVM version, compiler options and optimization policy. Generated LLVM IR
+includes the target data layout and continuation storage accesses, so changes
+to lowered code or those layouts change the object cache key.
 Loop storage is assigned in stable IR order rather than host-address order.
 Resource addresses are runtime bindings. Entries include a checksum;
 truncated or corrupt entries trigger compilation. Only use a cache directory

@@ -43,6 +43,6 @@ scoped result, so dead-expression removal, copy propagation and expression
 memoization cannot move, duplicate or drop it as ordinary math. MSL lowers it to
 `simd_sum`; SPIR-V uses `OpGroupNonUniformFAdd` with subgroup scope and reduction
 operation. Sum kernels bypass the legacy generated lane-bounds selection;
-runtime validation enforces complete groups at record and submit. Preparation
-version 3 separates these semantics from previous cached pipeline keys. Ordinary
+runtime validation enforces complete groups at record and submit. Subgroup nodes
+and compile options participate in structural cache keys. Ordinary
 MSL kernel signatures gain no subgroup parameters.
