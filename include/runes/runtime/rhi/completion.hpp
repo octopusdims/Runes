@@ -26,6 +26,10 @@ struct Completion : std::enable_shared_from_this<Completion> {
     virtual ~Completion() = default;
 
     void finish(std::expected<void, Error> result = {}, std::optional<double> gpu_ms = {});
+    // Host producers release the native wait point as well as host consumers.
+    virtual void finish_from_host(std::expected<void, Error> result = {}) {
+        finish(std::move(result));
+    }
     void on_complete(CompletionCallback callback) const;
     [[nodiscard]] std::expected<SubmissionProfile, Error> profile() const;
     [[nodiscard]] bool ready() const {

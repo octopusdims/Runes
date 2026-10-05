@@ -126,6 +126,7 @@ namespace {
         case StatementKind::return_: return "return";
         case StatementKind::barrier: return "barrier";
         case StatementKind::expression: return "expression";
+        case StatementKind::tile_dot: return "tile_dot";
     }
     return "unknown";
 }
@@ -153,6 +154,11 @@ std::string dump(const Function &f) {
             << "," << access << '>';
     }
     out << ") {\n";
+    for (std::size_t i=0; i<f.tile_dots.size(); ++i) {
+        const auto &dot=f.tile_dots[i];
+        out << "  tile_dot @" << i << " [" << dot.m << ',' << dot.n << ',' << dot.k
+            << "] group=" << dot.group_size << " fp16=" << dot.fp16_inputs << '\n';
+    }
     for (std::size_t i = 0; i < f.private_allocations.size(); ++i) {
         out << "  private @" << i << " : "
             << f.private_allocations[i].element_type.to_string() << '['
@@ -228,6 +234,7 @@ std::string dump(const Function &f) {
             if (stmt.kind == StatementKind::texture_write) { out << " [arg=" << stmt.index << ']'; }
             if (stmt.kind == StatementKind::private_write) { out << " [private=" << stmt.index << ']'; }
             if (stmt.kind == StatementKind::shared_write) { out << " [shared=" << stmt.index << ']'; }
+            if (stmt.kind == StatementKind::tile_dot) { out << " [dot=" << stmt.index << ']'; }
             if (stmt.kind == StatementKind::set_varying ||
                 stmt.kind == StatementKind::set_color) {
                 out << " [location=" << stmt.index << ']';
@@ -280,6 +287,15 @@ std::uint64_t stable_hash(const Function &f) {
     };
     allocations(f.private_allocations);
     allocations(f.shared_allocations);
+    if (!f.tile_dots.empty()) {
+        integer(std::uint64_t{0x54494c45444f54});
+        integer(static_cast<std::uint64_t>(f.tile_dots.size()));
+        for (const auto &dot : f.tile_dots) {
+            integer(dot.shared_a); integer(dot.shared_b); integer(dot.private_output);
+            integer(dot.m); integer(dot.n); integer(dot.k); integer(dot.group_size);
+            byte(dot.fp16_inputs);
+        }
+    }
 
     integer(static_cast<std::uint64_t>(f.nodes.size()));
     for (const auto &node : f.nodes) {

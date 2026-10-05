@@ -130,6 +130,7 @@ struct VulkanPipeline final : detail::PipelineImpl {
     VkPipelineLayout layout{};
     std::map<std::array<std::uint32_t, 3>, VkPipeline> variants;
     std::mutex mutex;
+    std::uint32_t matrix_subgroup_size{};
     ~VulkanPipeline() override;
     VkPipeline specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics = nullptr);
 };
@@ -176,6 +177,7 @@ class VulkanDevice final : public detail::DeviceImpl {
     std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter f, detail::AddressMode u,
                                                          detail::AddressMode v) override;
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
+    std::expected<std::shared_ptr<detail::Completion>, Error> create_completion_source() override;
 
     std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options) override;
@@ -191,7 +193,7 @@ struct Timeline {
     std::shared_ptr<void> external_owner;
     ~Timeline();
 };
-struct VulkanCompletion final : detail::Completion {
+struct VulkanCompletion : detail::Completion {
     std::shared_ptr<Timeline> timeline;
     std::uint64_t value{};
 };
@@ -277,6 +279,7 @@ class VulkanStream final : public detail::StreamImpl {
   public:
     VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device);
     ~VulkanStream() override;
+    std::expected<void, Error> validate_submission() const override;
     std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList commands) override;
 };
 

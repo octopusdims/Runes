@@ -186,6 +186,7 @@ enum class StatementKind : std::uint8_t {
     return_,
     barrier,
     expression,
+    tile_dot,
 };
 
 struct Statement {
@@ -210,6 +211,15 @@ struct SharedAllocation {
 
 enum class EntryKind : std::uint8_t { compute, vertex, fragment };
 
+// An optional native lowering of a Tile IR dot. The statement's body retains
+// scalar FP32 accumulation for interpreters and unsupported device features.
+// Scalar/vector IR types and their storage contracts remain unchanged.
+struct TileDot {
+    std::uint32_t shared_a{}, shared_b{}, private_output{};
+    std::uint32_t m{}, n{}, k{}, group_size{};
+    bool fp16_inputs{};
+};
+
 struct Function {
     std::string name{"kernel_main"};
     EntryKind entry{EntryKind::compute};
@@ -220,6 +230,7 @@ struct Function {
     std::vector<SharedAllocation> private_allocations;
     std::vector<SharedAllocation> shared_allocations;
     BlockId entry_block{0};
+    std::vector<TileDot> tile_dots;
 
     [[nodiscard]] const Node &node(NodeId id) const;
     [[nodiscard]] Node &node(NodeId id);

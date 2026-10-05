@@ -620,7 +620,8 @@ validate_statement_types(const Function &f, const Statement &statement) {
     const auto structured = statement.kind == StatementKind::if_ ||
                             statement.kind == StatementKind::for_ ||
                             statement.kind == StatementKind::while_ ||
-                            statement.kind == StatementKind::loop;
+                            statement.kind == StatementKind::loop ||
+                            statement.kind == StatementKind::tile_dot;
     if (structured && statement.body == invalid_block) {
         return fail(ErrorCode::invalid_control_flow,
                     "structured control flow is missing its body block");
@@ -630,6 +631,27 @@ validate_statement_types(const Function &f, const Statement &statement) {
         return f.node(statement.operands[index]).type;
     };
     switch (statement.kind) {
+        case StatementKind::tile_dot: {
+            if (f.entry != EntryKind::compute || statement.index >= f.tile_dots.size())
+                return fail(ErrorCode::invalid_program, "tile dot has no valid compute descriptor");
+            const auto &dot = f.tile_dots[statement.index];
+            const auto valid_shared = [&](std::uint32_t id, std::uint64_t count) {
+                return id < f.shared_allocations.size() &&
+                    f.shared_allocations[id].element_type == type_of<float>() &&
+                    f.shared_allocations[id].count >= count;
+            };
+            if (!dot.m || !dot.n || !dot.k || !dot.group_size ||
+                !valid_shared(dot.shared_a, std::uint64_t(dot.m)*dot.k) ||
+                !valid_shared(dot.shared_b, std::uint64_t(dot.k)*dot.n) ||
+                dot.private_output >= f.private_allocations.size() ||
+                f.private_allocations[dot.private_output].element_type != type_of<float>() ||
+                f.private_allocations[dot.private_output].count <
+                    (std::uint64_t(dot.m)*dot.n + dot.group_size-1)/dot.group_size)
+                return fail(ErrorCode::invalid_program, "tile dot descriptor exceeds its storage");
+            if (statement.else_body != invalid_block)
+                return fail(ErrorCode::invalid_control_flow, "tile dot cannot have an alternate body");
+            break;
+        }
         case StatementKind::declare_local:
             if (f.node(statement.operands[0]).kind != NodeKind::local) {
                 return fail(ErrorCode::type_mismatch,
@@ -1064,6 +1086,7 @@ class UniformityValidator {
         bool found = false;
         for (const auto &statement : _function.block(id).statements) {
             found |= statement.kind == StatementKind::barrier ||
+                     statement.kind == StatementKind::tile_dot ||
                      (statement.kind == StatementKind::expression &&
                       is_collective(_function.node(statement.operands[0]).kind)) ||
                      contains_barrier(statement.body) ||
@@ -1144,6 +1167,13 @@ class UniformityValidator {
                             "threadgroup barrier requires provably uniform control flow");
                     }
                     break;
+                case StatementKind::tile_dot: {
+                    if (!result.converged) return fail(statement, "tile dot requires provably uniform control flow");
+                    auto fallback = block(statement.body, result.values, result.converged, loop_has_barrier);
+                    if (!fallback) return std::unexpected(fallback.error());
+                    result.values = std::move(fallback->values);
+                    break;
+                }
                 case StatementKind::break_:
                 case StatementKind::continue_: {
                     const bool is_break = statement.kind == StatementKind::break_;

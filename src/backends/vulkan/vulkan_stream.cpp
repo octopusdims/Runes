@@ -5,6 +5,21 @@
 
 namespace runes::vulkan {
 namespace {
+struct HostCompletion final : VulkanCompletion {
+    std::atomic_bool signaled{false};
+    void finish_from_host(std::expected<void, Error> result) override {
+        if (signaled.exchange(true)) return;
+        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+        signal.semaphore = timeline->semaphore;
+        signal.value = value;
+        auto &n = *timeline->native;
+        if (n.vk.vkSignalSemaphore(n.device, &signal) != VK_SUCCESS) {
+            n.lost = true;
+            result = std::unexpected(error("failed to signal a host Vulkan completion"));
+        }
+        finish(std::move(result));
+    }
+};
 std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
     auto &n = *work->native;
     auto &c = *work->completion;
@@ -40,6 +55,23 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
     return gpu;
 }
 } // namespace
+
+std::expected<std::shared_ptr<detail::Completion>, Error> VulkanDevice::create_completion_source() {
+    try {
+        auto completion = std::make_shared<HostCompletion>();
+        completion->device_id = device_id();
+        completion->value = 1;
+        completion->timeline = std::make_shared<Timeline>();
+        completion->timeline->native = native;
+        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo create{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        create.pNext = &type;
+        check(native->vk.vkCreateSemaphore(native->device, &create, nullptr, &completion->timeline->semaphore),
+              "create host completion timeline");
+        return completion;
+    } catch (const Failure &failure) { return std::unexpected(failure.error); }
+}
 
 VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device)
     : _native{std::move(native)}, _device{device} {
@@ -112,14 +144,19 @@ VulkanStream::~VulkanStream() {
         _worker.join();
 }
 
+std::expected<void, Error> VulkanStream::validate_submission() const {
+#ifdef RUNES_ENABLE_NATIVE_INTEROP
+    if (native_interop_callback_running())
+        return std::unexpected(error("native interop callbacks cannot submit Runes work recursively",
+            ErrorCode::invalid_control_flow));
+#endif
+    return {};
+}
+
 std::expected<std::shared_ptr<detail::Completion>, Error>
 VulkanStream::enqueue(detail::CommandList commands) {
     try {
-#if defined(RUNES_ENABLE_NATIVE_INTEROP)
-        if (native_interop_callback_running())
-            throw Failure{error("native interop callbacks cannot submit Runes work recursively",
-                                ErrorCode::invalid_control_flow)};
-#endif
+        if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
         auto work = std::make_shared<NativeSubmission>();
         work->native = _native;
         work->commands = std::move(commands);

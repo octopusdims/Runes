@@ -359,7 +359,7 @@ class Inliner {
         const RecordedFunction &source;
         std::vector<NodeId> nodes;
         std::vector<std::uint32_t> parameters;
-        std::uint32_t private_base, shared_base;
+        std::uint32_t private_base, shared_base, tile_dot_base;
     };
     NodeId node(Node value) {
         if (output->nodes.size() >= 1'000'000) { expansion_limit("Callable expansion exceeded one million nodes", value.location); }
@@ -429,7 +429,8 @@ class Inliner {
         Frame f{source, std::vector<NodeId>(body.nodes.size(), invalid_node),
                  std::vector<std::uint32_t>(body.parameters.size(), ~0u),
                  static_cast<std::uint32_t>(output->private_allocations.size()),
-                 static_cast<std::uint32_t>(output->shared_allocations.size())};
+                 static_cast<std::uint32_t>(output->shared_allocations.size()),
+                 static_cast<std::uint32_t>(output->tile_dots.size())};
         if (!caller) {
             output->parameters = body.parameters;
             for (std::uint32_t i = 0; i < f.parameters.size(); ++i) { f.parameters[i] = i; }
@@ -450,6 +451,11 @@ class Inliner {
         if (!chain.empty()) diagnostics.expansion_sources[chain.back().contribution].private_allocations += body.private_allocations.size();
         output->shared_allocations.insert(output->shared_allocations.end(), body.shared_allocations.begin(),
                                           body.shared_allocations.end());
+        for (auto dot : body.tile_dots) {
+            dot.shared_a += f.shared_base; dot.shared_b += f.shared_base;
+            dot.private_output += f.private_base;
+            output->tile_dots.push_back(dot);
+        }
         std::vector<bool> copied(body.nodes.size());
         for (const auto &n : body.nodes) {
             if (f.nodes[n.id] == invalid_node) { f.nodes[n.id] = node(n); copied[n.id] = true; }
@@ -542,6 +548,7 @@ class Inliner {
             }
             if (statement.kind == StatementKind::private_write) { statement.index += f.private_base; }
             if (statement.kind == StatementKind::shared_write) { statement.index += f.shared_base; }
+            if (statement.kind == StatementKind::tile_dot) { statement.index += f.tile_dot_base; }
             bool returns = false;
             if (statement.body != invalid_block) {
                 auto source = statement.body;

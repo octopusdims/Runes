@@ -166,6 +166,7 @@ execute_statement(const ir::Statement &statement, LaneContext &context) {
         case ir::StatementKind::continue_: return Signal::continue_;
         case ir::StatementKind::return_: return Signal::return_;
         case ir::StatementKind::barrier: return Signal::none;
+        case ir::StatementKind::tile_dot: return execute_block(statement.body, context);
         case ir::StatementKind::expression: {
             context.effects[statement.operands[0]].reset();
             auto value = evaluate(statement.operands[0], context);

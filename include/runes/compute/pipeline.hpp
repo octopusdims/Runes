@@ -51,6 +51,9 @@ public:
     [[nodiscard]] std::string_view generated_source() const noexcept {
         return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
     }
+    [[nodiscard]] bool uses_native_tile_matmul() const noexcept {
+        return _impl && _impl->native_tile_matmul;
+    }
 };
 
 template<unsigned Dimensions, typename ParameterTuple>

@@ -41,6 +41,7 @@ class MetalDevice final : public detail::DeviceImpl {
     std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter filter, detail::AddressMode u,
                                                          detail::AddressMode v) override;
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
+    std::expected<std::shared_ptr<detail::Completion>, Error> create_completion_source() override;
     std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options) override;
 protected:

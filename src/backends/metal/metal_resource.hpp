@@ -53,7 +53,7 @@ class MetalSampler final : public detail::SamplerState {
     void *native_handle() const noexcept override { return (__bridge void *)handle; }
 };
 
-class MetalCompletion final : public detail::Completion {
+class MetalCompletion : public detail::Completion {
   public:
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     std::shared_ptr<detail::DeviceImpl> interop_device;

@@ -153,6 +153,7 @@ ValueId Lowering::intrinsic(ir::IntrinsicOp op, ValueId input) {
 ValueId Lowering::cast(ValueId input, ir::Type type) {
     const auto source = _values.at(input);
     auto value = allocate(Op::cast, source.shape, type, {input});
+    _values[value.id].fp16_exact = source.fp16_exact && type == source.type;
     compute(value, [&](auto flat, auto slot) { return _builder.cast(read(input, flat, slot, source.shape), type, _location); });
     return value.id;
 }
@@ -190,6 +191,7 @@ ValueId Lowering::transpose(ValueId input) {
     if (source.shape.size() != 2) throw dsl::detail::BuildFailure{Error{.message = "tile transpose requires two dimensions"}};
     share(input);
     auto value = allocate(Op::transpose, {source.shape[1], source.shape[0]}, source.type, {input});
+    _values[value.id].fp16_exact = source.fp16_exact;
     compute(value, [&](auto flat, auto) {
         auto row = _builder.binary(ir::BinaryOp::divide, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
         auto col = _builder.binary(ir::BinaryOp::modulo, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
@@ -243,6 +245,13 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
         throw dsl::detail::BuildFailure{Error{.message = "tile dot requires compatible rank-two FP32 compute tiles"}};
     share(a); share(b);
     auto value = allocate(Op::dot, {lhs.shape[0], rhs.shape[1]}, ir::type_of<float>(), {a, b}, "fp32 accumulator");
+    auto fallback = _builder.create_block();
+    auto &function = _builder.function();
+    auto index = static_cast<std::uint32_t>(function.tile_dots.size());
+    function.tile_dots.push_back({_values[a].shared, _values[b].shared, value.registers,
+        lhs.shape[0], rhs.shape[1], lhs.shape[1], _group, lhs.fp16_exact && rhs.fp16_exact});
+    _builder.append_statement({.kind=ir::StatementKind::tile_dot, .body=fallback, .index=index, .location=_location});
+    _builder.push_block(fallback);
     compute(value, [&](auto flat, auto) {
         auto zero = _builder.literal(ir::type_of<float>(), {}, _location);
         auto accumulator = _builder.local(ir::type_of<float>(), zero, _location);
@@ -261,12 +270,14 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
         _builder.pop_block();
         return accumulator;
     });
+    _builder.pop_block();
     return value.id;
 }
 ValueId Lowering::local(ValueId source) {
     auto input = _values.at(source);
     auto value = allocate(Op::local, input.shape, input.type, {source});
     assign(value.id, source);
+    _values[value.id].fp16_exact = input.fp16_exact;
     return value.id;
 }
 void Lowering::assign(ValueId destination, ValueId source) {
@@ -274,6 +285,7 @@ void Lowering::assign(ValueId destination, ValueId source) {
     if (output.shape != input.shape || output.type != input.type) throw dsl::detail::BuildFailure{Error{.message = "tile assignment changes type or shape"}};
     compute(output, [&](auto flat, auto slot) { return read(source, flat, slot, output.shape); });
     _values[destination].shared = ~0u;
+    _values[destination].fp16_exact = output.fp16_exact && input.fp16_exact;
     _ir.nodes.push_back({Op::assign, output.shape, output.type, {destination, source}, {}, _location});
     _ir.nodes.back().block = _builder.current_block();
 }
@@ -285,6 +297,9 @@ ValueId Lowering::load(ValueId offsets, ValueId mask, ir::NodeId other, ir::Type
     auto value = allocate(Op::load, shape, type, {offsets, mask});
     _ir.nodes.back().parameter = parameter;
     _ir.nodes.back().fp16_storage = fp16_storage;
+    const auto &fill = _builder.function().node(other);
+    _values[value.id].fp16_exact = fp16_storage && fill.kind == ir::NodeKind::constant &&
+        (fill.immediate[0] & 0x7fffffff) == 0;
     compute(value, [&](auto flat, auto slot) {
         auto result = _builder.local(type, other, _location);
         auto block = _builder.create_block();

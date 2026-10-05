@@ -26,6 +26,11 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
     }
     auto prepared = ir::prepare_function(std::move(function), {.enabled = options.optimize_ir});
     if (!prepared) return std::unexpected(prepared.error());
+    for (const auto &dot : prepared->function->tile_dots) {
+        if (group.x != dot.group_size || group.y != 1 || group.z != 1)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "tile dot compilation requires its recorded one-dimensional threadgroup size"});
+    }
     if (options.diagnostics) options.diagnostics->preparation = std::move(prepared->diagnostics);
     // Leave ordinary kernels on their existing path; optional capability
     // discovery is only required when prepared IR actually contains subgroups.

@@ -587,6 +587,9 @@ struct Lowering {
                 b.SetInsertPoint(next);
             }
             break;
+        case S::tile_dot:
+            block(s.body);
+            break;
         default:
             throw std::runtime_error("CPU code generation does not support this statement");
         }

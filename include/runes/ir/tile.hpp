@@ -41,6 +41,7 @@ struct Value {
     ir::Type type;
     std::uint32_t registers{};
     std::uint32_t shared{~0u};
+    bool fp16_exact{};
 };
 
 // Incremental lowering allows language frontends to embed tiles in structured

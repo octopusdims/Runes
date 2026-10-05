@@ -18,6 +18,7 @@ class MetalStream final : public detail::StreamImpl {
                 id<MTLSharedEvent> timeline)
         : _device_id{device_id}, _device{device}, _queue{queue}, _timeline{timeline} {}
     std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override;
+    std::expected<void, Error> validate_submission() const override;
 };
 
 } // namespace runes::metal

@@ -95,6 +95,10 @@ public:
                      << statement.location.line << '\n';
             }
             switch (statement.kind) {
+                case ir::StatementKind::tile_dot:
+                    _error = Error{.code=ErrorCode::invalid_program,
+                        .message="tile dot is only valid in compute entries", .location=statement.location};
+                    break;
                 case ir::StatementKind::declare_local:
                     _locals.add(statement.operands[0]);
                     indent(depth);

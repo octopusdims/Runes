@@ -40,6 +40,11 @@ struct SpirvOptions {
     std::vector<SpirvAttribute> attributes;
     // The graphics linker supplies the same mapping to both stages.
     std::vector<SpirvVarying> varyings;
+    struct TileMatmulMode {
+        std::uint32_t m{}, n{}, k{}, subgroup_size{}, threadgroup_size{};
+        std::size_t max_shared_bytes{};
+    };
+    std::optional<TileMatmulMode> native_tile_matmul;
 };
 struct SpirvArtifact {
     ir::EntryKind entry{ir::EntryKind::compute};
@@ -53,6 +58,7 @@ struct SpirvArtifact {
     ir::LocalStorageDiagnostics local_storage;
     // StorageBuffer FP32 atomic add requires the corresponding device feature.
     bool uses_float_atomic_add{false};
+    bool uses_tile_matmul{false};
 };
 
 [[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,

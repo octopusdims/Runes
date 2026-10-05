@@ -36,6 +36,11 @@ public:
     [[nodiscard]] virtual std::shared_ptr<SamplerState> create_sampler(
         Filter filter, AddressMode u, AddressMode v) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<StreamImpl>, Error> create_stream() = 0;
+    [[nodiscard]] virtual std::expected<std::shared_ptr<Completion>, Error> create_completion_source() {
+        auto completion = std::make_shared<Completion>();
+        completion->device_id = device_id();
+        return completion;
+    }
     [[nodiscard]] std::expected<std::shared_ptr<StreamImpl>, Error> default_stream();
     [[nodiscard]] virtual std::expected<std::shared_ptr<SwapchainImpl>, Error>
     create_swapchain(NativeSurface surface, SwapchainOptions options);

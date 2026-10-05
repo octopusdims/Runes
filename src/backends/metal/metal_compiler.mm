@@ -41,7 +41,20 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             }
         }
 
-        auto artifact = codegen::compile_msl(*function, {.force_argument_buffer = force_argument_buffer});
+        bool native_tile_matmul = false;
+        if (!function->tile_dots.empty()) {
+            auto queried = owner->extension(detail::ComputeFeaturesExtension::extension_name);
+            if (queried) {
+                const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+                native_tile_matmul = features && features->features.cooperative_matrix.multiply_add.enabled &&
+                    features->features.cooperative_matrix.compute_stage;
+            }
+        }
+        auto artifact = codegen::compile_msl(*function, {
+            .force_argument_buffer = force_argument_buffer,
+            .native_tile_matmul = native_tile_matmul,
+            .threadgroup_size = options.initial_threadgroup.x,
+            .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength)});
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
@@ -67,6 +80,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
                                                          encoding:NSUTF8StringEncoding];
         NSError *library_error = nil;
         auto compile_options = [[MTLCompileOptions alloc] init];
+        if (artifact->uses_tile_matmul) {
+            if (@available(macOS 11.0, *)) compile_options.languageVersion = MTLLanguageVersion2_3;
+        }
         if (uses_ray_queries) {
             if (@available(macOS 12.0, *)) { compile_options.languageVersion = MTLLanguageVersion2_4; }
         }
@@ -120,6 +136,25 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         }
         if (auto result = validate_threadgroup(state); !result)
             return std::unexpected(result.error());
+        // SIMD width is a pipeline property. A native dot is only selected
+        // after the emitted pipeline confirms the width used by its layout.
+        if (artifact->uses_tile_matmul && state.threadExecutionWidth != 32) {
+            auto portable = codegen::compile_msl(*function, {.force_argument_buffer = force_argument_buffer});
+            if (!portable) return std::unexpected(portable.error());
+            source_string = [NSString stringWithUTF8String:portable->source.c_str()];
+            library = [device newLibraryWithSource:source_string options:compile_options error:&library_error];
+            if (!library) return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                .message = "Metal portable tile compilation failed: " + from_ns(library_error.localizedDescription),
+                .generated_source = portable->source});
+            metal_function = [library newFunctionWithName:function_name];
+            state = [device newComputePipelineStateWithFunction:metal_function error:&pipeline_error];
+            if (!state) return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                .message = "Metal portable tile pipeline failed: " + from_ns(pipeline_error.localizedDescription),
+                .generated_source = portable->source});
+            if (auto result = validate_threadgroup(state); !result) return std::unexpected(result.error());
+            artifact = std::move(portable);
+            source = &artifact->source;
+        }
 
         auto pipeline = std::make_shared<MetalPipeline>();
         pipeline->owner = owner;
@@ -128,6 +163,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         pipeline->binding_layout = std::move(artifact->bindings);
         pipeline->function = std::move(function);
         pipeline->generated_source = std::move(*source);
+        pipeline->native_tile_matmul = artifact->uses_tile_matmul;
         pipeline->library = library;
         if (pipeline->binding_layout.uses_argument_buffer) {
             pipeline->argument_function = metal_function;

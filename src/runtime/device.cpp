@@ -164,6 +164,10 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                         return std::unexpected(invalid("pipeline belongs to a different device"));
                     }
                     const auto &g = command.threadgroup;
+                    for (const auto &dot : command.pipeline->function->tile_dots) {
+                        if (g.x != dot.group_size || g.y != 1 || g.z != 1)
+                            return std::unexpected(invalid("tile dot dispatch requires its recorded threadgroup size"));
+                    }
                     if (g.x == 0 || g.y == 0 || g.z == 0 || g.x > caps.max_threadgroup_size_x ||
                         g.y > caps.max_threadgroup_size_y || g.z > caps.max_threadgroup_size_z ||
                         static_cast<std::uint64_t>(g.x) * g.y > caps.max_threads_per_threadgroup / g.z) {
@@ -266,6 +270,7 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
         return fail(invalid("cannot submit to an invalid stream"));
     }
     try {
+        if (auto valid = stream->validate_submission(); !valid) return fail(valid.error());
         std::lock_guard ordering_lock{stream->ordering_mutex};
         const bool explicit_wait = commands.commands.empty() && !commands.waits.empty();
         for (const auto &wait : stream->pending_waits)

@@ -2,6 +2,7 @@
 #include <bit>
 #include "../ir/evaluation_cache.hpp"
 #include "../ir/uniformity.hpp"
+#include "tile_matmul.hpp"
 #include <spirv-tools/libspirv.hpp>
 
 #include <algorithm>
@@ -42,6 +43,9 @@ class Generator {
     std::vector<bool> immutable_locals;
     std::vector<std::string> immutable_values;
     std::vector<bool> float_atomic_buffers;
+    detail::TileMatrixStorage matrices;
+    std::string current_block, half_type, matrix_a_type, matrix_b_type, matrix_c_type, matrix_zero;
+    std::string matrix_a, matrix_b, matrix_output, subgroup_id;
 
     void classify_locals() {
         const auto count = f.nodes.size();
@@ -172,6 +176,7 @@ class Generator {
     void store(const std::string &p, const std::string &v) { body << "OpStore " << p << ' ' << v << '\n'; }
     void label(const std::string &l) {
         body << l << " = OpLabel\n";
+        current_block = l;
         terminated = false;
     }
     void branch(const std::string &l) {
@@ -285,8 +290,7 @@ class Generator {
             }
         }
     }
-    std::string array_type(T t, std::uint32_t count) {
-        auto tid = type(t);
+    std::string array_type(const std::string &tid, std::uint32_t count) {
         auto key = tid + ':' + std::to_string(count);
         if (auto it = arrays.find(key); it != arrays.end())
             return it->second;
@@ -295,6 +299,7 @@ class Generator {
         declarations << n << " = OpTypeArray " << tid << ' ' << size << '\n';
         return arrays[key] = n;
     }
+    std::string array_type(T t, std::uint32_t count) { return array_type(type(t), count); }
     std::string array_pointer(bool shared, unsigned index, const std::string &element) {
         auto t = (shared ? f.shared_allocations : f.private_allocations).at(index).element_type;
         return result("OpAccessChain", pointer(type(t), shared ? "Workgroup" : "Function"),
@@ -658,6 +663,105 @@ class Generator {
             statement(s);
         }
     }
+    // The generated loops use SSA induction values, so native matrix lowering
+    // adds no function variables or changes to the scalar/vector type system.
+    void indexed_loop(const std::string &start, std::uint32_t end, std::uint32_t step,
+                      const std::function<void(const std::string &)> &emit) {
+        const auto entry = current_block;
+        const auto header = id(), begin = id(), cont = id(), merge = id(), index = id(), next_index = id();
+        branch(header); label(header);
+        const auto uint_type = type(u32);
+        body << index << " = OpPhi " << uint_type << ' ' << start << ' ' << entry << ' '
+             << next_index << ' ' << cont << '\n';
+        const auto condition = value("OpULessThan", boolean, index + ' ' + constant(end));
+        body << "OpLoopMerge " << merge << ' ' << cont << " None\nOpBranchConditional "
+             << condition << ' ' << begin << ' ' << merge << '\n';
+        label(begin); emit(index); branch(cont); label(cont);
+        body << next_index << " = OpIAdd " << uint_type << ' ' << index << ' ' << constant(step) << '\n';
+        branch(header); label(merge);
+    }
+    std::string matrix_pointer(const std::string &array, const std::string &element, bool half) {
+        return result("OpAccessChain", pointer(half ? half_type : type(f32), "Workgroup"), array + ' ' + element);
+    }
+    void matrix_barrier() {
+        body << "OpControlBarrier " << constant(2) << ' ' << constant(2) << ' ' << constant(0x108) << '\n';
+    }
+    void tile_dot(const ir::Statement &statement) {
+        const auto &layout = matrices.layouts.at(statement.index);
+        if (!layout) { block(statement.body); return; }
+        const auto &dot = f.tile_dots[statement.index];
+        const auto &mode = *options.native_tile_matmul;
+        const auto lane = extract(u32, load({S::u32, 3}, local_id), 0);
+        const auto fill = [&](const std::string &scratch, unsigned shared, std::uint32_t rows,
+                              std::uint32_t cols, std::uint32_t padded_rows, std::uint32_t padded_cols) {
+            indexed_loop(lane, padded_rows*padded_cols, dot.group_size, [&](const auto &index) {
+                const auto row = value("OpUDiv", u32, index + ' ' + constant(padded_cols));
+                const auto col = value("OpUMod", u32, index + ' ' + constant(padded_cols));
+                const auto valid_row = value("OpULessThan", boolean, row + ' ' + constant(rows));
+                const auto valid_col = value("OpULessThan", boolean, col + ' ' + constant(cols));
+                const auto valid = value("OpLogicalAnd", boolean, valid_row + ' ' + valid_col);
+                const auto destination = matrix_pointer(scratch, index, true);
+                selection(valid, [&] {
+                    const auto offset = value("OpIAdd", u32,
+                        value("OpIMul", u32, row + ' ' + constant(cols)) + ' ' + col);
+                    const auto source = load(f32, array_pointer(true, shared, offset));
+                    store(destination, result("OpFConvert", half_type, source));
+                }, [&] { store(destination, zero(half_type)); });
+            });
+        };
+        fill(matrix_a, dot.shared_a, dot.m, dot.k, layout->m, layout->k);
+        fill(matrix_b, dot.shared_b, dot.k, dot.n, layout->k, layout->n);
+        matrix_barrier();
+        const auto subgroup = load(u32, subgroup_id);
+        const auto columns = layout->n/mode.n;
+        indexed_loop(subgroup, (layout->m/mode.m)*columns, dot.group_size/mode.subgroup_size,
+            [&](const auto &tile) {
+                const auto row = value("OpIMul", u32,
+                    value("OpUDiv", u32, tile + ' ' + constant(columns)) + ' ' + constant(mode.m));
+                const auto col = value("OpIMul", u32,
+                    value("OpUMod", u32, tile + ' ' + constant(columns)) + ' ' + constant(mode.n));
+                const auto a_base = value("OpIMul", u32, row + ' ' + constant(layout->k));
+                const auto c_base = value("OpIAdd", u32,
+                    value("OpIMul", u32, row + ' ' + constant(layout->n)) + ' ' + col);
+                const auto entry = current_block;
+                const auto header = id(), begin = id(), cont = id(), merge = id();
+                const auto k = id(), next_k = id(), acc = id(), next_acc = id();
+                branch(header); label(header);
+                body << k << " = OpPhi " << type(u32) << ' ' << constant(0) << ' ' << entry << ' '
+                     << next_k << ' ' << cont << '\n';
+                body << acc << " = OpPhi " << matrix_c_type << ' ' << matrix_zero << ' ' << entry << ' '
+                     << next_acc << ' ' << cont << '\n';
+                const auto condition = value("OpULessThan", boolean, k + ' ' + constant(layout->k));
+                body << "OpLoopMerge " << merge << ' ' << cont << " None\nOpBranchConditional "
+                     << condition << ' ' << begin << ' ' << merge << '\n';
+                label(begin);
+                const auto a_index = value("OpIAdd", u32, a_base + ' ' + k);
+                const auto b_index = value("OpIAdd", u32,
+                    value("OpIMul", u32, k + ' ' + constant(layout->n)) + ' ' + col);
+                const auto av = result("OpCooperativeMatrixLoadKHR", matrix_a_type,
+                    matrix_pointer(matrix_a, a_index, true) + ' ' + constant(0) + ' ' + constant(layout->k));
+                const auto bv = result("OpCooperativeMatrixLoadKHR", matrix_b_type,
+                    matrix_pointer(matrix_b, b_index, true) + ' ' + constant(0) + ' ' + constant(layout->n));
+                body << next_acc << " = OpCooperativeMatrixMulAddKHR " << matrix_c_type << ' '
+                     << av << ' ' << bv << ' ' << acc << '\n';
+                branch(cont); label(cont);
+                body << next_k << " = OpIAdd " << type(u32) << ' ' << k << ' ' << constant(mode.k) << '\n';
+                branch(header); label(merge);
+                const auto destination = matrix_pointer(matrix_output, c_base, false);
+                body << "OpCooperativeMatrixStoreKHR " << destination << ' ' << acc << ' ' << constant(0)
+                     << ' ' << constant(layout->n) << '\n';
+            });
+        matrix_barrier();
+        indexed_loop(lane, dot.m*dot.n, dot.group_size, [&](const auto &index) {
+            const auto row = value("OpUDiv", u32, index + ' ' + constant(dot.n));
+            const auto col = value("OpUMod", u32, index + ' ' + constant(dot.n));
+            const auto offset = value("OpIAdd", u32,
+                value("OpIMul", u32, row + ' ' + constant(layout->n)) + ' ' + col);
+            const auto slot = value("OpUDiv", u32, index + ' ' + constant(dot.group_size));
+            store(array_pointer(false, dot.private_output, slot), load(f32, matrix_pointer(matrix_output, offset, false)));
+        });
+        matrix_barrier();
+    }
     void statement(const ir::Statement &s) {
         using K = ir::StatementKind;
         switch (s.kind) {
@@ -701,6 +805,9 @@ class Generator {
             store(p, expression(s.operands[1]));
             break;
         }
+        case K::tile_dot:
+            tile_dot(s);
+            break;
         case K::if_: {
             auto c = expression(s.operands[0]);
             if (select_assignment(s, c)) break;
@@ -871,6 +978,12 @@ class Generator {
   public:
     Generator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {
         classify_locals();
+        if (o.native_tile_matmul) {
+            const auto &mode = *o.native_tile_matmul;
+            matrices = detail::tile_matrix_storage(function, mode.m, mode.n, mode.k,
+                mode.subgroup_size, mode.threadgroup_size, mode.max_shared_bytes);
+        } else matrices.layouts.resize(function.tile_dots.size());
+        artifact.uses_tile_matmul = matrices.used();
     }
     SpirvArtifact generate() {
         artifact.entry = f.entry;
@@ -985,6 +1098,25 @@ class Generator {
         }
         for (auto &a : f.shared_allocations)
             shared_arrays.push_back(global(array_type(a.element_type, a.count), "Workgroup"));
+        if (matrices.used()) {
+            const auto &mode = *options.native_tile_matmul;
+            half_type = id(); declarations << half_type << " = OpTypeFloat 16\n";
+            const auto scope = constant(3), m = constant(mode.m), n = constant(mode.n), k = constant(mode.k);
+            const auto a_use = constant(0), b_use = constant(1), c_use = constant(2);
+            matrix_a_type = id(); matrix_b_type = id(); matrix_c_type = id();
+            declarations << matrix_a_type << " = OpTypeCooperativeMatrixKHR " << half_type << ' '
+                         << scope << ' ' << m << ' ' << k << ' ' << a_use << '\n';
+            declarations << matrix_b_type << " = OpTypeCooperativeMatrixKHR " << half_type << ' '
+                         << scope << ' ' << k << ' ' << n << ' ' << b_use << '\n';
+            declarations << matrix_c_type << " = OpTypeCooperativeMatrixKHR " << float_type << ' '
+                         << scope << ' ' << m << ' ' << n << ' ' << c_use << '\n';
+            matrix_zero = id(); const auto float_zero = zero(float_type);
+            declarations << matrix_zero << " = OpConstantComposite " << matrix_c_type << ' ' << float_zero << '\n';
+            matrix_a = global(array_type(half_type, matrices.a), "Workgroup");
+            matrix_b = global(array_type(half_type, matrices.b), "Workgroup");
+            matrix_output = global(array_type(f32, matrices.output), "Workgroup");
+            subgroup_id = builtin(u32, "SubgroupId");
+        }
         body << "%main = OpFunction " << void_type << " None %fn_type\n";
         label(id());
         locals.resize(f.nodes.size());
@@ -1063,7 +1195,9 @@ class Generator {
         body << "OpFunctionEnd\n";
         std::ostringstream module;
         module << "OpCapability Shader\nOpCapability ImageQuery\n";
-        if (ir::has_subgroup_nodes(f)) module << "OpCapability GroupNonUniform\n";
+        if (ir::has_subgroup_nodes(f) || matrices.used()) module << "OpCapability GroupNonUniform\n";
+        if (matrices.used()) module << "OpCapability Float16\nOpCapability VulkanMemoryModel\n"
+            "OpCapability CooperativeMatrixKHR\nOpExtension \"SPV_KHR_cooperative_matrix\"\n";
         if (ir::has_collectives(f)) module << "OpCapability GroupNonUniformArithmetic\n";
         if (artifact.uses_float_atomic_add)
             module << "OpCapability AtomicFloat32AddEXT\n";
@@ -1071,7 +1205,8 @@ class Generator {
         if (artifact.uses_float_atomic_add)
             module << "OpExtension \"SPV_EXT_shader_atomic_float_add\"\n";
         if (uses_math) { module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n"; }
-        module << "OpMemoryModel Logical GLSL450\nOpEntryPoint "
+        module << (matrices.used() ? "OpMemoryModel Logical Vulkan\n" : "OpMemoryModel Logical GLSL450\n")
+               << "OpEntryPoint "
                << (f.entry == ir::EntryKind::compute  ? "GLCompute"
                    : f.entry == ir::EntryKind::vertex ? "Vertex"
                                                       : "Fragment")

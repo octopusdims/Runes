@@ -1,4 +1,5 @@
 #include "metal_stream.hpp"
+#include "metal_device.hpp"
 #include "metal_command_encoder.hpp"
 #include <algorithm>
 #include <cmath>
@@ -6,14 +7,42 @@
 #include <limits>
 
 namespace runes::metal {
+namespace {
+class HostCompletion final : public MetalCompletion {
+    std::atomic_bool _signaled{false};
+public:
+    void finish_from_host(std::expected<void, Error> result) override {
+        if (_signaled.exchange(true)) return;
+        event.signaledValue = value;
+        finish(std::move(result));
+    }
+};
+}
 
-std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue(detail::CommandList list) {
+std::expected<std::shared_ptr<detail::Completion>, Error> MetalDevice::create_completion_source() {
+    @autoreleasepool {
+        auto completion = std::make_shared<HostCompletion>();
+        completion->device_id = device_id();
+        completion->event = [(__bridge id<MTLDevice>)native_handle() newSharedEvent];
+        completion->value = 1;
+        if (!completion->event) return std::unexpected(Error{.code = ErrorCode::execution_failed,
+            .message = "Metal could not allocate a host completion event"});
+        return completion;
+    }
+}
+
+std::expected<void, Error> MetalStream::validate_submission() const {
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     if (native_interop_callback_running()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
             .message = "native interop callbacks cannot submit Runes work recursively"});
     }
 #endif
+    return {};
+}
+
+std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue(detail::CommandList list) {
+    if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
     @autoreleasepool {
         auto completion = std::make_shared<MetalCompletion>();
         completion->device_id = _device_id;

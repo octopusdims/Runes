@@ -1,6 +1,7 @@
 #include <runes/codegen/msl.hpp>
 #include "msl_expression.hpp"
 #include "msl_ray.hpp"
+#include "tile_matmul.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -23,6 +24,7 @@ private:
     std::vector<ir::NodeId> _closest_traces;
     bool _uses_occluded{false};
     bool _uses_float_atomic_add{false};
+    detail::TileMatrixStorage _matrices;
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -71,6 +73,48 @@ private:
             out << "    RunesTraceResult runes_trace" << id << ";\n";
         }
         return out.str();
+    }
+
+    void emit_tile_dot(const ir::Statement &statement, std::size_t depth) {
+        const auto &layout = _matrices.layouts.at(statement.index);
+        if (!layout) { emit_block(statement.body, depth); return; }
+        const auto &dot = _function.tile_dots[statement.index];
+        const auto line = [&](const std::string &text) { indent(depth + 1); _out << text << '\n'; };
+        indent(depth); _out << "{ // native FP16 tile dot, FP32 accumulator\n";
+        const auto number = [](auto value) { return std::to_string(value) + "u"; };
+        const auto pn = number(layout->n), pk = number(layout->k);
+        const auto m = number(dot.m), n = number(dot.n), k = number(dot.k), group = number(dot.group_size);
+        const auto a = "shared" + std::to_string(dot.shared_a);
+        const auto b = "shared" + std::to_string(dot.shared_b);
+        line("for (uint i = runes_thread_id.x; i < " + number(layout->m*layout->k) + "; i += " + group + ") {");
+        line("    uint row = i / " + pk + ", col = i % " + pk + ";");
+        line("    runes_tile_a[i] = (row < " + m + " && col < " + k + ") ? half(" + a + "[row * " + k + " + col]) : half(0);");
+        line("}");
+        line("for (uint i = runes_thread_id.x; i < " + number(layout->k*layout->n) + "; i += " + group + ") {");
+        line("    uint row = i / " + pn + ", col = i % " + pn + ";");
+        line("    runes_tile_b[i] = (row < " + k + " && col < " + n + ") ? half(" + b + "[row * " + n + " + col]) : half(0);");
+        line("}");
+        line("threadgroup_barrier(mem_flags::mem_threadgroup);");
+        line("for (uint tile = runes_simdgroup_id; tile < " + number((layout->m/8)*(layout->n/8)) +
+             "; tile += " + number(dot.group_size/32) + ") {");
+        line("    uint row = (tile / " + number(layout->n/8) + ") * 8u, col = (tile % " + number(layout->n/8) + ") * 8u;");
+        line("    auto acc = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);");
+        line("    for (uint k = 0; k < " + pk + "; k += 8u) {");
+        line("        simdgroup_half8x8 av, bv;");
+        line("        simdgroup_load(av, runes_tile_a + row * " + pk + " + k, " + pk + ");");
+        line("        simdgroup_load(bv, runes_tile_b + k * " + pn + " + col, " + pn + ");");
+        line("        simdgroup_multiply_accumulate(acc, av, bv, acc);");
+        line("    }");
+        line("    simdgroup_store(acc, runes_tile_output + row * " + pn + " + col, " + pn + ");");
+        line("}");
+        line("threadgroup_barrier(mem_flags::mem_threadgroup);");
+        line("for (uint i = runes_thread_id.x; i < " + number(dot.m*dot.n) + "; i += " + group + ") {");
+        line("    private" + std::to_string(dot.private_output) + "[i / " + group +
+             "] = runes_tile_output[(i / " + n + ") * " + pn + " + i % " + n + "];");
+        line("}");
+        // Scratch is shared by successive dots, including dots inside loops.
+        line("threadgroup_barrier(mem_flags::mem_threadgroup);");
+        indent(depth); _out << "}\n";
     }
 
     void emit_block(ir::BlockId id, std::size_t depth) {
@@ -188,6 +232,9 @@ private:
                     indent(depth);
                     _out << "threadgroup_barrier(mem_flags::mem_threadgroup);\n";
                     break;
+                case ir::StatementKind::tile_dot:
+                    emit_tile_dot(statement, depth);
+                    break;
                 case ir::StatementKind::expression: {
                     const auto &node = _function.node(statement.operands[0]);
                     if (node.kind == ir::NodeKind::trace_closest ||
@@ -211,9 +258,12 @@ private:
 
 public:
     [[nodiscard]] bool uses_float_atomic_add() const noexcept { return _uses_float_atomic_add; }
+    [[nodiscard]] bool uses_tile_matmul() const noexcept { return _matrices.used(); }
 
-    Generator(const ir::Function &function, const BindingLayout &layout)
-        : _function{function}, _layout{layout}, _expressions{function, _error} {}
+    Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options)
+        : _function{function}, _layout{layout}, _expressions{function, _error},
+          _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
+              options.native_tile_matmul ? options.threadgroup_size : 0, options.max_shared_bytes)} {}
 
     [[nodiscard]] std::expected<std::string, Error> run() {
         const auto count = std::max<std::size_t>(1u, _function.parameters.size());
@@ -279,6 +329,8 @@ public:
                 "    uint3 runes_thread_id [[thread_position_in_threadgroup]],\n"
                 "    uint3 runes_threadgroup_id [[threadgroup_position_in_grid]],\n"
                 "    uint3 runes_threadgroup_size [[threads_per_threadgroup]]";
+        if (_matrices.used())
+            _out << ",\n    uint runes_simdgroup_id [[simdgroup_index_in_threadgroup]]";
         for (const auto kind : {ir::NodeKind::subgroup_size, ir::NodeKind::subgroup_lane_id}) {
             if (std::any_of(_function.nodes.begin(), _function.nodes.end(),
                             [&](const auto &node) { return node.kind == kind; }))
@@ -310,6 +362,11 @@ public:
             _out << "threadgroup " << msl_type(allocation.element_type)
                  << " shared" << i << '[' << allocation.count << "];\n";
         }
+        if (_matrices.used()) {
+            _out << "    threadgroup half runes_tile_a[" << _matrices.a << "];\n"
+                    "    threadgroup half runes_tile_b[" << _matrices.b << "];\n"
+                    "    threadgroup float runes_tile_output[" << _matrices.output << "];\n";
+        }
         auto prefix = _out.str();
         _out.str({});
         _out.clear();
@@ -317,6 +374,7 @@ public:
         _out << "}\n";
         if (_error) { return std::unexpected(*_error); }
         std::string prelude = "#include <metal_stdlib>\nusing namespace metal;\n";
+        if (_matrices.used()) prelude += "#include <metal_simdgroup_matrix>\n";
         const auto uses_acceleration_structure = std::any_of(
             _function.parameters.begin(), _function.parameters.end(), [](const auto &parameter) {
                 return parameter.kind == ir::ParameterKind::acceleration_structure;
@@ -411,10 +469,11 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
     }
     auto layout = msl_binding_layout(function, options.force_argument_buffer);
     if (!layout) { return std::unexpected(layout.error()); }
-    auto generator = Generator{function, *layout};
+    auto generator = Generator{function, *layout, options};
     auto source = generator.run();
     if (!source) { return std::unexpected(source.error()); }
-    return MslArtifact{std::move(*source), std::move(*layout), generator.uses_float_atomic_add()};
+    return MslArtifact{std::move(*source), std::move(*layout), generator.uses_float_atomic_add(),
+                       generator.uses_tile_matmul()};
 }
 
 std::expected<std::string, Error> generate_msl(const ir::Function &function) {

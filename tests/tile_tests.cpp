@@ -1,6 +1,10 @@
 #include "backend_device.hpp"
 #include <runes/compute/recorded_kernel.hpp>
 #include <runes/ir/tile.hpp>
+#include <runes/codegen/msl.hpp>
+#ifdef RUNES_TEST_VULKAN
+#include <runes/codegen/spirv.hpp>
+#endif
 #include <runes/runtime/rhi/completion_source.hpp>
 #include <iostream>
 
@@ -63,13 +67,37 @@ void tile_dot(const Device &device) {
     check(!tile::recognize_native_matmul(modified,*function),"FP32 dot incorrectly selects FP16 native arithmetic");
     modified=t.ir_function(); modified.nodes.front().block=99;
     check(!tile::recognize_native_matmul(modified,*function),"conditional dot bypasses uniformity validation");
+    const codegen::MslOptions native_options{.native_tile_matmul=true,.threadgroup_size=32};
+    const auto native_msl=require(codegen::compile_msl(*function,native_options));
+    check(native_msl.uses_tile_matmul && native_msl.source.find("simdgroup_multiply_accumulate")!=std::string::npos,
+        "MSL did not retain the native dot and its tail padding");
+    auto portable_function=*function; portable_function.tile_dots.front().fp16_inputs=false;
+    check(!require(codegen::compile_msl(portable_function,native_options)).uses_tile_matmul,
+        "native dot quantized FP32 operands without FP16 provenance");
+    check(ir::stable_hash(portable_function)!=ir::stable_hash(*function),"dot provenance was omitted from cache identity");
+    check(!require(codegen::compile_msl(*function,{.native_tile_matmul=true,.threadgroup_size=32,.max_shared_bytes=128})).uses_tile_matmul,
+        "native dot exceeded its shared-memory budget");
+#ifdef RUNES_TEST_VULKAN
+    codegen::SpirvOptions spirv_options;
+    spirv_options.native_tile_matmul=codegen::SpirvOptions::TileMatmulMode{16,16,16,32,32,32768};
+    const auto native_spirv=require(codegen::compile_spirv(*function,spirv_options));
+    check(native_spirv.uses_tile_matmul && native_spirv.assembly.find("OpCooperativeMatrixMulAddKHR")!=std::string::npos,
+        "SPIR-V did not emit a validated cooperative dot");
+    check(!require(codegen::compile_spirv(portable_function,spirv_options)).uses_tile_matmul,
+        "SPIR-V quantized unproven FP32 inputs");
+#endif
+    auto invalid_function=*function; invalid_function.tile_dots.front().shared_a=UINT32_MAX;
+    check(!ir::validate(invalid_function),"invalid tile dot storage was accepted");
     auto kernel=require(RecordedKernel::create(b.recorded_function()));
     auto pipeline=require(device.compile(kernel,{.initial_threadgroup={32,1,1}}));
+    check(!device.compile(kernel,{.initial_threadgroup={16,1,1}}),"tile dot compile accepted a different layout group");
     auto a=device.create_buffer<float>(12), bb=device.create_buffer<float>(20), output=device.create_buffer<float>(15);
     std::vector<float> aa(12), bvalues(20); for(unsigned i=0;i<12;++i) aa[i]=float(i); for(unsigned i=0;i<20;++i) bvalues[i]=float(i);
     CommandEncoder encoder;
     require(encoder.upload(a,std::span<const float>{aa})); require(encoder.upload(bb,std::span<const float>{bvalues}));
     const std::array bindings{a.binding(),bb.binding(),output.binding()};
+    check(!encoder.dispatch(require(pipeline.bind(bindings)),{32,1,1},{16,1,1}),"tile dot dispatch changed its layout group");
+    check(!encoder.dispatch(require(pipeline.bind(bindings)),{16,1,1},{32,1,1}),"tile dot accepted a partial workgroup");
     require(encoder.dispatch(require(pipeline.bind(bindings)),{32,1,1},{32,1,1}));
     auto readback=require(encoder.download(output)); require(require(device.submit(std::move(encoder))).wait());
     const auto values=require(readback.wait());
@@ -81,10 +109,10 @@ void tile_dot(const Device &device) {
     check(ir::type_of<float4>().lanes==4,"tile lowering changed scalar/vector type contract");
 }
 void failed_event_dependency(const Device &device) {
-    if(device.implementation()->kind()!=detail::BackendKind::interpreter && device.implementation()->kind()!=detail::BackendKind::cpu) return;
-    detail::CompletionSource source{device.id()}; auto stream=require(device.create_stream());
-    require(stream.wait(source.submission().event()));
     auto data=device.create_buffer<float>(1); const std::array value{1.f};
+    detail::CompletionSource source{require(device.implementation()->create_completion_source())};
+    auto stream=require(device.create_stream());
+    require(stream.wait(source.submission().event()));
     CommandEncoder encoder; require(encoder.upload(data,std::span<const float>{value}));
     auto work=require(stream.submit(std::move(encoder)));
     check(!work.ready(),"explicit dependency performed a host wait or was ignored");

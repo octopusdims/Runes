@@ -27,6 +27,11 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
             .message = "kernels with nested barriers or subgroup collectives require full threadgroups; pad the dispatch and mask data accesses"});
     }
     const auto dimensions = kernel._pipeline->function->dimensions;
+    for (const auto &dot : kernel._pipeline->function->tile_dots) {
+        if (group.x != dot.group_size || group.y != 1 || group.z != 1)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "tile dot dispatch requires its recorded one-dimensional threadgroup size"});
+    }
     if ((dimensions < 2u && (size.y != 1u || group.y != 1u)) ||
         (dimensions < 3u && (size.z != 1u || group.z != 1u))) {
         return std::unexpected(Error{

@@ -1,4 +1,5 @@
 #include "backend_device.hpp"
+#include <runes/runtime/rhi/completion_source.hpp>
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
 #endif
@@ -27,6 +28,31 @@ void require(std::expected<void, Error> value) {
     if (!value) {
         throw std::runtime_error{value.error().describe()};
     }
+}
+
+void host_producer_contract(const Device &device) {
+    auto stream = require(device.create_stream());
+    auto buffer = device.create_uninitialized_buffer<float>(4);
+    detail::CompletionSource producer{require(device.implementation()->create_completion_source())};
+    require(stream.wait(producer.submission().event()));
+    CommandEncoder commands;
+    const std::array<float,4> data{1,2,3,4};
+    require(commands.upload(buffer, std::span{data}));
+    auto readback = require(commands.download(buffer));
+    auto submitted = require(stream.submit(std::move(commands)));
+    check(!submitted.wait_for(std::chrono::milliseconds{20}), "host producer did not gate device completion");
+    producer.finish(); producer.finish(std::unexpected(Error{.message="duplicate finish"}));
+    require(submitted.wait());
+    check(require(readback.wait())[3] == 4, "host producer did not release retained device work");
+
+    Submission abandoned;
+    {
+        detail::CompletionSource source{require(device.implementation()->create_completion_source())};
+        abandoned = require(stream.wait(source.submission().event()));
+        check(!abandoned.ready(), "pending producer published early");
+    }
+    check(abandoned.wait_for(std::chrono::seconds{5}), "abandoned producer stranded device work");
+    check(!abandoned.wait(), "abandoned producer lost its failure");
 }
 
 void completion_contract() {
@@ -186,6 +212,7 @@ int main(int argc, char **argv) {
             std::cerr << device.error().describe() << '\n';
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        host_producer_contract(*device);
         backend_contract(std::move(*device));
         std::cout << "submission profiling/callback tests passed\n";
         return 0;

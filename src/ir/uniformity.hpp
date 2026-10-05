@@ -11,14 +11,14 @@ namespace runes::ir::detail {
     for (const auto &block : function.blocks) {
         if (block.id == function.entry_block) continue;
         for (const auto &statement : block.statements) {
-            if (statement.kind == StatementKind::barrier) return true;
+            if (statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot) return true;
         }
     }
     return false;
 }
 
 [[nodiscard]] inline bool requires_full_threadgroups(const Function &function) noexcept {
-    return has_nested_barriers(function) || has_collectives(function);
+    return !function.tile_dots.empty() || has_nested_barriers(function) || has_collectives(function);
 }
 
 } // namespace runes::ir::detail

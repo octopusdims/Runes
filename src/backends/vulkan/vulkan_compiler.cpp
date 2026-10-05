@@ -222,6 +222,13 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiag
     create.stage.module = shader->module;
     create.stage.pName = "main";
     create.stage.pSpecializationInfo = &info;
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup{
+        VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
+    if (native_tile_matmul) {
+        subgroup.requiredSubgroupSize = matrix_subgroup_size;
+        create.stage.pNext = &subgroup;
+        create.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    }
     auto [entry, inserted] = variants.emplace(key, VK_NULL_HANDLE);
     if (diagnostics) diagnostics->specialization_cache_hit = false;
     const auto native_begin = diagnostics ? std::chrono::steady_clock::now()
@@ -258,8 +265,31 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
             }
         const auto codegen_begin = options.diagnostics ? std::chrono::steady_clock::now()
                                                       : std::chrono::steady_clock::time_point{};
-        auto a = codegen::compile_spirv(*f, {.fast_math = options.fast_math,
-                                            .immutable_locals = options.spirv_immutable_locals});
+        codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
+            .immutable_locals = options.spirv_immutable_locals};
+        if (!f->tile_dots.empty()) {
+            auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
+            const auto features = queried ? std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried) : nullptr;
+            if (features) {
+                const auto &caps = features->features;
+                if (caps.cooperative_matrix.multiply_add.enabled && caps.cooperative_matrix.compute_stage &&
+                    caps.cooperative_matrix.vulkan_memory_model.enabled && caps.precision.float16_arithmetic.enabled &&
+                    caps.subgroup.size_control.enabled && caps.subgroup.full_subgroups.enabled && caps.subgroup.default_size) {
+                    const auto mode = std::find_if(caps.cooperative_matrix.modes.begin(), caps.cooperative_matrix.modes.end(),
+                        [](const auto &mode) {
+                            return mode.a == MatrixComponent::float16 && mode.b == MatrixComponent::float16 &&
+                                mode.accumulator == MatrixComponent::float32 && mode.result == MatrixComponent::float32 &&
+                                mode.scope == MatrixScope::subgroup && !mode.saturating_accumulation && mode.m && mode.n && mode.k;
+                        });
+                    if (mode != caps.cooperative_matrix.modes.end()) {
+                        codegen_options.native_tile_matmul = codegen::SpirvOptions::TileMatmulMode{
+                            mode->m, mode->n, mode->k, caps.subgroup.default_size, options.initial_threadgroup.x,
+                            native->properties.limits.maxComputeSharedMemorySize};
+                    }
+                }
+            }
+        }
+        auto a = codegen::compile_spirv(*f, codegen_options);
         if (options.diagnostics) options.diagnostics->spirv_codegen_and_validation_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
         if (!a) return std::unexpected(a.error());
@@ -283,6 +313,8 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         p->backend = kind();
         p->function = std::move(f);
         p->generated_source = a->assembly;
+        p->native_tile_matmul = a->uses_tile_matmul;
+        if (a->uses_tile_matmul) p->matrix_subgroup_size = codegen_options.native_tile_matmul->subgroup_size;
         p->shader = create_module(native, std::move(*a));
         VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         create.setLayoutCount = 1;

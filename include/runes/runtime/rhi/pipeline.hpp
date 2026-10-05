@@ -62,6 +62,8 @@ struct PipelineImpl {
     // backend caches may return the same pipeline to concurrent compile calls.
     std::atomic<bool> requires_full_threadgroups{false};
     std::string generated_source;
+    // Optional matrix instructions actually emitted by the selected backend.
+    bool native_tile_matmul{false};
     virtual ~PipelineImpl() = default;
 };
 
