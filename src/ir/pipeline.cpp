@@ -354,7 +354,7 @@ std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Fu
 }
 std::string dump_diagnostics(const PreparationDiagnostics &d) {
     std::ostringstream out;
-    out << "IR preparation version=" << d.version << " optimize=" << d.optimization_enabled << '\n';
+    out << "IR preparation optimize=" << d.optimization_enabled << '\n';
     auto stage = [&](const char *name, const StageMetrics &m) {
         out << name << ": functions=" << m.functions << " nodes=" << m.nodes << " locals=" << m.locals << " blocks=" << m.blocks
             << " statements=" << m.statements << " parameters=" << m.parameters << " private="
@@ -377,7 +377,7 @@ std::string dump_diagnostics(const PreparationDiagnostics &d) {
 std::uint64_t preparation_cache_hash(const Function &f, bool optimize_ir, bool fast_math) {
     auto hash = stable_hash(f);
     auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
-    mix(preparation_version); mix(optimize_ir); mix(fast_math);
+    mix(optimize_ir); mix(fast_math);
     return hash;
 }
 } // namespace runes::ir
