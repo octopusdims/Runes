@@ -4,7 +4,6 @@
 #include <cstdint>
 
 namespace runes::ad {
-inline constexpr std::uint32_t algorithm_version = 2;
 enum class Mode : std::uint8_t { jvp, vjp, grad };
 enum class PrimalStorage : std::uint8_t { save_all, recompute_bounded };
 
@@ -20,7 +19,6 @@ struct TransformOptions {
     PrimalStorage primal_storage{PrimalStorage::save_all};
 };
 struct TransformReport {
-    std::uint32_t algorithm_version{ad::algorithm_version};
     Mode mode{Mode::jvp};
     PrimalStorage primal_storage{PrimalStorage::save_all};
     std::size_t source_functions{}, source_nodes{}, expanded_calls{}, unrolled_iterations{};

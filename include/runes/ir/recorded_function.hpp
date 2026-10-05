@@ -66,7 +66,6 @@ struct RecordedFunction {
     std::vector<ReturnSite> returns;
     std::vector<CapturedResource> captures;
     DerivativeOrigin derivative_origin{DerivativeOrigin::none};
-    std::uint32_t derivative_version{0};
 };
 
 struct PreparedEntry {

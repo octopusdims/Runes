@@ -16,7 +16,6 @@ int main() {
     }();
     if (!transformed) { std::cerr << transformed.error().describe() << '\n'; return 1; }
     if (transformed->report().mode != ad::Mode::grad ||
-        transformed->report().algorithm_version != ad::algorithm_version ||
         transformed->report().primal_storage != ad::PrimalStorage::recompute_bounded ||
         transformed->report().recomputed_primal_lanes == 0 ||
         transformed->report().generated_nodes == 0 || transformed->dump_ir().empty()) { return 2; }

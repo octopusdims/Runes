@@ -174,7 +174,7 @@ class Normalizer {
         if (!source.callable || !source.body || source.body->blocks.empty() ||
             source.body->entry_block >= source.body->blocks.size())
             fail("source is not a valid recorded Callable", {}, ir::invalid_node, ErrorCode::invalid_program);
-        if (source.derivative_origin != ir::DerivativeOrigin::none || source.derivative_version != 0)
+        if (source.derivative_origin != ir::DerivativeOrigin::none)
             fail("higher-order differentiation of a generated Callable is unsupported");
         if (!source.captures.empty() || !source.body->parameters.empty())
             fail("resource parameters and captures are unsupported");

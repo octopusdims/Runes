@@ -330,7 +330,6 @@ public:
         recorded->callable = true; recorded->body = body;
         recorded->derivative_origin = request.mode == Mode::jvp ? ir::DerivativeOrigin::jvp :
             request.mode == Mode::vjp ? ir::DerivativeOrigin::vjp : ir::DerivativeOrigin::grad;
-        recorded->derivative_version = algorithm_version;
         report.mode = request.mode;
         report.primal_storage = request.options.primal_storage;
         body->name = request.mode == Mode::jvp ? "ad_jvp" : request.mode == Mode::vjp ? "ad_vjp" : "ad_grad";

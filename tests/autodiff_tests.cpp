@@ -59,7 +59,7 @@ template<class T> void unsupported(const std::expected<T, Error> &result, std::s
                        std::string(label) + " lost source position");
 }
 void report(const ad::TransformReport &r, ad::Mode mode) {
-    check(r.algorithm_version == ad::algorithm_version && r.mode == mode, "wrong AD report mode/version");
+    check(r.mode == mode, "wrong AD report mode");
     check(r.source_functions && r.source_nodes && r.generated_nodes && r.generated_statements,
           "AD report omitted actual source/generated counts");
     check(std::isfinite(r.transform_ms) && r.transform_ms >= 0, "invalid AD transform timing");

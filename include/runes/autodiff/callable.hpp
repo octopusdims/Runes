@@ -146,8 +146,8 @@ private:
         if (!product.recorded || !product.recorded->body || !product.recorded->callable) {
             return invalid("AD transform returned an empty or non-callable function");
         }
-        if (product.report.mode != mode || product.report.algorithm_version != algorithm_version) {
-            return invalid("AD transform report has incompatible mode or version");
+        if (product.report.mode != mode) {
+            return invalid("AD transform report has incompatible mode");
         }
         const auto &function = *product.recorded;
         const std::array<ir::Type, sizeof...(A)> inputs{ir::type_of<A>()...};
@@ -172,8 +172,7 @@ private:
             if (!visited.insert(current).second) { continue; }
             if (!current->body || !current->callable || !current->captures.empty() ||
                 !current->body->parameters.empty() ||
-                current->derivative_origin != origin(mode) ||
-                current->derivative_version != algorithm_version) {
+                current->derivative_origin != origin(mode)) {
                 return invalid("AD transform returned captures, resources, or incompatible derivative provenance");
             }
             for (const auto &call : current->calls) {
