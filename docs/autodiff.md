@@ -153,8 +153,8 @@ merge snapshots are always saved, so reverse traversal follows the original
 control decisions and only evaluates the selected branch. The policy also
 applies to JVP. It trades logical local storage for possible repeated arithmetic;
 it does not guarantee fewer physical registers or faster device execution.
-Unknown policies fail before publishing a derivative. Algorithm version 2
-distinguishes these generated recordings from earlier transformations.
+Unknown policies fail before publishing a derivative. Generated recordings
+retain their derivative mode and provenance.
 
 `TransformOptions` bounds expansion before backend compilation:
 
@@ -179,7 +179,7 @@ report `ErrorCode::unsupported`; malformed recordings report validation errors.
 Source positions and nested-call context are attached where available.
 
 `report()` describes one host transform, not device execution. It records the
-algorithm version and mode, distinct source function/node counts, expanded
+mode, distinct source function/node counts, expanded
 calls, unrolled loop iterations, normalized scalar values, active float lanes,
 generated nodes/statements, and wall-clock `transform_ms`.
 It also records `primal_storage` and `recomputed_primal_lanes`, the number of
