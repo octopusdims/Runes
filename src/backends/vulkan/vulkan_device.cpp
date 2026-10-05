@@ -1,4 +1,5 @@
 #include "vulkan_common.hpp"
+#include "vulkan_loader.hpp"
 #include <runes/compute/detail/cooperative_matmul.hpp>
 #include <algorithm>
 #include <cstring>
@@ -260,10 +261,9 @@ NativeDevice::~NativeDevice() {
 
 std::expected<Device, Error> create_device(DeviceOptions options) {
     try {
-        static std::mutex loader_mutex;
         auto n = std::make_shared<NativeDevice>();
         {
-            std::scoped_lock loader_lock{loader_mutex};
+            std::scoped_lock loader_lock{loader_mutex()};
             static const VkResult initialized = volkInitialize();
             if (initialized != VK_SUCCESS)
                 return std::unexpected(error("Vulkan loader is unavailable", ErrorCode::backend_unavailable));
@@ -478,7 +478,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         check(n->instance_api.vkCreateDevice(n->physical, &create, nullptr, &n->device),
               "create logical device");
         n->compute_features_queried = options.enable_optional_compute_features;
-        volkLoadDeviceTable(&n->vk, n->device);
+        load_device_table(n->vk, n->device, n->instance_api.vkGetDeviceProcAddr);
         n->queues.resize(n->families.size());
         for (auto &q : queues)
             n->vk.vkGetDeviceQueue(n->device, q.queueFamilyIndex, 0, &n->queues[q.queueFamilyIndex]);

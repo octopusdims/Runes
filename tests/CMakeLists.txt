@@ -287,6 +287,12 @@ if(TARGET Runes::Vulkan)
     target_include_directories(runes-vulkan-tests PRIVATE ${RUNES_X11_INCLUDE_DIRS} ${RUNES_WAYLAND_INCLUDE_DIRS})
     add_test(NAME runes.native.vulkan COMMAND runes-vulkan-tests)
     set_tests_properties(runes.native.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+
+    add_executable(runes-vulkan-loader-tests vulkan_loader_tests.cpp)
+    target_link_libraries(runes-vulkan-loader-tests PRIVATE volk::volk Threads::Threads)
+    target_compile_features(runes-vulkan-loader-tests PRIVATE cxx_std_20)
+    add_test(NAME runes.vulkan_loader COMMAND runes-vulkan-loader-tests)
+    set_tests_properties(runes.vulkan_loader PROPERTIES TIMEOUT 60)
 endif()
 
 if(TARGET Runes::Graphics)
