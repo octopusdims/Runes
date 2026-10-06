@@ -229,12 +229,23 @@ struct SubmissionContext {
     static constexpr std::size_t parameter_page_bytes = 65536;
     std::vector<ParameterPage> parameter_pages;
     std::size_t parameter_cursor{};
+    struct TransferBuffer {
+        std::shared_ptr<VulkanBuffer> buffer;
+        bool used{};
+    };
+    // Private to one submission until its GPU work and host readbacks finish.
+    // Bound both retained bytes and metadata after unusually busy submissions.
+    static constexpr std::size_t max_transfer_bytes = 4u * 1024u * 1024u;
+    static constexpr std::size_t max_transfer_buffers = 16;
+    std::vector<TransferBuffer> transfer_buffers;
+    std::size_t transfer_bytes{};
     explicit SubmissionContext(std::shared_ptr<NativeDevice> device) : native{std::move(device)} {}
     void initialize();
     void reset();
     VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout,
                                         std::span<const VkDescriptorPoolSize> sizes);
     ParameterRange allocate_parameters(std::size_t bytes);
+    ParameterRange allocate_transfer(std::size_t bytes);
     void flush_parameters();
     ~SubmissionContext();
 };

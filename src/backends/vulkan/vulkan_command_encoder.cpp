@@ -48,6 +48,30 @@ void SubmissionContext::reset() {
     }
     parameter_cursor = 0;
     for (auto &page : parameter_pages) page.used = 0;
+    for (auto &transfer : transfer_buffers) transfer.used = false;
+}
+SubmissionContext::ParameterRange SubmissionContext::allocate_transfer(std::size_t bytes) {
+    if (bytes > std::numeric_limits<std::size_t>::max() - 3)
+        throw Failure{error("transfer buffer size overflows", ErrorCode::invalid_binding)};
+    const auto size = std::max<std::size_t>(4, (bytes + 3) & ~std::size_t{3});
+    TransferBuffer *best = nullptr;
+    for (auto &entry : transfer_buffers)
+        if (!entry.used && entry.buffer->allocation_size >= size &&
+            (!best || entry.buffer->allocation_size < best->buffer->allocation_size))
+            best = &entry;
+    if (best) {
+        best->used = true;
+        // A recycled context has finished both GPU access and host copies.
+        best->buffer->history = {};
+        return {best->buffer, 0, size, true};
+    }
+    auto buffer = allocate_buffer(native, size, true);
+    if (transfer_buffers.size() < max_transfer_buffers && size <= max_transfer_bytes - transfer_bytes) {
+        transfer_buffers.push_back({buffer, true});
+        transfer_bytes += size;
+        return {std::move(buffer), 0, size, true};
+    }
+    return {std::move(buffer), 0, size, false};
 }
 SubmissionContext::ParameterRange SubmissionContext::allocate_parameters(std::size_t bytes) {
     if (bytes > std::numeric_limits<std::size_t>::max() - 3)
@@ -130,14 +154,15 @@ void VulkanCommandEncoder::texture(VulkanTexture &t, VkImageLayout layout, VkPip
 }
 void VulkanCommandEncoder::commit() { _resources.commit(); }
 std::shared_ptr<VulkanBuffer> VulkanCommandEncoder::staging(std::span<const std::byte> bytes) {
-    auto b = allocate_buffer(work.native, bytes.size(), true);
+    auto range = work.context->allocate_transfer(bytes.size());
+    auto b = std::move(range.buffer);
     if (!bytes.empty())
         std::memcpy(b->mapped, bytes.data(), bytes.size());
     // Transfers copy complete words, so initialize only the trailing padding.
     // Readback allocations are fully written by the GPU and need no CPU clear.
     auto *padding = static_cast<std::byte *>(b->mapped) + bytes.size();
-    std::memset(padding, 0, static_cast<std::size_t>(b->allocation_size) - bytes.size());
-    check(vmaFlushAllocation(native().allocator, b->allocation, 0, VK_WHOLE_SIZE), "flush staging buffer");
+    std::memset(padding, 0, static_cast<std::size_t>(range.size) - bytes.size());
+    check(vmaFlushAllocation(native().allocator, b->allocation, 0, range.size), "flush staging buffer");
     b->history.writer = {VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT};
     retain(b);
     return b;
@@ -298,7 +323,8 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 auto source = staging(command.data);
                 buffer(*source, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
                 buffer(b, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-                VkBufferCopy copy{0, command.offset, source->allocation_size};
+                // Pool capacity may exceed this transfer's padded payload.
+                VkBufferCopy copy{0, command.offset, (command.data.size() + 3) & ~std::size_t{3}};
                 flush();
                 native().vk.vkCmdCopyBuffer(cb(), source->buffer, b.buffer, 1, &copy);
             } else if constexpr (std::same_as<C, detail::BufferDownloadCommand>) {
@@ -307,10 +333,11 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 auto &b = dynamic_cast<VulkanBuffer &>(*command.source);
                 if (command.offset % 4)
                     throw Failure{error("unaligned buffer readback", ErrorCode::invalid_binding)};
-                auto target = allocate_buffer(work.native, command.result->bytes.size(), true);
+                auto transfer = work.context->allocate_transfer(command.result->bytes.size());
+                auto target = std::move(transfer.buffer);
                 buffer(b, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
                 buffer(*target, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-                VkBufferCopy copy{command.offset, 0, target->allocation_size};
+                VkBufferCopy copy{command.offset, 0, transfer.size};
                 flush();
                 native().vk.vkCmdCopyBuffer(cb(), b.buffer, target->buffer, 1, &copy);
                 buffer(*target, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -347,7 +374,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 if (command.result->bytes.empty())
                     return;
                 auto &t = dynamic_cast<VulkanTexture &>(*command.source);
-                auto target = allocate_buffer(work.native, command.result->bytes.size(), true);
+                auto target = work.context->allocate_transfer(command.result->bytes.size()).buffer;
                 texture(t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT);
                 buffer(*target, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);

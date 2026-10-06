@@ -291,6 +291,14 @@ for independent streams. Wait for the relevant producer submission first,
 enqueue its event on the default stream, or record the transfer on the original
 stream. Avoid blocking transfer helpers from a completion callback.
 
+Vulkan submission contexts keep a bounded pool of host-visible transfer buffers.
+Each upload or readback reserves a separate buffer until the submission's GPU
+work and host readback copies have completed. Retired contexts reuse compatible
+capacity, with at most 16 buffers and 4 MiB retained per context; larger transfers
+or exhausted pools allocate uncached storage. Transfer sizes and padding are
+independent of cached capacity. This pool does not change cross-stream ordering
+or the lifetime of user-visible buffers.
+
 These synchronous data-access helpers are rejected inside a DSL recording
 definition. Immutable host metadata, including buffer `size()/empty()` and
 texture `width()/height()`, remains available there. Use the handle's `->`

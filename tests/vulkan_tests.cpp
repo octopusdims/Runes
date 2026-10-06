@@ -197,6 +197,8 @@ void empty_texture_transfers(Device device) {
 void staging_padding(Device device) {
     vulkan::NativeSubmission work;
     work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    work.context->initialize();
     vulkan::VulkanCommandEncoder encoder{work};
     for (std::size_t size = 0; size <= 9; ++size) {
         const std::vector<std::byte> bytes(size, std::byte{0xa5});
@@ -205,6 +207,61 @@ void staging_padding(Device device) {
         for (std::size_t i = 0; i < staging->allocation_size; ++i)
             check(mapped[i] == (i < size ? std::byte{0xa5} : std::byte{0}),
                   "staging payload or transfer padding was not initialized");
+    }
+}
+
+void transfer_buffer_reuse(Device device) {
+    vulkan::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    work.context->initialize();
+    auto &context = *work.context;
+    auto first = context.allocate_transfer(33), second = context.allocate_transfer(33);
+    check(first.pooled && second.pooled && first.buffer != second.buffer,
+          "transfers in one submission shared writable storage");
+    context.reset();
+    first.buffer->history = {.writer={VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT}};
+    vulkan::VulkanCommandEncoder encoder{work};
+    auto reused = encoder.staging(std::vector<std::byte>(5, std::byte{0x72}));
+    check(reused == first.buffer && context.transfer_buffers.size() == 2 &&
+          reused->history.writer.access == VK_ACCESS_2_HOST_WRITE_BIT && !reused->history.readers.access,
+          "retired staging storage was not reused with fresh host access state");
+    const auto *mapped = static_cast<const std::byte *>(reused->mapped);
+    for (unsigned i = 0; i < 8; ++i)
+        check(mapped[i] == (i < 5 ? std::byte{0x72} : std::byte{0}), "reused transfer padding is stale");
+    auto oversized = context.allocate_transfer(vulkan::SubmissionContext::max_transfer_bytes + 1);
+    check(!oversized.pooled && context.transfer_bytes == 72, "oversized transfer exceeded the cache budget");
+    for (unsigned i = 0; i < vulkan::SubmissionContext::max_transfer_buffers + 2; ++i)
+        (void)context.allocate_transfer(64);
+    check(context.transfer_buffers.size() == vulkan::SubmissionContext::max_transfer_buffers,
+          "transfer cache exceeded its slot limit");
+
+    // A warm large staging buffer must copy only the next request's payload,
+    // including at nonzero offsets. Keep neighboring destination words intact.
+    auto stream = require(device.create_stream());
+    auto data = device.create_buffer<std::uint32_t>(64);
+    auto tiny = device.create_buffer<std::uint32_t>(3);
+    for (unsigned iteration = 0; iteration < 8; ++iteration) {
+        const std::vector<std::uint32_t> initial(64, 0xa5a5a5a5u);
+        CommandEncoder fill;
+        require(fill.upload(data, std::span{initial}));
+        auto whole = require(fill.download(data));
+        require(require(stream.submit(std::move(fill))).wait());
+        check(require(whole.wait()) == initial, "large staged transfer changed data");
+        CommandEncoder update;
+        const std::array<std::uint32_t, 3> values{iteration, 19u, 23u};
+        require(update.upload(data, std::span{values}, 7));
+        auto read = require(update.download(data));
+        require(require(stream.submit(std::move(update))).wait());
+        auto expected = initial;
+        std::copy(values.begin(), values.end(), expected.begin() + 7);
+        check(require(read.wait()) == expected, "pooled transfer copied capacity instead of payload");
+        CommandEncoder narrow;
+        require(narrow.upload(tiny, std::span{values}));
+        auto part = require(narrow.download(tiny));
+        require(require(stream.submit(std::move(narrow))).wait());
+        check(require(part.wait()) == std::vector<std::uint32_t>(values.begin(), values.end()),
+              "small pooled readback copied beyond the requested range");
     }
 }
 
@@ -739,6 +796,7 @@ int main() {
         auto device = std::move(*selected);
         empty_texture_transfers(device);
         staging_padding(device);
+        transfer_buffer_reuse(device);
         parameter_buffer_reuse(device);
         parameter_metadata_isolation(device);
         submission_context_reuse(device);
