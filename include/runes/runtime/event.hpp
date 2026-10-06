@@ -11,6 +11,7 @@ class Event {
     explicit Event(std::shared_ptr<detail::Completion> state) : _state{std::move(state)} {}
     friend class Stream;
     friend class Submission;
+    friend class CommandEncoder;
 
   public:
     Event() = default;

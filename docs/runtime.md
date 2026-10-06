@@ -240,6 +240,7 @@ must explicitly synchronize conflicting resource accesses.
 | `Stream::submit(commands)` | `expected<Submission, Error>` on that stream |
 | `Stream::signal()` | `expected<Event, Error>` for an immutable completion point |
 | `Stream::wait(event)` | `expected<Submission, Error>`; enqueue a wait without blocking the caller |
+| `CommandEncoder::wait(event)` | `expected<void, Error>`; attach a dependency to the entire recorded submission |
 | `Stream::synchronize()` | `expected<void, Error>`; host-wait for a new completion point |
 | `Submission::event()` | `Event` associated with that submission |
 | `Event::wait()` / `ready()` | Host wait returning `expected<void, Error>` / boolean poll |
@@ -250,6 +251,17 @@ consumer work on that stream. An event is a fixed point: later producer work
 does not extend it. Reusing it preserves the same wait. Cross-device events and
 empty events are rejected. If multiple host threads submit to one stream, use
 host synchronization when the relative call order matters.
+
+When recording consumer work, call `commands.wait(event)` for each producer and
+submit that encoder once. These dependencies apply before **all** commands in
+the batch, even when added after a dispatch or transfer; they are not barriers
+between commands. Repeated waits on the same event are deduplicated. Recording
+does not submit work or block the host. Device ownership is checked at submission,
+and completed events remain dependencies so their failures reach the submission
+and its readbacks. An encoder containing only waits is nonempty and can be
+submitted; its dependencies also order the next work on that stream, matching
+`Stream::wait`. `dependency_count()` counts resource edges between commands,
+excluding these submission dependencies.
 
 ## Readback and synchronous access
 

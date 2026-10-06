@@ -17,6 +17,7 @@ namespace runes {
 namespace detail { struct InteropAccess; }
 
 class Swapchain;
+class Event;
 
 class CommandEncoder {
   private:
@@ -41,6 +42,10 @@ class CommandEncoder {
         }
         return *this;
     }
+
+    // Adds a dependency for the entire submission, regardless of recording order.
+    // Recording a wait neither submits work nor blocks the calling thread.
+    [[nodiscard]] std::expected<void, Error> wait(const Event &event);
 
     // Records a texture read in this stream's dependency graph. False means no
     // drawable is available: discard this frame's encoder and retry on a later UI tick.
@@ -172,7 +177,7 @@ class CommandEncoder {
         return {};
     }
 
-    [[nodiscard]] bool empty() const noexcept { return _list.commands.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return _list.commands.empty() && _list.waits.empty(); }
     [[nodiscard]] std::size_t dependency_count() const {
         detail::CommandList list;
         list.usages = _list.usages;

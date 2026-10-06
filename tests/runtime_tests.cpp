@@ -1,5 +1,6 @@
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
+#include <runes/runtime/rhi/completion_source.hpp>
 #ifdef RUNES_TEST_METAL
 #include <runes/metal.hpp>
 #endif
@@ -337,6 +338,79 @@ void failed_event() {
     auto submission = require(source.submit(std::move(commands)));
     auto dependent = require(target.wait(submission.event()));
     check(!dependent.wait(), "event wait lost its producer's execution failure");
+
+    check(submission.ready(), "failed producer is not ready");
+    auto consumer = require(device.create_stream());
+    CommandEncoder recorded;
+    auto result = require(recorded.download(buffer));
+    require(recorded.wait(submission.event()));
+    auto failed = require(consumer.submit(std::move(recorded)));
+    check(!failed.wait(), "recorded wait skipped a completed producer's failure");
+    check(result.ready() && !result.wait(), "readback lost its recorded dependency failure");
+
+    auto wait_stream = require(device.create_stream());
+    CommandEncoder wait_only;
+    require(wait_only.wait(submission.event()));
+    check(!require(wait_stream.submit(std::move(wait_only))).wait(), "wait-only batch lost failure");
+    CommandEncoder later;
+    auto later_read = require(later.download(buffer));
+    check(!require(wait_stream.submit(std::move(later))).wait(), "wait-only batch lost its next-work dependency");
+    check(!later_read.wait(), "next-work readback lost its wait-only dependency failure");
+}
+
+void recorded_event_waits(Device &device, Device &foreign) {
+    auto a = device.create_buffer<std::uint32_t>(8);
+    auto b = device.create_buffer<std::uint32_t>(8);
+    auto out = device.create_buffer<std::uint32_t>(8);
+    auto producer_a = require(device.create_stream());
+    auto producer_b = require(device.create_stream());
+    auto consumer = require(device.create_stream());
+    const std::array<std::uint32_t, 8> av{1, 2, 3, 4, 5, 6, 7, 8};
+    const std::array<std::uint32_t, 8> bv{11, 12, 13, 14, 15, 16, 17, 18};
+    CommandEncoder upload_a, upload_b;
+    require(upload_a.upload(a, std::span{av}));
+    require(upload_b.upload(b, std::span{bv}));
+    auto first = require(producer_a.submit(std::move(upload_a)));
+    auto second = require(producer_b.submit(std::move(upload_b)));
+    Kernel1D add = [](BufferRead<std::uint32_t> x, BufferRead<std::uint32_t> y,
+                      BufferWrite<std::uint32_t> z) {
+        auto i = dispatch_id().x;
+        z.write(i, x.read(i) + y.read(i));
+    };
+    auto pipeline = require(device.compile(add));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(a, b, out), 8, 4));
+    auto read = require(commands.download(out));
+    // Added after work: both events must still order the entire batch.
+    require(commands.wait(first.event()));
+    require(commands.wait(first.event()));
+    require(commands.wait(second.event()));
+    require(require(consumer.submit(std::move(commands))).wait());
+    auto actual = require(read.wait());
+    for (std::size_t i = 0; i < av.size(); ++i)
+        check(actual[i] == av[i] + bv[i], "recorded cross-stream dependencies did not order all work");
+    check(!commands.wait(first.event()), "moved encoder accepted an event wait");
+
+    CommandEncoder empty;
+    check(!empty.wait(Event{}) && empty.empty(), "empty event changed the encoder");
+    detail::CompletionSource pending{device.id()};
+    auto point = pending.submission().event();
+    require(empty.wait(point));
+    require(empty.wait(point));
+    check(!point.ready() && !empty.empty(), "recording a pending event blocked or discarded the wait");
+    pending.finish();
+    CommandEncoder wait_only;
+    require(wait_only.wait(first.event()));
+    require(wait_only.wait(first.event()));
+    require(require(consumer.submit(std::move(wait_only))).wait());
+
+    auto other = require(require(foreign.create_stream()).signal());
+    CommandEncoder wrong;
+    require(wrong.wait(other));
+    auto wrong_read = require(wrong.download(out));
+    check(!consumer.submit(std::move(wrong)), "foreign recorded event was accepted");
+    check(wrong_read.ready() && !wrong_read.wait(), "foreign-event rejection stranded the readback");
+    require(other.wait());
 }
 } // namespace
 
@@ -355,6 +429,7 @@ int main(int argc, char **argv) {
         ownership(a, b);
         compilation_contract(a);
         transfers_and_streams(a);
+        recorded_event_waits(a, b);
         dependency_graph(a);
         texture_transfers(a);
         lifetime(factory);

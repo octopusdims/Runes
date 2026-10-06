@@ -1,6 +1,22 @@
 #include <runes/runtime.hpp>
+#include <algorithm>
 
 namespace runes {
+
+std::expected<void, Error> CommandEncoder::wait(const Event &event) {
+    if (_finished) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+                                     .message = "cannot record into an encoder after submission"});
+    }
+    if (!event.valid()) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                     .message = "cannot record an empty event"});
+    }
+    if (std::find(_list.waits.begin(), _list.waits.end(), event._state) == _list.waits.end()) {
+        _list.waits.push_back(event._state);
+    }
+    return {};
+}
 
 void CommandEncoder::record(detail::RecordedCommand command) {
     _list.usages.emplace_back(detail::command_usages(command));
