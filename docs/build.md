@@ -44,9 +44,10 @@ for build/install and `-C Release` for CTest instead of relying on
 `CMAKE_BUILD_TYPE`.
 
 Debug builds enable internal AD consistency assertions, LLVM IR verification,
-CPU arithmetic-domain diagnostics, and barrier-continuation checks. Configure
-with `-DCMAKE_BUILD_TYPE=Debug`, or use `--config Debug` with a multi-configuration
-generator. These checks follow `NDEBUG` and are absent from Release builds.
+CPU and Interpreter numeric-domain diagnostics, and barrier-continuation checks.
+Configure with `-DCMAKE_BUILD_TYPE=Debug`, or use `--config Debug` with a
+multi-configuration generator. These checks follow `NDEBUG` and are absent from
+Release builds.
 Public descriptor, type, capability, and dispatch validation remains enabled
 in every configuration; see the [CPU numeric contract](backends.md#llvm-cpu-backend).
 

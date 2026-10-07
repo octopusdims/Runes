@@ -243,10 +243,12 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             const auto &sampler = *context.bindings->at(node.immediate[0]).sampler;
             const auto input_u = std::bit_cast<float>(uv->words[0]);
             const auto input_v = std::bit_cast<float>(uv->words[1]);
+#ifndef NDEBUG
             if (!std::isfinite(input_u) || !std::isfinite(input_v)) {
                 return std::unexpected(node_error(
                     ErrorCode::execution_failed, "texture sample coordinates must be finite", node));
             }
+#endif
             auto address = [](float value, detail::AddressMode mode) {
                 if (mode == detail::AddressMode::repeat) {
                     return value - std::floor(value);
@@ -364,6 +366,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                     case ir::ScalarKind::f32: numeric = std::bit_cast<float>(word); break;
                     case ir::ScalarKind::void_: break;
                 }
+#ifndef NDEBUG
                 if (source->type.scalar == ir::ScalarKind::f32 && node.type.is_integer()) {
                     numeric = std::trunc(numeric);
                     const auto minimum = node.type.scalar == ir::ScalarKind::i32
@@ -377,6 +380,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                             "floating-point value is outside the target integer range", node));
                     }
                 }
+#endif
                 switch (node.type.scalar) {
                     case ir::ScalarKind::bool_:
                         result.words[lane] = numeric == 0.0 ? 0u : 1u; break;

@@ -547,8 +547,10 @@ device function pointers, or GPU coroutines. Texture sampling is limited to expl
 LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).
 Pure scalar/vector Callables support [first-order automatic differentiation](autodiff.md).
 
-The interpreter diagnoses out-of-bounds accesses, signed divide/modulo
-overflow, float-to-integer conversions outside the target range, and non-finite
-sample coordinates with source/IR context. Those diagnostics do not establish
-identical runtime bounds checking on Metal. Validate kernels on the interpreter
-and obey the [backend contracts](backends.md) when deploying them to a GPU.
+The interpreter diagnoses out-of-bounds accesses in every configuration. Debug
+builds also diagnose integer divide/modulo by zero, signed divide/modulo overflow,
+float-to-integer conversions outside the target range, and non-finite sample
+coordinates with source/IR context. Release builds require valid numeric domains.
+Those diagnostics do not establish identical runtime bounds checking on Metal.
+Validate kernels with a Debug interpreter and obey the
+[backend contracts](backends.md) when deploying them to a GPU.

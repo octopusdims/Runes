@@ -521,6 +521,7 @@ void diagnostics() {
               unsupported_lod.build_error()->code == ErrorCode::unsupported,
           "nonzero texture LOD is rejected consistently before either backend");
 
+#ifndef NDEBUG
     Kernel1D divide_by_zero = [](BufferRead<std::uint32_t> input,
                                  BufferWrite<std::uint32_t> values) {
         values.write(def(0u), input.read(def(0u)) / 0u);
@@ -545,6 +546,7 @@ void diagnostics() {
               division_result.error().node_id !=
                   std::numeric_limits<std::uint32_t>::max(),
           "arithmetic execution error carries source location and IR node ID");
+#endif
 }
 
 } // namespace

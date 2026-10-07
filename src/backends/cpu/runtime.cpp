@@ -15,10 +15,12 @@ void sample_level(Invocation *call, unsigned texture, unsigned sampler, float in
         *call->status = 4;
         return;
     }
+#ifndef NDEBUG
     if (!std::isfinite(input_u) || !std::isfinite(input_v)) {
         *call->status = 2;
         return;
     }
+#endif
     const auto width = call->counts[texture], height = call->strides[texture];
     const bool repeat_u = (call->strides[sampler] & 1u) != 0;
     const bool repeat_v = (call->strides[sampler] & 2u) != 0;

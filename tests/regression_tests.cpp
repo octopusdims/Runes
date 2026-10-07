@@ -202,7 +202,19 @@ void integer_casts(Device &device) {
           "signed/unsigned integer casts preserve all 32 bits");
 }
 
-void repeated_texture_sampling(Device &device, bool check_diagnostics) {
+#ifndef NDEBUG
+void check_numeric_error(const std::expected<void, Error> &result, Device &device) {
+    check(!result && result.error().code == ErrorCode::execution_failed,
+          "Debug host execution diagnoses invalid numeric inputs");
+    if (device.implementation()->kind() == detail::BackendKind::interpreter) {
+        check(!result && !result.error().location.file.empty() &&
+                  result.error().node_id != ir::invalid_node,
+              "Interpreter numeric diagnostics retain source location and node ID");
+    }
+}
+#endif
+
+void repeated_texture_sampling(Device &device, [[maybe_unused]] bool check_diagnostics) {
     Kernel1D kernel = [](TextureRead<float4> image, SamplerRef sampler,
                          BufferRead<float2> coordinates, BufferWrite<float4> output) {
         const auto i = dispatch_id().x;
@@ -245,28 +257,23 @@ void repeated_texture_sampling(Device &device, bool check_diagnostics) {
               pixels[0], pixels[1], pixels[0], pixels[0], pixels[0], pixels[0]},
           "linear clamp sampling keeps edge texels outside the normalized extent");
 
+#ifndef NDEBUG
     if (check_diagnostics) {
         for (const float value : {std::numeric_limits<float>::infinity(),
+                                  -std::numeric_limits<float>::infinity(),
                                   std::numeric_limits<float>::quiet_NaN()}) {
-            require(input.write(0u, float2{value, 0.5f}));
-            CommandEncoder invalid;
-            require(invalid.dispatch(pipeline(image, sampler, input, output), 1u, 1u));
-            const auto result = require(device.submit(std::move(invalid))).wait();
-            check(!result && result.error().code == ErrorCode::execution_failed &&
-                      !result.error().location.file.empty() &&
-                      result.error().node_id != ir::invalid_node,
-                  "non-finite texture coordinates report a located execution error");
+            for (const auto coordinate : {float2{value, 0.5f}, float2{0.5f, value}}) {
+                require(input.write(0u, coordinate));
+                CommandEncoder invalid;
+                require(invalid.dispatch(pipeline(image, sampler, input, output), 1u, 1u));
+                check_numeric_error(require(device.submit(std::move(invalid))).wait(), device);
+            }
         }
     }
+#endif
 }
 
-void arithmetic_diagnostics(Device &device) {
-    const auto check_error = [](const auto &result) {
-        check(!result && result.error().code == ErrorCode::execution_failed &&
-                  !result.error().location.file.empty() &&
-                  result.error().node_id != ir::invalid_node,
-              "undefined arithmetic returns a diagnostic with source location and node ID");
-    };
+void arithmetic_domains(Device &device) {
     for (const bool remainder : {false, true}) {
         const Kernel1D kernel = [remainder](BufferRead<std::int32_t> input,
                                             BufferWrite<std::int32_t> output) {
@@ -276,43 +283,58 @@ void arithmetic_diagnostics(Device &device) {
                 output.write(def(0u), input.read(0u) / input.read(1u));
             }
         };
-        const std::array<std::int32_t, 2> values{std::numeric_limits<std::int32_t>::min(), -1};
+        const std::array<std::int32_t, 2> values{-17, 4};
         auto input = require(device.create_buffer<std::int32_t>(std::span{values}));
         auto output = device.create_buffer<std::int32_t>(1u);
         auto pipeline = require(device.compile(kernel));
         CommandEncoder encoder;
         require(encoder.dispatch(pipeline(input, output), 1u, 1u));
-        check_error(require(device.submit(std::move(encoder))).wait());
+        require(require(device.submit(std::move(encoder))).wait());
+        check(require(output.read(0u)) == (remainder ? -1 : -4),
+              "host integer division and remainder preserve signed truncation");
+#ifndef NDEBUG
+        for (const auto pair : {std::array<std::int32_t, 2>{1, 0},
+                               std::array<std::int32_t, 2>{std::numeric_limits<std::int32_t>::min(), -1}}) {
+            require(input.upload(std::span{pair}));
+            CommandEncoder invalid;
+            require(invalid.dispatch(pipeline(input, output), 1u, 1u));
+            check_numeric_error(require(device.submit(std::move(invalid))).wait(), device);
+        }
+#endif
     }
     const Kernel1D convert = [](Uniform<float> value, BufferWrite<std::uint32_t> output) {
         output.write(def(0u), cast<std::uint32_t>(value.value()));
     };
     auto pipeline = require(device.compile(convert));
     auto output = device.create_buffer<std::uint32_t>(1u);
+#ifndef NDEBUG
     for (const float value : {-1.0f, 4294967296.0f, std::numeric_limits<float>::infinity(),
                               std::numeric_limits<float>::quiet_NaN()}) {
         auto uniform = device.create_uniform(value);
         CommandEncoder encoder;
         require(encoder.dispatch(pipeline(uniform, output), 1u, 1u));
-        check_error(require(device.submit(std::move(encoder))).wait());
+        check_numeric_error(require(device.submit(std::move(encoder))).wait(), device);
     }
+#endif
     auto fraction = device.create_uniform(-0.5f);
     CommandEncoder valid;
     require(valid.dispatch(pipeline(fraction, output), 1u, 1u));
     require(require(device.submit(std::move(valid))).wait());
-    check(require(output.read(0u)) == 0u, "float-to-integer range checks apply after truncation");
+    check(require(output.read(0u)) == 0u, "float-to-integer conversions truncate before casting");
 
     const Kernel1D signed_convert = [](Uniform<float> value, BufferWrite<std::int32_t> output) {
         output.write(def(0u), cast<std::int32_t>(value.value()));
     };
     auto signed_pipeline = require(device.compile(signed_convert));
     auto signed_output = device.create_buffer<std::int32_t>(1u);
+#ifndef NDEBUG
     for (const float value : {2147483648.0f, -2147483904.0f}) {
         auto uniform = device.create_uniform(value);
         CommandEncoder encoder;
         require(encoder.dispatch(signed_pipeline(uniform, signed_output), 1u, 1u));
-        check_error(require(device.submit(std::move(encoder))).wait());
+        check_numeric_error(require(device.submit(std::move(encoder))).wait(), device);
     }
+#endif
     auto minimum = device.create_uniform(-2147483648.0f);
     CommandEncoder signed_valid;
     require(signed_valid.dispatch(signed_pipeline(minimum, signed_output), 1u, 1u));
@@ -352,17 +374,18 @@ int main(int argc, char **argv) {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         auto device = std::move(*selected);
-        const bool cpu = device.implementation()->kind() == runes::detail::BackendKind::interpreter;
+        const auto backend = device.implementation()->kind();
+        const bool host = backend == detail::BackendKind::interpreter || backend == detail::BackendKind::cpu;
         structural_hashing();
         resource_ranges(device);
         aggregate_components<2u>(device);
         aggregate_components<3u>(device);
         aggregate_components<4u>(device);
         integer_casts(device);
-        repeated_texture_sampling(device, cpu);
-        if (cpu) {
+        repeated_texture_sampling(device, host);
+        if (host) arithmetic_domains(device);
+        if (backend == detail::BackendKind::interpreter) {
             dispatch_extent_overflow(device);
-            arithmetic_diagnostics(device);
         }
 #ifdef RUNES_TEST_GRAPHICS
         graphics_matrix_columns();

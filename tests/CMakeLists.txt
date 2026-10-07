@@ -232,6 +232,13 @@ target_link_libraries(runes-regression-tests PRIVATE Runes::Interpreter Runes::C
 add_test(NAME runes.regressions COMMAND runes-regression-tests)
 set_tests_properties(runes.regressions PROPERTIES TIMEOUT 30)
 
+if(TARGET Runes::CPU)
+    target_link_libraries(runes-regression-tests PRIVATE Runes::CPU)
+    target_compile_definitions(runes-regression-tests PRIVATE RUNES_TEST_CPU=1)
+    add_test(NAME runes.regressions.cpu COMMAND runes-regression-tests --cpu)
+    set_tests_properties(runes.regressions.cpu PROPERTIES TIMEOUT 120)
+endif()
+
 if(TARGET Runes::Metal)
     target_link_libraries(runes-regression-tests PRIVATE Runes::Metal)
     target_compile_definitions(runes-regression-tests PRIVATE RUNES_TEST_METAL=1)

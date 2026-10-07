@@ -45,12 +45,22 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
         const auto lane = column * stride + row;
         const auto a = lhs.words[lane];
         const auto b = rhs.words[lane];
-        if (input_type.scalar == ir::ScalarKind::i32 &&
-            (node.binary == ir::BinaryOp::divide || node.binary == ir::BinaryOp::modulo) &&
-            a == 0x80000000u && b == 0xffffffffu) {
-            return std::unexpected(node_error(
-                ErrorCode::execution_failed, "signed integer division or modulo overflows i32", node));
+#ifndef NDEBUG
+        if (input_type.is_integer() &&
+            (node.binary == ir::BinaryOp::divide || node.binary == ir::BinaryOp::modulo)) {
+            if (b == 0u) {
+                return std::unexpected(node_error(
+                    ErrorCode::execution_failed,
+                    node.binary == ir::BinaryOp::divide ? "integer division by zero"
+                                                       : "integer modulo by zero", node));
+            }
+            if (input_type.scalar == ir::ScalarKind::i32 &&
+                a == 0x80000000u && b == 0xffffffffu) {
+                return std::unexpected(node_error(
+                    ErrorCode::execution_failed, "signed integer division or modulo overflows i32", node));
+            }
         }
+#endif
         switch (node.binary) {
             case ir::BinaryOp::shift_left: result.words[lane] = a << (b & 31u); break;
             case ir::BinaryOp::shift_right: result.words[lane] = a >> (b & 31u); break;
@@ -76,19 +86,12 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
                 if (input_type.scalar == ir::ScalarKind::f32) {
                     result.words[lane] = std::bit_cast<std::uint32_t>(
                         std::bit_cast<float>(a) / std::bit_cast<float>(b));
-                } else if (b == 0u) {
-                    return std::unexpected(node_error(
-                        ErrorCode::execution_failed, "integer division by zero", node));
                 } else if (input_type.scalar == ir::ScalarKind::i32) {
                     result.words[lane] = std::bit_cast<std::uint32_t>(
                         std::bit_cast<std::int32_t>(a) / std::bit_cast<std::int32_t>(b));
                 } else { result.words[lane] = a / b; }
                 break;
             case ir::BinaryOp::modulo:
-                if (b == 0u) {
-                    return std::unexpected(node_error(
-                        ErrorCode::execution_failed, "integer modulo by zero", node));
-                }
                 if (input_type.scalar == ir::ScalarKind::i32) {
                     result.words[lane] = std::bit_cast<std::uint32_t>(
                         std::bit_cast<std::int32_t>(a) % std::bit_cast<std::int32_t>(b));

@@ -111,11 +111,6 @@ execute_statement(const ir::Statement &statement, LaneContext &context) {
             if (!end_value) { return std::unexpected(end_value.error()); }
             if (!step_value) { return std::unexpected(step_value.error()); }
             const auto step = as_u32(*step_value);
-            if (step == 0u) {
-                return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
-                                             .message = "$for step must not be zero",
-                                             .location = statement.location});
-            }
             for (auto i = as_u32(*begin_value); i < as_u32(*end_value); i += step) {
                 if (++context.loop_iterations > 1'000'000u) {
                     return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -254,9 +249,6 @@ resume_lane(LaneContext &context, LaneContinuation &continuation) {
                 next.counter = as_u32(*first);
                 next.end = as_u32(*last);
                 next.step = as_u32(*step);
-                if (!next.step)
-                    return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
-                        .message = "$for step must not be zero", .location = statement.location});
             }
             frames.push_back(next);
             break;

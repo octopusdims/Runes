@@ -56,11 +56,13 @@ returns combined with barriers remain rejected. Atomics have a deterministic
 group/lane order, useful for reproducible diagnostics but not representative of
 concurrent GPU ordering.
 
-The evaluator checks resource/array bounds and selected numeric errors,
-including signed division overflow, invalid float-to-integer conversion and
-non-finite sample coordinates. A per-lane accumulated loop counter rejects more
-than 1,000,000 iterations. Shared memory usage is still subject to capabilities;
-large advertised group dimensions do not remove practical host memory costs.
+The evaluator checks resource/array bounds in every configuration. Debug builds
+also diagnose integer division by zero, signed division/remainder overflow,
+invalid float-to-integer conversion and non-finite sample coordinates. Release
+builds assume those numeric domains are valid. A per-lane accumulated loop counter
+rejects more than 1,000,000 iterations. Shared memory usage is still subject to
+capabilities; large advertised group dimensions do not remove practical host
+memory costs.
 
 Each stream has a long-lived worker and a mutex-protected FIFO queue. Enqueue
 sets completion dependencies before publishing work, retains the command list,
@@ -108,10 +110,11 @@ explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
 
 Debug builds also diagnose integer division by zero, signed division/remainder
-overflow, and float-to-integer conversions outside the target range. Release
-builds emit direct arithmetic and assume those numeric domains are valid.
+overflow, float-to-integer conversions outside the target range, and non-finite
+sample coordinates. Release builds emit direct arithmetic and assume those
+numeric domains are valid.
 Buffer/array bounds checks and the loop limit remain enabled in both builds.
-The Interpreter retains its numeric diagnostics in every configuration.
+The Interpreter follows the same build policy for numeric diagnostics.
 
 The object cache key contains lowered IR, target triple and CPU features,
 LLVM version, compiler options and optimization policy. Generated LLVM IR
