@@ -234,6 +234,44 @@ void raw_while_condition() {
               invalid.error().location.line == where.line,
           "raw while condition was not revisited after loop-carried divergence");
 }
+
+void raw_for_condition() {
+    using namespace ir;
+    Function function;
+    function.nodes = {
+        Node{.id = 0, .kind = NodeKind::constant, .type = type_of<std::uint32_t>()},
+        Node{.id = 1, .kind = NodeKind::constant, .type = type_of<std::uint32_t>(), .immediate = {4}},
+        Node{.id = 2, .kind = NodeKind::constant, .type = type_of<std::uint32_t>(), .immediate = {1}},
+        Node{.id = 3, .kind = NodeKind::local, .type = type_of<std::uint32_t>()},
+        Node{.id = 4, .kind = NodeKind::local, .type = type_of<std::uint32_t>()},
+        Node{.id = 5, .kind = NodeKind::thread_id, .type = type_of<std::uint32_t>()},
+        Node{.id = 6, .kind = NodeKind::binary, .type = type_of<std::uint32_t>(),
+             .operands = {3, 2, invalid_node, invalid_node}, .binary = BinaryOp::add},
+    };
+    const auto where = SourceLocation::current();
+    function.blocks = {
+        Block{.id = 0, .statements = {
+            Statement{.kind = StatementKind::declare_local,
+                      .operands = {3, 1, invalid_node, invalid_node}},
+            Statement{.kind = StatementKind::for_, .operands = {4, 0, 3, 2}, .body = 1},
+        }},
+        Block{.id = 1, .statements = {
+            Statement{.kind = StatementKind::barrier, .location = where},
+            Statement{.kind = StatementKind::assign_local,
+                      .operands = {3, 1, invalid_node, invalid_node}},
+        }},
+    };
+    const auto valid = validate(function);
+    check(valid.has_value(), "uniform mutable raw for-loop bound was rejected");
+    function.block(1).statements[1].operands[1] = 5;
+    for (const auto end : {3u, 6u}) {
+        function.block(0).statements[1].operands[2] = end;
+        const auto invalid = validate(function);
+        check(!invalid && invalid.error().code == ErrorCode::divergent_barrier &&
+                  invalid.error().location.line == where.line,
+              "raw for-loop bound was not revisited after loop-carried divergence");
+    }
+}
 } // namespace
 
 int main() {
@@ -243,6 +281,7 @@ int main() {
         loop_fixed_points_and_exits();
         callable_context();
         raw_while_condition();
+        raw_for_condition();
         std::cout << "uniformity validation passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

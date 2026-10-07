@@ -1100,9 +1100,8 @@ class UniformityValidator {
         const bool has_barrier = contains_barrier(statement.body);
         bool uniform_bounds = true;
         if (statement.kind == StatementKind::for_) {
-            // For-loop bounds are evaluated once, before entering the loop.
-            for (std::size_t i = 1; i != 4; ++i)
-                uniform_bounds &= uniform(statement.operands[i], input);
+            uniform_bounds = uniform(statement.operands[1], input) &&
+                             uniform(statement.operands[3], input);
         }
         State header = input;
         bool divergent_iteration = false;
@@ -1110,7 +1109,10 @@ class UniformityValidator {
             auto body_input = header;
             bool body_converged = converged && !divergent_iteration;
             if (statement.kind == StatementKind::for_) {
-                body_converged &= uniform_bounds;
+                // DSL bounds are immutable snapshots. Raw IR may reference
+                // a mutable local that native generators reload each iteration.
+                body_converged &= uniform_bounds &&
+                                  uniform(statement.operands[2], header);
                 body_input[statement.operands[0]] =
                     static_cast<std::uint8_t>(body_converged);
             } else if (statement.kind == StatementKind::while_) {
