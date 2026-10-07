@@ -542,9 +542,10 @@ unsynchronized GPU program race-free.
 
 The language has no f16/f64/i64 types, aggregate comparisons, matrix division,
 bool buffers, buffer-stored structs, dynamic device allocation, general subgroup operations,
-bindless resources, procedural ray geometry, automatic differentiation, device function
-pointers, or GPU coroutines. Texture sampling is limited to explicit constant
+bindless resources, procedural ray geometry, kernel-level automatic differentiation,
+device function pointers, or GPU coroutines. Texture sampling is limited to explicit constant
 LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).
+Pure scalar/vector Callables support [first-order automatic differentiation](autodiff.md).
 
 The interpreter diagnoses out-of-bounds accesses, signed divide/modulo
 overflow, float-to-integer conversions outside the target range, and non-finite

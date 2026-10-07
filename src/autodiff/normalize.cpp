@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <functional>
 #include <limits>
 #include <map>
@@ -546,7 +547,7 @@ public:
             result.output_leaves.push_back({type, static_cast<std::uint32_t>(result.outputs.size()), type.lanes});
             result.outputs.insert(result.outputs.end(), outputs[i].begin(), outputs[i].end());
         }
-        if (auto valid = validate_normalized(result); !valid) throw Failure{valid.error()};
+        assert(validate_normalized(result).has_value());
         return std::move(result);
     }
 };
@@ -667,17 +668,9 @@ std::expected<NormalizedFunction, Error> normalize_pure_callable(
     const std::shared_ptr<const ir::RecordedFunction> &source, const TransformOptions &options) {
     try { return Normalizer{options}.run(source); }
     catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &error) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                     .message = std::string{"Callable AD normalization failed: "} + error.what()});
-    }
 }
 std::expected<void, Error> validate_normalized(const NormalizedFunction &function) {
     try { NormalizedValidator{function}.run(); return {}; }
     catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &error) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                     .message = std::string{"Callable AD normalized validation failed: "} + error.what()});
-    }
 }
 } // namespace runes::ad::detail

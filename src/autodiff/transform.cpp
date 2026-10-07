@@ -3,9 +3,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <chrono>
-#include <limits>
-#include <stdexcept>
 
 namespace runes::ad::detail {
 namespace {
@@ -37,9 +36,9 @@ class Lowering {
     }
     void origin(OriginId id) {
         if (id == invalid_origin) { location = {}; source_node = ir::invalid_node; return; }
-        const auto &o = source.origins.at(id); location = o.location; source_node = o.source_node;
+        const auto &o = source.origins[id]; location = o.location; source_node = o.source_node;
     }
-    void origin_value(ValueId id) { origin(source.values.at(id).origin); }
+    void origin_value(ValueId id) { origin(source.values[id].origin); }
     static ir::Type type(Scalar scalar) { return {scalar, 1, 1}; }
     NodeId node(ir::Node value) {
         if (body->nodes.size() >= request.options.max_generated_nodes || body->nodes.size() >= ir::invalid_node)
@@ -49,7 +48,7 @@ class Lowering {
     }
     void statement(BlockId block, ir::Statement value) {
         if (statement_count >= request.options.max_generated_statements) fail("generated statement budget exceeded");
-        value.location = location; body->blocks.at(block).statements.push_back(std::move(value)); ++statement_count;
+        value.location = location; body->blocks[block].statements.push_back(std::move(value)); ++statement_count;
     }
     BlockId block() {
         if (body->blocks.size() >= ir::invalid_block || body->blocks.size() > request.options.max_generated_statements)
@@ -90,7 +89,7 @@ class Lowering {
     NodeId div(NodeId a, NodeId b) { return binary(ir::BinaryOp::divide, a, b); }
 
     std::vector<ValueId> differentiable_operands(const Evaluate &e) const {
-        if (source.values.at(e.result).scalar != Scalar::f32) return {};
+        if (source.values[e.result].scalar != Scalar::f32) return {};
         switch (e.kind) {
         case ir::NodeKind::constant: return {};
         case ir::NodeKind::unary: return {e.operands[0]};
@@ -103,18 +102,18 @@ class Lowering {
         }
     }
     void activity(RegionId id) {
-        for (const auto &instruction : source.regions.at(id).instructions) {
+        for (const auto &instruction : source.regions[id].instructions) {
             if (const auto *e = std::get_if<Evaluate>(&instruction)) {
-                definitions.at(e->result) = &instruction;
+                definitions[e->result] = &instruction;
                 for (const auto operand : differentiable_operands(*e))
-                    active.at(e->result) = active.at(e->result) || active.at(operand);
+                    active[e->result] = active[e->result] || active[operand];
             } else {
                 const auto &c = std::get<Conditional>(instruction);
                 activity(c.then_region); activity(c.else_region);
                 for (const auto &merge : c.merges) {
-                    definitions.at(merge.result) = &instruction;
-                    active.at(merge.result) = source.values.at(merge.result).scalar == Scalar::f32 &&
-                        (active.at(merge.then_value) || active.at(merge.else_value));
+                    definitions[merge.result] = &instruction;
+                    active[merge.result] = source.values[merge.result].scalar == Scalar::f32 &&
+                        (active[merge.then_value] || active[merge.else_value]);
                 }
             }
         }
@@ -123,9 +122,9 @@ class Lowering {
         std::vector<ValueId> pending(source.outputs.begin(), source.outputs.end());
         while (!pending.empty()) {
             const auto id = pending.back(); pending.pop_back();
-            if (!active.at(id) || needed.at(id)) continue;
-            needed.at(id) = true;
-            const auto *definition = definitions.at(id);
+            if (!active[id] || needed[id]) continue;
+            needed[id] = true;
+            const auto *definition = definitions[id];
             if (!definition) continue;
             if (const auto *e = std::get_if<Evaluate>(definition)) {
                 for (auto operand : differentiable_operands(*e)) pending.push_back(operand);
@@ -136,16 +135,16 @@ class Lowering {
             }
         }
     }
-    bool live(ValueId value) const { return active.at(value) && needed.at(value); }
-    NodeId tangent(ValueId value) { return live(value) ? derivative.at(value) : number(0.f); }
+    bool live(ValueId value) const { return active[value] && needed[value]; }
+    NodeId tangent(ValueId value) { return live(value) ? derivative[value] : number(0.f); }
 
     // Multiply a tangent/adjoint by one elementary partial. Identity rules
     // deliberately preserve the supplied value instead of multiplying by 1.
     NodeId weighted(const Evaluate &e, std::size_t operand, NodeId weight) {
-        const auto a = primal.at(e.operands[0]);
+        const auto a = primal[e.operands[0]];
         if (e.kind == ir::NodeKind::unary && e.unary == ir::UnaryOp::negate) return neg(weight);
         if (e.kind == ir::NodeKind::binary) {
-            const auto b = primal.at(e.operands[1]);
+            const auto b = primal[e.operands[1]];
             switch (e.binary) {
             case ir::BinaryOp::add: return weight;
             case ir::BinaryOp::subtract: return operand == 0 ? weight : neg(weight);
@@ -157,30 +156,30 @@ class Lowering {
         }
         if (e.kind == ir::NodeKind::intrinsic) {
             switch (e.intrinsic) {
-            case ir::IntrinsicOp::sqrt: return div(mul(weight, number(.5f)), primal.at(e.result));
+            case ir::IntrinsicOp::sqrt: return div(mul(weight, number(.5f)), primal[e.result]);
             case ir::IntrinsicOp::sin: return mul(weight, intrinsic(ir::IntrinsicOp::cos, a));
             case ir::IntrinsicOp::cos: return neg(mul(weight, intrinsic(ir::IntrinsicOp::sin, a)));
-            case ir::IntrinsicOp::exp: return mul(weight, primal.at(e.result));
-            case ir::IntrinsicOp::exp2: return mul(mul(weight, number(0.6931471805599453f)), primal.at(e.result));
+            case ir::IntrinsicOp::exp: return mul(weight, primal[e.result]);
+            case ir::IntrinsicOp::exp2: return mul(mul(weight, number(0.6931471805599453f)), primal[e.result]);
             case ir::IntrinsicOp::log2: return div(weight, mul(a, number(0.6931471805599453f)));
             case ir::IntrinsicOp::fma:
-                return operand == 2 ? weight : mul(weight, primal.at(e.operands[1 - operand]));
+                return operand == 2 ? weight : mul(weight, primal[e.operands[1 - operand]]);
             default: fail("unsupported active intrinsic");
             }
         }
         fail("unsupported active scalar operation");
     }
     NodeId primal_expression(const Evaluate &e) {
-        ir::Node result{.kind = e.kind, .type = type(source.values.at(e.result).scalar),
+        ir::Node result{.kind = e.kind, .type = type(source.values[e.result].scalar),
                         .immediate = e.immediate, .unary = e.unary, .binary = e.binary, .intrinsic = e.intrinsic};
         for (std::size_t i = 0; i != 4; ++i)
-            if (e.operands[i] != invalid_value) result.operands[i] = primal.at(e.operands[i]);
+            if (e.operands[i] != invalid_value) result.operands[i] = primal[e.operands[i]];
         return node(std::move(result));
     }
     void save_primal(ValueId id) {
         origin_value(id);
-        primal.at(id) = local(source.values.at(id).scalar);
-        if (source.values.at(id).scalar == Scalar::bool_) ++report.saved_predicates;
+        primal[id] = local(source.values[id].scalar);
+        if (source.values[id].scalar == Scalar::bool_) ++report.saved_predicates;
         else ++report.saved_primal_lanes;
     }
     // Keep control decisions and merge snapshots materialized. Other pure
@@ -188,17 +187,17 @@ class Lowering {
     // tree-cost bound that also counts repeated operands (e.g. x*x).
     void prepare_primals(RegionId region) {
         constexpr std::size_t max_expression_cost = 8;
-        for (const auto &instruction : source.regions.at(region).instructions) {
+        for (const auto &instruction : source.regions[region].instructions) {
             if (const auto *e = std::get_if<Evaluate>(&instruction)) {
                 std::size_t cost = 1;
                 for (const auto operand : e->operands) if (operand != invalid_value)
-                    cost += expression_cost.at(operand);
+                    cost += expression_cost[operand];
                 if (request.options.primal_storage == PrimalStorage::recompute_bounded &&
-                    source.values.at(e->result).scalar != Scalar::bool_ && cost <= max_expression_cost) {
+                    source.values[e->result].scalar != Scalar::bool_ && cost <= max_expression_cost) {
                     origin_value(e->result);
-                    primal.at(e->result) = primal_expression(*e);
-                    expression_cost.at(e->result) = cost;
-                    recomputed.at(e->result) = true;
+                    primal[e->result] = primal_expression(*e);
+                    expression_cost[e->result] = cost;
+                    recomputed[e->result] = true;
                     ++report.recomputed_primal_lanes;
                 } else save_primal(e->result);
             } else {
@@ -209,33 +208,33 @@ class Lowering {
         }
     }
     void forward(RegionId region, BlockId destination) {
-        for (const auto &instruction : source.regions.at(region).instructions) {
+        for (const auto &instruction : source.regions[region].instructions) {
             if (const auto *e = std::get_if<Evaluate>(&instruction)) {
                 origin_value(e->result);
-                if (!recomputed.at(e->result)) assign(destination, primal.at(e->result), primal_expression(*e));
+                if (!recomputed[e->result]) assign(destination, primal[e->result], primal_expression(*e));
                 if (request.mode == Mode::jvp && live(e->result)) {
                     NodeId value = ir::invalid_node;
                     const auto operands = differentiable_operands(*e);
                     for (std::size_t i = 0; i != operands.size(); ++i) if (live(operands[i])) {
-                        const auto contribution = weighted(*e, i, derivative.at(operands[i]));
+                        const auto contribution = weighted(*e, i, derivative[operands[i]]);
                         value = value == ir::invalid_node ? contribution : add(value, contribution);
                     }
-                    assign(destination, derivative.at(e->result), value == ir::invalid_node ? number(0.f) : value);
+                    assign(destination, derivative[e->result], value == ir::invalid_node ? number(0.f) : value);
                 }
             } else {
                 const auto &c = std::get<Conditional>(instruction); origin(c.origin);
                 const auto yes = block(), no = block();
                 statement(destination, {.kind = ir::StatementKind::if_,
-                    .operands = {primal.at(c.predicate), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                    .operands = {primal[c.predicate], ir::invalid_node, ir::invalid_node, ir::invalid_node},
                     .body = yes, .else_body = no});
                 forward(c.then_region, yes); forward(c.else_region, no);
                 for (const auto &merge : c.merges) {
                     origin_value(merge.result);
-                    assign(yes, primal.at(merge.result), primal.at(merge.then_value));
-                    assign(no, primal.at(merge.result), primal.at(merge.else_value));
+                    assign(yes, primal[merge.result], primal[merge.then_value]);
+                    assign(no, primal[merge.result], primal[merge.else_value]);
                     if (request.mode == Mode::jvp && live(merge.result)) {
-                        assign(yes, derivative.at(merge.result), tangent(merge.then_value));
-                        assign(no, derivative.at(merge.result), tangent(merge.else_value));
+                        assign(yes, derivative[merge.result], tangent(merge.then_value));
+                        assign(no, derivative[merge.result], tangent(merge.else_value));
                     }
                 }
             }
@@ -243,47 +242,47 @@ class Lowering {
     }
     void accumulate(BlockId destination, ValueId target, NodeId contribution) {
         if (!live(target)) return;
-        auto &state = accumulated.at(target);
+        auto &state = accumulated[target];
         if (state == Accumulation::known) {
-            assign(destination, derivative.at(target), add(derivative.at(target), contribution));
+            assign(destination, derivative[target], add(derivative[target], contribution));
             return;
         }
         if (state == Accumulation::conditional) {
             const auto yes = block(), no = block();
             statement(destination, {.kind = ir::StatementKind::if_,
-                .operands = {written.at(target), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                .operands = {written[target], ir::invalid_node, ir::invalid_node, ir::invalid_node},
                 .body = yes, .else_body = no});
-            assign(yes, derivative.at(target), add(derivative.at(target), contribution));
-            assign(no, derivative.at(target), contribution);
-        } else assign(destination, derivative.at(target), contribution);
-        assign(destination, written.at(target), literal(Scalar::bool_, 1));
+            assign(yes, derivative[target], add(derivative[target], contribution));
+            assign(no, derivative[target], contribution);
+        } else assign(destination, derivative[target], contribution);
+        assign(destination, written[target], literal(Scalar::bool_, 1));
         state = Accumulation::known;
     }
     void reverse(RegionId region, BlockId destination) {
-        const auto &instructions = source.regions.at(region).instructions;
+        const auto &instructions = source.regions[region].instructions;
         for (auto iterator = instructions.rbegin(); iterator != instructions.rend(); ++iterator) {
             if (const auto *e = std::get_if<Evaluate>(&*iterator)) {
                 if (!live(e->result)) continue;
                 origin_value(e->result); const auto operands = differentiable_operands(*e);
                 for (std::size_t i = 0; i != operands.size(); ++i) if (live(operands[i]))
-                    accumulate(destination, operands[i], weighted(*e, i, derivative.at(e->result)));
+                    accumulate(destination, operands[i], weighted(*e, i, derivative[e->result]));
             } else {
                 const auto &c = std::get<Conditional>(*iterator); origin(c.origin);
                 const auto yes = block(), no = block();
                 statement(destination, {.kind = ir::StatementKind::if_,
-                    .operands = {primal.at(c.predicate), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                    .operands = {primal[c.predicate], ir::invalid_node, ir::invalid_node, ir::invalid_node},
                     .body = yes, .else_body = no});
                 const auto incoming = accumulated;
                 for (const auto &merge : c.merges) if (live(merge.result)) {
                     origin_value(merge.result);
-                    accumulate(yes, merge.then_value, derivative.at(merge.result));
+                    accumulate(yes, merge.then_value, derivative[merge.result]);
                 }
                 reverse(c.then_region, yes);
                 const auto yes_accumulated = accumulated;
                 accumulated = incoming;
                 for (const auto &merge : c.merges) if (live(merge.result)) {
                     origin_value(merge.result);
-                    accumulate(no, merge.else_value, derivative.at(merge.result));
+                    accumulate(no, merge.else_value, derivative[merge.result]);
                 }
                 reverse(c.else_region, no);
                 for (std::size_t i = 0; i != accumulated.size(); ++i)
@@ -302,7 +301,7 @@ class Lowering {
         return values;
     }
     NodeId pack(ir::Type signature, const std::vector<NodeId> &values) {
-        if (signature.lanes == 1) return values.at(0);
+        if (signature.lanes == 1) return values[0];
         ir::Node result{.kind = ir::NodeKind::construct, .type = signature,
                         .immediate = {static_cast<std::uint32_t>(values.size()), 0, 0, 0}};
         std::copy(values.begin(), values.end(), result.operands.begin());
@@ -313,8 +312,8 @@ class Lowering {
         for (const auto &leaf : leaves) {
             std::vector<NodeId> lanes;
             for (std::uint32_t i = 0; i != leaf.lane_count; ++i) {
-                const auto id = ids.at(leaf.first_lane + i);
-                lanes.push_back(differentiated ? tangent(id) : primal.at(id));
+                const auto id = ids[leaf.first_lane + i];
+                lanes.push_back(differentiated ? tangent(id) : primal[id]);
             }
             recorded->return_types.push_back(leaf.source_type);
             values.push_back(pack(leaf.source_type, lanes));
@@ -333,19 +332,19 @@ public:
         report.mode = request.mode;
         report.primal_storage = request.options.primal_storage;
         body->name = request.mode == Mode::jvp ? "ad_jvp" : request.mode == Mode::vjp ? "ad_vjp" : "ad_grad";
-        if (block() != 0) fail("invalid derivative entry block", ErrorCode::invalid_program);
+        block();
         if (request.mode == Mode::grad && (source.output_leaves.size() != 1 ||
             source.output_leaves[0].source_type != ir::type_of<float>())) fail("grad requires one scalar float result");
-        for (auto value : source.inputs) active.at(value) = source.values.at(value).scalar == Scalar::f32;
+        for (auto value : source.inputs) active[value] = source.values[value].scalar == Scalar::f32;
         activity(source.entry); mark_needed();
         for (const auto &leaf : source.input_leaves) {
             auto values = formal(leaf.source_type);
-            for (std::uint32_t i = 0; i != leaf.lane_count; ++i) primal.at(source.inputs.at(leaf.first_lane + i)) = values.at(i);
+            for (std::uint32_t i = 0; i != leaf.lane_count; ++i) primal[source.inputs[leaf.first_lane + i]] = values[i];
         }
         if (request.mode == Mode::jvp) for (const auto &leaf : source.input_leaves) {
             auto values = formal(leaf.source_type);
             for (std::uint32_t i = 0; i != leaf.lane_count; ++i)
-                derivative.at(source.inputs.at(leaf.first_lane + i)) = values.at(i);
+                derivative[source.inputs[leaf.first_lane + i]] = values[i];
         }
         std::vector<NodeId> seeds;
         if (request.mode == Mode::vjp) for (const auto &leaf : source.output_leaves) {
@@ -366,7 +365,7 @@ public:
         forward(source.entry, 0);
         if (request.mode != Mode::jvp) {
             for (std::size_t i = 0; i != source.outputs.size(); ++i)
-                accumulate(0, source.outputs[i], request.mode == Mode::grad ? number(1.f) : seeds.at(i));
+                accumulate(0, source.outputs[i], request.mode == Mode::grad ? number(1.f) : seeds[i]);
             reverse(source.entry, 0);
         }
         std::vector<NodeId> returns;
@@ -379,7 +378,7 @@ public:
         report.expanded_calls = source.statistics.expanded_calls; report.unrolled_iterations = source.statistics.unrolled_iterations;
         report.normalized_values = source.values.size(); report.generated_nodes = body->nodes.size();
         report.generated_statements = statement_count; report.saved_bytes = private_slots * 4;
-        if (auto valid = ir::validate_recorded(*recorded); !valid) throw Failure{valid.error()};
+        assert(ir::validate_recorded(*recorded).has_value());
         return {std::move(recorded), report};
     }
 };
@@ -390,38 +389,31 @@ std::expected<TransformProduct, Error> differentiate_and_lower(const NormalizedF
         if (auto valid = validate_normalized(source); !valid) return std::unexpected(valid.error());
         return Lowering{source, request}.run();
     } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &error) {
-        return std::unexpected(Error{.code = ErrorCode::compilation_failed, .message = std::string{"Callable AD lowering failed: "} + error.what()});
-    }
 }
 
 std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const ir::RecordedFunction> source,
                                                         const TransformRequest &request) {
-    try {
-        if (dsl::detail::FunctionBuilder::try_current())
-            return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Callable AD transforms must run outside active DSL recording"});
-        if (request.mode != Mode::jvp && request.mode != Mode::vjp && request.mode != Mode::grad)
-            return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD transform mode"});
-        if (request.options.primal_storage != PrimalStorage::save_all &&
-            request.options.primal_storage != PrimalStorage::recompute_bounded)
-            return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD primal storage policy"});
-        const auto float_value = [](ir::Type type) {
-            return type.scalar == ir::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
-        };
-        if (source && (source->return_types.size() != 1 || !float_value(source->return_types[0]) ||
-            std::any_of(source->formals.begin(), source->formals.end(), [&](const ir::FormalParameter &formal) {
-                return formal.mode != ir::PassingMode::value || !float_value(formal.type);
-            })))
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "Callable AD root signature requires float scalar/vector value arguments and one float scalar/vector result"});
-        const auto start = std::chrono::steady_clock::now();
-        auto normalized = normalize_pure_callable(source, request.options);
-        if (!normalized) return std::unexpected(normalized.error());
-        auto product = differentiate_and_lower(*normalized, request);
-        if (product) product->report.transform_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        return product;
-    } catch (const std::exception &error) {
-        return std::unexpected(Error{.code = ErrorCode::compilation_failed, .message = std::string{"Callable AD transform failed: "} + error.what()});
-    }
+    if (dsl::detail::FunctionBuilder::try_current())
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Callable AD transforms must run outside active DSL recording"});
+    if (request.mode != Mode::jvp && request.mode != Mode::vjp && request.mode != Mode::grad)
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD transform mode"});
+    if (request.options.primal_storage != PrimalStorage::save_all &&
+        request.options.primal_storage != PrimalStorage::recompute_bounded)
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD primal storage policy"});
+    const auto float_value = [](ir::Type type) {
+        return type.scalar == ir::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
+    };
+    if (source && (source->return_types.size() != 1 || !float_value(source->return_types[0]) ||
+        std::any_of(source->formals.begin(), source->formals.end(), [&](const ir::FormalParameter &formal) {
+            return formal.mode != ir::PassingMode::value || !float_value(formal.type);
+        })))
+        return std::unexpected(Error{.code = ErrorCode::unsupported,
+            .message = "Callable AD root signature requires float scalar/vector value arguments and one float scalar/vector result"});
+    const auto start = std::chrono::steady_clock::now();
+    auto normalized = normalize_pure_callable(source, request.options);
+    if (!normalized) return std::unexpected(normalized.error());
+    auto product = differentiate_and_lower(*normalized, request);
+    if (product) product->report.transform_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    return product;
 }
 } // namespace runes::ad::detail

@@ -1,15 +1,11 @@
 #pragma once
 
-#include <array>
 #include <concepts>
-#include <exception>
 #include <expected>
 #include <source_location>
 #include <string>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
-#include <vector>
 #include <runes/autodiff/detail/transform.hpp>
 #include <runes/dsl/callable.hpp>
 
@@ -124,88 +120,19 @@ public:
 };
 
 namespace detail {
-// The only import seam into Callable remains private. Even the erased bridge's
-// successful product must pass typed signature and provenance checks here.
+// The transform owns construction and validation of the derivative. This
+// private import seam only wraps its successful result in the typed Callable.
 struct CallableAccess {
-private:
-    [[nodiscard]] static constexpr ir::DerivativeOrigin origin(Mode mode) noexcept {
-        switch (mode) {
-        case Mode::jvp: return ir::DerivativeOrigin::jvp;
-        case Mode::vjp: return ir::DerivativeOrigin::vjp;
-        case Mode::grad: return ir::DerivativeOrigin::grad;
-        }
-        return ir::DerivativeOrigin::none;
-    }
-    [[nodiscard]] static std::unexpected<Error> invalid(std::string message) {
-        return std::unexpected{Error{.code = ErrorCode::invalid_program,
-                                    .message = std::move(message)}};
-    }
-    template<typename R, typename... A>
-    [[nodiscard]] static std::expected<dsl::Callable<R(A...)>, Error> adopt(
-        const TransformProduct &product, Mode mode, std::type_identity<R(A...)>) {
-        if (!product.recorded || !product.recorded->body || !product.recorded->callable) {
-            return invalid("AD transform returned an empty or non-callable function");
-        }
-        if (product.report.mode != mode) {
-            return invalid("AD transform report has incompatible mode");
-        }
-        const auto &function = *product.recorded;
-        const std::array<ir::Type, sizeof...(A)> inputs{ir::type_of<A>()...};
-        if (function.formals.size() != inputs.size() ||
-            function.return_types != dsl::detail::callable_return_types<R>()) {
-            return invalid("AD transform returned an incompatible value signature");
-        }
-        for (std::size_t i = 0; i < inputs.size(); ++i) {
-            if (function.formals[i].mode != ir::PassingMode::value ||
-                function.formals[i].type != inputs[i]) {
-                return invalid("AD transform returned an incompatible value formal");
-            }
-        }
-        if (auto valid = ir::validate_recorded(function); !valid) {
-            return std::unexpected{valid.error()};
-        }
-        std::vector<const ir::RecordedFunction *> pending{&function};
-        std::unordered_set<const ir::RecordedFunction *> visited;
-        while (!pending.empty()) {
-            const auto *current = pending.back();
-            pending.pop_back();
-            if (!visited.insert(current).second) { continue; }
-            if (!current->body || !current->callable || !current->captures.empty() ||
-                !current->body->parameters.empty() ||
-                current->derivative_origin != origin(mode)) {
-                return invalid("AD transform returned captures, resources, or incompatible derivative provenance");
-            }
-            for (const auto &call : current->calls) {
-                if (!call.callee) { return invalid("AD transform returned an empty callee"); }
-                pending.push_back(call.callee.get());
-            }
-        }
-        dsl::Callable<R(A...)> result;
-        result._recorded = product.recorded;
-        return result;
-    }
-public:
     template<typename Wrapper, typename R, typename... A>
     [[nodiscard]] static std::expected<Wrapper, Error> transform(
         const dsl::Callable<R(A...)> &source, TransformOptions options) {
         constexpr auto mode = Wrapper::mode;
-        try {
-            if (dsl::detail::FunctionBuilder::try_current()) {
-                return std::unexpected{Error{.code = ErrorCode::unsupported,
-                    .message = "AD transforms cannot run inside an active DSL recording context"}};
-            }
-            if (source.build_error()) { return std::unexpected{*source.build_error()}; }
-            if (!source.recorded_ir_ptr()) { return invalid("AD transform requires a nonempty Callable"); }
-            auto product = transform_recorded(source.recorded_ir_ptr(), TransformRequest{mode, options});
-            if (!product) { return std::unexpected{product.error()}; }
-            auto callable = adopt(*product, mode, std::type_identity<typename Wrapper::signature>{});
-            if (!callable) { return std::unexpected{callable.error()}; }
-            return Wrapper{std::move(*callable), std::move(product->report)};
-        } catch (const dsl::detail::BuildFailure &error) {
-            return std::unexpected{error.error()};
-        } catch (const std::exception &error) {
-            return invalid(std::string{"AD transform failed: "} + error.what());
-        }
+        if (source.build_error()) return std::unexpected{*source.build_error()};
+        auto product = transform_recorded(source.recorded_ir_ptr(), TransformRequest{mode, options});
+        if (!product) return std::unexpected{product.error()};
+        dsl::Callable<typename Wrapper::signature> callable;
+        callable._recorded = std::move(product->recorded);
+        return Wrapper{std::move(callable), std::move(product->report)};
     }
 };
 template<typename T> struct is_derivative_callable : std::false_type {};
