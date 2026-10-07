@@ -234,7 +234,7 @@ Graphics because that facade supplies default-backend selection.
 
 Version
 compatibility follows CMake's `SameMajorVersion` rule for the package version
-0.1.0. This package lookup rule does not establish a stable RHI plugin ABI.
+0.1.1. This package lookup rule does not establish a stable RHI plugin ABI.
 
 ## Verification
 

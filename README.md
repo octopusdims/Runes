@@ -28,7 +28,7 @@ shares resources and command submission with compute.
 - Optional indexed raster drawing, typed stage I/O, named resource contracts,
   compute/render resource sharing, and runtime swapchain presentation.
 
-The current version is **0.1.0**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
+The current version is **0.1.1**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
 Language and backend limits are documented in the [developer manual](docs/README.md).
 
 ## Build and test

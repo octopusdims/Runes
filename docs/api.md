@@ -45,7 +45,7 @@ headers can be included independently; standard umbrellas do not include the sug
 | --- | --- | --- |
 | `runes/math/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
 | `runes/error.hpp` | `ErrorCode`, `SourceLocation`, `Error::describe` | [Errors](runtime.md#errors-and-diagnostics) |
-| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.1.0 |
+| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.1.1 |
 
 ## DSL
 

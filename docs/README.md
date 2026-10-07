@@ -1,7 +1,7 @@
 # Runes developer manual
 
 This manual describes the interfaces and implementation contracts of Runes
-0.1.0. It is organized by subject for application developers, library
+0.1.1. It is organized by subject for application developers, library
 maintainers, and backend implementers. The [project README](../README.md)
 contains a complete executable example.
 
