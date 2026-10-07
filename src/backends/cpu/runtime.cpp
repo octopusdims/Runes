@@ -138,7 +138,6 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         if (program.resumable) {
             const auto entry = program.segments.front();
             while (true) {
-                std::uint32_t rendezvous = 0;
                 std::size_t lane = 0;
                 for (std::uint32_t z = 0; z < active.z; ++z)
                     for (std::uint32_t y = 0; y < active.y; ++y)
@@ -158,14 +157,15 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                                 failure.store(status, std::memory_order_relaxed);
                                 return;
                             }
-                            const auto reached = invocation.locals[program.continuation_word];
-                            if (lane == 0) rendezvous = reached;
-                            else if (reached != rendezvous) {
+#ifndef NDEBUG
+                            if (invocation.locals[program.continuation_word] !=
+                                locals[program.continuation_word]) {
                                 failure.store(5, std::memory_order_relaxed);
                                 return;
                             }
+#endif
                         }
-                if (rendezvous == UINT32_MAX) return;
+                if (locals[program.continuation_word] == UINT32_MAX) return;
             }
         }
         for (const auto entry : program.segments) {

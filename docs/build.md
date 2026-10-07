@@ -43,6 +43,13 @@ multi-configuration generator, select a configuration with `--config Release`
 for build/install and `-C Release` for CTest instead of relying on
 `CMAKE_BUILD_TYPE`.
 
+Debug builds enable internal AD consistency assertions, LLVM IR verification,
+CPU arithmetic-domain diagnostics, and barrier-continuation checks. Configure
+with `-DCMAKE_BUILD_TYPE=Debug`, or use `--config Debug` with a multi-configuration
+generator. These checks follow `NDEBUG` and are absent from Release builds.
+Public descriptor, type, capability, and dispatch validation remains enabled
+in every configuration; see the [CPU numeric contract](backends.md#llvm-cpu-backend).
+
 With MSVC, run CTest from a Visual Studio Developer Command Prompt for the
 configured architecture. The compile-fail and public-header tests invoke the
 compiler directly and need the toolchain's standard-library and Windows SDK

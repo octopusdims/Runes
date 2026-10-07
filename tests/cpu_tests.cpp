@@ -2,11 +2,14 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <runes/compute.hpp>
 #include <runes/cpu.hpp>
 #include <runes/interpreter.hpp>
 #include <runes/math.hpp>
 #include <stdexcept>
+#include <type_traits>
+#include <vector>
 
 using namespace runes;
 using namespace runes::dsl;
@@ -145,6 +148,65 @@ void compilation_cache() {
     require(statistics->compilations > before, "corrupt cache entry was not recompiled");
 }
 
+template<class Integer>
+void numeric_casts(Device &device, const std::vector<float> &values,
+                   const std::vector<Integer> &expected) {
+    Kernel1D kernel = [](BufferRead<float> input, BufferWrite<Integer> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, cast<Integer>(input.read(i)));
+    };
+    auto pipeline = check(device.compile(kernel));
+    auto input = check(device.create_buffer<float>(values));
+    auto output = device.create_buffer<Integer>(values.size());
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(input, output), std::uint32_t(values.size())));
+    check(check(device.submit(std::move(commands))).wait());
+    require(check(output.download()) == expected, "CPU numeric cast changed truncation or boundary values");
+#ifndef NDEBUG
+    const auto upper = std::is_signed_v<Integer> ? 2147483648.f : 4294967296.f;
+    const auto lower = std::is_signed_v<Integer> ? -2147483904.f : -1.f;
+    for (const auto value : {upper, lower, std::numeric_limits<float>::infinity(),
+                             std::numeric_limits<float>::quiet_NaN()}) {
+        auto bad_input = check(device.create_buffer<float>(std::vector<float>{value}));
+        auto bad_output = device.create_buffer<Integer>(1);
+        CommandEncoder bad_commands;
+        check(bad_commands.dispatch(pipeline(bad_input, bad_output), 1u));
+        auto status = check(device.submit(std::move(bad_commands))).wait();
+        require(!status && status.error().code == ErrorCode::execution_failed,
+                "Debug CPU build did not diagnose an invalid numeric cast");
+    }
+#endif
+}
+
+void numeric_division(Device &device) {
+    Kernel1D kernel = [](BufferRead<int2> input, BufferWrite<std::int32_t> output) {
+        const auto i = dispatch_id().x;
+        const auto pair = input.read(i);
+        const auto a = extract<0>(pair), b = extract<1>(pair);
+        output.write(i * 2u, a / b);
+        output.write(i * 2u + 1u, a % b);
+    };
+    auto pipeline = check(device.compile(kernel));
+    auto input = check(device.create_buffer<int2>(std::vector<int2>{{-17, 4}, {17, -4}, {-8, -2}}));
+    auto output = device.create_buffer<std::int32_t>(6);
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(input, output), 3u));
+    check(check(device.submit(std::move(commands))).wait());
+    require(check(output.download()) == std::vector<std::int32_t>({-4, -1, -4, 1, 4, 0}),
+            "CPU signed division or remainder changed");
+#ifndef NDEBUG
+    for (const auto pair : {int2{1, 0}, int2{std::numeric_limits<std::int32_t>::min(), -1}}) {
+        auto bad_input = check(device.create_buffer<int2>(std::vector<int2>{pair}));
+        auto bad_output = device.create_buffer<std::int32_t>(2);
+        CommandEncoder bad_commands;
+        check(bad_commands.dispatch(pipeline(bad_input, bad_output), 1u));
+        auto status = check(device.submit(std::move(bad_commands))).wait();
+        require(!status && status.error().code == ErrorCode::execution_failed,
+                "Debug CPU build did not diagnose an invalid integer division");
+    }
+#endif
+}
+
 int main() {
     try {
         auto reference = interpreter::create_device();
@@ -157,6 +219,10 @@ int main() {
                 "CPU barrier/private/shared state differs from Interpreter");
         atomics(cpu);
         compilation_cache();
+        numeric_casts<std::uint32_t>(cpu, {-.75f, 0.f, 1.75f, 4294967040.f}, {0u, 0u, 1u, 0xffffff00u});
+        numeric_casts<std::int32_t>(cpu, {-2147483648.f, -1.75f, 0.f, 2147483520.f},
+                                  {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
+        numeric_division(cpu);
         auto output = cpu.create_buffer<std::uint32_t>(65);
         Kernel1D invalid = [](BufferWrite<std::uint32_t> out) {
             out.write(dispatch_id().x + 65u, def(1u));

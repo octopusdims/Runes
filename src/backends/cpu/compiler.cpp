@@ -195,6 +195,7 @@ struct Lowering {
     llvm::Value *binary(ir::BinaryOp op, Kind kind, llvm::Value *a, llvm::Value *v) {
         const bool fp = kind == Kind::f32, sign = kind == Kind::i32;
         using Op = ir::BinaryOp;
+#ifndef NDEBUG
         if (!fp && (op == Op::divide || op == Op::modulo)) {
             auto *valid = b.CreateICmpNE(v, b.getInt32(0));
             if (sign)
@@ -203,6 +204,7 @@ struct Lowering {
                                                    b.CreateICmpEQ(v, b.getInt32(0xffffffffu)))));
             guard(valid, 2);
         }
+#endif
         switch (op) {
         case Op::add:
             return fp ? b.CreateFAdd(a, v) : b.CreateAdd(a, v);
@@ -319,14 +321,17 @@ struct Lowering {
                 else if (input == Kind::bool_)
                     out = b.CreateZExt(v, b.getInt32Ty());
                 else if (input == Kind::f32 && n.type.scalar != Kind::f32) {
+                    const bool sign = n.type.scalar == Kind::i32;
+                    auto *value = v;
+#ifndef NDEBUG
                     auto *trunc = llvm::Intrinsic::getOrInsertDeclaration(
                         &module, llvm::Intrinsic::trunc, {b.getFloatTy()});
-                    auto *value = b.CreateCall(trunc, {v});
-                    const bool sign = n.type.scalar == Kind::i32;
+                    value = b.CreateCall(trunc, {v});
                     auto *lo = llvm::ConstantFP::get(b.getFloatTy(), sign ? -2147483648.0 : 0.0);
                     auto *hi =
                         llvm::ConstantFP::get(b.getFloatTy(), sign ? 2147483648.0 : 4294967296.0);
                     guard(b.CreateAnd(b.CreateFCmpOGE(value, lo), b.CreateFCmpOLT(value, hi)), 2);
+#endif
                     out = sign ? b.CreateFPToSI(value, b.getInt32Ty())
                                : b.CreateFPToUI(value, b.getInt32Ty());
                 }
@@ -500,7 +505,6 @@ struct Lowering {
                 first = expression(s.operands[1])[0];
                 last = expression(s.operands[2])[0];
                 step = expression(s.operands[3])[0];
-                guard(b.CreateICmpNE(step, b.getInt32(0)), 2);
                 if (resumable) {
                     storage = loop_storage.at(&s);
                     b.CreateStore(first, storage[0]);
@@ -643,8 +647,12 @@ struct Lowering {
             resume_switch = b.CreateSwitch(b.CreateLoad(b.getInt32Ty(), continuation), invalid);
             resume_switch->addCase(b.getInt32(0), start);
             b.SetInsertPoint(invalid);
+#ifndef NDEBUG
             b.CreateStore(b.getInt32(5), pointer_field(offsetof(Invocation, status)));
             b.CreateRetVoid();
+#else
+            b.CreateUnreachable();
+#endif
             b.SetInsertPoint(start);
         }
         const auto &statements = source.block(source.entry_block).statements;
@@ -747,10 +755,12 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
                     lower.segment(segments++, begin, i);
                     begin = i + 1;
                 }
+#ifndef NDEBUG
         std::string invalid;
         llvm::raw_string_ostream errors(invalid);
         if (llvm::verifyModule(*module, &errors))
             throw std::runtime_error("invalid CPU LLVM IR: " + invalid);
+#endif
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
         key << "opt=" << options.optimize_ir

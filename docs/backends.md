@@ -49,9 +49,9 @@ segments; all active lanes finish a segment before the next begins.
 For nested barriers, each lane retains a structured continuation stack. Branch
 positions, loop positions and captured `for_` bounds survive a yield; local,
 private and effect snapshots remain in the lane workspace. The scheduler resumes
-every lane to its next barrier before continuing the group, and checks that all
-lanes reached the same barrier or completed together. This path requires full
-groups and uses the common post-Callable uniformity validation. Explicit entry
+every lane to its next barrier before continuing the group. Debug builds check
+that all lanes reached the same barrier or completed together. This path requires
+full groups and uses the common post-Callable uniformity validation. Explicit entry
 returns combined with barriers remain rejected. Atomics have a deterministic
 group/lane order, useful for reproducible diagnostics but not representative of
 concurrent GPU ordering.
@@ -100,12 +100,18 @@ within a group execute in barrier-separated segments for kernels with only
 top-level barriers. Nested-barrier kernels instead use one native entry with
 an explicit continuation word and resume switch. Locals, atomic snapshots,
 private arrays, captured loop bounds/counters and each lane's loop budget
-survive barriers. Each resume round checks that lanes reach the same barrier or
-finish together. The accumulated loop limit is 1,000,000 iterations per lane,
-including nested loops and all resume rounds. Scratch allocations are reused by
+survive barriers. Debug builds check that each resume round reaches the same
+barrier or finishes together. The accumulated loop limit is 1,000,000 iterations
+per lane, including nested loops and all resume rounds. Scratch allocations are reused by
 pool workers. Streams retain command resources until completion and honor
 explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
+
+Debug builds also diagnose integer division by zero, signed division/remainder
+overflow, and float-to-integer conversions outside the target range. Release
+builds emit direct arithmetic and assume those numeric domains are valid.
+Buffer/array bounds checks and the loop limit remain enabled in both builds.
+The Interpreter retains its numeric diagnostics in every configuration.
 
 The object cache key contains lowered IR, target triple and CPU features,
 LLVM version, compiler options and optimization policy. Generated LLVM IR

@@ -50,16 +50,18 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id, DispatchWo
         for (auto &continuation : continuations)
             continuation.frames.push_back({.block = function.entry_block});
         while (true) {
-            const ir::Statement *rendezvous = nullptr;
-            for (std::size_t i = 0; i < lane_count; ++i) {
+            auto rendezvous = resume_lane(lanes.front(), continuations.front());
+            if (!rendezvous) return std::unexpected(rendezvous.error());
+            for (std::size_t i = 1; i < lane_count; ++i) {
                 auto reached = resume_lane(lanes[i], continuations[i]);
                 if (!reached) return std::unexpected(reached.error());
-                if (i == 0) rendezvous = *reached;
-                else if (*reached != rendezvous)
+#ifndef NDEBUG
+                if (*reached != *rendezvous)
                     return std::unexpected(Error{.code = ErrorCode::execution_failed,
                         .message = "workgroup lanes reached different barriers"});
+#endif
             }
-            if (!rendezvous) return {};
+            if (!*rendezvous) return {};
         }
     }
     for (const auto segment : command.segments) {
