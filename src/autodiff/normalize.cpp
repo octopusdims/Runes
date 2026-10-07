@@ -319,10 +319,8 @@ class Normalizer {
             case ir::BinaryOp::bit_xor: return a ^ b;
             case ir::BinaryOp::logical_and: return std::uint32_t(a != 0 && b != 0);
             case ir::BinaryOp::logical_or: return std::uint32_t(a != 0 || b != 0);
-            case ir::BinaryOp::shift_left: return b < 32 ? std::optional<std::uint32_t>{a << b} : std::nullopt;
-            case ir::BinaryOp::shift_right:
-                if (b >= 32) return {};
-                return signed_op ? static_cast<std::uint32_t>(sa >> b) : a >> b;
+            case ir::BinaryOp::shift_left: return a << (b & 31u);
+            case ir::BinaryOp::shift_right: return a >> (b & 31u);
         }
         return {};
     }

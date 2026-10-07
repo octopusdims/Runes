@@ -176,6 +176,23 @@ void branches_and_loops(Device &device) {
     unsupported(ad::jvp(nested_loop, {.max_loop_iterations = 1}), "per-loop budget");
 }
 
+void masked_shift_loop_bounds(Device &device) {
+    for (const auto shift : {32u, 33u, 35u, 63u, 0xffffffffu}) {
+        Callable<float(float)> unsigned_bound = [shift](Float x) {
+            const auto count = ((def(1u) << shift) & 7u) + ((def(32u) >> shift) & 7u);
+            Var<float> value = x * x;
+            for_(count, [&](UInt) { value.store(value.load() + x * x); });
+            return value.load();
+        };
+        const auto count = ((1u << (shift & 31u)) & 7u) + ((32u >> (shift & 31u)) & 7u);
+        scalar_case(device, "unsigned-masked-shift-bound", unsigned_bound, {-.5f, .25f, 1.25f},
+                    [count](double x) { return (count + 1) * x * x; },
+                    [count](double x) { return 2 * (count + 1) * x; });
+        check(take(ad::jvp(unsigned_bound)).report().unrolled_iterations == count,
+              "unsigned masked shift changed the static loop count");
+    }
+}
+
 std::array<double, 3> vector_function(std::array<double, 3> x) {
     return {x[0] * x[1] + x[2], x[0] * x[2], x[1] * x[1] + x[2] * x[2]};
 }
@@ -590,6 +607,7 @@ int main(int argc, char **argv) {
         if (!device) { std::cerr << device.error().describe() << '\n'; return device.error().code == ErrorCode::backend_unavailable ? 77 : 1; }
         std::cout << "autodiff device=" << device->name() << '\n';
         elementary_and_storage(*device); branches_and_loops(*device); vectors(*device); raw_ir(*device);
+        masked_shift_loop_bounds(*device);
         malformed_operation_codes(); unsupported_sources(*device); reverse_first_contribution(*device);
         primal_storage_policy(*device); limits_and_context(*device);
         std::cout << "autodiff tests passed\n";
