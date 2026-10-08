@@ -249,7 +249,7 @@ endif()
 
 if(RUNES_ENABLE_GRAPHICS)
     # Portable contracts and recording have no dependency on a native backend.
-    add_library(runes_graphics_core src/graphics/raster.cpp)
+    add_library(runes_graphics_core src/graphics/raster.cpp src/graphics/raster_msl.cpp)
     add_library(Runes::GraphicsCore ALIAS runes_graphics_core)
     target_link_libraries(runes_graphics_core PUBLIC Runes::Runtime PRIVATE Runes::CodegenMSL)
     set_target_properties(runes_graphics_core PROPERTIES OUTPUT_NAME runes-graphics-core EXPORT_NAME GraphicsCore)
