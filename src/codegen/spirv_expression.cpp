@@ -1,0 +1,292 @@
+#include "spirv_generator.hpp"
+#include "../ir/uniformity.hpp"
+#include <algorithm>
+#include <bit>
+#include <iomanip>
+#include <stdexcept>
+
+namespace runes::codegen::spirv {
+
+std::string Generator::result(const std::string &op, const std::string &tid, const std::string &operands) {
+    auto n = id();
+    body << n << " = " << op << ' ' << tid << ' ' << operands << '\n';
+    return n;
+}
+
+std::string Generator::value(const std::string &op, T t, const std::string &operands) {
+    auto n = result(op, type(t), operands);
+    if (!options.fast_math && t.scalar == S::f32 &&
+        (op == "OpFAdd" || op == "OpFSub" || op == "OpFMul" || op.starts_with("OpMatrixTimes")))
+        annotations << "OpDecorate " << n << " NoContraction\n";
+    return n;
+}
+
+std::string Generator::extract(T t, const std::string &v, unsigned component) {
+    return value("OpCompositeExtract", t, v + ' ' + std::to_string(component));
+}
+
+std::string Generator::load(T t, const std::string &p) { return value("OpLoad", t, p); }
+
+std::string Generator::cast(T from, T to, const std::string &v) {
+    if (from == to) return v;
+    if (to.is_bool())
+        return value(from.scalar == S::f32 ? "OpFUnordNotEqual" : "OpINotEqual", to, v + ' ' + zero(type(from)));
+    if (from.is_bool())
+        return value("OpSelect", to,
+                     v + ' ' + constant(to.scalar == S::f32 ? 0x3f800000u : 1u, to) + ' ' + zero(type(to)));
+    const char *op = "OpBitcast";
+    if (from.scalar == S::f32)
+        op = to.scalar == S::i32 ? "OpConvertFToS" : "OpConvertFToU";
+    else if (to.scalar == S::f32)
+        op = from.scalar == S::i32 ? "OpConvertSToF" : "OpConvertUToF";
+    return value(op, to, v);
+}
+
+std::string Generator::add(const std::string &a, std::uint32_t b) {
+    return b ? value("OpIAdd", u32, a + ' ' + constant(b)) : a;
+}
+
+std::string Generator::binary(ir::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
+    using B = ir::BinaryOp;
+    if (op == B::multiply && (a.is_matrix() || b.is_matrix())) {
+        if (a.is_matrix() && b.is_matrix()) return value("OpMatrixTimesMatrix", out, x + ' ' + y);
+        if (a.is_matrix() && b.is_vector()) return value("OpMatrixTimesVector", out, x + ' ' + y);
+        if (a.is_vector() && b.is_matrix()) return value("OpVectorTimesMatrix", out, x + ' ' + y);
+        if (!a.is_matrix()) std::swap(x, y);
+        return value("OpMatrixTimesScalar", out, x + ' ' + y);
+    }
+    if (out.is_matrix()) {
+        const T col{out.scalar, out.lanes};
+        std::string parts;
+        for (unsigned c = 0; c < out.columns; ++c) {
+            parts += binary(op, col, col, col, extract(col, x, c), extract(col, y, c)) + ' ';
+        }
+        return value("OpCompositeConstruct", out, parts);
+    }
+    const bool fp = a.scalar == S::f32, signed_ = a.scalar == S::i32;
+    std::string instruction;
+    switch (op) {
+    case B::shift_left:
+    case B::shift_right:
+        y = value("OpBitwiseAnd", u32, y + ' ' + constant(31));
+        instruction = op == B::shift_left ? "OpShiftLeftLogical" : "OpShiftRightLogical";
+        break;
+    case B::add:
+        instruction = fp ? "OpFAdd" : "OpIAdd";
+        break;
+    case B::subtract:
+        instruction = fp ? "OpFSub" : "OpISub";
+        break;
+    case B::multiply:
+        instruction = fp ? "OpFMul" : "OpIMul";
+        break;
+    case B::divide:
+        instruction = fp ? "OpFDiv" : signed_ ? "OpSDiv" : "OpUDiv";
+        break;
+    case B::modulo:
+        instruction = signed_ ? "OpSRem" : "OpUMod";
+        break;
+    case B::equal:
+        instruction = fp ? "OpFOrdEqual" : a.is_bool() ? "OpLogicalEqual" : "OpIEqual";
+        break;
+    case B::not_equal:
+        instruction = fp ? "OpFUnordNotEqual" : a.is_bool() ? "OpLogicalNotEqual" : "OpINotEqual";
+        break;
+    case B::less:
+        instruction = fp ? "OpFOrdLessThan" : signed_ ? "OpSLessThan" : "OpULessThan";
+        break;
+    case B::less_equal:
+        instruction = fp ? "OpFOrdLessThanEqual" : signed_ ? "OpSLessThanEqual" : "OpULessThanEqual";
+        break;
+    case B::greater:
+        instruction = fp ? "OpFOrdGreaterThan" : signed_ ? "OpSGreaterThan" : "OpUGreaterThan";
+        break;
+    case B::greater_equal:
+        instruction = fp ? "OpFOrdGreaterThanEqual" : signed_ ? "OpSGreaterThanEqual" : "OpUGreaterThanEqual";
+        break;
+    case B::bit_and:
+        instruction = "OpBitwiseAnd";
+        break;
+    case B::bit_or:
+        instruction = "OpBitwiseOr";
+        break;
+    case B::bit_xor:
+        instruction = "OpBitwiseXor";
+        break;
+    case B::logical_and:
+        instruction = "OpLogicalAnd";
+        break;
+    case B::logical_or:
+        instruction = "OpLogicalOr";
+        break;
+    }
+    return value(instruction, out, x + ' ' + y);
+}
+
+std::string Generator::accurate_acos(T t, const std::string &x) {
+    const auto fp = [&](float c) { return constant(std::bit_cast<std::uint32_t>(c), t); };
+    const auto add = [&](const std::string &a, const std::string &b) { return value("OpFAdd", t, a + ' ' + b); };
+    const auto sub = [&](const std::string &a, const std::string &b) { return value("OpFSub", t, a + ' ' + b); };
+    const auto mul = [&](const std::string &a, const std::string &b) { return value("OpFMul", t, a + ' ' + b); };
+    const T condition{S::bool_, t.lanes};
+    const auto magnitude = value("OpExtInst", t, "%glsl FAbs " + x);
+    const auto complement = value("OpFOrdGreaterThan", condition, magnitude + ' ' + fp(.5f));
+    const auto root = value("OpExtInst", t, "%glsl Sqrt " + mul(fp(.5f), sub(fp(1.f), magnitude)));
+    const auto reduced = value("OpSelect", t, complement + ' ' + root + ' ' + magnitude);
+    const auto squared = mul(reduced, reduced);
+    // asin Taylor coefficients through x^15. Range reduction confines
+    // the polynomial argument to [0, 1/2], including both acos endpoints.
+    constexpr std::array coefficients{1.f / 6.f,     3.f / 40.f,      5.f / 112.f,    35.f / 1152.f,
+                                      63.f / 2816.f, 231.f / 13312.f, 143.f / 10240.f};
+    auto polynomial = fp(coefficients.back());
+    for (std::size_t i = coefficients.size() - 1; i > 0; --i)
+        polynomial = add(mul(polynomial, squared), fp(coefficients[i - 1]));
+    const auto asin = add(reduced, mul(mul(reduced, squared), polynomial));
+    const auto positive =
+        value("OpSelect", t, complement + ' ' + mul(fp(2.f), asin) + ' ' + sub(fp(1.57079632679489661923f), asin));
+    const auto negative = value("OpFOrdLessThan", condition, x + ' ' + fp(0.f));
+    return value("OpSelect", t, negative + ' ' + sub(fp(3.14159265358979323846f), positive) + ' ' + positive);
+}
+
+std::string Generator::expression(ir::NodeId id_) {
+    return expression_cache.evaluate(id_, [&] { return emit_expression(id_); });
+}
+
+std::string Generator::emit_expression(ir::NodeId id_) {
+    const auto &n = f.node(id_);
+    using N = ir::NodeKind;
+    switch (n.kind) {
+    case N::constant: {
+        if (n.type.is_scalar()) return constant(n.immediate[0], n.type);
+        std::string parts;
+        for (unsigned k = 0; k < n.type.lanes; ++k) parts += constant(n.immediate[k], {n.type.scalar}) + ' ';
+        return value("OpCompositeConstruct", n.type, parts);
+    }
+    case N::local:
+        if (immutable_locals[id_]) return immutable_values[id_];
+        return load(n.type, locals.at(id_));
+    case N::subgroup_sum:
+    case N::atomic_fetch_add:
+        return load(n.type, locals.at(id_));
+    case N::unary: {
+        auto x = expression(n.operands[0]);
+        if (n.unary == ir::UnaryOp::negate) {
+            if (n.type.is_matrix())
+                return binary(ir::BinaryOp::subtract, n.type, n.type, n.type, zero(type(n.type)), x);
+            return value(n.type.scalar == S::f32 ? "OpFNegate" : "OpSNegate", n.type, x);
+        }
+        return value(n.unary == ir::UnaryOp::logical_not ? "OpLogicalNot" : "OpNot", n.type, x);
+    }
+    case N::binary: {
+        auto x = expression(n.operands[0]), y = expression(n.operands[1]);
+        return binary(n.binary, f.node(n.operands[0]).type, f.node(n.operands[1]).type, n.type, x, y);
+    }
+    case N::intrinsic: {
+        const auto x = expression(n.operands[0]);
+        if (n.intrinsic == ir::IntrinsicOp::isfinite) {
+            const auto nan = value("OpIsNan", n.type, x);
+            const auto inf = value("OpIsInf", n.type, x);
+            return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
+        }
+        uses_math = true;
+        if (n.intrinsic == ir::IntrinsicOp::acos && !options.fast_math) return accurate_acos(n.type, x);
+        constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos",
+                                   "Exp",  "",    "Pow", "Exp2",  "Log2",  "Fma"};
+        std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
+        for (unsigned i = 1; i < ir::intrinsic_arity(n.intrinsic); ++i) {
+            operands += ' ' + expression(n.operands[i]);
+        }
+        auto result = value("OpExtInst", n.type, operands);
+        // Explicit FMA keeps its single-operation semantics even with fast math.
+        if (n.intrinsic == ir::IntrinsicOp::fma) annotations << "OpDecorate " << result << " NoContraction\n";
+        return result;
+    }
+    case N::trace_closest:
+    case N::trace_occluded:
+        return load(boolean, locals[n.id]);
+    case N::trace_result:
+        return load(n.type, ray_results.at(n.operands[0]).at(n.index));
+    case N::bitcast:
+        return value("OpBitcast", n.type, expression(n.operands[0]));
+    case N::cast:
+        return cast(f.node(n.operands[0]).type, n.type, expression(n.operands[0]));
+    case N::construct: {
+        std::string parts;
+        for (unsigned k = 0; k < n.immediate[0]; ++k) parts += expression(n.operands[k]) + ' ';
+        if (n.immediate[0] == 1 && n.type.is_vector() && f.node(n.operands[0]).type.is_scalar()) {
+            auto one = parts;
+            for (unsigned k = 1; k < n.type.lanes; ++k) parts += one;
+        }
+        return value("OpCompositeConstruct", n.type, parts);
+    }
+    case N::extract:
+        return extract(n.type, expression(n.operands[0]), n.index);
+    case N::subgroup_size:
+        return load(u32, subgroup_size_id);
+    case N::subgroup_lane_id:
+        return load(u32, subgroup_lane_id);
+    case N::dispatch_id:
+        return extract(u32, load({S::u32, 3}, global_id), n.index);
+    case N::thread_id:
+        return extract(u32, load({S::u32, 3}, local_id), n.index);
+    case N::threadgroup_id:
+        return extract(u32, load({S::u32, 3}, group_id), n.index);
+    case N::threadgroup_size:
+        return "%local" + std::to_string(n.index);
+    case N::dispatch_size:
+        return word("%metadata", constant(n.index));
+    case N::buffer_size:
+        return word("%metadata", constant(4 + n.index));
+    case N::buffer_read: {
+        if (float_atomic_buffers.at(n.index))
+            return load(f32, float_pointer(args.at(n.index), expression(n.operands[0])));
+        auto offset = value(
+            "OpIMul", u32, expression(n.operands[0]) + ' ' + constant(static_cast<std::uint32_t>(n.type.size_bytes())));
+        return storage_read(n.type, args.at(n.index), offset);
+    }
+    case N::uniform_read:
+        return storage_read(n.type, args.at(n.index), constant(0));
+    case N::private_read:
+    case N::shared_read:
+        return load(n.type, array_pointer(n.kind == N::shared_read, n.index, expression(n.operands[0])));
+    case N::texture_read:
+        return value("OpImageRead", n.type,
+                     result("OpLoad", image_types[n.index], args[n.index]) + ' ' + expression(n.operands[0]));
+    case N::texture_size: {
+        auto img = result("OpLoad", image_types[n.index], args[n.index]);
+        auto sampled = artifact.parameters[n.index].kind == SpirvResourceKind::sampled_image;
+        auto size = value(sampled ? "OpImageQuerySizeLod" : "OpImageQuerySize", {S::u32, 2},
+                          img + (sampled ? ' ' + constant(0) : ""));
+        return extract(u32, size, n.immediate[0]);
+    }
+    case N::texture_sample_level: {
+        auto img = result("OpLoad", image_types[n.index], args[n.index]);
+        auto sampler = result("OpLoad", "%sampler_type", args.at(n.immediate[0]));
+        auto sampled = result("OpSampledImage", "%sampled_image", img + ' ' + sampler);
+        return value("OpImageSampleExplicitLod", n.type,
+                     sampled + ' ' + expression(n.operands[0]) + " Lod " + expression(n.operands[1]));
+    }
+    case N::vertex_id:
+        return value("OpBitcast", u32, load(i32, vertex_id));
+    case N::instance_id:
+        return value("OpBitcast", u32, load(i32, instance_id));
+    case N::stage_input:
+        if (f.entry == ir::EntryKind::vertex) {
+            auto it = std::find_if(options.attributes.begin(), options.attributes.end(),
+                                   [&](auto &a) { return a.location == n.index; });
+            const auto size = n.type.storage_scalar_count() * (n.type.is_bool() ? 1u : 4u);
+            if (it == options.attributes.end() || it->type != n.type || it->offset > options.vertex_stride ||
+                size > options.vertex_stride - it->offset)
+                throw std::runtime_error{"invalid SPIR-V vertex attribute layout"};
+            auto offset = value("OpIMul", u32,
+                                value("OpBitcast", u32, load(i32, vertex_id)) + ' ' +
+                                    constant(static_cast<std::uint32_t>(options.vertex_stride)));
+            return storage_read(n.type, "%vertices", add(offset, static_cast<std::uint32_t>(it->offset)),
+                                options.vertex_stride % 4 || it->offset % 4);
+        }
+        return cast(io_type(n.type), n.type, load(io_type(n.type), varyings.at(n.index)));
+    }
+    throw std::runtime_error{"unhandled SPIR-V expression"};
+}
+
+} // namespace runes::codegen::spirv

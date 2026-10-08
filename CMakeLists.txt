@@ -168,7 +168,9 @@ endif()
 
 if(RUNES_ENABLE_VULKAN)
     include(cmake/RunesVulkanDependencies.cmake)
-    add_library(runes_codegen_spirv src/codegen/spirv.cpp)
+    add_library(runes_codegen_spirv src/codegen/spirv.cpp
+        src/codegen/spirv_types.cpp src/codegen/spirv_expression.cpp
+        src/codegen/spirv_control_flow.cpp src/codegen/spirv_resources.cpp src/codegen/spirv_module.cpp)
     add_library(Runes::CodegenSPIRV ALIAS runes_codegen_spirv)
     target_link_libraries(runes_codegen_spirv PUBLIC Runes::Core PRIVATE SPIRV-Tools-static)
     set_target_properties(runes_codegen_spirv PROPERTIES OUTPUT_NAME runes-codegen-spirv EXPORT_NAME CodegenSPIRV)
