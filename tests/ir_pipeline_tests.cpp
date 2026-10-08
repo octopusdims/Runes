@@ -1,3 +1,4 @@
+#include "artifact_snapshot.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <runes/ir/recorded_function.hpp>
 #include <runes/codegen/msl.hpp>
@@ -19,6 +20,7 @@ namespace {
 void check(bool condition, const char *message) { if (!condition) throw std::runtime_error{message}; }
 template<class T> T require(std::expected<T, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
+    runes::tests::snapshot_result(*result);
     return std::move(*result);
 }
 void require(std::expected<void, Error> result) {

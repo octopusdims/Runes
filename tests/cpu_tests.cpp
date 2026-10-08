@@ -1,3 +1,5 @@
+#include "artifact_snapshot.hpp"
+#include "../src/backends/cpu/compiler.hpp"
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -17,6 +19,7 @@ using namespace runes::dsl;
 template <class T> T check(std::expected<T, Error> value) {
     if (!value)
         throw std::runtime_error(value.error().describe());
+    runes::tests::snapshot_result(*value);
     return std::move(*value);
 }
 void check(std::expected<void, Error> value) {
@@ -207,8 +210,39 @@ void numeric_division(Device &device) {
 #endif
 }
 
+void snapshot_lowering() {
+    if (!std::getenv("RUNES_ARTIFACT_SNAPSHOT_DIR")) return;
+    Kernel1D arithmetic = [](BufferWrite<std::uint32_t> out) {
+        out.write(dispatch_id().x, dispatch_id().x * 3u + 1u);
+    };
+    Kernel1D flat = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 32> shared;
+        Array<std::uint32_t, 2> privates;
+        UInt saved = dispatch_id().x + 7u;
+        privates.write(0u, saved);
+        shared.write(thread_id().x, saved);
+        threadgroup_barrier();
+        out.write(dispatch_id().x, privates.read(0u) + shared.read(thread_id().x));
+    };
+    Kernel1D nested = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 32> shared;
+        for_(3u, [&](UInt i) {
+            shared.write(thread_id().x, dispatch_id().x + i);
+            threadgroup_barrier();
+            out.write(dispatch_id().x, shared.read(thread_id().x));
+            threadgroup_barrier();
+        });
+    };
+    for (const auto *function : {&arithmetic.ir_function(), &flat.ir_function(), &nested.ir_function()}) {
+        runes::tests::artifact_snapshot("ir", std::to_string(ir::stable_hash(*function)) + "\n" + ir::dump(*function));
+        for (const bool fast_math : {false, true})
+            (void)check(cpu::internal::compile(*function, {.fast_math = fast_math}, {}));
+    }
+}
+
 int main() {
     try {
+        snapshot_lowering();
         auto reference = interpreter::create_device();
         auto cpu = check(cpu::create_device({.worker_threads = 4}));
         auto expected = arithmetic(reference), actual = arithmetic(cpu);

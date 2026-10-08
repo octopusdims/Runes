@@ -1,3 +1,4 @@
+#include "artifact_snapshot.hpp"
 #include <runes/graphics.hpp>
 #include "backend_device.hpp"
 #include "msl_local_cases.hpp"
@@ -47,6 +48,7 @@ T require(std::expected<T, Error> result, const char *operation) {
         }
         std::exit(1);
     }
+    runes::tests::snapshot_result(*result);
     return std::move(*result);
 }
 
