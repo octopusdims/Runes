@@ -24,6 +24,8 @@ option(RUNES_FETCH_DEPENDENCIES "Download pinned missing optional dependencies" 
 add_library(runes_core
     src/ir.cpp
     src/ir/validation.cpp
+    src/ir/validation_resources.cpp src/ir/validation_types.cpp
+    src/ir/validation_control_flow.cpp src/ir/validation_uniformity.cpp
     src/ir/recorded_function.cpp
     src/ir/pipeline.cpp
     src/ir/tile.cpp
