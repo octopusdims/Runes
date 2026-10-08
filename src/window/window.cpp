@@ -1,4 +1,5 @@
 #include <runes/window.hpp>
+#include "software.hpp"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -24,7 +25,9 @@
 
 namespace runes {
 #ifdef __APPLE__
-namespace window_detail { void *cocoa_view(void *window); }
+namespace window_detail {
+void *cocoa_view(void *window);
+}
 #endif
 namespace {
 void require_window_thread() {
@@ -32,8 +35,7 @@ void require_window_thread() {
     if (!pthread_main_np()) throw std::logic_error("Window requires the main thread");
 #endif
     static const auto owner = std::this_thread::get_id();
-    if (std::this_thread::get_id() != owner)
-        throw std::logic_error("Window operations require the window thread");
+    if (std::this_thread::get_id() != owner) throw std::logic_error("Window operations require the window thread");
 }
 void validate_size(WindowSize size) {
     constexpr auto limit = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
@@ -47,9 +49,12 @@ std::runtime_error glfw_error(const char *operation) {
 }
 int native_platform(WindowPlatform platform) {
     switch (platform) {
-        case WindowPlatform::automatic: return GLFW_ANY_PLATFORM;
-        case WindowPlatform::x11: return GLFW_PLATFORM_X11;
-        case WindowPlatform::wayland: return GLFW_PLATFORM_WAYLAND;
+    case WindowPlatform::automatic:
+        return GLFW_ANY_PLATFORM;
+    case WindowPlatform::x11:
+        return GLFW_PLATFORM_X11;
+    case WindowPlatform::wayland:
+        return GLFW_PLATFORM_WAYLAND;
     }
     throw std::invalid_argument("unknown window platform");
 }
@@ -74,14 +79,34 @@ std::shared_ptr<WindowSystem> acquire_system(WindowPlatform platform) {
     system = created;
     return created;
 }
-constexpr std::array keys{GLFW_KEY_ESCAPE, GLFW_KEY_ENTER, GLFW_KEY_SPACE,
-                          GLFW_KEY_LEFT, GLFW_KEY_RIGHT, GLFW_KEY_UP, GLFW_KEY_DOWN};
+constexpr std::array keys{GLFW_KEY_ESCAPE, GLFW_KEY_ENTER, GLFW_KEY_SPACE, GLFW_KEY_LEFT,
+                          GLFW_KEY_RIGHT,  GLFW_KEY_UP,    GLFW_KEY_DOWN};
+WindowSize drawable_size(GLFWwindow *window) {
+    if (glfwWindowShouldClose(window) || glfwGetWindowAttrib(window, GLFW_ICONIFIED) ||
+        !glfwGetWindowAttrib(window, GLFW_VISIBLE))
+        return {};
+    int width{}, height{};
+    glfwGetFramebufferSize(window, &width, &height);
+    return {static_cast<std::uint32_t>(std::max(width, 0)), static_cast<std::uint32_t>(std::max(height, 0))};
+}
 } // namespace
 
 struct Window::Impl {
     std::shared_ptr<WindowSystem> context;
     GLFWwindow *window{};
     std::array<bool, keys.size()> pressed{};
+    std::unique_ptr<window_detail::SoftwareSurface> software;
+    std::vector<std::uint8_t> last_frame, scaled_frame;
+    WindowSize source_size{};
+    bool software_dirty{};
+    std::expected<bool, Error> paint(std::span<const std::uint8_t> pixels, WindowSize source, std::size_t stride) {
+        const auto size = drawable_size(window);
+        if (!size.width || !size.height) return false;
+        window_detail::resize_rgba8(pixels, source, stride, size, scaled_frame);
+        auto presented = software->present(scaled_frame, size);
+        if (presented && *presented) software_dirty = false;
+        return presented;
+    }
     explicit Impl(const WindowOptions &options) : context{acquire_system(options.platform)} {
         glfwDefaultWindowHints();
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -90,9 +115,19 @@ struct Window::Impl {
         window = glfwCreateWindow(static_cast<int>(options.size.width), static_cast<int>(options.size.height),
                                   options.title.c_str(), nullptr, nullptr);
         if (!window) throw glfw_error("create window");
-        try { context->windows.push_back(window); }
-        catch (...) { glfwDestroyWindow(window); throw; }
+        try {
+            context->windows.push_back(window);
+        } catch (...) {
+            glfwDestroyWindow(window);
+            throw;
+        }
         glfwSetWindowUserPointer(window, this);
+        glfwSetWindowRefreshCallback(window, [](GLFWwindow *window) {
+            static_cast<Impl *>(glfwGetWindowUserPointer(window))->software_dirty = true;
+        });
+        glfwSetFramebufferSizeCallback(window, [](GLFWwindow *window, int, int) {
+            static_cast<Impl *>(glfwGetWindowUserPointer(window))->software_dirty = true;
+        });
         glfwSetKeyCallback(window, [](GLFWwindow *window, int key, int, int action, int) {
             if (action != GLFW_PRESS) return;
             auto &self = *static_cast<Impl *>(glfwGetWindowUserPointer(window));
@@ -103,6 +138,7 @@ struct Window::Impl {
     ~Impl() {
         require_window_thread();
         std::erase(context->windows, window);
+        software.reset();
         glfwDestroyWindow(window);
     }
 };
@@ -125,9 +161,16 @@ Window::Impl &Window::impl() const {
 void Window::poll_events() {
     require_window_thread();
     if (auto active = system.lock()) {
-        for (auto window : active->windows)
-            static_cast<Impl *>(glfwGetWindowUserPointer(window))->pressed.fill(false);
+        for (auto window : active->windows) static_cast<Impl *>(glfwGetWindowUserPointer(window))->pressed.fill(false);
         glfwPollEvents();
+        for (auto window : active->windows) {
+            auto &state = *static_cast<Impl *>(glfwGetWindowUserPointer(window));
+            if (state.software && state.software_dirty && !state.last_frame.empty()) {
+                auto result =
+                    state.paint(state.last_frame, state.source_size, std::size_t(state.source_size.width) * 4);
+                if (!result) throw std::runtime_error(result.error().describe());
+            }
+        }
     }
 }
 NativeSurface Window::surface() const {
@@ -135,14 +178,13 @@ NativeSurface Window::surface() const {
 #ifdef _WIN32
     return {.kind = SurfaceKind::win32_window, .handle = glfwGetWin32Window(window)};
 #elif defined(__APPLE__)
-    return {.kind = SurfaceKind::cocoa_view,
-            .handle = window_detail::cocoa_view(glfwGetCocoaWindow(window))};
+    return {.kind = SurfaceKind::cocoa_view, .handle = window_detail::cocoa_view(glfwGetCocoaWindow(window))};
 #else
     if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
-        return {.kind = SurfaceKind::wayland_surface, .handle = glfwGetWaylandWindow(window),
+        return {.kind = SurfaceKind::wayland_surface,
+                .handle = glfwGetWaylandWindow(window),
                 .display = glfwGetWaylandDisplay()};
-    return {.kind = SurfaceKind::xlib_window, .display = glfwGetX11Display(),
-            .window_id = glfwGetX11Window(window)};
+    return {.kind = SurfaceKind::xlib_window, .display = glfwGetX11Display(), .window_id = glfwGetX11Window(window)};
 #endif
 }
 WindowSize Window::size() const {
@@ -150,13 +192,32 @@ WindowSize Window::size() const {
     glfwGetWindowSize(impl().window, &width, &height);
     return {static_cast<std::uint32_t>(std::max(width, 0)), static_cast<std::uint32_t>(std::max(height, 0))};
 }
-WindowSize Window::framebuffer_size() const {
-    const auto window = impl().window;
-    if (glfwWindowShouldClose(window) || glfwGetWindowAttrib(window, GLFW_ICONIFIED) ||
-        !glfwGetWindowAttrib(window, GLFW_VISIBLE)) return {};
-    int width{}, height{};
-    glfwGetFramebufferSize(window, &width, &height);
-    return {static_cast<std::uint32_t>(std::max(width, 0)), static_cast<std::uint32_t>(std::max(height, 0))};
+WindowSize Window::framebuffer_size() const { return drawable_size(impl().window); }
+std::expected<bool, Error> Window::present_rgba8(std::span<const std::uint8_t> pixels, WindowSize source,
+                                                 std::size_t stride) {
+    auto &state = impl();
+    validate_size(source);
+    const auto row = std::uint64_t(source.width) * 4;
+    if (!stride) stride = static_cast<std::size_t>(row);
+    if (stride < row || stride > std::numeric_limits<std::size_t>::max() / source.height ||
+        pixels.size() < stride * (source.height - 1) + row)
+        throw std::invalid_argument("software frame stride or storage does not cover its dimensions");
+    const auto size = drawable_size(state.window);
+    if (!size.width || !size.height) return false;
+    try {
+        if (!state.software) state.software = std::make_unique<window_detail::SoftwareSurface>(surface());
+        auto presented = state.paint(pixels, source, stride);
+        if (presented && *presented) {
+            state.last_frame.resize(static_cast<std::size_t>(row) * source.height);
+            for (unsigned y = 0; y < source.height; ++y)
+                std::copy_n(pixels.data() + std::size_t(y) * stride, row,
+                            state.last_frame.data() + std::size_t(y) * row);
+            state.source_size = source;
+        }
+        return presented;
+    } catch (const std::exception &error) {
+        return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
+    }
 }
 bool Window::should_close() const { return glfwWindowShouldClose(impl().window); }
 bool Window::key_pressed(WindowKey key) const {
@@ -169,8 +230,7 @@ void Window::resize(WindowSize size) {
     auto window = impl().window;
     validate_size(size);
     if (glfwWindowShouldClose(window)) return;
-    if (!glfwGetWindowAttrib(window, GLFW_RESIZABLE))
-        throw std::logic_error("window is not resizable");
+    if (!glfwGetWindowAttrib(window, GLFW_RESIZABLE)) throw std::logic_error("window is not resizable");
     glfwSetWindowSize(window, static_cast<int>(size.width), static_cast<int>(size.height));
 }
 void Window::minimize() { glfwIconifyWindow(impl().window); }

@@ -147,6 +147,8 @@ and DollarSyntax execution tests are conditional on the probe.
 GLFW 3.4, independently of examples, graphics and native backends. Install GLFW
 or explicitly enable `RUNES_FETCH_DEPENDENCIES`. Fetched GLFW is installed with
 Runes; an external GLFW installation must remain discoverable by consumers.
+Windows software presentation links GDI. Linux Window builds and installed
+consumers also require pkg-config, X11 and wayland-client development libraries.
 
 ```cmake
 find_package(Runes REQUIRED COMPONENTS Window Metal)
@@ -322,6 +324,21 @@ checks a Window-only consumer, presentation with installed native backends, and
 Core/Interpreter with GLFW discovery disabled.
 Native tests require a desktop session. On Linux run `runes-window-tests x11`
 and `runes-window-tests wayland` in the corresponding sessions.
+Software presentation checks verify bilinear scaling, row padding, borrowed
+input lifetime, retained resize frames and native GDI/X11 pixel readback.
+To validate Linux without a GPU, install Xvfb and Weston and run:
+
+```sh
+python3 tests/software_window_linux.py --window-test build/tests/runes-window-tests \
+  --log-directory out/software-window
+```
+
+This starts a private Xvfb server and a native Wayland Weston compositor using
+Pixman at scale 2. GLFW 3.4 requires a Wayland seat during initialization, so
+the compositor uses its X11 backend for virtual input and display.
+WSLg can reserve `/tmp/.X11-unix` for its own server. In that environment run
+the validation inside a private mount namespace with a writable tmpfs mounted
+at that path; the host desktop socket directory stays untouched.
 
 ### LLVM CPU validation
 

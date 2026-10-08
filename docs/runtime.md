@@ -413,6 +413,18 @@ Pass `window.surface()` to `Device::create_swapchain`. The application decides
 how Escape and close requests affect rendering and file output. On macOS, GLFW
 turns application Quit into close requests and returns control to the caller.
 
+On Windows and Linux, `window.present_rgba8(bytes, source_size, stride_bytes)`
+displays top-down opaque RGBA8 bytes without a Device or graphics context.
+The default stride is `source_size.width * 4`; nonzero strides may include row
+padding. Pixel-centre bilinear scaling targets drawable framebuffer pixels.
+The call borrows input bytes until it returns and retains the last successful
+frame for resize and expose redraws during `poll_events()`.
+It returns false when closed, hidden, minimized or all three Wayland shared-memory
+buffers are busy; poll events and retry a later complete frame. Other presentation
+failures return Error. Zero dimensions, short storage and invalid strides throw
+`invalid_argument`. The implementation uses Win32 GDI, X11 images or native
+Wayland `wl_shm`; macOS software presentation is unsupported.
+
 ### Window contract
 
 - Create, access, move and destroy windows on the window thread: the main thread
