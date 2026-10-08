@@ -1,6 +1,7 @@
 #pragma once
 
 #include <expected>
+#include <span>
 #include <runes/error.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 
@@ -31,6 +32,7 @@ void trace_ray(Invocation *, unsigned binding, const float *ray, std::uint32_t m
 struct NativeProgram {
     std::shared_ptr<void> executable;
     std::vector<Entry> segments;
+    std::vector<Entry> specialized_segments;
     std::size_t local_words{}, private_words{}, shared_words{};
     // Nested-barrier kernels have one native entry. Its continuation word is
     // zero initially, a static barrier ID on yield, and UINT32_MAX on completion.
@@ -39,6 +41,13 @@ struct NativeProgram {
     std::string generated_source;
 };
 
-[[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &);
+struct FrozenBuffer {
+    unsigned binding{};
+    std::uint64_t count{}, stride{};
+    std::vector<std::byte> bytes;
+};
+
+[[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,
+                                                          std::span<const FrozenBuffer> = {});
 
 } // namespace runes::cpu::internal

@@ -1,6 +1,7 @@
 #include "compiler.hpp"
 #include "thread_pool.hpp"
 #include <runes/cpu.hpp>
+#include <runes/ir/recorded_function.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"
 #endif
@@ -63,6 +64,24 @@ struct CpuTexture final : detail::TextureState {
 };
 struct CpuPipeline final : detail::PipelineImpl {
     NativeProgram program;
+    std::vector<FrozenBuffer> frozen;
+    std::vector<std::shared_ptr<CpuBuffer>> frozen_resources;
+    std::vector<unsigned> written_bindings;
+
+    bool captures_unchanged(const detail::DispatchCommand &command) const {
+        if (frozen.empty()) return false;
+        for (std::size_t i = 0; i < frozen.size(); ++i) {
+            const auto &snapshot = frozen[i];
+            const auto &resource = frozen_resources[i];
+            const auto &binding = command.bindings.at(snapshot.binding);
+            if (binding.buffer != resource || resource->count != snapshot.count ||
+                resource->element_size != snapshot.stride || resource->bytes != snapshot.bytes)
+                return false;
+            for (const auto writer : written_bindings)
+                if (command.bindings.at(writer).buffer == resource) return false;
+        }
+        return true;
+    }
 };
 
 std::span<std::byte> storage(detail::BufferState &state) {
@@ -80,7 +99,18 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
     auto *pipeline = dynamic_cast<CpuPipeline *>(command.pipeline.get());
     if (!pipeline)
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "pipeline is not a CPU pipeline"});
+    // Compiling a new captured kernel may snapshot a buffer while this command
+    // is running. Serialize those snapshots and host transfers with dispatch,
+    // including duplicate bindings, without taking locks in individual lanes.
+    std::vector<detail::BufferState *> resources;
+    for (const auto &binding : command.bindings)
+        if (binding.buffer) resources.push_back(binding.buffer.get());
+    std::sort(resources.begin(), resources.end(), std::less<>{});
+    resources.erase(std::unique(resources.begin(), resources.end()), resources.end());
+    std::vector<std::unique_lock<std::mutex>> resource_locks;
+    for (auto *resource : resources) resource_locks.emplace_back(resource->mutex);
     const auto &program = pipeline->program;
+    const auto &entries = pipeline->captures_unchanged(command) ? program.specialized_segments : program.segments;
     std::vector<void *> pointers;
     std::vector<std::uint64_t> counts, strides;
     for (const auto &binding : command.bindings) {
@@ -121,7 +151,7 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         const DispatchSize active{std::min(group.x, size.x - origin.x), std::min(group.y, size.y - origin.y),
                                   std::min(group.z, size.z - origin.z)};
         const auto lanes = static_cast<std::size_t>(active.volume());
-        const bool independent = !program.resumable && program.segments.size() == 1;
+        const bool independent = !program.resumable && entries.size() == 1;
         const auto scratch_lanes = independent ? 1 : lanes;
         thread_local std::vector<std::uint32_t> locals, privates, shared;
         locals.assign(scratch_lanes * program.local_words, 0u);
@@ -134,7 +164,7 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
             nullptr,         nullptr,
             shared.data(),   &status};
         if (program.resumable) {
-            const auto entry = program.segments.front();
+            const auto entry = entries.front();
             while (true) {
                 std::size_t lane = 0;
                 for (std::uint32_t z = 0; z < active.z; ++z)
@@ -164,7 +194,7 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                 if (locals[program.continuation_word] == UINT32_MAX) return;
             }
         }
-        for (const auto entry : program.segments) {
+        for (const auto entry : entries) {
             std::size_t lane = 0;
             for (std::uint32_t z = 0; z < active.z; ++z)
                 for (std::uint32_t y = 0; y < active.y; ++y)
@@ -361,10 +391,43 @@ class CpuDevice final : public detail::DeviceImpl {
   protected:
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
     compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
+        return compile_captured_impl(std::move(function), options, {});
+    }
+    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+    compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
+                          std::span<const ir::CapturedResource> captures) override {
         std::scoped_lock lock{_compile_mutex};
-        auto program = internal::compile(*function, options, _options);
-        if (!program) return std::unexpected(program.error());
         auto pipeline = std::make_shared<CpuPipeline>();
+        std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
+        for (const auto &node : function->nodes) {
+            if (node.kind == ir::NodeKind::buffer_read || node.kind == ir::NodeKind::buffer_size)
+                read.at(node.index) = true;
+            if (node.kind == ir::NodeKind::atomic_fetch_add) written.at(node.index) = true;
+        }
+        for (const auto &block : function->blocks)
+            for (const auto &statement : block.statements)
+                if (statement.kind == ir::StatementKind::buffer_write) written.at(statement.index) = true;
+        for (unsigned i = 0; i < written.size(); ++i)
+            if (written[i]) pipeline->written_bindings.push_back(i);
+        // Embed only bounded, actually read-only captures. Uniforms stay dynamic,
+        // and dispatch checks both updates and aliases with formal outputs.
+        std::size_t remaining = 64 * 1024;
+        for (const auto &capture : captures) {
+            const auto index = capture.parameter_index;
+            if (capture.descriptor.kind != ir::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
+            auto resource = std::dynamic_pointer_cast<CpuBuffer>(capture.resource);
+            if (!resource || resource->bytes.empty() || resource->bytes.size() > remaining) continue;
+            const bool aliased_writer = std::any_of(captures.begin(), captures.end(), [&](const auto &other) {
+                return written.at(other.parameter_index) && other.resource == resource;
+            });
+            if (aliased_writer) continue;
+            std::scoped_lock resource_lock{resource->mutex};
+            pipeline->frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
+            pipeline->frozen_resources.push_back(std::move(resource));
+            remaining -= pipeline->frozen.back().bytes.size();
+        }
+        auto program = internal::compile(*function, options, _options, pipeline->frozen);
+        if (!program) return std::unexpected(program.error());
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();
         pipeline->backend = kind();

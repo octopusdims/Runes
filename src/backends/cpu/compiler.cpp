@@ -32,7 +32,7 @@ std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(er
 } // namespace
 
 std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileOptions options,
-                                            const CpuOptions &cpu_options) {
+                                            const CpuOptions &cpu_options, std::span<const FrozenBuffer> frozen) {
     try {
         using Clock = std::chrono::steady_clock;
         const auto milliseconds = [](Clock::time_point start) {
@@ -116,6 +116,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         module->setDataLayout(jit->getDataLayout());
         module->setTargetTriple(jit->getTargetTriple());
         const auto lowering = lower_function(source, *context, *module, options.fast_math);
+        if (!frozen.empty())
+            (void)lower_function(source, *context, *module, options.fast_math, frozen, "runes_cpu_specialized_");
 #ifndef NDEBUG
         std::string invalid;
         llvm::raw_string_ostream errors(invalid);
@@ -123,7 +125,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
 #endif
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi=2;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
+        key << "runes-cpu-abi=3;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
             << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ',' << options.initial_threadgroup.y
             << ',' << options.initial_threadgroup.z << ';';
         module->print(key, nullptr);
@@ -170,6 +172,11 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             auto address = jit->lookup("runes_cpu_entry_" + std::to_string(i));
             if (!address) throw std::runtime_error(llvm_message(address.takeError()));
             result.segments.push_back(address->toPtr<Entry>());
+            if (!frozen.empty()) {
+                auto specialized = jit->lookup("runes_cpu_specialized_" + std::to_string(i));
+                if (!specialized) throw std::runtime_error(llvm_message(specialized.takeError()));
+                result.specialized_segments.push_back(specialized->toPtr<Entry>());
+            }
         }
         if (options.diagnostics) options.diagnostics->native_codegen_and_link_ms = milliseconds(native_start);
         struct Executable {

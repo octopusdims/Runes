@@ -2,10 +2,16 @@
 #include "compiler.hpp"
 #include "../../ir/uniformity.hpp"
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/MDBuilder.h>
 #include <llvm/IR/Module.h>
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -40,6 +46,12 @@ struct Lowering {
     bool stack_private{};
     bool persistent{};
     bool resumable{};
+    std::vector<llvm::MDNode *> alias_scopes, noalias_scopes;
+    std::vector<unsigned> resource_scopes;
+    std::vector<const FrozenBuffer *> frozen_buffers;
+    std::vector<llvm::GlobalVariable *> frozen_globals;
+    std::vector<std::vector<std::optional<std::uint32_t>>> frozen_words;
+    std::string entry_prefix;
     std::size_t iteration_word{}, continuation_word{};
     std::unordered_map<const ir::Statement *, std::size_t> loop_offsets;
     std::unordered_map<const ir::Statement *, std::array<llvm::Value *, 3>> loop_storage;
@@ -47,8 +59,60 @@ struct Lowering {
     llvm::SwitchInst *resume_switch{};
     unsigned next_continuation{1};
 
-    Lowering(const ir::Function &s, llvm::LLVMContext &c, llvm::Module &m)
-        : source(s), context(c), module(m), b(c), locals(s.nodes.size()), offsets(s.nodes.size()) {
+    Lowering(const ir::Function &s, llvm::LLVMContext &c, llvm::Module &m, std::span<const FrozenBuffer> frozen,
+             std::string_view prefix)
+        : source(s), context(c), module(m), b(c), locals(s.nodes.size()), offsets(s.nodes.size()),
+          frozen_buffers(s.parameters.size()), frozen_globals(s.parameters.size()), frozen_words(s.parameters.size()),
+          entry_prefix(prefix) {
+        for (const auto &buffer : frozen) {
+            const llvm::ArrayRef<std::uint8_t> bytes{reinterpret_cast<const std::uint8_t *>(buffer.bytes.data()),
+                                                     buffer.bytes.size()};
+            auto *value = llvm::ConstantDataArray::get(context, bytes);
+            auto *global = new llvm::GlobalVariable(module, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
+                                                    value, "runes_cpu_capture_" + std::to_string(buffer.binding));
+            global->setAlignment(llvm::Align(16));
+            global->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+            frozen_buffers.at(buffer.binding) = &buffer;
+            frozen_globals.at(buffer.binding) = global;
+            const auto type = source.parameters.at(buffer.binding).element_type;
+            auto &words = frozen_words.at(buffer.binding);
+            for (unsigned col = 0; col < type.columns; ++col)
+                for (unsigned row = 0; row < type.lanes; ++row) {
+                    const auto offset = (col * type.column_stride() + row) * sizeof(std::uint32_t);
+                    std::uint32_t value;
+                    std::memcpy(&value, buffer.bytes.data() + offset, sizeof(value));
+                    bool constant = true;
+                    for (std::size_t i = 1; i < buffer.count && constant; ++i) {
+                        std::uint32_t next;
+                        std::memcpy(&next, buffer.bytes.data() + i * buffer.stride + offset, sizeof(next));
+                        constant = next == value;
+                    }
+                    words.push_back(constant ? std::optional{value} : std::nullopt);
+                }
+        }
+        llvm::MDBuilder metadata(context);
+        auto *domain = metadata.createAnonymousAliasScopeDomain("runes.cpu.storage");
+        std::vector<llvm::MDNode *> scopes{
+            metadata.createAnonymousAliasScope(domain, "invocation metadata"),
+            metadata.createAnonymousAliasScope(domain, "runtime scratch and math state")};
+        std::vector<ir::Type> types;
+        for (const auto &parameter : source.parameters) {
+            auto found = std::find(types.begin(), types.end(), parameter.element_type);
+            if (found == types.end()) {
+                types.push_back(parameter.element_type);
+                scopes.push_back(metadata.createAnonymousAliasScope(domain, "validated resource type " +
+                                                                                std::to_string(types.size())));
+                resource_scopes.push_back(static_cast<unsigned>(scopes.size() - 1));
+            } else
+                resource_scopes.push_back(static_cast<unsigned>(found - types.begin()) + 2u);
+        }
+        for (unsigned i = 0; i < scopes.size(); ++i) {
+            alias_scopes.push_back(llvm::MDNode::get(context, {scopes[i]}));
+            std::vector<llvm::Metadata *> others;
+            for (unsigned j = 0; j < scopes.size(); ++j)
+                if (i != j) others.push_back(scopes[j]);
+            noalias_scopes.push_back(llvm::MDNode::get(context, others));
+        }
         resumable = ir::detail::has_nested_barriers(source);
         persistent = resumable;
         for (const auto &statement : source.block(source.entry_block).statements)
@@ -82,8 +146,13 @@ struct Lowering {
         if (kind == Kind::bool_) return b.getInt1Ty();
         return b.getInt32Ty();
     }
+    template <class T> T *memory(T *instruction, unsigned scope) {
+        instruction->setMetadata(llvm::LLVMContext::MD_alias_scope, alias_scopes.at(scope));
+        instruction->setMetadata(llvm::LLVMContext::MD_noalias, noalias_scopes.at(scope));
+        return instruction;
+    }
     llvm::Value *field(std::size_t offset, llvm::Type *type) {
-        return b.CreateLoad(type, b.CreateGEP(b.getInt8Ty(), invocation, b.getInt64(offset)));
+        return memory(b.CreateLoad(type, b.CreateGEP(b.getInt8Ty(), invocation, b.getInt64(offset))), 0);
     }
     llvm::Value *pointer_field(std::size_t offset) { return field(offset, b.getPtrTy()); }
     llvm::Value *word(llvm::Value *base, llvm::Value *index) { return b.CreateGEP(b.getInt32Ty(), base, index); }
@@ -107,13 +176,21 @@ struct Lowering {
         b.SetInsertPoint(ok);
     }
     llvm::Value *binding_word(std::size_t member, unsigned index) {
-        return b.CreateLoad(b.getInt64Ty(), b.CreateGEP(b.getInt64Ty(), pointer_field(member), b.getInt64(index)));
+        if (const auto *frozen = frozen_buffers.at(index)) {
+            if (member == offsetof(Invocation, counts)) return b.getInt64(frozen->count);
+            if (member == offsetof(Invocation, strides)) return b.getInt64(frozen->stride);
+        }
+        return memory(
+            b.CreateLoad(b.getInt64Ty(), b.CreateGEP(b.getInt64Ty(), pointer_field(member), b.getInt64(index))), 0);
     }
     llvm::Value *buffer(unsigned binding, llvm::Value *index, bool checked = true) {
         auto *wide = b.CreateZExt(index, b.getInt64Ty());
         if (checked) guard(b.CreateICmpULT(wide, binding_word(offsetof(Invocation, counts), binding)));
-        auto *table = pointer_field(offsetof(Invocation, buffers));
-        auto *base = b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding)));
+        llvm::Value *base = frozen_globals.at(binding);
+        if (!base) {
+            auto *table = pointer_field(offsetof(Invocation, buffers));
+            base = memory(b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding))), 0);
+        }
         auto *stride = binding_word(offsetof(Invocation, strides), binding);
         return b.CreateGEP(b.getInt8Ty(), base, b.CreateMul(wide, stride));
     }
@@ -131,28 +208,31 @@ struct Lowering {
         auto *height = binding_word(offsetof(Invocation, strides), binding);
         guard(b.CreateAnd(b.CreateICmpULT(x, width), b.CreateICmpULT(y, height)));
         auto *table = pointer_field(offsetof(Invocation, buffers));
-        auto *base = b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding)));
+        auto *base = memory(b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding))), 0);
         return b.CreateGEP(b.getFloatTy(), base, b.CreateMul(b.CreateAdd(b.CreateMul(y, width), x), b.getInt64(4)));
     }
-    Values load_words(llvm::Value *address, ir::Type type, bool padded = false, bool host_bool = false) {
+    Values load_words(llvm::Value *address, ir::Type type, bool padded = false, bool host_bool = false,
+                      unsigned scope = 1) {
         Values result;
         for (unsigned col = 0; col < type.columns; ++col)
             for (unsigned row = 0; row < type.lanes; ++row) {
                 auto index = col * (padded ? type.column_stride() : type.lanes) + row;
                 if (host_bool) {
-                    auto *v = b.CreateLoad(b.getInt8Ty(), b.CreateGEP(b.getInt8Ty(), address, b.getInt64(index)));
+                    auto *v = memory(
+                        b.CreateLoad(b.getInt8Ty(), b.CreateGEP(b.getInt8Ty(), address, b.getInt64(index))), scope);
                     result.push_back(b.CreateICmpNE(v, b.getInt8(0)));
                 } else
-                    result.push_back(
-                        from_word(b.CreateLoad(b.getInt32Ty(), word(address, b.getInt64(index))), type.scalar));
+                    result.push_back(from_word(
+                        memory(b.CreateLoad(b.getInt32Ty(), word(address, b.getInt64(index))), scope), type.scalar));
             }
         return result;
     }
-    void store_words(llvm::Value *address, ir::Type type, const Values &values, bool padded = false) {
+    void store_words(llvm::Value *address, ir::Type type, const Values &values, bool padded = false,
+                     unsigned scope = 1) {
         for (unsigned col = 0; col < type.columns; ++col)
             for (unsigned row = 0; row < type.lanes; ++row) {
                 auto index = col * (padded ? type.column_stride() : type.lanes) + row;
-                b.CreateStore(to_word(values[col * type.lanes + row]), word(address, b.getInt64(index)));
+                memory(b.CreateStore(to_word(values[col * type.lanes + row]), word(address, b.getInt64(index))), scope);
             }
     }
     Values local(ir::NodeId id) {
@@ -330,10 +410,17 @@ struct Lowering {
             result.push_back(b.CreateTrunc(binding_word(offsetof(Invocation, counts), n.index), b.getInt32Ty()));
             break;
         case N::buffer_read:
-            result = load_words(buffer(n.index, expression(n.operands[0])[0]), n.type, true);
+            result = load_words(buffer(n.index, expression(n.operands[0])[0]), n.type, true, false,
+                                resource_scopes.at(n.index));
+            // A field shared by every element is constant for any valid index.
+            // Keep the bounds guard, including when all fields fold away.
+            for (std::size_t i = 0; i < frozen_words.at(n.index).size(); ++i)
+                if (const auto value = frozen_words[n.index][i])
+                    result[i] = from_word(b.getInt32(*value), n.type.scalar);
             break;
         case N::uniform_read:
-            result = load_words(buffer(n.index, b.getInt32(0)), n.type, true, n.type.is_bool());
+            result =
+                load_words(buffer(n.index, b.getInt32(0)), n.type, true, n.type.is_bool(), resource_scopes.at(n.index));
             break;
         case N::texture_size:
             result.push_back(b.CreateTrunc(
@@ -342,7 +429,8 @@ struct Lowering {
                 b.getInt32Ty()));
             break;
         case N::texture_read:
-            result = load_words(texture(n.index, expression(n.operands[0])), n.type);
+            result = load_words(texture(n.index, expression(n.operands[0])), n.type, false, false,
+                                resource_scopes.at(n.index));
             break;
         case N::texture_sample_level: {
             auto uv = expression(n.operands[0]), lod = expression(n.operands[1]);
@@ -386,6 +474,13 @@ struct Lowering {
                     std::vector<llvm::Type *> types(arguments.size(), b.getFloatTy());
                     auto callee = module.getOrInsertFunction(names[static_cast<unsigned>(n.intrinsic)],
                                                              llvm::FunctionType::get(b.getFloatTy(), types, false));
+                    // DSL math exposes only its IEEE floating-point result;
+                    // errno and the host floating-point exception flags are not
+                    // shader state. Keep strict FP flags while allowing CSE.
+                    auto *math = llvm::cast<llvm::Function>(callee.getCallee());
+                    math->setMemoryEffects(llvm::MemoryEffects::none());
+                    math->addFnAttr(llvm::Attribute::NoUnwind);
+                    math->addFnAttr(llvm::Attribute::WillReturn);
                     result.push_back(b.CreateCall(callee, arguments));
                 }
             }
@@ -425,7 +520,8 @@ struct Lowering {
             break;
         case S::texture_write: {
             auto xy = expression(s.operands[0]), value = expression(s.operands[1]);
-            store_words(texture(s.index, xy), source.node(s.operands[1]).type, value);
+            store_words(texture(s.index, xy), source.node(s.operands[1]).type, value, false,
+                        resource_scopes.at(s.index));
             break;
         }
         case S::buffer_write:
@@ -435,7 +531,8 @@ struct Lowering {
             auto value = expression(s.operands[1]);
             auto *address =
                 s.kind == S::buffer_write ? buffer(s.index, index) : array(s.kind == S::shared_write, s.index, index);
-            store_words(address, source.node(s.operands[1]).type, value, s.kind == S::buffer_write);
+            store_words(address, source.node(s.operands[1]).type, value, s.kind == S::buffer_write,
+                        s.kind == S::buffer_write ? resource_scopes.at(s.index) : 1u);
             break;
         }
         case S::if_: {
@@ -539,6 +636,12 @@ struct Lowering {
                                                                    {b.getPtrTy(), b.getInt32Ty(), b.getPtrTy(),
                                                                     b.getInt32Ty(), b.getInt32Ty(), b.getPtrTy()},
                                                                    false));
+                auto *query = llvm::cast<llvm::Function>(helper.getCallee());
+                query->setMemoryEffects(llvm::MemoryEffects::argMemOnly());
+                query->addParamAttr(0, llvm::Attribute::ReadOnly);
+                query->addParamAttr(2, llvm::Attribute::ReadOnly);
+                query->addParamAttr(5, llvm::Attribute::WriteOnly);
+                query->addParamAttr(5, llvm::Attribute::NoAlias);
                 b.CreateCall(helper, {invocation, b.getInt32(n.index), ray, mask,
                                       b.getInt32(n.kind == ir::NodeKind::trace_occluded), output});
                 for (unsigned i = 0; i < 6; ++i)
@@ -547,9 +650,11 @@ struct Lowering {
                 auto *index = expression(n.operands[0])[0];
                 auto *increment = expression(n.operands[1])[0];
                 auto *address = buffer(n.index, index);
-                assign(n.id, {b.CreateAtomicRMW(
-                                 n.type.scalar == Kind::f32 ? llvm::AtomicRMWInst::FAdd : llvm::AtomicRMWInst::Add,
-                                 address, increment, llvm::MaybeAlign(4), llvm::AtomicOrdering::Monotonic)});
+                assign(n.id,
+                       {memory(b.CreateAtomicRMW(
+                                   n.type.scalar == Kind::f32 ? llvm::AtomicRMWInst::FAdd : llvm::AtomicRMWInst::Add,
+                                   address, increment, llvm::MaybeAlign(4), llvm::AtomicOrdering::Monotonic),
+                               resource_scopes.at(n.index))});
             } else
                 (void)expression(s.operands[0]);
             break;
@@ -572,9 +677,9 @@ struct Lowering {
         }
     }
     void segment(unsigned number, std::size_t begin, std::size_t end) {
-        function = llvm::Function::Create(llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false),
-                                          llvm::GlobalValue::ExternalLinkage,
-                                          "runes_cpu_entry_" + std::to_string(number), module);
+        function =
+            llvm::Function::Create(llvm::FunctionType::get(b.getVoidTy(), {b.getPtrTy()}, false),
+                                   llvm::GlobalValue::ExternalLinkage, entry_prefix + std::to_string(number), module);
         invocation = function->getArg(0);
         auto *entry = llvm::BasicBlock::Create(context, "entry", function);
         b.SetInsertPoint(entry);
@@ -645,14 +750,23 @@ struct Lowering {
             if (resumable) b.CreateStore(b.getInt32(UINT32_MAX), continuation);
             b.CreateRetVoid();
         }
+        // Command validation requires exact resource element types, and CPU
+        // resources own their storage. Different types cannot share a concrete
+        // state; same-type aliases keep the same scope. Metadata/scratch are
+        // separate runtime allocations, including across barrier resumptions.
+        for (auto &block : *function)
+            for (auto &instruction : block)
+                if ((llvm::isa<llvm::LoadInst>(instruction) || llvm::isa<llvm::StoreInst>(instruction)) &&
+                    !instruction.getMetadata(llvm::LLVMContext::MD_alias_scope))
+                    memory(&instruction, 1);
     }
 };
 
 } // namespace
 
 LoweringResult lower_function(const ir::Function &source, llvm::LLVMContext &context, llvm::Module &module,
-                              bool fast_math) {
-    Lowering lower{source, context, module};
+                              bool fast_math, std::span<const FrozenBuffer> frozen, std::string_view entry_prefix) {
+    Lowering lower{source, context, module, frozen, entry_prefix};
     if (fast_math) {
         llvm::FastMathFlags flags;
         flags.setFast();

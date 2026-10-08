@@ -102,6 +102,70 @@ void atomics(Device &device) {
     for (unsigned i = 0; i < 7; ++i) require(values[i] == (100003u + 6u - i) / 7u, "CPU atomic increment lost updates");
 }
 
+void aliased_resources(Device &device) {
+    Kernel1D kernel = [](BufferRead<std::uint32_t>, BufferReadWrite<std::uint32_t> input,
+                         BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        output.write(id, id);
+        for_(4u, [&](UInt i) { output.write(id, input.read(id) + output.size() + i); });
+    };
+    const auto pipeline = check(device.compile(kernel));
+    for (const unsigned count : {65u, 137u}) {
+        for (const bool aliased : {false, true}) {
+            auto buffer = device.create_buffer<std::uint32_t>(count);
+            auto input = aliased ? buffer : device.create_buffer<std::uint32_t>(count);
+            check(input.upload(std::vector<std::uint32_t>(count, 41u)));
+            CommandEncoder commands;
+            check(commands.dispatch(pipeline(buffer, input, buffer), count, 32u));
+            check(check(device.submit(std::move(commands))).wait());
+            const auto actual = check(buffer.download());
+            for (unsigned i = 0; i < count; ++i)
+                require(actual[i] == (aliased ? i + 4u * count + 6u : 41u + count + 3u),
+                        "CPU resource specialization lost aliased writes or reused another dispatch's metadata");
+        }
+    }
+}
+
+void captured_resources(Device &device) {
+    auto input = device.create_buffer<std::uint32_t>(65);
+    auto output = device.create_buffer<std::uint32_t>(65);
+    auto increment = device.create_uniform(3u);
+    check(input.upload(std::vector<std::uint32_t>(65, 7u)));
+    Kernel1D kernel = [input, increment](BufferWrite<std::uint32_t> out) {
+        const auto id = dispatch_id().x;
+        out.write(id, id);
+        for_(4u, [&](UInt i) { out.write(id, input->read(id) + increment->value() + i); });
+    };
+    auto pipeline = check(device.compile(kernel));
+    require(pipeline.generated_source().find("runes_cpu_specialized_") != std::string::npos,
+            "read-only buffer capture did not produce a guarded specialized entry");
+    auto run = [&](const Buffer<std::uint32_t> &out, bool aliased, unsigned value, unsigned scale) {
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(out), 65u, 32u));
+        check(check(device.submit(std::move(commands))).wait());
+        const auto actual = check(out.download());
+        for (unsigned i = 0; i < actual.size(); ++i)
+            require(actual[i] == (aliased ? i + 4u * scale + 6u : value + scale + 3u),
+                    "CPU capture specialization lost a buffer/uniform update or an aliased write");
+    };
+    run(output, false, 7u, 3u);
+    run(input, true, 7u, 3u);
+    check(input.upload(std::vector<std::uint32_t>(65, 9u)));
+    check(increment.update(5u));
+    run(output, false, 9u, 5u);
+    pipeline = check(device.compile(kernel));
+    run(output, false, 9u, 5u);
+    run(input, true, 9u, 5u);
+    check(input.upload(std::vector<std::uint32_t>(65, 9u)));
+    run(output, false, 9u, 5u);
+    auto oversized = device.create_buffer<std::uint32_t>(66);
+    CommandEncoder invalid;
+    check(invalid.dispatch(pipeline(oversized), 66u, 32u));
+    const auto failed = check(device.submit(std::move(invalid))).wait();
+    require(!failed && failed.error().code == ErrorCode::out_of_bounds,
+            "CPU frozen capture omitted its dynamic index bounds check");
+}
+
 template <unsigned words> void independent_arrays(Device &device) {
     Kernel1D kernel = [](BufferWrite<uint2> output) {
         Array<std::uint32_t, words> scratch;
@@ -179,6 +243,26 @@ void compilation_cache() {
     const auto repaired = statistics->compilations.load();
     run(3.0f, false, true);
     require(statistics->compilations == repaired, "repaired cache object was not persisted");
+
+    auto captured = [&](float value, bool expect_cached) {
+        auto device = check(cpu::create_device({.worker_threads = 2, .cache_directory = directory}));
+        auto input = device.create_buffer<float>(1);
+        check(input.upload(std::vector<float>{value}));
+        Kernel1D kernel = [input](BufferWrite<float> out) { out.write(0u, input->read(0u)); };
+        ir::CompilationDiagnostics diagnostics;
+        const auto pipeline = check(device.compile(kernel, {.diagnostics = &diagnostics}));
+        require(diagnostics.cpu_object_cache_hit == expect_cached,
+                "CPU object cache ignored captured data or failed to reuse matching data");
+        auto output = device.create_buffer<float>(1);
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(output), 1u));
+        check(check(device.submit(std::move(commands))).wait());
+        require(check(output.download())[0] == value, "CPU cached specialization reused stale captured data");
+    };
+    captured(3.f, false);
+    captured(3.f, true);
+    captured(4.f, false);
+    captured(4.f, true);
 }
 
 template <class Integer>
@@ -279,6 +363,8 @@ int main() {
             require(std::abs(actual[i] - expected[i]) < 2e-5f, "LLVM arithmetic differs from Interpreter");
         require(barriers(cpu) == barriers(reference), "CPU barrier/private/shared state differs from Interpreter");
         atomics(cpu);
+        aliased_resources(cpu);
+        captured_resources(cpu);
         independent_arrays<13>(cpu);
         independent_arrays<2049>(cpu);
         compilation_cache();
