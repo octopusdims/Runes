@@ -182,6 +182,11 @@ do not include the sugar header. C++23 and public include directories propagate
 from the exported targets. `Runes::Core` is not a header-only implementation.
 For an in-tree dependency, `add_subdirectory` exposes the same target names.
 
+Private source splits do not add components or change their dependencies.
+The CPU compiler and lowering translation units both use LLVM's RTTI setting;
+that source-level option does not disable RTTI in the CPU runtime, which uses
+`dynamic_cast` for concrete resource validation.
+
 ## Installation
 
 ```sh

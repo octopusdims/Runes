@@ -5,19 +5,20 @@
 ## Module boundaries
 
 Runes separates semantic recording from resource execution and target lowering.
-Each layer corresponds to a [CMake component](build.md#components).
+The main layers below correspond to CMake components. The complete exported
+component list, including optional extensions, is in [the build manual](build.md#components).
 
 | Layer | Responsibility | Source locations |
 | --- | --- | --- |
-| Core / DSL | Types, function recording, common inlining, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `include/runes/ir/recorded_function.hpp`, `src/dsl/builder.cpp`, `src/ir.cpp`, `src/ir/validation.cpp`, `src/ir/recorded_function.cpp` |
+| Core / DSL | Types, function recording, common inlining, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `include/runes/ir/recorded_function.hpp`, `src/dsl/builder.cpp`, `src/ir` |
 | Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
 | CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
-| CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp` |
+| CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp`, `src/codegen/spirv_*.cpp` |
 | Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter`, `src/execution` |
 | CPU | LLVM IR lowering, host JIT, object cache and worker pool | `src/backends/cpu` |
 | Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
 | Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
-| GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp` |
+| GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp`, `src/graphics/raster_msl.cpp` |
 | Graphics | Default native device selection and compatibility facade | `src/graphics/device.cpp` |
 
 Core has no dependency on Runtime, Metal or Graphics. Runtime depends on Core
@@ -56,6 +57,31 @@ graph TD
 The native-backend edges to GraphicsCore exist only with graphics enabled.
 Named device extensions expose optional capabilities through the runtime interfaces.
 Runes uses explicit CMake linking and a shared structured IR.
+
+### Private implementation boundaries
+
+Large implementation files share private declarations within their existing
+source directories and CMake components. These declarations are not installed
+under `include/runes` and do not introduce additional components.
+
+- `src/ir/ir.cpp` implements type formatting, diagnostics, dumps and structural
+  hashing. `validation.cpp` keeps the validation entry point and recorded-IR
+  wrappers; `validation_resources.cpp`, `validation_types.cpp`,
+  `validation_control_flow.cpp` and `validation_uniformity.cpp` implement the
+  existing checks declared in `validation_stages.hpp`.
+- `src/codegen/spirv.cpp` keeps `compile_spirv` and the SPIRV-Tools handoff.
+  `spirv_generator.hpp` declares one generator whose methods are implemented in
+  `spirv_types.cpp`, `spirv_expression.cpp`, `spirv_control_flow.cpp`,
+  `spirv_resources.cpp` and `spirv_module.cpp`. That instance owns all IDs,
+  caches, loop state, reflection and output streams throughout compilation.
+- `src/backends/cpu/compiler.cpp` owns LLVM initialization, the context/module,
+  verification, optimization, object cache and JIT executable lifetime.
+  `lowering.cpp` receives the IR, context, module and fast-math setting, and
+  returns segment, persistent-storage and continuation metadata through the
+  private `lowering.hpp` interface.
+- `src/graphics/raster.cpp` owns encoder recording, resource validation and usage
+  tracking. `raster_msl.cpp` owns stage validation and MSL generation, retaining
+  the existing internal graphics function signatures.
 
 ### Interpreter implementation
 
@@ -125,6 +151,11 @@ transfers ownership without a device instruction. Ordinary operations and
 resource reads materialize immutable snapshot anchors using existing local IR;
 these anchors are never exposed as mutable Vars. C++ object destruction does not
 end device-storage lifetime; declaration scope remains an IR/backend contract.
+
+Ordinary C++ helpers called synchronously in that scope use the same active
+builder, including helpers implemented in other translation units. Placing an
+algorithm in a header does not determine how many times it is recorded; kernel
+or callable construction and the host call sequence determine that count.
 
 A `Callable` records once in its own builder and owns an immutable source
 function graph. Calls reference that graph with value, reference, or resource
@@ -215,18 +246,22 @@ implementation limits and reports an error rather than expanding indefinitely.
 invokes it after inlining, and compilation/lowering also validates its input.
 Validation checks IDs and references, node/statement operand types, resource
 kind/access, allocation references, structured block validity and stage rules.
-The implementation lives in `src/ir/validation.cpp`, separate from dump/hash/type
-utilities. It rejects cycles in both block traversal and expression operands,
+The entry point in `src/ir/validation.cpp` invokes private checks in the
+`validation_*.cpp` files in a fixed order. Index and operand checks precede
+dereferencing and graph traversal, preserving the first reported error. It
+rejects cycles in both block traversal and expression operands,
 illegal loop exits, duplicate local/effect declarations, and use before declaration
 or outside lexical scope. Loop induction values belong to their loop; branch-local
 variables and atomic results cannot escape. Unsupported operations such as matrix
 division or nonzero/dynamic sample LOD are rejected before target lowering.
 
-Barriers require compute entry and top-level placement. A function containing
-a barrier cannot also contain an explicit entry return statement. Callable
-returns are removed, but their lowered guards must still satisfy the placement
-rules. A barrier inside a call nested under control flow is rejected. This
-restricts programs before native execution; it is not general divergence analysis.
+Barriers require compute entry. Nested barriers are accepted when uniformity
+analysis proves converged control flow, including after Callable expansion;
+unproven or divergent barrier paths are rejected. A function containing a
+barrier or subgroup collective cannot also contain an explicit entry return
+statement. Callable returns are removed, but their lowered guards and loop
+exits must still satisfy the uniformity checks. This conservative analysis
+does not prove arbitrary programs free of divergence.
 
 Shared runtime validation separately checks device ownership, buffer address
 limits, group capabilities, transfer shapes and extension contracts. Native
@@ -375,7 +410,7 @@ or use write/read-write access in the same entry. Constant LOD zero is checked
 before native compilation; device support for argument buffers is checked by
 the Metal compiler.
 
-Graphics lowering in `src/graphics/raster.cpp` emits one source with vertex and
+Graphics lowering in `src/graphics/raster_msl.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its
 internal `GraphicsMslArtifact` contains both layouts. Vertex geometry and
 metadata reserve slots; the generator validates resource counts and stage
