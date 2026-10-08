@@ -212,7 +212,7 @@ void numeric_division(Device &device) {
 
 void snapshot_lowering() {
     if (!std::getenv("RUNES_ARTIFACT_SNAPSHOT_DIR")) return;
-    Kernel1D arithmetic = [](BufferWrite<std::uint32_t> out) {
+    Kernel1D arithmetic = [](BufferWrite<std::uint32_t> out) { // Preserve fixture source locations.
         out.write(dispatch_id().x, dispatch_id().x * 3u + 1u);
     };
     Kernel1D flat = [](BufferWrite<std::uint32_t> out) {
