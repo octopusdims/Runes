@@ -25,6 +25,8 @@ struct Invocation {
 using Entry = void (*)(Invocation *);
 void sample_level(Invocation *, unsigned texture, unsigned sampler, float u, float v, float lod,
                   float *result) noexcept;
+void trace_ray(Invocation *, unsigned binding, const float *ray, std::uint32_t mask, std::uint32_t any_hit,
+               std::uint32_t *result) noexcept;
 
 struct NativeProgram {
     std::shared_ptr<void> executable;
@@ -37,7 +39,6 @@ struct NativeProgram {
     std::string generated_source;
 };
 
-[[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions,
-                                                          const CpuOptions &);
+[[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &);
 
 } // namespace runes::cpu::internal

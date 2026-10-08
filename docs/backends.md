@@ -95,7 +95,13 @@ Validated Runes IR is lowered to LLVM IR, optimized at O3, and compiled with
 ORC for the host CPU. Fast math is off unless explicitly requested in
 `CompileOptions`. Buffers, uniforms, vectors, matrices, integer and FP32 buffer atomics,
 private and shared arrays, structured control flow, and level-zero texture
-reads/writes/sampling are supported. Graphics and ray tracing are not exposed.
+reads/writes/sampling are supported. Graphics remains unsupported.
+With `RUNES_ENABLE_RAYTRACING=ON`, the CPU device also provides immutable
+triangle BLAS and affine-instance TLAS resources. The software backend uses
+binned SAH construction and four-wide BVH traversal, with SSE2 on x86-64 and
+a scalar traversal on other hosts. Closest-hit and occlusion use the same
+ray-query snapshot contract as the native GPU backends; no GPU or Embree is
+required. Link `Runes::RayTracing` when using its public resource API.
 
 A device owns a persistent worker pool. Workgroups run concurrently; lanes
 within a group execute in barrier-separated segments for kernels with only

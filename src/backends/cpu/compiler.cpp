@@ -33,10 +33,12 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         if (ir::has_subgroup_nodes(source))
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "CPU JIT does not emulate native subgroup operations"});
+#ifndef RUNES_BACKEND_RAYTRACING
         for (const auto &parameter : source.parameters)
             if (parameter.kind == ir::ParameterKind::acceleration_structure)
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
                                              .message = "CPU JIT does not support acceleration structures"});
+#endif
         static std::once_flag initialized;
         std::call_once(initialized, [] {
             llvm::InitializeNativeTarget();
@@ -79,6 +81,9 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         symbol("memmove", &std::memmove);
         symbol("memset", &std::memset);
         symbol("runes_cpu_sample_level", &sample_level);
+#ifdef RUNES_BACKEND_RAYTRACING
+        symbol("runes_cpu_trace_ray", &trace_ray);
+#endif
         if (auto error = jit->getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(symbols))))
             throw std::runtime_error(llvm_message(std::move(error)));
         auto generator =

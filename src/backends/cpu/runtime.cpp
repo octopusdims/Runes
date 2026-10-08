@@ -1,6 +1,9 @@
 #include "compiler.hpp"
 #include "thread_pool.hpp"
 #include <runes/cpu.hpp>
+#ifdef RUNES_BACKEND_RAYTRACING
+#include "raytracing.hpp"
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -9,8 +12,8 @@
 #include <deque>
 
 namespace runes::cpu::internal {
-void sample_level(Invocation *call, unsigned texture, unsigned sampler, float input_u,
-                  float input_v, float lod, float *result) noexcept {
+void sample_level(Invocation *call, unsigned texture, unsigned sampler, float input_u, float input_v, float lod,
+                  float *result) noexcept {
     if (lod != 0.0f) {
         *call->status = 4;
         return;
@@ -24,31 +27,24 @@ void sample_level(Invocation *call, unsigned texture, unsigned sampler, float in
     const auto width = call->counts[texture], height = call->strides[texture];
     const bool repeat_u = (call->strides[sampler] & 1u) != 0;
     const bool repeat_v = (call->strides[sampler] & 2u) != 0;
-    auto address = [](float x, bool repeat) {
-        return repeat ? x - std::floor(x) : std::clamp(x, 0.0f, 1.0f);
-    };
+    auto address = [](float x, bool repeat) { return repeat ? x - std::floor(x) : std::clamp(x, 0.0f, 1.0f); };
     auto index = [](std::int64_t i, std::uint64_t extent, bool repeat) {
         const auto n = static_cast<std::int64_t>(extent);
         return repeat ? (i % n + n) % n : std::clamp(i, std::int64_t{0}, n - 1);
     };
     auto load = [&](std::int64_t x, std::int64_t y, unsigned lane) {
-        const auto offset =
-            (index(y, height, repeat_v) * width + index(x, width, repeat_u)) * 4 + lane;
+        const auto offset = (index(y, height, repeat_v) * width + index(x, width, repeat_u)) * 4 + lane;
         float value;
-        std::memcpy(&value,
-                    static_cast<std::byte *>(call->buffers[texture]) + offset * sizeof(float),
-                    sizeof(float));
+        std::memcpy(&value, static_cast<std::byte *>(call->buffers[texture]) + offset * sizeof(float), sizeof(float));
         return value;
     };
     const double u = address(input_u, repeat_u), v = address(input_v, repeat_v);
     if (call->counts[sampler] == 0) {
         for (unsigned c = 0; c < 4; ++c)
-            result[c] = load(static_cast<std::int64_t>(u * width),
-                             static_cast<std::int64_t>(v * height), c);
+            result[c] = load(static_cast<std::int64_t>(u * width), static_cast<std::int64_t>(v * height), c);
     } else {
         const auto fx = u * width - 0.5, fy = v * height - 0.5;
-        const auto x = static_cast<std::int64_t>(std::floor(fx)),
-                   y = static_cast<std::int64_t>(std::floor(fy));
+        const auto x = static_cast<std::int64_t>(std::floor(fx)), y = static_cast<std::int64_t>(std::floor(fy));
         const auto tx = static_cast<float>(fx - x), ty = static_cast<float>(fy - y);
         for (unsigned c = 0; c < 4; ++c)
             result[c] = std::lerp(std::lerp(load(x, y, c), load(x + 1, y, c), tx),
@@ -71,22 +67,19 @@ struct CpuPipeline final : detail::PipelineImpl {
 
 std::span<std::byte> storage(detail::BufferState &state) {
     auto *buffer = dynamic_cast<CpuBuffer *>(&state);
-    if (!buffer)
-        throw std::invalid_argument("resource is not a CPU buffer");
+    if (!buffer) throw std::invalid_argument("resource is not a CPU buffer");
     return buffer->bytes;
 }
 std::span<std::byte> storage(detail::TextureState &state) {
     auto *texture = dynamic_cast<CpuTexture *>(&state);
-    if (!texture)
-        throw std::invalid_argument("resource is not a CPU texture");
+    if (!texture) throw std::invalid_argument("resource is not a CPU texture");
     return texture->bytes;
 }
 
 std::expected<void, Error> dispatch(const detail::DispatchCommand &command, ThreadPool &pool) {
     auto *pipeline = dynamic_cast<CpuPipeline *>(command.pipeline.get());
     if (!pipeline)
-        return std::unexpected(
-            Error{.code = ErrorCode::invalid_binding, .message = "pipeline is not a CPU pipeline"});
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "pipeline is not a CPU pipeline"});
     const auto &program = pipeline->program;
     std::vector<void *> pointers;
     std::vector<std::uint64_t> counts, strides;
@@ -104,10 +97,17 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
             counts.push_back(binding.sampler->filter == detail::Filter::linear ? 1 : 0);
             strides.push_back((binding.sampler->address_u == detail::AddressMode::repeat ? 1 : 0) |
                               (binding.sampler->address_v == detail::AddressMode::repeat ? 2 : 0));
-        } else
-            return std::unexpected(
-                Error{.code = ErrorCode::unsupported,
-                      .message = "CPU compute does not support acceleration structures"});
+        }
+#ifdef RUNES_BACKEND_RAYTRACING
+        else if (binding.acceleration_structure) {
+            pointers.push_back(acceleration_binding(*binding.acceleration_structure));
+            counts.push_back(0);
+            strides.push_back(0);
+        }
+#endif
+        else
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "CPU compute does not support acceleration structures"});
     }
     const auto size = command.dispatch, group = command.threadgroup;
     const auto nx = (size.x - 1u) / group.x + 1u;
@@ -115,12 +115,10 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
     const auto nz = (size.z - 1u) / group.z + 1u;
     std::atomic_uint32_t failure{0};
     pool.run(std::size_t(nx) * ny * nz, [&](std::size_t index) {
-        const DispatchSize gid{static_cast<std::uint32_t>(index % nx),
-                               static_cast<std::uint32_t>((index / nx) % ny),
+        const DispatchSize gid{static_cast<std::uint32_t>(index % nx), static_cast<std::uint32_t>((index / nx) % ny),
                                static_cast<std::uint32_t>(index / nx / ny)};
         const DispatchSize origin{gid.x * group.x, gid.y * group.y, gid.z * group.z};
-        const DispatchSize active{std::min(group.x, size.x - origin.x),
-                                  std::min(group.y, size.y - origin.y),
+        const DispatchSize active{std::min(group.x, size.x - origin.x), std::min(group.y, size.y - origin.y),
                                   std::min(group.z, size.z - origin.z)};
         const auto lanes = static_cast<std::size_t>(active.volume());
         thread_local std::vector<std::uint32_t> locals, privates, shared;
@@ -128,15 +126,11 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         privates.assign(lanes * program.private_words, 0u);
         shared.assign(program.shared_words, 0u);
         std::uint32_t status = 0;
-        Invocation invocation{pointers.data(),
-                              counts.data(),
-                              strides.data(),
-                              {0, 0, 0, size.x, size.y, size.z, 0, 0, 0, gid.x, gid.y, gid.z,
-                               group.x, group.y, group.z},
-                              nullptr,
-                              nullptr,
-                              shared.data(),
-                              &status};
+        Invocation invocation{
+            pointers.data(), counts.data(),
+            strides.data(),  {0, 0, 0, size.x, size.y, size.z, 0, 0, 0, gid.x, gid.y, gid.z, group.x, group.y, group.z},
+            nullptr,         nullptr,
+            shared.data(),   &status};
         if (program.resumable) {
             const auto entry = program.segments.front();
             while (true) {
@@ -152,16 +146,14 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                             invocation.ids[8] = z;
                             invocation.locals = locals.data() + lane * program.local_words;
                             invocation.private_memory =
-                                privates.empty() ? nullptr
-                                                 : privates.data() + lane * program.private_words;
+                                privates.empty() ? nullptr : privates.data() + lane * program.private_words;
                             entry(&invocation);
                             if (status) {
                                 failure.store(status, std::memory_order_relaxed);
                                 return;
                             }
 #ifndef NDEBUG
-                            if (invocation.locals[program.continuation_word] !=
-                                locals[program.continuation_word]) {
+                            if (invocation.locals[program.continuation_word] != locals[program.continuation_word]) {
                                 failure.store(5, std::memory_order_relaxed);
                                 return;
                             }
@@ -181,11 +173,9 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                         invocation.ids[6] = x;
                         invocation.ids[7] = y;
                         invocation.ids[8] = z;
-                        invocation.locals =
-                            locals.empty() ? nullptr : locals.data() + lane * program.local_words;
+                        invocation.locals = locals.empty() ? nullptr : locals.data() + lane * program.local_words;
                         invocation.private_memory =
-                            privates.empty() ? nullptr
-                                             : privates.data() + lane * program.private_words;
+                            privates.empty() ? nullptr : privates.data() + lane * program.private_words;
                         entry(&invocation);
                         if (status) {
                             failure.store(status, std::memory_order_relaxed);
@@ -195,13 +185,13 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         }
     });
     if (auto status = failure.load(std::memory_order_relaxed); status)
-        return std::unexpected(
-            Error{.code = status == 1u   ? ErrorCode::out_of_bounds
-                          : status == 4u ? ErrorCode::unsupported
-                                         : ErrorCode::execution_failed,
-                  .message = status == 3u ? "CPU kernel loop iteration limit exceeded"
-                           : status == 5u ? "CPU kernel reached inconsistent barrier continuations"
-                                          : "CPU kernel failed: status=" + std::to_string(status)});
+        return std::unexpected(Error{.code = status == 1u   ? ErrorCode::out_of_bounds
+                                             : status == 4u ? ErrorCode::unsupported
+                                                            : ErrorCode::execution_failed,
+                                     .message = status == 3u ? "CPU kernel loop iteration limit exceeded"
+                                                : status == 5u
+                                                    ? "CPU kernel reached inconsistent barrier continuations"
+                                                    : "CPU kernel failed: status=" + std::to_string(status)});
     return {};
 }
 
@@ -215,10 +205,9 @@ std::expected<void, Error> execute(const detail::RecordedCommand &recorded, Thre
                 auto target = storage(*command.target), source = storage(*command.source);
                 auto copy = [&] {
                     if (command.count)
-                        std::memmove(
-                            target.data() + command.target_offset * command.target->element_size,
-                            source.data() + command.source_offset * command.source->element_size,
-                            command.count * command.source->element_size);
+                        std::memmove(target.data() + command.target_offset * command.target->element_size,
+                                     source.data() + command.source_offset * command.source->element_size,
+                                     command.count * command.source->element_size);
                 };
                 if (command.source == command.target) {
                     std::scoped_lock lock{command.source->mutex};
@@ -231,8 +220,7 @@ std::expected<void, Error> execute(const detail::RecordedCommand &recorded, Thre
                                  std::same_as<T, detail::TextureUploadCommand>) {
                 auto target = storage(*command.target);
                 std::size_t offset = 0;
-                if constexpr (std::same_as<T, detail::BufferUploadCommand>)
-                    offset = command.offset;
+                if constexpr (std::same_as<T, detail::BufferUploadCommand>) offset = command.offset;
                 std::scoped_lock lock{command.target->mutex};
                 if (!command.data.empty())
                     std::memcpy(target.data() + offset, command.data.data(), command.data.size());
@@ -240,16 +228,13 @@ std::expected<void, Error> execute(const detail::RecordedCommand &recorded, Thre
                                  std::same_as<T, detail::TextureDownloadCommand>) {
                 auto source = storage(*command.source);
                 std::size_t offset = 0;
-                if constexpr (std::same_as<T, detail::BufferDownloadCommand>)
-                    offset = command.offset;
+                if constexpr (std::same_as<T, detail::BufferDownloadCommand>) offset = command.offset;
                 std::scoped_lock lock{command.source->mutex};
                 if (!command.result->bytes.empty())
-                    std::memcpy(command.result->bytes.data(), source.data() + offset,
-                                command.result->bytes.size());
+                    std::memcpy(command.result->bytes.data(), source.data() + offset, command.result->bytes.size());
             } else
-                return std::unexpected(
-                    Error{.code = ErrorCode::unsupported,
-                          .message = "CPU backend does not support native extension commands"});
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                             .message = "CPU backend does not support native extension commands"});
             return {};
         },
         recorded);
@@ -277,10 +262,8 @@ class CpuStream final : public detail::StreamImpl {
                   Work work;
                   {
                       std::unique_lock lock{queue->mutex};
-                      queue->ready.wait(lock,
-                                        [&] { return queue->stopped || !queue->work.empty(); });
-                      if (queue->work.empty())
-                          return;
+                      queue->ready.wait(lock, [&] { return queue->stopped || !queue->work.empty(); });
+                      if (queue->work.empty()) return;
                       work = std::move(queue->work.front());
                       queue->work.pop_front();
                   }
@@ -288,18 +271,15 @@ class CpuStream final : public detail::StreamImpl {
                   try {
                       for (const auto &dependency : work.commands.waits) {
                           result = dependency->wait();
-                          if (!result)
-                              break;
+                          if (!result) break;
                       }
                       if (result)
                           for (const auto &command : work.commands.commands) {
                               result = execute(command, *pool);
-                              if (!result)
-                                  break;
+                              if (!result) break;
                           }
                   } catch (const std::exception &error) {
-                      result = std::unexpected(
-                          Error{.code = ErrorCode::execution_failed, .message = error.what()});
+                      result = std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
                   }
                   work.completion->finish(std::move(result));
               }
@@ -315,8 +295,7 @@ class CpuStream final : public detail::StreamImpl {
         else
             _worker.join();
     }
-    std::expected<std::shared_ptr<detail::Completion>, Error>
-    enqueue(detail::CommandList commands) override {
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList commands) override {
         auto completion = std::make_shared<detail::Completion>();
         completion->device_id = _device;
         completion->dependencies = commands.waits;
@@ -336,11 +315,23 @@ class CpuDevice final : public detail::DeviceImpl {
 
   public:
     explicit CpuDevice(CpuOptions options)
-        : _options(std::move(options)),
-          _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
+        : _options(std::move(options)), _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
     detail::BackendKind kind() const noexcept override { return detail::BackendKind::cpu; }
     std::string name() const override { return "Runes LLVM CPU"; }
-    DeviceCapabilities capabilities() const noexcept override { return {}; }
+    DeviceCapabilities capabilities() const noexcept override {
+        DeviceCapabilities result;
+#ifdef RUNES_BACKEND_RAYTRACING
+        result.ray_tracing = true;
+#endif
+        return result;
+    }
+    std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override {
+#ifdef RUNES_BACKEND_RAYTRACING
+        if (name == raytracing::detail::RayTracingDeviceImpl::extension_name)
+            return create_raytracing_extension(shared_from_this());
+#endif
+        return detail::DeviceImpl::extension(name);
+    }
     std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override {
         auto buffer = std::make_shared<CpuBuffer>(desc.count * desc.element_size);
         detail::initialize_resource(*buffer, desc, shared_from_this());
@@ -353,8 +344,8 @@ class CpuDevice final : public detail::DeviceImpl {
         detail::initialize_resource(*texture, desc, shared_from_this());
         return texture;
     }
-    std::shared_ptr<detail::SamplerState>
-    create_sampler(detail::Filter filter, detail::AddressMode u, detail::AddressMode v) override {
+    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter filter, detail::AddressMode u,
+                                                         detail::AddressMode v) override {
         auto sampler = std::make_shared<detail::SamplerState>();
         detail::initialize_resource(*sampler, filter, u, v, shared_from_this());
         return sampler;
@@ -368,8 +359,7 @@ class CpuDevice final : public detail::DeviceImpl {
     compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
         std::scoped_lock lock{_compile_mutex};
         auto program = internal::compile(*function, options, _options);
-        if (!program)
-            return std::unexpected(program.error());
+        if (!program) return std::unexpected(program.error());
         auto pipeline = std::make_shared<CpuPipeline>();
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();
@@ -388,8 +378,7 @@ std::expected<Device, Error> create_device(CpuOptions options) {
     try {
         return Device{std::make_shared<internal::CpuDevice>(std::move(options))};
     } catch (const std::exception &error) {
-        return std::unexpected(
-            Error{.code = ErrorCode::backend_unavailable, .message = error.what()});
+        return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = error.what()});
     }
 }
 } // namespace runes::cpu

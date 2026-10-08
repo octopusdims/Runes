@@ -13,6 +13,15 @@ namespace runes::cpu::internal {
 namespace {
 using Values = std::vector<llvm::Value *>;
 using Kind = ir::ScalarKind;
+bool stored_effect(ir::NodeKind kind) {
+    return kind == ir::NodeKind::atomic_fetch_add || kind == ir::NodeKind::trace_closest ||
+           kind == ir::NodeKind::trace_occluded;
+}
+unsigned storage_words(const ir::Node &node) {
+    return node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded
+               ? 6u
+               : node.type.scalar_count();
+}
 
 struct Lowering {
     const ir::Function &source;
@@ -43,9 +52,9 @@ struct Lowering {
         for (const auto &statement : source.block(source.entry_block).statements)
             persistent |= statement.kind == ir::StatementKind::barrier;
         for (const auto &node : source.nodes)
-            if (node.kind == ir::NodeKind::local || node.kind == ir::NodeKind::atomic_fetch_add) {
+            if (node.kind == ir::NodeKind::local || stored_effect(node.kind)) {
                 offsets[node.id] = local_words;
-                local_words += node.type.scalar_count();
+                local_words += storage_words(node);
             }
         if (persistent) iteration_word = local_words++; // per-lane loop budget survives barriers
         if (resumable) {
@@ -207,10 +216,26 @@ struct Lowering {
     Values expression(ir::NodeId id) {
         const auto &n = source.node(id);
         using N = ir::NodeKind;
-        if (n.kind == N::local || n.kind == N::atomic_fetch_add) return local(id);
+        if (n.kind == N::local || stored_effect(n.kind)) {
+            auto values = local(id);
+            if (stored_effect(n.kind)) values.resize(1);
+            return values;
+        }
         if (auto it = memo.find(id); it != memo.end()) return it->second;
         Values result;
         switch (n.kind) {
+        case N::trace_result: {
+            const auto trace = n.operands[0];
+            const unsigned offset = n.index == static_cast<unsigned>(ir::TraceResultKind::distance)       ? 1u
+                                    : n.index == static_cast<unsigned>(ir::TraceResultKind::instance_id)  ? 2u
+                                    : n.index == static_cast<unsigned>(ir::TraceResultKind::primitive_id) ? 3u
+                                                                                                          : 4u;
+            for (unsigned lane = 0; lane < n.type.scalar_count(); ++lane) {
+                auto *value = b.CreateLoad(b.getInt32Ty(), locals.at(trace).at(offset + lane));
+                result.push_back(from_word(value, n.type.scalar));
+            }
+            return result;
+        }
         case N::constant:
             for (unsigned i = 0; i < n.type.scalar_count(); ++i)
                 result.push_back(from_word(b.getInt32(n.immediate[i]), n.type.scalar));
@@ -496,7 +521,26 @@ struct Lowering {
             break;
         case S::expression: {
             const auto &n = source.node(s.operands[0]);
-            if (n.kind == ir::NodeKind::atomic_fetch_add) {
+            if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
+                const auto origin = expression(n.operands[0]), direction = expression(n.operands[1]);
+                const auto mask = expression(n.operands[2])[0];
+                llvm::IRBuilder<> entry_builder(&function->getEntryBlock(), function->getEntryBlock().begin());
+                auto *ray = entry_builder.CreateAlloca(b.getFloatTy(), b.getInt32(8));
+                auto *output = entry_builder.CreateAlloca(b.getInt32Ty(), b.getInt32(6));
+                for (unsigned i = 0; i < 4; ++i) {
+                    b.CreateStore(origin[i], word(ray, b.getInt32(i)));
+                    b.CreateStore(direction[i], word(ray, b.getInt32(i + 4)));
+                }
+                auto helper = module.getOrInsertFunction(
+                    "runes_cpu_trace_ray", llvm::FunctionType::get(b.getVoidTy(),
+                                                                   {b.getPtrTy(), b.getInt32Ty(), b.getPtrTy(),
+                                                                    b.getInt32Ty(), b.getInt32Ty(), b.getPtrTy()},
+                                                                   false));
+                b.CreateCall(helper, {invocation, b.getInt32(n.index), ray, mask,
+                                      b.getInt32(n.kind == ir::NodeKind::trace_occluded), output});
+                for (unsigned i = 0; i < 6; ++i)
+                    b.CreateStore(b.CreateLoad(b.getInt32Ty(), word(output, b.getInt32(i))), locals.at(n.id).at(i));
+            } else if (n.kind == ir::NodeKind::atomic_fetch_add) {
                 auto *index = expression(n.operands[0])[0];
                 auto *increment = expression(n.operands[1])[0];
                 auto *address = buffer(n.index, index);
@@ -535,13 +579,15 @@ struct Lowering {
         loops.clear();
         for (const auto &node : source.nodes) {
             locals[node.id].clear();
-            if (node.kind != ir::NodeKind::local && node.kind != ir::NodeKind::atomic_fetch_add) continue;
-            for (unsigned i = 0; i < node.type.scalar_count(); ++i) {
+            if (node.kind != ir::NodeKind::local && !stored_effect(node.kind)) continue;
+            for (unsigned i = 0; i < storage_words(node); ++i) {
                 llvm::Value *address;
                 if (persistent)
                     address = word(pointer_field(offsetof(Invocation, locals)), b.getInt64(offsets[node.id] + i));
                 else
-                    address = b.CreateAlloca(scalar(node.type.scalar));
+                    address = b.CreateAlloca(stored_effect(node.kind) && node.kind != ir::NodeKind::atomic_fetch_add
+                                                 ? b.getInt32Ty()
+                                                 : scalar(node.type.scalar));
                 locals[node.id].push_back(address);
             }
         }

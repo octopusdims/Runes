@@ -281,6 +281,11 @@ if(RUNES_ENABLE_RAYTRACING)
     add_library(Runes::RayTracing ALIAS runes_raytracing)
     target_link_libraries(runes_raytracing PUBLIC Runes::Runtime)
     set_target_properties(runes_raytracing PROPERTIES OUTPUT_NAME runes-raytracing EXPORT_NAME RayTracing)
+    if(RUNES_ENABLE_CPU)
+        target_sources(runes_cpu PRIVATE src/backends/cpu/raytracing.cpp)
+        target_link_libraries(runes_cpu PRIVATE Runes::RayTracing)
+        target_compile_definitions(runes_cpu PRIVATE RUNES_BACKEND_RAYTRACING=1)
+    endif()
     if(RUNES_ENABLE_VULKAN)
         target_sources(runes_vulkan PRIVATE
             src/backends/vulkan/raytracing/mesh.cpp

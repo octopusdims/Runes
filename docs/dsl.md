@@ -234,8 +234,8 @@ per dynamic loop iteration. All result fields are saved at that point, so
 later ray changes, queries, and repeated field reads cannot retrace it.
 
 This first API covers static opaque triangles in compute kernels. Vulkan and
-Metal implement native ray queries. Interpreter returns `unsupported`; there is
-no software traversal fallback. Traversal callbacks,
+Metal implement native ray queries; LLVM CPU implements software BVH queries
+when its RayTracing component is enabled. Interpreter returns `unsupported`. Traversal callbacks,
 alpha testing, procedural geometry, motion and update/refit are not part of
 this interface.
 
