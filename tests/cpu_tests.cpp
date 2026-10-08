@@ -17,18 +17,15 @@ using namespace runes;
 using namespace runes::dsl;
 
 template <class T> T check(std::expected<T, Error> value) {
-    if (!value)
-        throw std::runtime_error(value.error().describe());
+    if (!value) throw std::runtime_error(value.error().describe());
     runes::tests::snapshot_result(*value);
     return std::move(*value);
 }
 void check(std::expected<void, Error> value) {
-    if (!value)
-        throw std::runtime_error(value.error().describe());
+    if (!value) throw std::runtime_error(value.error().describe());
 }
 void require(bool condition, const char *message) {
-    if (!condition)
-        throw std::runtime_error(message);
+    if (!condition) throw std::runtime_error(message);
 }
 
 std::vector<float> arithmetic(Device &device) {
@@ -76,8 +73,7 @@ std::vector<std::uint32_t> barriers(Device &device) {
         Var<std::uint32_t> sum = 0u;
         for_(size.x * size.y * size.z, [&](UInt i) {
             const auto x = i % size.x, y = i / size.x % size.y, z = i / (size.x * size.y);
-            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
-                    (g.z * size.z + z < extent.z),
+            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) & (g.z * size.z + z < extent.z),
                 [&] { sum.store(sum.load() + (shared.read(i))); });
         });
         threadgroup_barrier();
@@ -103,15 +99,34 @@ void atomics(Device &device) {
     auto result = check(commands.download(bins));
     check(check(device.submit(std::move(commands))).wait());
     auto values = check(result.wait());
-    for (unsigned i = 0; i < 7; ++i)
-        require(values[i] == (100003u + 6u - i) / 7u, "CPU atomic increment lost updates");
+    for (unsigned i = 0; i < 7; ++i) require(values[i] == (100003u + 6u - i) / 7u, "CPU atomic increment lost updates");
+}
+
+template <unsigned words> void independent_arrays(Device &device) {
+    Kernel1D kernel = [](BufferWrite<uint2> output) {
+        Array<std::uint32_t, words> scratch;
+        const auto id = dispatch_id().x, index = id % words;
+        const auto initial = scratch.read(index);
+        scratch.write(index, id + 17u);
+        output.write(id, make_uint2(initial, scratch.read(index)));
+    };
+    const auto pipeline = check(device.compile(kernel));
+    auto out = device.create_buffer<uint2>(137);
+    for (const unsigned group : {1u, 32u, 64u}) {
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(out), 137u, group));
+        check(check(device.submit(std::move(commands))).wait());
+        const auto actual = check(out.download());
+        for (unsigned i = 0; i < actual.size(); ++i)
+            require(actual[i][0] == 0u && actual[i][1] == i + 17u,
+                    "independent private arrays lost zero initialization or leaked across lanes");
+    }
 }
 
 void compilation_cache() {
     const auto directory =
         std::filesystem::temp_directory_path() /
-        ("runes-cpu-test-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("runes-cpu-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() {
@@ -120,11 +135,23 @@ void compilation_cache() {
         }
     } cleanup{directory};
     auto statistics = std::make_shared<cpu::CompilationStatistics>();
-    auto run = [&](float increment, bool fast_math = false) {
-        auto device = check(cpu::create_device(
-            {.worker_threads = 2, .cache_directory = directory, .statistics = statistics}));
+    std::string first_source;
+    auto run = [&](float increment, bool fast_math = false, bool expect_cached = false) {
+        auto device =
+            check(cpu::create_device({.worker_threads = 2, .cache_directory = directory, .statistics = statistics}));
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
-        auto pipeline = check(device.compile(kernel, {.fast_math = fast_math}));
+        ir::CompilationDiagnostics diagnostics;
+        auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
+        require(diagnostics.cpu_object_cache_hit == expect_cached && diagnostics.llvm_lowering_ms &&
+                    diagnostics.cpu_object_cache_lookup_ms && diagnostics.native_codegen_and_link_ms &&
+                    diagnostics.llvm_optimization_ms.has_value() != expect_cached,
+                "CPU cache diagnostics do not describe the current compile request");
+        if (increment == 3.0f) {
+            if (first_source.empty())
+                first_source = pipeline.generated_source();
+            else
+                require(first_source == pipeline.generated_source(), "object cache lost optimized LLVM diagnostics");
+        }
         auto out = device.create_buffer<float>(1);
         CommandEncoder commands;
         check(commands.dispatch(pipeline(out), 1u));
@@ -134,7 +161,7 @@ void compilation_cache() {
     run(3.0f);
     const auto compiled = statistics->compilations.load();
     require(compiled > 0 && statistics->cache_hits == 0, "cold compilation did not compile");
-    run(3.0f);
+    run(3.0f, false, true);
     require(statistics->compilations == compiled && statistics->cache_hits > 0,
             "persistent cache did not hit across devices");
     run(4.0f);
@@ -149,11 +176,13 @@ void compilation_cache() {
     const auto before = statistics->compilations.load();
     run(3.0f);
     require(statistics->compilations > before, "corrupt cache entry was not recompiled");
+    const auto repaired = statistics->compilations.load();
+    run(3.0f, false, true);
+    require(statistics->compilations == repaired, "repaired cache object was not persisted");
 }
 
-template<class Integer>
-void numeric_casts(Device &device, const std::vector<float> &values,
-                   const std::vector<Integer> &expected) {
+template <class Integer>
+void numeric_casts(Device &device, const std::vector<float> &values, const std::vector<Integer> &expected) {
     Kernel1D kernel = [](BufferRead<float> input, BufferWrite<Integer> output) {
         const auto i = dispatch_id().x;
         output.write(i, cast<Integer>(input.read(i)));
@@ -168,8 +197,8 @@ void numeric_casts(Device &device, const std::vector<float> &values,
 #ifndef NDEBUG
     const auto upper = std::is_signed_v<Integer> ? 2147483648.f : 4294967296.f;
     const auto lower = std::is_signed_v<Integer> ? -2147483904.f : -1.f;
-    for (const auto value : {upper, lower, std::numeric_limits<float>::infinity(),
-                             std::numeric_limits<float>::quiet_NaN()}) {
+    for (const auto value :
+         {upper, lower, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
         auto bad_input = check(device.create_buffer<float>(std::vector<float>{value}));
         auto bad_output = device.create_buffer<Integer>(1);
         CommandEncoder bad_commands;
@@ -247,27 +276,24 @@ int main() {
         auto cpu = check(cpu::create_device({.worker_threads = 4}));
         auto expected = arithmetic(reference), actual = arithmetic(cpu);
         for (std::size_t i = 0; i < actual.size(); ++i)
-            require(std::abs(actual[i] - expected[i]) < 2e-5f,
-                    "LLVM arithmetic differs from Interpreter");
-        require(barriers(cpu) == barriers(reference),
-                "CPU barrier/private/shared state differs from Interpreter");
+            require(std::abs(actual[i] - expected[i]) < 2e-5f, "LLVM arithmetic differs from Interpreter");
+        require(barriers(cpu) == barriers(reference), "CPU barrier/private/shared state differs from Interpreter");
         atomics(cpu);
+        independent_arrays<13>(cpu);
+        independent_arrays<2049>(cpu);
         compilation_cache();
         numeric_casts<std::uint32_t>(cpu, {-.75f, 0.f, 1.75f, 4294967040.f}, {0u, 0u, 1u, 0xffffff00u});
         numeric_casts<std::int32_t>(cpu, {-2147483648.f, -1.75f, 0.f, 2147483520.f},
-                                  {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
+                                    {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
         numeric_division(cpu);
         auto output = cpu.create_buffer<std::uint32_t>(65);
-        Kernel1D invalid = [](BufferWrite<std::uint32_t> out) {
-            out.write(dispatch_id().x + 65u, def(1u));
-        };
+        Kernel1D invalid = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x + 65u, def(1u)); };
         auto bad_pipeline = check(cpu.compile(invalid));
         CommandEncoder commands;
         check(commands.dispatch(bad_pipeline(output), 1u));
         auto submission = check(check(cpu.default_stream()).submit(std::move(commands)));
         auto failed = submission.wait();
-        require(!failed && failed.error().code == ErrorCode::out_of_bounds,
-                "CPU bounds check missing");
+        require(!failed && failed.error().code == ErrorCode::out_of_bounds, "CPU bounds check missing");
         std::cout << "LLVM CPU arithmetic, partial groups and bounds checks passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

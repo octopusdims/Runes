@@ -50,12 +50,19 @@ struct CompilationDiagnostics {
     std::optional<double> native_pipeline_creation_ms;
     // Runes's in-process threadgroup variant lookup; not a driver cache hit.
     std::optional<bool> specialization_cache_hit;
+    // CPU LLVM stages. Optimization is absent when a verified native object
+    // is reused; object lookup includes checksum validation and cached IR text.
+    std::optional<double> llvm_lowering_ms, llvm_optimization_ms, native_codegen_and_link_ms;
+    std::optional<double> cpu_object_cache_lookup_ms;
+    std::optional<bool> cpu_object_cache_hit;
     bool backend_cache_hit{};
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};
     LocalStorageDiagnostics local_storage;
 };
-struct OptimizationOptions { bool enabled{true}; };
+struct OptimizationOptions {
+    bool enabled{true};
+};
 struct PreparedFunction {
     std::shared_ptr<const Function> function;
     PreparationDiagnostics diagnostics;
@@ -66,8 +73,8 @@ struct PreparedFunction {
 // Reachable resource/atomic/trace operations are never moved or duplicated;
 // only proven-unreachable branches are removed. Allocation layout and
 // floating-point expression order are preserved.
-[[nodiscard]] std::expected<PreparedFunction, Error>
-prepare_function(std::shared_ptr<const Function> function, OptimizationOptions options = {});
+[[nodiscard]] std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> function,
+                                                                      OptimizationOptions options = {});
 [[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &diagnostics);
 [[nodiscard]] std::uint64_t preparation_cache_hash(const Function &function, bool optimize_ir, bool fast_math);
 

@@ -11,4 +11,7 @@ namespace runes::cpu::internal {
 // Pointer-only helper ABI. Result words: hit, t, instance, primitive, u, v.
 void trace_ray(Invocation *, unsigned binding, const float *ray, std::uint32_t mask, std::uint32_t any_hit,
                std::uint32_t *result) noexcept;
+// Scalar oracle for portable traversal and packet-intersection validation.
+void trace_ray_reference(Invocation *, unsigned binding, const float *ray, std::uint32_t mask, std::uint32_t any_hit,
+                         std::uint32_t *result) noexcept;
 } // namespace runes::cpu::internal

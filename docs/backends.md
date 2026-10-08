@@ -98,7 +98,7 @@ private and shared arrays, structured control flow, and level-zero texture
 reads/writes/sampling are supported. Graphics remains unsupported.
 With `RUNES_ENABLE_RAYTRACING=ON`, the CPU device also provides immutable
 triangle BLAS and affine-instance TLAS resources. The software backend uses
-binned SAH construction and four-wide BVH traversal, with SSE2 on x86-64 and
+binned SAH construction, near-first four-wide BVH traversal and triangle packets, with SSE2 on x86-64 and
 a scalar traversal on other hosts. Closest-hit and occlusion use the same
 ray-query snapshot contract as the native GPU backends; no GPU or Embree is
 required. Link `Runes::RayTracing` when using its public resource API.
@@ -111,7 +111,10 @@ private arrays, captured loop bounds/counters and each lane's loop budget
 survive barriers. Debug builds check that each resume round reaches the same
 barrier or finishes together. The accumulated loop limit is 1,000,000 iterations
 per lane, including nested loops and all resume rounds. Scratch allocations are reused by
-pool workers. Streams retain command resources until completion and honor
+pool workers. Barrier-free kernels reuse one lane's private scratch per worker;
+private arrays up to 4 KiB use bounded native stack storage so LLVM can scalarize them.
+Larger arrays and all state that survives barriers use worker scratch.
+Streams retain command resources until completion and honor
 explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
 
@@ -130,6 +133,11 @@ Loop storage is assigned in stable IR order rather than host-address order.
 Resource addresses are runtime bindings. Entries include a checksum;
 truncated or corrupt entries trigger compilation. Only use a cache directory
 you control, since its contents are native executable code.
+Verified cache entries retain both native objects and optimized LLVM diagnostics.
+The compiler checks the cache before O3 and skips optimization and native code
+generation on a hit. Compilation diagnostics report LLVM lowering, object-cache
+lookup, optimization, native code generation/linking and whether the current
+request reused an object. An unexecuted optimization stage is absent.
 
 ## Metal implementation
 

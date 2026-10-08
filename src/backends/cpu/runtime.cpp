@@ -121,9 +121,11 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         const DispatchSize active{std::min(group.x, size.x - origin.x), std::min(group.y, size.y - origin.y),
                                   std::min(group.z, size.z - origin.z)};
         const auto lanes = static_cast<std::size_t>(active.volume());
+        const bool independent = !program.resumable && program.segments.size() == 1;
+        const auto scratch_lanes = independent ? 1 : lanes;
         thread_local std::vector<std::uint32_t> locals, privates, shared;
-        locals.assign(lanes * program.local_words, 0u);
-        privates.assign(lanes * program.private_words, 0u);
+        locals.assign(scratch_lanes * program.local_words, 0u);
+        privates.assign(scratch_lanes * program.private_words, 0u);
         shared.assign(program.shared_words, 0u);
         std::uint32_t status = 0;
         Invocation invocation{
@@ -174,8 +176,10 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                         invocation.ids[7] = y;
                         invocation.ids[8] = z;
                         invocation.locals = locals.empty() ? nullptr : locals.data() + lane * program.local_words;
+                        if (independent && !privates.empty()) std::fill(privates.begin(), privates.end(), 0u);
                         invocation.private_memory =
-                            privates.empty() ? nullptr : privates.data() + lane * program.private_words;
+                            privates.empty() ? nullptr
+                                             : privates.data() + (independent ? 0 : lane) * program.private_words;
                         entry(&invocation);
                         if (status) {
                             failure.store(status, std::memory_order_relaxed);

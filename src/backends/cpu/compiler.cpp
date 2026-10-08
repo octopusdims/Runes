@@ -17,9 +17,13 @@
 #include <llvm/TargetParser/Host.h>
 
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#if defined(_WIN32) && defined(_M_X64)
+extern "C" void __chkstk();
+#endif
 
 namespace runes::cpu::internal {
 namespace {
@@ -30,6 +34,17 @@ std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(er
 std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileOptions options,
                                             const CpuOptions &cpu_options) {
     try {
+        using Clock = std::chrono::steady_clock;
+        const auto milliseconds = [](Clock::time_point start) {
+            return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        };
+        if (options.diagnostics) {
+            options.diagnostics->llvm_lowering_ms.reset();
+            options.diagnostics->llvm_optimization_ms.reset();
+            options.diagnostics->native_codegen_and_link_ms.reset();
+            options.diagnostics->cpu_object_cache_lookup_ms.reset();
+            options.diagnostics->cpu_object_cache_hit = false;
+        }
         if (ir::has_subgroup_nodes(source))
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "CPU JIT does not emulate native subgroup operations"});
@@ -80,6 +95,9 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         symbol("memcpy", &std::memcpy);
         symbol("memmove", &std::memmove);
         symbol("memset", &std::memset);
+#if defined(_WIN32) && defined(_M_X64)
+        symbol("__chkstk", &::__chkstk);
+#endif
         symbol("runes_cpu_sample_level", &sample_level);
 #ifdef RUNES_BACKEND_RAYTRACING
         symbol("runes_cpu_trace_ray", &trace_ray);
@@ -92,6 +110,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             jit->getMainJITDylib().addGenerator(std::move(*generator));
         else
             llvm::consumeError(generator.takeError());
+        const auto lowering_start = Clock::now();
         auto context = std::make_unique<llvm::LLVMContext>();
         auto module = std::make_unique<llvm::Module>("runes-cpu", *context);
         module->setDataLayout(jit->getDataLayout());
@@ -104,40 +123,55 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
 #endif
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity << ';'
-            << options.fast_math << ';' << options.initial_threadgroup.x << ',' << options.initial_threadgroup.y << ','
-            << options.initial_threadgroup.z << ';';
+        key << "runes-cpu-abi=2;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
+            << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ',' << options.initial_threadgroup.y
+            << ',' << options.initial_threadgroup.z << ';';
         module->print(key, nullptr);
         module->setModuleIdentifier(digest(fingerprint));
-        llvm::LoopAnalysisManager loops;
-        llvm::FunctionAnalysisManager functions;
-        llvm::CGSCCAnalysisManager cgscc;
-        llvm::ModuleAnalysisManager modules;
-        auto target = detected->createTargetMachine();
-        if (!target) throw std::runtime_error(llvm_message(target.takeError()));
-        llvm::PassBuilder passes(target->get());
-        passes.registerModuleAnalyses(modules);
-        passes.registerCGSCCAnalyses(cgscc);
-        passes.registerFunctionAnalyses(functions);
-        passes.registerLoopAnalyses(loops);
-        passes.crossRegisterProxies(loops, functions, cgscc, modules);
-        auto pipeline = passes.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
-        pipeline.run(*module, modules);
+        if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);
+        const auto cache_start = Clock::now();
+        auto cached = cache->lookup(module.get());
+        if (options.diagnostics) options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);
+        if (options.diagnostics) options.diagnostics->cpu_object_cache_hit = cached.has_value();
         NativeProgram result;
         result.local_words = lowering.local_words;
         result.private_words = lowering.private_words;
         result.shared_words = lowering.shared_words;
         result.resumable = lowering.resumable;
         result.continuation_word = lowering.continuation_word;
-        llvm::raw_string_ostream output(result.generated_source);
-        module->print(output, nullptr);
-        if (auto error = jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(module), std::move(context))))
-            throw std::runtime_error(llvm_message(std::move(error)));
+        if (!cached) {
+            const auto optimization_start = Clock::now();
+            llvm::LoopAnalysisManager loops;
+            llvm::FunctionAnalysisManager functions;
+            llvm::CGSCCAnalysisManager cgscc;
+            llvm::ModuleAnalysisManager modules;
+            auto target = detected->createTargetMachine();
+            if (!target) throw std::runtime_error(llvm_message(target.takeError()));
+            llvm::PassBuilder passes(target->get());
+            passes.registerModuleAnalyses(modules);
+            passes.registerCGSCCAnalyses(cgscc);
+            passes.registerFunctionAnalyses(functions);
+            passes.registerLoopAnalyses(loops);
+            passes.crossRegisterProxies(loops, functions, cgscc, modules);
+            auto pipeline = passes.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
+            pipeline.run(*module, modules);
+            if (options.diagnostics) options.diagnostics->llvm_optimization_ms = milliseconds(optimization_start);
+            llvm::raw_string_ostream output(result.generated_source);
+            module->print(output, nullptr);
+            cache->source(result.generated_source);
+        } else {
+            result.generated_source = std::move(cached->source);
+        }
+        const auto native_start = Clock::now();
+        auto error = cached ? jit->addObjectFile(std::move(cached->object))
+                            : jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(module), std::move(context)));
+        if (error) throw std::runtime_error(llvm_message(std::move(error)));
         for (unsigned i = 0; i < lowering.segment_count; ++i) {
             auto address = jit->lookup("runes_cpu_entry_" + std::to_string(i));
             if (!address) throw std::runtime_error(llvm_message(address.takeError()));
             result.segments.push_back(address->toPtr<Entry>());
         }
+        if (options.diagnostics) options.diagnostics->native_codegen_and_link_ms = milliseconds(native_start);
         struct Executable {
             std::shared_ptr<ObjectCache> cache;
             std::shared_ptr<llvm::orc::LLJIT> jit;

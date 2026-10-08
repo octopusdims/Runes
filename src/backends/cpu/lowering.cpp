@@ -36,6 +36,8 @@ struct Lowering {
     std::vector<std::pair<llvm::BasicBlock *, llvm::BasicBlock *>> loops;
     llvm::Value *iterations{};
     std::size_t local_words{}, private_words{}, shared_words{};
+    llvm::Value *private_base{};
+    bool stack_private{};
     bool persistent{};
     bool resumable{};
     std::size_t iteration_word{}, continuation_word{};
@@ -121,8 +123,7 @@ struct Lowering {
         const auto offset = (shared ? shared_offsets : private_offsets).at(allocation);
         auto *address = b.CreateAdd(b.getInt64(offset), b.CreateMul(b.CreateZExt(index, b.getInt64Ty()),
                                                                     b.getInt64(a.element_type.scalar_count())));
-        return word(pointer_field(shared ? offsetof(Invocation, shared_memory) : offsetof(Invocation, private_memory)),
-                    address);
+        return word(shared ? pointer_field(offsetof(Invocation, shared_memory)) : private_base, address);
     }
     llvm::Value *texture(unsigned binding, const Values &xy) {
         auto *x = b.CreateZExt(xy[0], b.getInt64Ty()), *y = b.CreateZExt(xy[1], b.getInt64Ty());
@@ -216,6 +217,8 @@ struct Lowering {
     Values expression(ir::NodeId id) {
         const auto &n = source.node(id);
         using N = ir::NodeKind;
+        if (n.kind == N::trace_closest || n.kind == N::trace_occluded)
+            return {b.CreateICmpNE(b.CreateLoad(b.getInt32Ty(), locals.at(id).front()), b.getInt32(0))};
         if (n.kind == N::local || stored_effect(n.kind)) {
             auto values = local(id);
             if (stored_effect(n.kind)) values.resize(1);
@@ -575,6 +578,18 @@ struct Lowering {
         invocation = function->getArg(0);
         auto *entry = llvm::BasicBlock::Create(context, "entry", function);
         b.SetInsertPoint(entry);
+        // Small independent private arrays stay in the native frame so LLVM
+        // can scalarize them. Barrier state and large arrays retain worker
+        // scratch, avoiding unbounded native stack growth.
+        stack_private = !persistent && private_words && private_words <= 1024;
+        private_base = nullptr;
+        if (private_words) {
+            if (stack_private) {
+                private_base = b.CreateAlloca(b.getInt32Ty(), b.getInt64(private_words));
+                b.CreateMemSet(private_base, b.getInt8(0), private_words * 4, llvm::MaybeAlign(4));
+            } else
+                private_base = pointer_field(offsetof(Invocation, private_memory));
+        }
         memo.clear();
         loops.clear();
         for (const auto &node : source.nodes) {
@@ -656,7 +671,7 @@ LoweringResult lower_function(const ir::Function &source, llvm::LLVMContext &con
             }
     return {segments,
             lower.persistent ? lower.local_words : 0,
-            lower.private_words,
+            lower.stack_private ? 0 : lower.private_words,
             lower.shared_words,
             lower.resumable,
             lower.continuation_word};

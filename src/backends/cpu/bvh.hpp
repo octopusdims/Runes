@@ -158,15 +158,20 @@ struct Tree {
         if (nodes.empty()) return false;
         struct Entry {
             std::uint32_t node;
+            std::uint32_t count;
             float near;
         };
         // At most three siblings per level; construction is capped at 32 levels.
         std::array<Entry, 132> stack;
         std::size_t size = 1;
-        stack[0] = {0, tmin};
+        stack[0] = {0, 0, tmin};
         while (size) {
             const auto entry = stack[--size];
             if (entry.near > limit) continue;
+            if (entry.node & leaf) {
+                if (visit(entry.node & ~leaf, entry.count)) return true;
+                continue;
+            }
             const auto &node = nodes[entry.node];
             std::array<float, 4> near{};
             unsigned hits = 0;
@@ -180,9 +185,12 @@ struct Tree {
                     if (direction[a] == 0.f)
                         valid = _mm_and_ps(valid, _mm_and_ps(_mm_cmple_ps(minimum, o), _mm_cmple_ps(o, maximum)));
                     else {
-                        const auto inv = _mm_set1_ps(1.f / direction[a]);
-                        const auto x = _mm_mul_ps(_mm_sub_ps(minimum, o), inv),
-                                   y = _mm_mul_ps(_mm_sub_ps(maximum, o), inv);
+                        const auto reciprocal = 1.f / direction[a];
+                        const auto inv = _mm_set1_ps(reciprocal), d = _mm_set1_ps(direction[a]);
+                        const auto x = std::isfinite(reciprocal) ? _mm_mul_ps(_mm_sub_ps(minimum, o), inv)
+                                                                 : _mm_div_ps(_mm_sub_ps(minimum, o), d);
+                        const auto y = std::isfinite(reciprocal) ? _mm_mul_ps(_mm_sub_ps(maximum, o), inv)
+                                                                 : _mm_div_ps(_mm_sub_ps(maximum, o), d);
                         lo = _mm_max_ps(lo, _mm_min_ps(x, y));
                         hi = _mm_min_ps(hi, _mm_max_ps(x, y));
                     }
@@ -216,10 +224,7 @@ struct Tree {
             std::sort(lanes.begin(), lanes.begin() + count, [&](unsigned a, unsigned b) { return near[a] > near[b]; });
             for (unsigned i = 0; i < count; ++i) {
                 const auto lane = lanes[i], child = node.child[lane];
-                if (child & leaf) {
-                    if (visit(child & ~leaf, node.count[lane])) return true;
-                } else
-                    stack[size++] = {child, near[lane]};
+                stack[size++] = {child, node.count[lane], near[lane]};
             }
         }
         return false;
