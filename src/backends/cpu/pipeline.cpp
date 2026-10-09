@@ -1,0 +1,190 @@
+#include "pipeline.hpp"
+#include <runes/cpu/options.hpp>
+#include <runes/runtime/rhi/device_interface.hpp>
+#ifdef RUNES_BACKEND_RAYTRACING
+#include "raytracing.hpp"
+#endif
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+namespace runes::cpu::internal {
+std::expected<void, Error> dispatch(const detail::DispatchCommand &command, ThreadPool &pool) {
+    auto *pipeline = dynamic_cast<Pipeline *>(command.pipeline.get());
+    if (!pipeline)
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "pipeline is not a CPU pipeline"});
+    // Compiling a new captured kernel may snapshot a buffer while this command
+    // is running. Serialize those snapshots and host transfers with dispatch,
+    // including duplicate bindings, without taking locks in individual lanes.
+    std::vector<detail::BufferState *> resources;
+    for (const auto &binding : command.bindings)
+        if (binding.buffer) resources.push_back(binding.buffer.get());
+    std::sort(resources.begin(), resources.end(), std::less<>{});
+    resources.erase(std::unique(resources.begin(), resources.end()), resources.end());
+    std::vector<std::unique_lock<std::mutex>> resource_locks;
+    for (auto *resource : resources) resource_locks.emplace_back(resource->mutex);
+    const auto &program = pipeline->program;
+    const auto &entries = pipeline->captures_unchanged(command) ? program.specialized_segments : program.segments;
+    std::vector<void *> pointers;
+    std::vector<std::uint64_t> counts, strides;
+    for (const auto &binding : command.bindings) {
+        if (binding.buffer) {
+            pointers.push_back(storage(*binding.buffer).data());
+            counts.push_back(binding.buffer->count);
+            strides.push_back(binding.buffer->element_size);
+        } else if (binding.texture) {
+            pointers.push_back(storage(*binding.texture).data());
+            counts.push_back(binding.texture->width);
+            strides.push_back(binding.texture->height);
+        } else if (binding.sampler) {
+            pointers.push_back(nullptr);
+            counts.push_back(binding.sampler->filter == detail::Filter::linear ? 1 : 0);
+            strides.push_back((binding.sampler->address_u == detail::AddressMode::repeat ? 1 : 0) |
+                              (binding.sampler->address_v == detail::AddressMode::repeat ? 2 : 0));
+        }
+#ifdef RUNES_BACKEND_RAYTRACING
+        else if (binding.acceleration_structure) {
+            pointers.push_back(acceleration_binding(*binding.acceleration_structure));
+            counts.push_back(0);
+            strides.push_back(0);
+        }
+#endif
+        else
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "CPU compute does not support acceleration structures"});
+    }
+    const auto size = command.dispatch, group = command.threadgroup;
+    const auto nx = (size.x - 1u) / group.x + 1u;
+    const auto ny = (size.y - 1u) / group.y + 1u;
+    const auto nz = (size.z - 1u) / group.z + 1u;
+    std::atomic_uint32_t failure{0};
+    pool.run(std::size_t(nx) * ny * nz, [&](std::size_t index) {
+        const DispatchSize gid{static_cast<std::uint32_t>(index % nx), static_cast<std::uint32_t>((index / nx) % ny),
+                               static_cast<std::uint32_t>(index / nx / ny)};
+        const DispatchSize origin{gid.x * group.x, gid.y * group.y, gid.z * group.z};
+        const DispatchSize active{std::min(group.x, size.x - origin.x), std::min(group.y, size.y - origin.y),
+                                  std::min(group.z, size.z - origin.z)};
+        const auto lanes = static_cast<std::size_t>(active.volume());
+        const bool independent = !program.resumable && entries.size() == 1;
+        const auto scratch_lanes = independent ? 1 : lanes;
+        thread_local std::vector<std::uint32_t> locals, privates, shared;
+        locals.assign(scratch_lanes * program.local_words, 0u);
+        privates.assign(scratch_lanes * program.private_words, 0u);
+        shared.assign(program.shared_words, 0u);
+        std::uint32_t status = 0;
+        Invocation invocation{
+            pointers.data(), counts.data(),
+            strides.data(),  {0, 0, 0, size.x, size.y, size.z, 0, 0, 0, gid.x, gid.y, gid.z, group.x, group.y, group.z},
+            nullptr,         nullptr,
+            shared.data(),   &status};
+        if (program.resumable) {
+            const auto entry = entries.front();
+            while (true) {
+                std::size_t lane = 0;
+                for (std::uint32_t z = 0; z < active.z; ++z)
+                    for (std::uint32_t y = 0; y < active.y; ++y)
+                        for (std::uint32_t x = 0; x < active.x; ++x, ++lane) {
+                            invocation.ids[0] = origin.x + x;
+                            invocation.ids[1] = origin.y + y;
+                            invocation.ids[2] = origin.z + z;
+                            invocation.ids[6] = x;
+                            invocation.ids[7] = y;
+                            invocation.ids[8] = z;
+                            invocation.locals = locals.data() + lane * program.local_words;
+                            invocation.private_memory =
+                                privates.empty() ? nullptr : privates.data() + lane * program.private_words;
+                            entry(&invocation);
+                            if (status) {
+                                failure.store(status, std::memory_order_relaxed);
+                                return;
+                            }
+#ifndef NDEBUG
+                            if (invocation.locals[program.continuation_word] != locals[program.continuation_word]) {
+                                failure.store(5, std::memory_order_relaxed);
+                                return;
+                            }
+#endif
+                        }
+                if (locals[program.continuation_word] == UINT32_MAX) return;
+            }
+        }
+        for (const auto entry : entries) {
+            std::size_t lane = 0;
+            for (std::uint32_t z = 0; z < active.z; ++z)
+                for (std::uint32_t y = 0; y < active.y; ++y)
+                    for (std::uint32_t x = 0; x < active.x; ++x, ++lane) {
+                        invocation.ids[0] = origin.x + x;
+                        invocation.ids[1] = origin.y + y;
+                        invocation.ids[2] = origin.z + z;
+                        invocation.ids[6] = x;
+                        invocation.ids[7] = y;
+                        invocation.ids[8] = z;
+                        invocation.locals = locals.empty() ? nullptr : locals.data() + lane * program.local_words;
+                        if (independent && !privates.empty()) std::fill(privates.begin(), privates.end(), 0u);
+                        invocation.private_memory =
+                            privates.empty() ? nullptr
+                                             : privates.data() + (independent ? 0 : lane) * program.private_words;
+                        entry(&invocation);
+                        if (status) {
+                            failure.store(status, std::memory_order_relaxed);
+                            return;
+                        }
+                    }
+        }
+    });
+    if (auto status = failure.load(std::memory_order_relaxed); status)
+        return std::unexpected(Error{.code = status == 1u   ? ErrorCode::out_of_bounds
+                                             : status == 4u ? ErrorCode::unsupported
+                                                            : ErrorCode::execution_failed,
+                                     .message = status == 3u ? "CPU kernel loop iteration limit exceeded"
+                                                : status == 5u
+                                                    ? "CPU kernel reached inconsistent barrier continuations"
+                                                    : "CPU kernel failed: status=" + std::to_string(status)});
+    return {};
+}
+
+std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
+              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures) {
+
+    auto pipeline = std::make_shared<Pipeline>();
+    std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
+    for (const auto &node : function->nodes) {
+        if (node.kind == ir::NodeKind::buffer_read || node.kind == ir::NodeKind::buffer_size)
+            read.at(node.index) = true;
+        if (node.kind == ir::NodeKind::atomic_fetch_add) written.at(node.index) = true;
+    }
+    for (const auto &block : function->blocks)
+        for (const auto &statement : block.statements)
+            if (statement.kind == ir::StatementKind::buffer_write) written.at(statement.index) = true;
+    for (unsigned i = 0; i < written.size(); ++i)
+        if (written[i]) pipeline->written_bindings.push_back(i);
+    // Embed only bounded, actually read-only captures. Uniforms stay dynamic,
+    // and dispatch checks both updates and aliases with formal outputs.
+    std::size_t remaining = 64 * 1024;
+    for (const auto &capture : captures) {
+        const auto index = capture.parameter_index;
+        if (capture.descriptor.kind != ir::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
+        auto resource = std::dynamic_pointer_cast<Buffer>(capture.resource);
+        if (!resource || resource->bytes.empty() || resource->bytes.size() > remaining) continue;
+        const bool aliased_writer = std::any_of(captures.begin(), captures.end(), [&](const auto &other) {
+            return written.at(other.parameter_index) && other.resource == resource;
+        });
+        if (aliased_writer) continue;
+        std::scoped_lock resource_lock{resource->mutex};
+        pipeline->frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
+        pipeline->frozen_resources.push_back(std::move(resource));
+        remaining -= pipeline->frozen.back().bytes.size();
+    }
+    auto program = internal::compile(*function, options, cpu_options, pipeline->frozen);
+    if (!program) return std::unexpected(program.error());
+    pipeline->owner = owner;
+    pipeline->device_id = owner->device_id();
+    pipeline->backend = owner->kind();
+    pipeline->function = std::move(function);
+    pipeline->generated_source = program->generated_source;
+    pipeline->program = std::move(*program);
+    return pipeline;
+}
+
+} // namespace runes::cpu::internal
