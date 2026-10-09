@@ -96,6 +96,9 @@ ORC for the host CPU. Fast math is off unless explicitly requested in
 `CompileOptions`. Buffers, uniforms, vectors, matrices, integer and FP32 buffer atomics,
 private and shared arrays, structured control flow, and level-zero texture
 reads/writes/sampling are supported. Graphics remains unsupported.
+On x86, the JIT disables AVX-512 foundation and vector-length extensions to avoid
+mask-register traffic in scalar lane execution. Other detected host features
+remain available; the selected features are part of the object-cache key.
 With `RUNES_ENABLE_RAYTRACING=ON`, the CPU device also provides immutable
 triangle BLAS and affine-instance TLAS resources. The software backend uses
 binned SAH construction, near-first four-wide BVH traversal and triangle packets, with SSE2 on x86-64 and

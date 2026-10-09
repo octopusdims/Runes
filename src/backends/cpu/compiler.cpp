@@ -61,6 +61,12 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         });
         auto detected = llvm::orc::JITTargetMachineBuilder::detectHost();
         if (!detected) throw std::runtime_error(llvm_message(detected.takeError()));
+        // Entries execute one DSL lane at a time. Avoid AVX-512 mask-register
+        // traffic for scalar selects and bounds checks; keep other host features.
+        if (detected->getTargetTriple().isX86()) {
+            detected->getFeatures().AddFeature("avx512f", false);
+            detected->getFeatures().AddFeature("avx512vl", false);
+        }
         const auto target_identity = detected->getCPU() + ":" + detected->getFeatures().getString();
         auto cache = std::make_shared<ObjectCache>(cpu_options);
         auto created =
