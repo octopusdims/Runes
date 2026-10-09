@@ -15,9 +15,9 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/autodiff.hpp` | `ad::jvp`, `ad::vjp`, `ad::grad`, retained derivative Callables and transform reports; [contracts](autodiff.md) | Optional `Runes::Autodiff` |
 | `runes/interop/common.hpp`, `runes/interop/metal.hpp`, `runes/interop/vulkan.hpp` | Exact-device buffer/signal leases, native compute recording and acquire; [contracts](native-interop.md) | Optional `Runes::NativeInterop`, `Runes::MetalInterop`, `Runes::VulkanInterop` |
 | `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |
-| `runes/buffer.hpp`, `runes/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; access headers alone use `Runes::Core` |
-| `runes/presentation.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
-| `runes/window.hpp` | Portable windows, input and native surfaces; [contracts](runtime.md#portable-windows) | `Runes::Window` |
+| `runes/runtime/buffer.hpp`, `runes/runtime/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; `runes/dsl/buffer.hpp` and `runes/dsl/texture.hpp` only use `Runes::Core` |
+| `runes/runtime/swapchain.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
+| `runes/gui/window.hpp` | Portable windows, input and native surfaces; [contracts](runtime.md#portable-windows) | `Runes::GUI` |
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/cpu.hpp` | `cpu::create_device(CpuOptions = {})`; [LLVM CPU backend](backends.md#llvm-cpu-backend) | `Runes::CPU` |
 | `runes/interpreter.hpp` | Runtime and Interpreter device factory | `Runes::Interpreter` |
@@ -62,10 +62,10 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
-| `runes/buffer/access.hpp`, `runes/texture/access.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
+| `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
 | `runes/compute/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/compute/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
-| `runes/buffer/access.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
+| `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
 | `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
 
 ## Runtime
@@ -74,14 +74,14 @@ and extraction helpers can be qualified with `runes::dsl`.
 | --- | --- | --- |
 | `runes/runtime/context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
 | `runes/runtime/device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
-| `runes/buffer/buffer.hpp`, `runes/buffer/uniform.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
-| `runes/texture/texture.hpp`, `runes/texture/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
-| `runes/compute/pipeline.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
+| `runes/runtime/buffer.hpp`, `runes/runtime/uniform.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
+| `runes/runtime/texture.hpp`, `runes/runtime/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
+| `runes/runtime/pipeline.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
 | `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
 | `runes/runtime/stream.hpp`, `runes/runtime/event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
 | `runes/runtime/readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |
 | `runes/runtime/submission.hpp`, `runes/runtime/profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/wait_for/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
-| `runes/presentation/surface.hpp`, `runes/presentation/swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
+| `runes/runtime/surface.hpp`, `runes/runtime/swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
 | `runes/runtime/rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
 | `runes/runtime/rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
 

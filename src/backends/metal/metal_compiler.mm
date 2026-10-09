@@ -2,7 +2,7 @@
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
-#include <runes/compute/features.hpp>
+#include <runes/runtime/compute_features.hpp>
 #include <algorithm>
 
 namespace runes::metal {
@@ -15,19 +15,21 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
             if (options.initial_threadgroup.volume() > state.maxTotalThreadsPerThreadgroup) {
                 return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                    .message = "initial threadgroup exceeds the Metal pipeline thread limit"});
+                                             .message = "initial threadgroup exceeds the Metal pipeline thread limit"});
             }
             return {};
         };
-        const auto uses_ray_queries = std::any_of(function->parameters.begin(), function->parameters.end(),
-            [](const auto &parameter) { return parameter.kind == ir::ParameterKind::acceleration_structure; });
+        const auto uses_ray_queries =
+            std::any_of(function->parameters.begin(), function->parameters.end(), [](const auto &parameter) {
+                return parameter.kind == ir::ParameterKind::acceleration_structure;
+            });
         if (uses_ray_queries && !owner->capabilities().ray_tracing) {
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
+            return std::unexpected(
+                Error{.code = ErrorCode::unsupported,
+                      .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
-        const auto key = std::pair{
-            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math),
-            force_argument_buffer};
+        const auto key = std::pair{ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math),
+                                   force_argument_buffer};
         if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
             std::scoped_lock lock{_cache_mutex};
@@ -47,14 +49,14 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             if (queried) {
                 const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
                 native_tile_matmul = features && features->features.cooperative_matrix.multiply_add.enabled &&
-                    features->features.cooperative_matrix.compute_stage;
+                                     features->features.cooperative_matrix.compute_stage;
             }
         }
-        auto artifact = codegen::compile_msl(*function, {
-            .force_argument_buffer = force_argument_buffer,
-            .native_tile_matmul = native_tile_matmul,
-            .threadgroup_size = options.initial_threadgroup.x,
-            .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength)});
+        auto artifact = codegen::compile_msl(
+            *function, {.force_argument_buffer = force_argument_buffer,
+                        .native_tile_matmul = native_tile_matmul,
+                        .threadgroup_size = options.initial_threadgroup.x,
+                        .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength)});
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
@@ -62,17 +64,19 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             auto queried = owner->extension(detail::ComputeFeaturesExtension::extension_name);
             if (!queried) return std::unexpected(queried.error());
             const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
-            if (!features) return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                .message = "compute feature extension has an incompatible type"});
+            if (!features)
+                return std::unexpected(Error{.code = ErrorCode::invalid_program,
+                                             .message = "compute feature extension has an incompatible type"});
             const auto &feature = features->features.atomics.buffer_f32_add;
             if (!feature.known || !feature.supported || !feature.enabled || !feature.lowered)
-                return std::unexpected(Error{.code = ErrorCode::unsupported,
-                    .message = "Metal buffer FP32 atomic add requires macOS 13/MSL 3.0 and verified Apple7-family support"});
+                return std::unexpected(Error{
+                    .code = ErrorCode::unsupported,
+                    .message =
+                        "Metal buffer FP32 atomic add requires macOS 13/MSL 3.0 and verified Apple7-family support"});
         }
-        if (artifact->bindings.uses_argument_buffer &&
-            device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
+        if (artifact->bindings.uses_argument_buffer && device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
             return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "Metal compute argument buffers require Tier 2 support"});
+                                         .message = "Metal compute argument buffers require Tier 2 support"});
         }
         auto *source = &artifact->source;
         NSString *source_string = [[NSString alloc] initWithBytes:source->data()
@@ -84,7 +88,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             if (@available(macOS 11.0, *)) compile_options.languageVersion = MTLLanguageVersion2_3;
         }
         if (uses_ray_queries) {
-            if (@available(macOS 12.0, *)) { compile_options.languageVersion = MTLLanguageVersion2_4; }
+            if (@available(macOS 12.0, *)) {
+                compile_options.languageVersion = MTLLanguageVersion2_4;
+            }
         }
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
         if (artifact->uses_float_atomic_add) {
@@ -108,8 +114,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (library == nil) {
             return std::unexpected(Error{
                 .code = ErrorCode::compilation_failed,
-                .message =
-                    "Metal failed to compile generated MSL: " + from_ns(library_error.localizedDescription),
+                .message = "Metal failed to compile generated MSL: " + from_ns(library_error.localizedDescription),
                 .generated_source = *source,
             });
         }
@@ -129,13 +134,11 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         if (state == nil) {
             return std::unexpected(Error{
                 .code = ErrorCode::compilation_failed,
-                .message = "Metal failed to create compute pipeline: " +
-                           from_ns(pipeline_error.localizedDescription),
+                .message = "Metal failed to create compute pipeline: " + from_ns(pipeline_error.localizedDescription),
                 .generated_source = *source,
             });
         }
-        if (auto result = validate_threadgroup(state); !result)
-            return std::unexpected(result.error());
+        if (auto result = validate_threadgroup(state); !result) return std::unexpected(result.error());
         // SIMD width is a pipeline property. A native dot is only selected
         // after the emitted pipeline confirms the width used by its layout.
         if (artifact->uses_tile_matmul && state.threadExecutionWidth != 32) {
@@ -143,14 +146,18 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             if (!portable) return std::unexpected(portable.error());
             source_string = [NSString stringWithUTF8String:portable->source.c_str()];
             library = [device newLibraryWithSource:source_string options:compile_options error:&library_error];
-            if (!library) return std::unexpected(Error{.code = ErrorCode::compilation_failed,
-                .message = "Metal portable tile compilation failed: " + from_ns(library_error.localizedDescription),
-                .generated_source = portable->source});
+            if (!library)
+                return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                                             .message = "Metal portable tile compilation failed: " +
+                                                        from_ns(library_error.localizedDescription),
+                                             .generated_source = portable->source});
             metal_function = [library newFunctionWithName:function_name];
             state = [device newComputePipelineStateWithFunction:metal_function error:&pipeline_error];
-            if (!state) return std::unexpected(Error{.code = ErrorCode::compilation_failed,
-                .message = "Metal portable tile pipeline failed: " + from_ns(pipeline_error.localizedDescription),
-                .generated_source = portable->source});
+            if (!state)
+                return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                                             .message = "Metal portable tile pipeline failed: " +
+                                                        from_ns(pipeline_error.localizedDescription),
+                                             .generated_source = portable->source});
             if (auto result = validate_threadgroup(state); !result) return std::unexpected(result.error());
             artifact = std::move(portable);
             source = &artifact->source;
@@ -180,11 +187,11 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
 }
 
 std::expected<std::shared_ptr<MetalPipeline>, Error>
-specialize_aliases(std::shared_ptr<MetalPipeline> pipeline,
-                  std::span<const detail::ResourceBinding> bindings) {
+specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const detail::ResourceBinding> bindings) {
     const auto &parameters = pipeline->function->parameters;
-    if (bindings.size() != parameters.size()) return std::unexpected(Error{
-        .code = ErrorCode::invalid_binding, .message = "Metal alias bindings do not match the pipeline"});
+    if (bindings.size() != parameters.size())
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_binding, .message = "Metal alias bindings do not match the pipeline"});
     const auto same_resource = [&](std::size_t i, std::size_t j) {
         if (parameters[i].kind != parameters[j].kind) return false;
         if (parameters[i].kind == ir::ParameterKind::buffer)
@@ -198,10 +205,10 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline,
     for (std::size_t i = 0; i < parameters.size(); ++i) {
         for (std::size_t j = 0; j < i; ++j) {
             if (!same_resource(i, j)) continue;
-            buffer_alias |= parameters[i].kind == ir::ParameterKind::buffer &&
-                            !pipeline->binding_layout.uses_argument_buffer;
-            texture_alias |= parameters[i].kind == ir::ParameterKind::texture &&
-                             parameters[i].access != parameters[j].access;
+            buffer_alias |=
+                parameters[i].kind == ir::ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer;
+            texture_alias |=
+                parameters[i].kind == ir::ParameterKind::texture && parameters[i].access != parameters[j].access;
         }
     }
     if (!buffer_alias && !texture_alias) return pipeline;
@@ -218,8 +225,8 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline,
         }
     }
     std::scoped_lock lock{pipeline->alias_mutex};
-    if (const auto found = pipeline->alias_variants.find(groups);
-        found != pipeline->alias_variants.end()) return found->second;
+    if (const auto found = pipeline->alias_variants.find(groups); found != pipeline->alias_variants.end())
+        return found->second;
     auto function = std::make_shared<ir::Function>(*pipeline->function);
     for (std::size_t i = 0; i < parameters.size(); ++i) {
         if (parameters[i].kind == ir::ParameterKind::texture) {
@@ -232,14 +239,15 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline,
             function->parameters[i].access = function->parameters[groups[i]].access;
     }
     auto device = std::dynamic_pointer_cast<MetalDevice>(pipeline->owner);
-    if (!device) return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-        .message = "Metal alias specialization requires the owning Metal device"});
+    if (!device)
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                     .message = "Metal alias specialization requires the owning Metal device"});
     auto compiled = device->compile_alias_variant(std::move(function), pipeline->compile_options,
-        pipeline->binding_layout.uses_argument_buffer || buffer_alias);
+                                                  pipeline->binding_layout.uses_argument_buffer || buffer_alias);
     if (!compiled) return std::unexpected(compiled.error());
     auto variant = std::static_pointer_cast<MetalPipeline>(*compiled);
-    variant->requires_full_threadgroups.store(
-        pipeline->requires_full_threadgroups.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    variant->requires_full_threadgroups.store(pipeline->requires_full_threadgroups.load(std::memory_order_relaxed),
+                                              std::memory_order_relaxed);
     pipeline->alias_variants.emplace(std::move(groups), variant);
     return variant;
 }

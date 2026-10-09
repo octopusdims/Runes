@@ -1,5 +1,5 @@
 #include "vulkan_common.hpp"
-#include <runes/compute/detail/cooperative_matmul.hpp>
+#include <runes/runtime/detail/cooperative_matmul.hpp>
 #include <spirv-tools/libspirv.hpp>
 #include <sstream>
 
@@ -11,7 +11,9 @@ std::string matrix_source(CooperativeMatmulDesc d, CooperativeMatmulSelection ti
          "OpCapability VulkanMemoryModel\nOpCapability CooperativeMatrixKHR\n"
          "OpExtension \"SPV_KHR_cooperative_matrix\"\nOpMemoryModel Logical Vulkan\n"
          "OpEntryPoint GLCompute %main \"main\" %group_id %a %b %output\n"
-         "OpExecutionMode %main LocalSize " << tile.subgroup_size << " 1 1\n"
+         "OpExecutionMode %main LocalSize "
+      << tile.subgroup_size
+      << " 1 1\n"
          "OpDecorate %group_id BuiltIn WorkgroupId\n"
          "OpDecorate %halves ArrayStride 2\nOpDecorate %floats ArrayStride 4\n"
          "OpDecorate %half_block Block\nOpMemberDecorate %half_block 0 Offset 0\n"
@@ -25,10 +27,12 @@ std::string matrix_source(CooperativeMatmulDesc d, CooperativeMatmulSelection ti
          "%group_id = OpVariable %ptr_uint3 Input\n"
          "%u0 = OpConstant %uint 0\n%u1 = OpConstant %uint 1\n%u2 = OpConstant %uint 2\n"
          "%scope = OpConstant %uint 3\n%f0 = OpConstant %float 0\n"
-         "%M = OpConstant %uint " << d.m << "\n%N = OpConstant %uint " << d.n <<
-         "\n%K = OpConstant %uint " << d.k << "\n"
-         "%TM = OpConstant %uint " << tile.tile_m << "\n%TN = OpConstant %uint " << tile.tile_n <<
-         "\n%TK = OpConstant %uint " << tile.tile_k << "\n"
+         "%M = OpConstant %uint "
+      << d.m << "\n%N = OpConstant %uint " << d.n << "\n%K = OpConstant %uint " << d.k
+      << "\n"
+         "%TM = OpConstant %uint "
+      << tile.tile_m << "\n%TN = OpConstant %uint " << tile.tile_n << "\n%TK = OpConstant %uint " << tile.tile_k
+      << "\n"
          "%halves = OpTypeRuntimeArray %half\n%floats = OpTypeRuntimeArray %float\n"
          "%half_block = OpTypeStruct %halves\n%float_block = OpTypeStruct %floats\n"
          "%ptr_half_block = OpTypePointer StorageBuffer %half_block\n"
@@ -61,7 +65,7 @@ std::string matrix_source(CooperativeMatmulDesc d, CooperativeMatmulSelection ti
 }
 class MatrixPipeline;
 class MatrixCommand final : public detail::ExtensionCommand {
-public:
+  public:
     std::shared_ptr<MatrixPipeline> pipeline;
     std::shared_ptr<VulkanBuffer> a, b, output;
     std::vector<detail::ResourceUsage> resource_usages() const override {
@@ -72,9 +76,8 @@ public:
     std::expected<void, Error> validate(DeviceId device) const override;
     std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override;
 };
-class MatrixPipeline final : public detail::CooperativeMatmulImpl,
-                             public std::enable_shared_from_this<MatrixPipeline> {
-public:
+class MatrixPipeline final : public detail::CooperativeMatmulImpl, public std::enable_shared_from_this<MatrixPipeline> {
+  public:
     std::shared_ptr<NativeDevice> native;
     VkShaderModule module{};
     VkDescriptorSetLayout set_layout{};
@@ -86,9 +89,9 @@ public:
         if (set_layout) native->vk.vkDestroyDescriptorSetLayout(native->device, set_layout, nullptr);
         if (module) native->vk.vkDestroyShaderModule(native->device, module, nullptr);
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error> command(
-        std::shared_ptr<detail::BufferState> a, std::shared_ptr<detail::BufferState> b,
-        std::shared_ptr<detail::BufferState> out) override {
+    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
+    command(std::shared_ptr<detail::BufferState> a, std::shared_ptr<detail::BufferState> b,
+            std::shared_ptr<detail::BufferState> out) override {
         auto result = std::make_shared<MatrixCommand>();
         result->pipeline = shared_from_this();
         result->a = std::dynamic_pointer_cast<VulkanBuffer>(a);
@@ -115,10 +118,9 @@ std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandCont
     const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3};
     auto set = encoder.work.context->allocate_descriptors(pipeline->set_layout, {&size, 1});
     const auto &d = pipeline->descriptor;
-    const std::array<VkDescriptorBufferInfo, 3> buffers{{
-        {a->buffer, 0, VkDeviceSize(d.m) * d.k * 2},
-        {b->buffer, 0, VkDeviceSize(d.k) * d.n * 2},
-        {output->buffer, 0, VkDeviceSize(d.m) * d.n * 4}}};
+    const std::array<VkDescriptorBufferInfo, 3> buffers{{{a->buffer, 0, VkDeviceSize(d.m) * d.k * 2},
+                                                         {b->buffer, 0, VkDeviceSize(d.k) * d.n * 2},
+                                                         {output->buffer, 0, VkDeviceSize(d.m) * d.n * 4}}};
     std::array<VkWriteDescriptorSet, 3> writes{};
     for (unsigned i = 0; i < writes.size(); ++i) {
         writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -130,20 +132,19 @@ std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandCont
     }
     n.vk.vkUpdateDescriptorSets(n.device, unsigned(writes.size()), writes.data(), 0, nullptr);
     n.vk.vkCmdBindPipeline(encoder.cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline);
-    n.vk.vkCmdBindDescriptorSets(encoder.cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout,
-                               0, 1, &set, 0, nullptr);
+    n.vk.vkCmdBindDescriptorSets(encoder.cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0, 1, &set, 0,
+                                 nullptr);
     encoder.flush();
-    n.vk.vkCmdDispatch(encoder.cb(), d.n / pipeline->selection.tile_n,
-                      d.m / pipeline->selection.tile_m, 1);
+    n.vk.vkCmdDispatch(encoder.cb(), d.n / pipeline->selection.tile_n, d.m / pipeline->selection.tile_m, 1);
     return {};
 }
 
 class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
     std::shared_ptr<VulkanDevice> _owner;
-public:
+
+  public:
     explicit MatrixDevice(std::shared_ptr<VulkanDevice> owner) : _owner{std::move(owner)} {}
-    std::expected<std::shared_ptr<detail::CooperativeMatmulImpl>, Error>
-    prepare(CooperativeMatmulDesc d) override {
+    std::expected<std::shared_ptr<detail::CooperativeMatmulImpl>, Error> prepare(CooperativeMatmulDesc d) override {
         try {
             auto queried = query_compute_features(Device{_owner});
             if (!queried) return std::unexpected(queried.error());
@@ -153,13 +154,14 @@ public:
                 !f.precision.storage_buffer_16bit.enabled || !f.subgroup.size_control.enabled ||
                 !f.subgroup.full_subgroups.enabled)
                 return std::unexpected(error("Vulkan native matrix requires enabled KHR matrix, Vulkan memory model, "
-                    "FP16 arithmetic/storage and full controlled subgroups", ErrorCode::unsupported));
-            const auto mode = std::find_if(f.cooperative_matrix.modes.begin(), f.cooperative_matrix.modes.end(),
-                [&](const auto &m) {
+                                             "FP16 arithmetic/storage and full controlled subgroups",
+                                             ErrorCode::unsupported));
+            const auto mode =
+                std::find_if(f.cooperative_matrix.modes.begin(), f.cooperative_matrix.modes.end(), [&](const auto &m) {
                     return m.a == MatrixComponent::float16 && m.b == MatrixComponent::float16 &&
-                        m.accumulator == MatrixComponent::float32 && m.result == MatrixComponent::float32 &&
-                        m.scope == MatrixScope::subgroup && !m.saturating_accumulation &&
-                        m.m && m.n && m.k && d.m % m.m == 0 && d.n % m.n == 0 && d.k % m.k == 0;
+                           m.accumulator == MatrixComponent::float32 && m.result == MatrixComponent::float32 &&
+                           m.scope == MatrixScope::subgroup && !m.saturating_accumulation && m.m && m.n && m.k &&
+                           d.m % m.m == 0 && d.n % m.n == 0 && d.k % m.k == 0;
                 });
             if (mode == f.cooperative_matrix.modes.end())
                 return std::unexpected(error("no complete enabled FP16/FP32 cooperative matrix tile matches the shape",
@@ -171,39 +173,47 @@ public:
                 VkDeviceSize(d.m) * d.k * 2 > limits.maxStorageBufferRange ||
                 VkDeviceSize(d.k) * d.n * 2 > limits.maxStorageBufferRange ||
                 VkDeviceSize(d.m) * d.n * 4 > limits.maxStorageBufferRange)
-                return std::unexpected(error("native matrix shape exceeds Vulkan dispatch/buffer limits", ErrorCode::unsupported));
+                return std::unexpected(
+                    error("native matrix shape exceeds Vulkan dispatch/buffer limits", ErrorCode::unsupported));
             auto result = std::make_shared<MatrixPipeline>();
             result->native = _owner->native;
             result->device_id = _owner->device_id();
             result->descriptor = d;
             result->selection = {.backend = CooperativeMatmulBackend::vulkan_cooperative,
-                .tile_m = mode->m, .tile_n = mode->n, .tile_k = mode->k, .subgroup_size = f.subgroup.default_size};
+                                 .tile_m = mode->m,
+                                 .tile_n = mode->n,
+                                 .tile_k = mode->k,
+                                 .subgroup_size = f.subgroup.default_size};
             result->generated_source = matrix_source(d, result->selection);
             spvtools::SpirvTools tools{SPV_ENV_VULKAN_1_3};
             std::string diagnostic;
-            tools.SetMessageConsumer([&](spv_message_level_t, const char *, const spv_position_t &at, const char *message) {
-                diagnostic += std::to_string(at.line) + ": " + message + '\n';
-            });
+            tools.SetMessageConsumer(
+                [&](spv_message_level_t, const char *, const spv_position_t &at, const char *message) {
+                    diagnostic += std::to_string(at.line) + ": " + message + '\n';
+                });
             std::vector<std::uint32_t> binary;
             if (!tools.Assemble(result->generated_source, &binary) || !tools.Validate(binary))
                 return std::unexpected(Error{.code = ErrorCode::compilation_failed,
-                    .message = "native cooperative SPIR-V validation failed: " + diagnostic,
-                    .generated_source = result->generated_source});
+                                             .message = "native cooperative SPIR-V validation failed: " + diagnostic,
+                                             .generated_source = result->generated_source});
             VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             module.codeSize = binary.size() * sizeof(std::uint32_t);
             module.pCode = binary.data();
-            check(n.vk.vkCreateShaderModule(n.device, &module, nullptr, &result->module), "create native matrix module");
+            check(n.vk.vkCreateShaderModule(n.device, &module, nullptr, &result->module),
+                  "create native matrix module");
             std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
             for (unsigned i = 0; i < bindings.size(); ++i)
                 bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
             set.bindingCount = unsigned(bindings.size());
             set.pBindings = bindings.data();
-            check(n.vk.vkCreateDescriptorSetLayout(n.device, &set, nullptr, &result->set_layout), "create native matrix bindings");
+            check(n.vk.vkCreateDescriptorSetLayout(n.device, &set, nullptr, &result->set_layout),
+                  "create native matrix bindings");
             VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
             layout.setLayoutCount = 1;
             layout.pSetLayouts = &result->set_layout;
-            check(n.vk.vkCreatePipelineLayout(n.device, &layout, nullptr, &result->layout), "create native matrix layout");
+            check(n.vk.vkCreatePipelineLayout(n.device, &layout, nullptr, &result->layout),
+                  "create native matrix layout");
             VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup{
                 VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
             subgroup.requiredSubgroupSize = result->selection.subgroup_size;
@@ -218,7 +228,9 @@ public:
             check(n.vk.vkCreateComputePipelines(n.device, VK_NULL_HANDLE, 1, &create, nullptr, &result->pipeline),
                   "create native cooperative matrix pipeline");
             return result;
-        } catch (const Failure &failure) { return std::unexpected(failure.error); }
+        } catch (const Failure &failure) {
+            return std::unexpected(failure.error);
+        }
     }
 };
 } // namespace

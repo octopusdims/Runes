@@ -10,7 +10,7 @@ enum class SurfaceKind : std::uint8_t { none, cocoa_view, win32_window, xlib_win
 struct NativeSurface {
     SurfaceKind kind{SurfaceKind::none};
     void *handle{nullptr};
-    void *display{nullptr}; // Xlib Display* or Wayland wl_display*.
+    void *display{nullptr};     // Xlib Display* or Wayland wl_display*.
     std::uint64_t window_id{0}; // X11 Window; pointer handles use handle instead.
 };
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/dsl/detail/resource_parameter.hpp>
-#include <runes/buffer/access.hpp>
+#include <runes/dsl/buffer.hpp>
 #include <runes/compute/builtin.hpp>
 #include <runes/dsl/value.hpp>
 #include <runes/compute/kernel.hpp>
@@ -9,8 +9,8 @@
 #include <runes/dsl/local.hpp>
 #include <runes/math.hpp>
 #include <runes/dsl/operators.hpp>
-#include <runes/buffer/access.hpp>
-#include <runes/texture/access.hpp>
+#include <runes/dsl/buffer.hpp>
+#include <runes/dsl/texture.hpp>
 #include <runes/compute/shared.hpp>
 #include <runes/dsl/stmt.hpp>
 #include <runes/dsl/struct.hpp>

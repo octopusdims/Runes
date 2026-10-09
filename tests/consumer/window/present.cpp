@@ -1,4 +1,4 @@
-#include <runes/window.hpp>
+#include <runes/gui/window.hpp>
 #ifdef RUNES_WINDOW_Metal
 #include <runes/metal.hpp>
 #else
@@ -10,8 +10,7 @@
 #include <stdexcept>
 #include <thread>
 
-template<typename T>
-T checked(std::expected<T, runes::Error> result) {
+template <typename T> T checked(std::expected<T, runes::Error> result) {
     if (!result) throw std::runtime_error(result.error().describe());
     if constexpr (!std::is_void_v<T>) return std::move(*result);
 }
@@ -49,5 +48,8 @@ int main() {
         if (frames != 3) throw std::runtime_error("installed Window/backend did not present three frames");
         window.request_close();
         return 0;
-    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

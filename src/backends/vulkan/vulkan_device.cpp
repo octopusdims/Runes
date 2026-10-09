@@ -1,6 +1,6 @@
 #include "vulkan_common.hpp"
 #include "vulkan_loader.hpp"
-#include <runes/compute/detail/cooperative_matmul.hpp>
+#include <runes/runtime/detail/cooperative_matmul.hpp>
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -44,21 +44,34 @@ ComputeFeature feature(bool supported, bool enabled) {
 #ifdef VK_KHR_cooperative_matrix
 MatrixComponent matrix_component(VkComponentTypeKHR type) {
     switch (type) {
-    case VK_COMPONENT_TYPE_FLOAT16_KHR: return MatrixComponent::float16;
-    case VK_COMPONENT_TYPE_FLOAT32_KHR: return MatrixComponent::float32;
-    case VK_COMPONENT_TYPE_FLOAT64_KHR: return MatrixComponent::float64;
-    case VK_COMPONENT_TYPE_SINT8_KHR: return MatrixComponent::sint8;
-    case VK_COMPONENT_TYPE_UINT8_KHR: return MatrixComponent::uint8;
-    case VK_COMPONENT_TYPE_SINT16_KHR: return MatrixComponent::sint16;
-    case VK_COMPONENT_TYPE_UINT16_KHR: return MatrixComponent::uint16;
-    case VK_COMPONENT_TYPE_SINT32_KHR: return MatrixComponent::sint32;
-    case VK_COMPONENT_TYPE_UINT32_KHR: return MatrixComponent::uint32;
-    case VK_COMPONENT_TYPE_SINT64_KHR: return MatrixComponent::sint64;
-    case VK_COMPONENT_TYPE_UINT64_KHR: return MatrixComponent::uint64;
+    case VK_COMPONENT_TYPE_FLOAT16_KHR:
+        return MatrixComponent::float16;
+    case VK_COMPONENT_TYPE_FLOAT32_KHR:
+        return MatrixComponent::float32;
+    case VK_COMPONENT_TYPE_FLOAT64_KHR:
+        return MatrixComponent::float64;
+    case VK_COMPONENT_TYPE_SINT8_KHR:
+        return MatrixComponent::sint8;
+    case VK_COMPONENT_TYPE_UINT8_KHR:
+        return MatrixComponent::uint8;
+    case VK_COMPONENT_TYPE_SINT16_KHR:
+        return MatrixComponent::sint16;
+    case VK_COMPONENT_TYPE_UINT16_KHR:
+        return MatrixComponent::uint16;
+    case VK_COMPONENT_TYPE_SINT32_KHR:
+        return MatrixComponent::sint32;
+    case VK_COMPONENT_TYPE_UINT32_KHR:
+        return MatrixComponent::uint32;
+    case VK_COMPONENT_TYPE_SINT64_KHR:
+        return MatrixComponent::sint64;
+    case VK_COMPONENT_TYPE_UINT64_KHR:
+        return MatrixComponent::uint64;
 #ifdef VK_KHR_shader_bfloat16
-    case VK_COMPONENT_TYPE_BFLOAT16_KHR: return MatrixComponent::bfloat16;
+    case VK_COMPONENT_TYPE_BFLOAT16_KHR:
+        return MatrixComponent::bfloat16;
 #endif
-    default: return MatrixComponent::unknown;
+    default:
+        return MatrixComponent::unknown;
     }
 }
 #endif
@@ -83,26 +96,33 @@ struct OptionalComputeFeatures {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
 #endif
 #ifdef VK_KHR_shader_bfloat16
-    VkPhysicalDeviceShaderBfloat16FeaturesKHR bfloat{
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR};
+    VkPhysicalDeviceShaderBfloat16FeaturesKHR bfloat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR};
 #endif
 
-    OptionalComputeFeatures(NativeDevice &n, const std::vector<VkExtensionProperties> &extensions,
-                            bool enable) {
+    OptionalComputeFeatures(NativeDevice &n, const std::vector<VkExtensionProperties> &extensions, bool enable) {
         supported.pNext = &f11;
         f11.pNext = &f12;
         f12.pNext = &f13;
 #ifdef VK_EXT_shader_atomic_float
         const bool has_atomics = has(extensions, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
-        if (has_atomics) { atomics.pNext = f13.pNext; f13.pNext = &atomics; }
+        if (has_atomics) {
+            atomics.pNext = f13.pNext;
+            f13.pNext = &atomics;
+        }
 #endif
 #ifdef VK_KHR_cooperative_matrix
         const bool has_matrix = has(extensions, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
-        if (has_matrix) { matrix.pNext = f13.pNext; f13.pNext = &matrix; }
+        if (has_matrix) {
+            matrix.pNext = f13.pNext;
+            f13.pNext = &matrix;
+        }
 #endif
 #ifdef VK_KHR_shader_bfloat16
         const bool has_bfloat = has(extensions, VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME);
-        if (has_bfloat) { bfloat.pNext = f13.pNext; f13.pNext = &bfloat; }
+        if (has_bfloat) {
+            bfloat.pNext = f13.pNext;
+            f13.pNext = &bfloat;
+        }
 #endif
         n.instance_api.vkGetPhysicalDeviceFeatures2(n.physical, &supported);
         VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
@@ -134,8 +154,8 @@ struct OptionalComputeFeatures {
         s.size_query.lowered = s.size_query.enabled;
         s.lane_id_query.lowered = s.lane_id_query.enabled;
         s.sum_f32.lowered = s.sum_f32.enabled;
-        s.size_control = feature(f13.subgroupSizeControl &&
-            (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT), enable);
+        s.size_control =
+            feature(f13.subgroupSizeControl && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT), enable);
         s.full_subgroups = feature(f13.computeFullSubgroups, enable);
         s.extended_types = feature(f12.shaderSubgroupExtendedTypes, enable);
 #ifdef VK_EXT_shader_atomic_float
@@ -161,12 +181,10 @@ struct OptionalComputeFeatures {
         // Existing buffer atomics use Device scope, including on opt-in devices.
         // Enabling the Vulkan memory model without its DeviceScope feature
         // would invalidate those shaders even when they use GLSL450 semantics.
-        m.vulkan_memory_model = feature(f12.vulkanMemoryModel,
-                                       enable && f12.vulkanMemoryModelDeviceScope);
+        m.vulkan_memory_model = feature(f12.vulkanMemoryModel, enable && f12.vulkanMemoryModelDeviceScope);
         m.native_api = "VK_KHR_cooperative_matrix";
 #ifdef VK_KHR_cooperative_matrix
-        m.multiply_add = feature(has_matrix && matrix.cooperativeMatrix,
-                                 m.vulkan_memory_model.enabled);
+        m.multiply_add = feature(has_matrix && matrix.cooperativeMatrix, m.vulkan_memory_model.enabled);
         if (has_matrix) {
             VkPhysicalDeviceCooperativeMatrixPropertiesKHR limits{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
@@ -186,15 +204,22 @@ struct OptionalComputeFeatures {
                 check(status, "enumerate cooperative matrix modes");
                 modes.resize(count);
                 for (const auto &mode : modes) {
-                    m.modes.push_back({.m = mode.MSize, .n = mode.NSize, .k = mode.KSize,
-                        .a = matrix_component(mode.AType), .b = matrix_component(mode.BType),
-                        .accumulator = matrix_component(mode.CType), .result = matrix_component(mode.ResultType),
-                        .scope = mode.scope == VK_SCOPE_SUBGROUP_KHR ? MatrixScope::subgroup :
-                                 mode.scope == VK_SCOPE_WORKGROUP_KHR ? MatrixScope::workgroup : MatrixScope::unknown,
-                        .saturating_accumulation = mode.saturatingAccumulation != 0,
-                        .native_a = std::uint32_t(mode.AType), .native_b = std::uint32_t(mode.BType),
-                        .native_accumulator = std::uint32_t(mode.CType), .native_result = std::uint32_t(mode.ResultType),
-                        .native_scope = std::uint32_t(mode.scope)});
+                    m.modes.push_back({.m = mode.MSize,
+                                       .n = mode.NSize,
+                                       .k = mode.KSize,
+                                       .a = matrix_component(mode.AType),
+                                       .b = matrix_component(mode.BType),
+                                       .accumulator = matrix_component(mode.CType),
+                                       .result = matrix_component(mode.ResultType),
+                                       .scope = mode.scope == VK_SCOPE_SUBGROUP_KHR    ? MatrixScope::subgroup
+                                                : mode.scope == VK_SCOPE_WORKGROUP_KHR ? MatrixScope::workgroup
+                                                                                       : MatrixScope::unknown,
+                                       .saturating_accumulation = mode.saturatingAccumulation != 0,
+                                       .native_a = std::uint32_t(mode.AType),
+                                       .native_b = std::uint32_t(mode.BType),
+                                       .native_accumulator = std::uint32_t(mode.CType),
+                                       .native_result = std::uint32_t(mode.ResultType),
+                                       .native_scope = std::uint32_t(mode.scope)});
                 }
                 m.modes_enumerated = true;
                 break;
@@ -204,7 +229,8 @@ struct OptionalComputeFeatures {
 #else
         m.native_api = "VK_KHR_cooperative_matrix unavailable in build headers";
 #endif
-        result.query_notes = "Vulkan compute-stage properties and feature bits; matrix modes are driver-enumerated. "
+        result.query_notes =
+            "Vulkan compute-stage properties and feature bits; matrix modes are driver-enumerated. "
             "Optional device features require explicit opt-in; BF16 remains discovery-only and disabled. "
             "Vulkan memory model and matrix enablement also require DeviceScope support for buffer atomics. "
             "Named subgroup operations and buffer FP32 atomic-add have scalar-DSL lowerings; "
@@ -249,14 +275,11 @@ struct OptionalComputeFeatures {
 NativeDevice::~NativeDevice() {
     if (device) {
         vk.vkDeviceWaitIdle(device);
-        if (allocator)
-            vmaDestroyAllocator(allocator);
+        if (allocator) vmaDestroyAllocator(allocator);
         vk.vkDestroyDevice(device, nullptr);
     }
-    if (messenger)
-        instance_api.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
-    if (instance)
-        instance_api.vkDestroyInstance(instance, nullptr);
+    if (messenger) instance_api.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+    if (instance) instance_api.vkDestroyInstance(instance, nullptr);
 }
 
 std::expected<Device, Error> create_device(DeviceOptions options) {
@@ -268,33 +291,27 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             if (initialized != VK_SUCCESS)
                 return std::unexpected(error("Vulkan loader is unavailable", ErrorCode::backend_unavailable));
             if (volkGetInstanceVersion() < VK_API_VERSION_1_3)
-                return std::unexpected(
-                    error("Vulkan 1.3 loader is required", ErrorCode::backend_unavailable));
+                return std::unexpected(error("Vulkan 1.3 loader is required", ErrorCode::backend_unavailable));
             std::uint32_t count{};
-            check(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr),
-                  "enumerate instance extensions");
+            check(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr), "enumerate instance extensions");
             std::vector<VkExtensionProperties> available(count);
             check(vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data()),
                   "enumerate instance extensions");
             std::vector<const char *> extensions;
             for (const char *e :
                  {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"})
-                if (has(available, e))
-                    extensions.push_back(e);
+                if (has(available, e)) extensions.push_back(e);
             const char *layer = "VK_LAYER_KHRONOS_validation";
             if (options.validation) {
                 check(vkEnumerateInstanceLayerProperties(&count, nullptr), "enumerate validation layers");
                 std::vector<VkLayerProperties> layers(count);
-                check(vkEnumerateInstanceLayerProperties(&count, layers.data()),
-                      "enumerate validation layers");
+                check(vkEnumerateInstanceLayerProperties(&count, layers.data()), "enumerate validation layers");
                 if (!std::any_of(layers.begin(), layers.end(),
                                  [&](auto &l) { return std::strcmp(l.layerName, layer) == 0; }))
-                    return std::unexpected(
-                        error("VK_LAYER_KHRONOS_validation was requested but is not installed",
-                              ErrorCode::unsupported));
+                    return std::unexpected(error("VK_LAYER_KHRONOS_validation was requested but is not installed",
+                                                 ErrorCode::unsupported));
                 if (!has(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
-                    return std::unexpected(
-                        error("Vulkan debug utils are unavailable", ErrorCode::unsupported));
+                    return std::unexpected(error("Vulkan debug utils are unavailable", ErrorCode::unsupported));
                 extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
             VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -331,8 +348,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         }
         if (options.validation) {
             VkDebugUtilsMessengerCreateInfoEXT debug{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-            debug.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-                                    VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+            debug.messageSeverity =
+                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
             debug.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                 VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT |
                                 VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
@@ -344,8 +361,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         std::uint32_t count{};
         check(n->instance_api.vkEnumeratePhysicalDevices(n->instance, &count, nullptr), "enumerate GPUs");
         std::vector<VkPhysicalDevice> devices(count);
-        check(n->instance_api.vkEnumeratePhysicalDevices(n->instance, &count, devices.data()),
-              "enumerate GPUs");
+        check(n->instance_api.vkEnumeratePhysicalDevices(n->instance, &count, devices.data()), "enumerate GPUs");
         std::vector<unsigned> order(count);
         std::iota(order.begin(), order.end(), 0u);
         const auto score = [&](unsigned i) {
@@ -358,23 +374,20 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return score(a) < score(b); });
         if (options.device_index) {
             if (*options.device_index >= count)
-                return std::unexpected(
-                    error("Vulkan device index is out of range", ErrorCode::invalid_binding));
+                return std::unexpected(error("Vulkan device index is out of range", ErrorCode::invalid_binding));
             order = {*options.device_index};
         }
         for (auto index : order) {
             VkPhysicalDeviceProperties properties{};
             n->instance_api.vkGetPhysicalDeviceProperties(devices[index], &properties);
-            if (properties.apiVersion < VK_API_VERSION_1_3)
-                continue;
+            if (properties.apiVersion < VK_API_VERSION_1_3) continue;
             VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
             VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
             f12.pNext = &f13;
             VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             f2.pNext = &f12;
             n->instance_api.vkGetPhysicalDeviceFeatures2(devices[index], &f2);
-            if (!f12.timelineSemaphore || !f13.synchronization2 || !f13.dynamicRendering || !f13.maintenance4)
-                continue;
+            if (!f12.timelineSemaphore || !f13.synchronization2 || !f13.dynamicRendering || !f13.maintenance4) continue;
             n->instance_api.vkGetPhysicalDeviceQueueFamilyProperties(devices[index], &count, nullptr);
             std::vector<VkQueueFamilyProperties> families(count);
             n->instance_api.vkGetPhysicalDeviceQueueFamilyProperties(devices[index], &count, families.data());
@@ -382,8 +395,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 return q.queueCount && (q.queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) ==
                                            (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT);
             });
-            if (family == families.end())
-                continue;
+            if (family == families.end()) continue;
             n->physical = devices[index];
             n->properties = properties;
             n->family = static_cast<std::uint32_t>(family - families.begin());
@@ -397,8 +409,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         check(n->instance_api.vkEnumerateDeviceExtensionProperties(n->physical, nullptr, &count, nullptr),
               "enumerate device extensions");
         std::vector<VkExtensionProperties> available(count);
-        check(n->instance_api.vkEnumerateDeviceExtensionProperties(n->physical, nullptr, &count,
-                                                                   available.data()),
+        check(n->instance_api.vkEnumerateDeviceExtensionProperties(n->physical, nullptr, &count, available.data()),
               "enumerate device extensions");
         n->swapchain_supported = has(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         std::vector<const char *> device_extensions;
@@ -422,10 +433,12 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             features.pNext = &supported12;
             n->instance_api.vkGetPhysicalDeviceFeatures2(n->physical, &features);
-            n->ray_tracing = supported12.bufferDeviceAddress && acceleration_features.accelerationStructure && ray_features.rayQuery;
+            n->ray_tracing =
+                supported12.bufferDeviceAddress && acceleration_features.accelerationStructure && ray_features.rayQuery;
             if (n->ray_tracing) {
-                device_extensions.insert(device_extensions.end(), {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                    VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
+                device_extensions.insert(device_extensions.end(),
+                                         {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                          VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
                 VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
                 properties.pNext = &n->acceleration_limits;
                 n->instance_api.vkGetPhysicalDeviceProperties2(n->physical, &properties);
@@ -459,15 +472,13 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 queues.push_back(q);
             }
         VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-        create.pNext = options.enable_optional_compute_features
-                           ? static_cast<void *>(&f11) : static_cast<void *>(&f12);
+        create.pNext = options.enable_optional_compute_features ? static_cast<void *>(&f11) : static_cast<void *>(&f12);
         VkPhysicalDeviceFeatures supported{};
         n->instance_api.vkGetPhysicalDeviceFeatures(n->physical, &supported);
         VkPhysicalDeviceFeatures enabled{};
         enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
         enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
-        if (compute_features)
-            compute_features->enable(f11, f12, f13, enabled, device_extensions, n->compute_features);
+        if (compute_features) compute_features->enable(f11, f12, f13, enabled, device_extensions, n->compute_features);
         n->vertex_stores = enabled.vertexPipelineStoresAndAtomics;
         n->fragment_stores = enabled.fragmentStoresAndAtomics;
         create.pEnabledFeatures = &enabled;
@@ -475,13 +486,11 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         create.pQueueCreateInfos = queues.data();
         create.enabledExtensionCount = static_cast<unsigned>(device_extensions.size());
         create.ppEnabledExtensionNames = device_extensions.data();
-        check(n->instance_api.vkCreateDevice(n->physical, &create, nullptr, &n->device),
-              "create logical device");
+        check(n->instance_api.vkCreateDevice(n->physical, &create, nullptr, &n->device), "create logical device");
         n->compute_features_queried = options.enable_optional_compute_features;
         load_device_table(n->vk, n->device, n->instance_api.vkGetDeviceProcAddr);
         n->queues.resize(n->families.size());
-        for (auto &q : queues)
-            n->vk.vkGetDeviceQueue(n->device, q.queueFamilyIndex, 0, &n->queues[q.queueFamilyIndex]);
+        for (auto &q : queues) n->vk.vkGetDeviceQueue(n->device, q.queueFamilyIndex, 0, &n->queues[q.queueFamilyIndex]);
         VmaVulkanFunctions functions{};
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         functions.vkGetDeviceProcAddr = n->instance_api.vkGetDeviceProcAddr;
@@ -505,10 +514,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                            .gpu_timing = n->families[n->family].timestampValidBits != 0,
                            .ray_tracing = n->ray_tracing};
         VkFormatProperties formats{};
-        n->instance_api.vkGetPhysicalDeviceFormatProperties(n->physical, VK_FORMAT_R32G32B32A32_SFLOAT,
-                                                            &formats);
-        n->linear_filter =
-            (formats.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+        n->instance_api.vkGetPhysicalDeviceFormatProperties(n->physical, VK_FORMAT_R32G32B32A32_SFLOAT, &formats);
+        n->linear_filter = (formats.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
         return Device{std::make_shared<VulkanDevice>(std::move(n))};
     } catch (const Failure &f) {
         return std::unexpected(f.error);
@@ -523,8 +530,7 @@ std::expected<std::shared_ptr<detail::StreamImpl>, Error> VulkanDevice::create_s
         return std::unexpected(f.error);
     }
 }
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-VulkanDevice::extension(std::string_view name) {
+std::expected<std::shared_ptr<detail::DeviceExtension>, Error> VulkanDevice::extension(std::string_view name) {
     if (name == detail::CooperativeMatmulDeviceImpl::extension_name)
         return create_cooperative_matmul_extension(std::static_pointer_cast<VulkanDevice>(shared_from_this()));
     if (name == detail::ComputeFeaturesExtension::extension_name) {
@@ -532,11 +538,13 @@ VulkanDevice::extension(std::string_view name) {
             const std::lock_guard lock{native->compute_features_mutex};
             if (!native->compute_features_queried) {
                 std::uint32_t count{};
-                check(native->instance_api.vkEnumerateDeviceExtensionProperties(
-                          native->physical, nullptr, &count, nullptr), "count compute-query extensions");
+                check(native->instance_api.vkEnumerateDeviceExtensionProperties(native->physical, nullptr, &count,
+                                                                                nullptr),
+                      "count compute-query extensions");
                 std::vector<VkExtensionProperties> available(count);
-                check(native->instance_api.vkEnumerateDeviceExtensionProperties(
-                          native->physical, nullptr, &count, available.data()), "enumerate compute-query extensions");
+                check(native->instance_api.vkEnumerateDeviceExtensionProperties(native->physical, nullptr, &count,
+                                                                                available.data()),
+                      "enumerate compute-query extensions");
                 available.resize(count);
                 // A failed explicit query must not leave a partial cached list.
                 native->compute_features = {};

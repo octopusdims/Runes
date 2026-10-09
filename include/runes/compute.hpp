@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/compute/kernel.hpp>
-#include <runes/compute/pipeline.hpp>
+#include <runes/runtime/pipeline.hpp>
 #include <runes/compute/builtin.hpp>
 #include <runes/compute/shared.hpp>
 

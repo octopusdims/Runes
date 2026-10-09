@@ -1,6 +1,6 @@
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
-#include <runes/compute/features.hpp>
+#include <runes/runtime/compute_features.hpp>
 #include <runes/ir/pipeline.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
@@ -13,7 +13,7 @@
 
 using namespace runes;
 namespace {
-template<class T> T take(std::expected<T, Error> result) {
+template <class T> T take(std::expected<T, Error> result) {
     if (!result) throw std::runtime_error(result.error().describe());
     return std::move(*result);
 }
@@ -23,9 +23,8 @@ void take(std::expected<void, Error> result) {
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
 }
-template<class T> concept FloatAtomic = requires(const T &buffer) {
-    buffer.atomic_fetch_add(0u, 1.f);
-};
+template <class T>
+concept FloatAtomic = requires(const T &buffer) { buffer.atomic_fetch_add(0u, 1.f); };
 static_assert(FloatAtomic<BufferReadWrite<float>>);
 static_assert(!FloatAtomic<BufferRead<float>>);
 static_assert(!FloatAtomic<BufferWrite<float>>);
@@ -40,9 +39,8 @@ void contracts() {
     check(!kernel.build_error(), "float atomic recording failed");
     take(ir::validate(kernel.ir_function()));
     const auto &source = kernel.ir_function();
-    const auto found = std::find_if(source.nodes.begin(), source.nodes.end(), [](const auto &node) {
-        return node.kind == ir::NodeKind::atomic_fetch_add;
-    });
+    const auto found = std::find_if(source.nodes.begin(), source.nodes.end(),
+                                    [](const auto &node) { return node.kind == ir::NodeKind::atomic_fetch_add; });
     check(found != source.nodes.end(), "float atomic node missing");
     const auto atomic_id = found->id;
     auto invalid = source;
@@ -62,8 +60,8 @@ void contracts() {
     invalid.entry = ir::EntryKind::fragment;
     invalid.dimensions = 0;
     auto raster = ir::validate(invalid);
-    check(!raster && raster.error().code == ErrorCode::unsupported &&
-              raster.error().node_id == atomic_id && !raster.error().location.file.empty(),
+    check(!raster && raster.error().code == ErrorCode::unsupported && raster.error().node_id == atomic_id &&
+              !raster.error().location.file.empty(),
           "float atomic raster scope was not diagnosed at its source");
 
     const auto msl = take(codegen::compile_msl(source));
@@ -146,9 +144,8 @@ void control_and_callable(Device &device) {
 void typed_storage_and_dependencies(Device &device) {
     // Only one invocation: ordinary and atomic accesses are sequenced, with no
     // concurrent non-atomic alias. This also checks Vulkan's typed float buffer.
-    Kernel1D mixed = [](BufferReadWrite<float> memory, BufferWrite<float> observed,
-                        BufferRead<float> input, Uniform<float> increment,
-                        BufferReadWrite<std::uint32_t> integer_counter) {
+    Kernel1D mixed = [](BufferReadWrite<float> memory, BufferWrite<float> observed, BufferRead<float> input,
+                        Uniform<float> increment, BufferReadWrite<std::uint32_t> integer_counter) {
         memory.write(2u, input.read(0u));
         const auto first = memory.atomic_fetch_add(2u, increment.value());
         const auto middle = memory.read(2u);
@@ -210,7 +207,10 @@ void barrier_snapshot(Device &device) {
     take(take(device.submit(std::move(commands))).wait());
     check(take(counter.download())[0] == 64.f, "float atomic effects failed across barrier");
     std::vector<float> before, after;
-    for (auto value : take(output.download())) { before.push_back(value[0]); after.push_back(value[1]); }
+    for (auto value : take(output.download())) {
+        before.push_back(value[0]);
+        after.push_back(value[1]);
+    }
     std::sort(before.begin(), before.end());
     std::sort(after.begin(), after.end());
     for (unsigned i = 0; i < 64; ++i)
@@ -235,7 +235,7 @@ int main(int argc, char **argv) {
             check(!disabled && disabled.error().code == ErrorCode::unsupported,
                   "default Vulkan device accepted optional float atomics");
             vulkan::DeviceOptions options{.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr,
-                                         .enable_optional_compute_features = true};
+                                          .enable_optional_compute_features = true};
             if (const auto *requested = std::getenv("RUNES_VULKAN_DEVICE")) {
                 const std::string_view value{requested};
                 std::uint32_t index{};

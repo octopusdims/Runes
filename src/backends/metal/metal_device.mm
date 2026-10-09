@@ -1,8 +1,8 @@
 #include "metal_device.hpp"
 #include "metal_stream.hpp"
 #include <runes/metal.hpp>
-#include <runes/compute/features.hpp>
-#include <runes/compute/detail/cooperative_matmul.hpp>
+#include <runes/runtime/compute_features.hpp>
+#include <runes/runtime/detail/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing/device.hpp"
 #endif
@@ -73,10 +73,12 @@ ComputeFeatures compute_features(id<MTLDevice> device) {
         tensor = native([device supportsFamily:MTLGPUFamilyMetal4]);
         tensor.lowered = tensor.enabled;
         if (tensor.enabled)
-            result.cooperative_matrix.native_api = "Metal 4 inline tensor and SIMD-group matrices (no device mode enumeration)";
+            result.cooperative_matrix.native_api =
+                "Metal 4 inline tensor and SIMD-group matrices (no device mode enumeration)";
     }
 #endif
-    result.query_notes = "Metal GPU-family query with Apple's feature tables; no shader is compiled by this query. "
+    result.query_notes =
+        "Metal GPU-family query with Apple's feature tables; no shader is compiled by this query. "
         "SIMD width must be read from the actual MTLComputePipelineState.threadExecutionWidth. "
         "Matrix dimensions/types are not enumerated by MTLDevice, so modes remain unknown and empty. "
         "Unmapped operation/type combinations remain unknown; per-pipeline MSL version checks are still required. "
@@ -90,7 +92,9 @@ std::string MetalDevice::name() const { return "Metal: " + from_ns(_device.name)
 
 bool MetalDevice::supports_ray_queries() const noexcept {
 #ifdef RUNES_BACKEND_RAYTRACING
-    if (@available(macOS 12.0, *)) { return _device.supportsRaytracing; }
+    if (@available(macOS 12.0, *)) {
+        return _device.supportsRaytracing;
+    }
 #endif
     return false;
 }
@@ -115,8 +119,8 @@ std::expected<std::shared_ptr<detail::StreamImpl>, Error> MetalDevice::create_st
         auto queue = [_device newCommandQueue];
         auto timeline = [_device newSharedEvent];
         if (queue == nil || timeline == nil) {
-            return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
-                                         .message = "Metal stream/event creation failed"});
+            return std::unexpected(
+                Error{.code = ErrorCode::backend_unavailable, .message = "Metal stream/event creation failed"});
         }
         return std::make_shared<MetalStream>(device_id(), _device, queue, timeline);
     }
@@ -133,8 +137,7 @@ std::expected<Device, Error> create_device() {
     }
 }
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-MetalDevice::extension(std::string_view name) {
+std::expected<std::shared_ptr<detail::DeviceExtension>, Error> MetalDevice::extension(std::string_view name) {
     if (name == detail::CooperativeMatmulDeviceImpl::extension_name)
         return create_cooperative_matmul_extension(shared_from_this());
     if (name == detail::ComputeFeaturesExtension::extension_name) {

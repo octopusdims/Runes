@@ -1,6 +1,6 @@
 # Optional native compute capabilities
 
-`<runes/compute/features.hpp>` provides
+`<runes/runtime/compute_features.hpp>` provides
 `query_compute_features(const Device&)`. It uses an optional device extension;
 existing backends and custom `DeviceImpl` implementations acquire no new pure
 virtual method. Unsupported backends return `ErrorCode::unsupported`, rather
@@ -89,7 +89,7 @@ reductions remain an Ansuz scheduling choice.
 
 # Prepared cooperative matrix multiplication
 
-`<runes/compute/cooperative_matmul.hpp>` adds a reusable prepared operation:
+`<runes/runtime/cooperative_matmul.hpp>` adds a reusable prepared operation:
 
 ```cpp
 auto prepared = runes::prepare_cooperative_matmul(device, {m, n, k});

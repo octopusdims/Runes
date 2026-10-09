@@ -1,5 +1,12 @@
 # Architecture and IR
 
+Runtime owns host resource handles, compiled pipelines, command submission and
+swapchain contracts. DSL buffer and texture parameters live with the frontend.
+The optional GUI component owns native windows and platform presentation; its
+sources and the Runtime and CPU sources each have a local CMake definition.
+Use `Runes::GUI` and `RUNES_ENABLE_GUI` for window support. The previous Window
+component and moved header paths have no compatibility forwarding entries.
+
 [Manual index](README.md) · [Backend contracts](backends.md)
 
 ## Module boundaries

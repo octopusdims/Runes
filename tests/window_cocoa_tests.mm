@@ -1,4 +1,4 @@
-#include <runes/window.hpp>
+#include <runes/gui/window.hpp>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -9,8 +9,7 @@ namespace {
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
-template<typename Predicate>
-void until(runes::Window &window, Predicate predicate) {
+template <typename Predicate> void until(runes::Window &window, Predicate predicate) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (!predicate() && std::chrono::steady_clock::now() < deadline) {
         runes::Window::poll_events();
@@ -52,10 +51,16 @@ int main() {
                 runes::Window window{{.title = "Runes native test", .size = {96, 64}}};
                 check((runes::Window::poll_events(), !window.should_close()), "reopening a preview failed");
                 NSView *view = (__bridge NSView *)window.surface().handle;
-                NSEvent *escape = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-                                              modifierFlags:0 timestamp:0 windowNumber:view.window.windowNumber
-                                                    context:nil characters:@"\x1b" charactersIgnoringModifiers:@"\x1b"
-                                                  isARepeat:NO keyCode:53];
+                NSEvent *escape = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                   location:NSZeroPoint
+                                              modifierFlags:0
+                                                  timestamp:0
+                                               windowNumber:view.window.windowNumber
+                                                    context:nil
+                                                 characters:@"\x1b"
+                                charactersIgnoringModifiers:@"\x1b"
+                                                  isARepeat:NO
+                                                    keyCode:53];
                 [NSApp postEvent:escape atStart:YES];
                 runes::Window::poll_events();
                 check(window.key_pressed(runes::WindowKey::escape), "Escape was not reported through the event loop");
@@ -65,7 +70,8 @@ int main() {
                 runes::Window window{{.title = "Runes native test", .size = {96, 64}}};
                 check((runes::Window::poll_events(), !window.should_close()), "reopening before Quit failed");
                 [NSApp terminate:nil];
-                check(!(runes::Window::poll_events(), !window.should_close()), "Quit did not close the preview and return control to the CLI");
+                check(!(runes::Window::poll_events(), !window.should_close()),
+                      "Quit did not close the preview and return control to the CLI");
             }
             std::cout << "Cocoa backing pixels, minimize/restore, close, Escape and Quit passed\n";
             return 0;

@@ -6,7 +6,7 @@
 #include <span>
 #include <expected>
 #include <runes/error.hpp>
-#include <runes/presentation/surface.hpp>
+#include <runes/runtime/surface.hpp>
 
 namespace runes {
 
@@ -24,7 +24,7 @@ struct WindowOptions {
     WindowPlatform platform{WindowPlatform::automatic};
 };
 
-// Optional Window component. All operations, moves and destruction belong to
+// Optional GUI component. All operations, moves and destruction belong to
 // the process's window thread (the main thread on macOS). Keep the Window alive
 // until its swapchains and their submissions have been released.
 class Window {

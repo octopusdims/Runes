@@ -4,7 +4,7 @@
 #include <memory>
 #include <utility>
 
-#include <runes/texture/detail/capture.hpp>
+#include <runes/runtime/detail/texture_capture.hpp>
 
 namespace runes {
 
@@ -18,21 +18,19 @@ struct SamplerDesc {
 };
 
 class Sampler {
-private:
+  private:
     std::shared_ptr<detail::SamplerState> _state;
-    explicit Sampler(std::shared_ptr<detail::SamplerState> state)
-        : _state{std::move(state)} {}
+    explicit Sampler(std::shared_ptr<detail::SamplerState> state) : _state{std::move(state)} {}
     friend class Device;
 
-public:
+  public:
     Sampler() = default;
     [[nodiscard]] operator dsl::SamplerRef() const {
         return detail::capture_sampler(binding(), SourceLocation::current());
     }
 
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = ir::ParameterKind::sampler,
-                                       .sampler = _state};
+        return detail::ResourceBinding{.kind = ir::ParameterKind::sampler, .sampler = _state};
     }
 };
 

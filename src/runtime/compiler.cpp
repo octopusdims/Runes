@@ -1,5 +1,5 @@
 #include <runes/runtime/rhi/device_interface.hpp>
-#include <runes/compute/features.hpp>
+#include <runes/runtime/compute_features.hpp>
 #include "../ir/uniformity.hpp"
 #include <chrono>
 

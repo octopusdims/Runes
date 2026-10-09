@@ -75,7 +75,7 @@ With `-DRUNES_FETCH_DEPENDENCIES=ON`, missing packages are downloaded from immut
 upstream revisions. Building SPIRV-Tools also needs Python 3 and SPIRV-Headers.
 Installed packages take precedence over downloads.
 Window examples require `RUNES_BUILD_WINDOW_EXAMPLE=ON`; portable Window
-component tests require `RUNES_ENABLE_WINDOW=ON`. Both use GLFW 3.4.
+component tests require `RUNES_ENABLE_GUI=ON`. Both use GLFW 3.4.
 On Linux, its X11/Wayland builds additionally need xrandr, xinerama, xcursor, xi,
 xkbcommon, wayland-protocols and wayland-scanner development packages.
 
@@ -121,7 +121,7 @@ These are the project-defined build options:
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
-| `RUNES_ENABLE_WINDOW` | `OFF` | Build the portable Window component with GLFW 3.4, independently of examples and backends |
+| `RUNES_ENABLE_GUI` | `OFF` | Build the portable GUI component with GLFW 3.4, independently of examples and backends |
 | `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
@@ -141,9 +141,9 @@ and MSVC's `/Zc:preprocessor` for its `__VA_OPT__` macros; its header diagnoses
 unsupported compilers. The control-flow example
 and DollarSyntax execution tests are conditional on the probe.
 
-## Window component
+## GUI component
 
-`RUNES_ENABLE_WINDOW=ON` builds the optional `Runes::Window` component using
+`RUNES_ENABLE_GUI=ON` builds the optional `Runes::GUI` component using
 GLFW 3.4, independently of examples, graphics and native backends. Install GLFW
 or explicitly enable `RUNES_FETCH_DEPENDENCIES`. Fetched GLFW is installed with
 Runes; an external GLFW installation must remain discoverable by consumers.
@@ -151,8 +151,8 @@ Windows software presentation links GDI. Linux Window builds and installed
 consumers also require pkg-config, X11 and wayland-client development libraries.
 
 ```cmake
-find_package(Runes REQUIRED COMPONENTS Window Metal)
-target_link_libraries(my-app PRIVATE Runes::Window Runes::Metal)
+find_package(Runes REQUIRED COMPONENTS GUI Metal)
+target_link_libraries(my-app PRIVATE Runes::GUI Runes::Metal)
 ```
 
 ## Components
@@ -167,7 +167,7 @@ with `find_package`. The matching build option controls optional components.
 | `NativeInterop` | `runes/interop/common.hpp` | Runtime; common buffer-use and external producer status contracts |
 | `MetalInterop` / `VulkanInterop` | `runes/interop/metal.hpp` / `runes/interop/vulkan.hpp` | Matching backend plus NativeInterop; Vulkan's opt-in header also requires VulkanHeaders |
 | `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |
-| `Window` | `runes/window.hpp` | Core, GLFW and Threads; optional native windows and events, with no graphics context |
+| `GUI` | `runes/gui/window.hpp` | Runtime and GLFW; optional native windows, events and software presentation |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
 | `CPU` | `runes/cpu.hpp` | Runtime and LLVM 22; native host execution with an optional object cache |

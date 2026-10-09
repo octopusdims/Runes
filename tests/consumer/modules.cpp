@@ -1,15 +1,15 @@
 #include <runes/math/types.hpp>
-#include <runes/buffer/access.hpp>
-#include <runes/buffer/buffer.hpp>
-#include <runes/buffer/uniform.hpp>
-#include <runes/texture/access.hpp>
-#include <runes/texture/texture.hpp>
-#include <runes/texture/sampler.hpp>
-#include <runes/presentation/surface.hpp>
-#include <runes/presentation/swapchain.hpp>
+#include <runes/dsl/buffer.hpp>
+#include <runes/runtime/buffer.hpp>
+#include <runes/runtime/uniform.hpp>
+#include <runes/dsl/texture.hpp>
+#include <runes/runtime/texture.hpp>
+#include <runes/runtime/sampler.hpp>
+#include <runes/runtime/surface.hpp>
+#include <runes/runtime/swapchain.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/compute/kernel.hpp>
-#include <runes/compute/pipeline.hpp>
+#include <runes/runtime/pipeline.hpp>
 #include <runes/interpreter.hpp>
 
 int main() {

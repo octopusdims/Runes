@@ -4,16 +4,16 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <runes/buffer/buffer.hpp>
+#include <runes/runtime/buffer.hpp>
 #include <runes/error.hpp>
 
 namespace runes::detail {
 struct InteropAccess;
 struct InteropProducerState;
-}
+} // namespace runes::detail
 
 namespace runes::interop {
-template<class T>
+template <class T>
 concept BufferElement = std::same_as<T, float> || std::same_as<T, std::uint32_t>;
 
 class BufferUse {
@@ -22,7 +22,8 @@ class BufferUse {
     BufferUse(std::shared_ptr<runes::detail::BufferState> buffer, ir::Access access)
         : _buffer{std::move(buffer)}, _access{access} {}
     friend struct runes::detail::InteropAccess;
-public:
+
+  public:
     BufferUse() = default;
     [[nodiscard]] bool valid() const noexcept { return bool(_buffer); }
     [[nodiscard]] DeviceId device_id() const noexcept { return _buffer ? _buffer->device_id : 0; }
@@ -30,12 +31,12 @@ public:
 };
 
 namespace detail {
-[[nodiscard]] std::expected<BufferUse, Error>
-make_buffer_use(std::shared_ptr<runes::detail::BufferState>, ir::Type, ir::Access);
+[[nodiscard]] std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState>, ir::Type,
+                                                              ir::Access);
 }
 
-template<BufferElement T>
-[[nodiscard]] std::expected<BufferUse, Error> use(const Buffer<T>& buffer, ir::Access access) {
+template <BufferElement T>
+[[nodiscard]] std::expected<BufferUse, Error> use(const Buffer<T> &buffer, ir::Access access) {
     return detail::make_buffer_use(buffer.state(), ir::type_of<T>(), access);
 }
 
@@ -48,10 +49,10 @@ template<BufferElement T>
 // terminal publication; a claimed completion must not then be retried.
 class ProducerStatus {
     std::shared_ptr<runes::detail::InteropProducerState> _state;
-    explicit ProducerStatus(std::shared_ptr<runes::detail::InteropProducerState> state)
-        : _state{std::move(state)} {}
+    explicit ProducerStatus(std::shared_ptr<runes::detail::InteropProducerState> state) : _state{std::move(state)} {}
     friend struct runes::detail::InteropAccess;
-public:
+
+  public:
     ProducerStatus() = default;
     [[nodiscard]] static std::expected<ProducerStatus, Error> create();
     [[nodiscard]] bool valid() const noexcept { return bool(_state); }

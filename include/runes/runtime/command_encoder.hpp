@@ -9,12 +9,14 @@
 
 #include <runes/error.hpp>
 #include <runes/runtime/rhi/command.hpp>
-#include <runes/compute/pipeline.hpp>
+#include <runes/runtime/pipeline.hpp>
 #include <runes/runtime/readback.hpp>
 
 namespace runes {
 
-namespace detail { struct InteropAccess; }
+namespace detail {
+struct InteropAccess;
+}
 
 class Swapchain;
 class Event;
@@ -49,8 +51,7 @@ class CommandEncoder {
 
     // Records a texture read in this stream's dependency graph. False means no
     // drawable is available: discard this frame's encoder and retry on a later UI tick.
-    [[nodiscard]] std::expected<bool, Error> present(const Swapchain &swapchain,
-                                                   const Texture2D<float4> &image);
+    [[nodiscard]] std::expected<bool, Error> present(const Swapchain &swapchain, const Texture2D<float4> &image);
 
     [[nodiscard]] std::expected<void, Error> dispatch(BoundKernel kernel, DispatchSize size,
                                                       ThreadgroupSize group = ThreadgroupSize{64u, 1u, 1u});
@@ -61,9 +62,8 @@ class CommandEncoder {
     }
 
     template <DslPrimitive T>
-    [[nodiscard]] std::expected<void, Error> copy(const Buffer<T> &source, Buffer<T> &target,
-                                                  std::size_t count, std::size_t source_offset = 0u,
-                                                  std::size_t target_offset = 0u) {
+    [[nodiscard]] std::expected<void, Error> copy(const Buffer<T> &source, Buffer<T> &target, std::size_t count,
+                                                  std::size_t source_offset = 0u, std::size_t target_offset = 0u) {
         if (_finished) {
             return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                          .message = "cannot record into an encoder after submission"});
@@ -75,8 +75,8 @@ class CommandEncoder {
         if (count == 0u) {
             return {};
         }
-        if (source_offset > source.size() || count > source.size() - source_offset ||
-            target_offset > target.size() || count > target.size() - target_offset) {
+        if (source_offset > source.size() || count > source.size() - source_offset || target_offset > target.size() ||
+            count > target.size() - target_offset) {
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "buffer copy range is out of bounds"});
         }
@@ -101,8 +101,8 @@ class CommandEncoder {
     }
 
     template <DslPrimitive T>
-    [[nodiscard]] std::expected<void, Error>
-    upload(Buffer<T> &target, std::span<const std::type_identity_t<T>> values, std::size_t offset = 0) {
+    [[nodiscard]] std::expected<void, Error> upload(Buffer<T> &target, std::span<const std::type_identity_t<T>> values,
+                                                    std::size_t offset = 0) {
         if (_finished || !target.state()) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "upload requires an open encoder and valid buffer"});
@@ -120,17 +120,15 @@ class CommandEncoder {
     [[nodiscard]] std::expected<void, Error> update(UniformValue<T> &uniform, const T &value) {
         auto state = uniform.binding().buffer;
         if (_finished || !state) {
-            return std::unexpected(
-                Error{.code = ErrorCode::invalid_binding,
-                      .message = "uniform update requires an open encoder and valid resource"});
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "uniform update requires an open encoder and valid resource"});
         }
         auto bytes = std::as_bytes(std::span{&value, 1});
         record(detail::BufferUploadCommand{std::move(state), 0, {bytes.begin(), bytes.end()}});
         return {};
     }
 
-    template <DslPrimitive T>
-    [[nodiscard]] std::expected<Readback<T>, Error> download(const Buffer<T> &source) {
+    template <DslPrimitive T> [[nodiscard]] std::expected<Readback<T>, Error> download(const Buffer<T> &source) {
         if (_finished || !source.state()) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid buffer"});
@@ -146,16 +144,15 @@ class CommandEncoder {
                                                     std::span<const std::type_identity_t<T>> pixels) {
         auto state = target.binding().texture;
         if (_finished || !state || pixels.size_bytes() != state->size_bytes()) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "texture upload size does not match extent"});
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding, .message = "texture upload size does not match extent"});
         }
         auto bytes = std::as_bytes(pixels);
         record(detail::TextureUploadCommand{state, {bytes.begin(), bytes.end()}});
         return {};
     }
 
-    template <typename T>
-    [[nodiscard]] std::expected<Readback<T>, Error> download(const Texture2D<T> &source) {
+    template <typename T> [[nodiscard]] std::expected<Readback<T>, Error> download(const Texture2D<T> &source) {
         auto state = source.binding().texture;
         if (_finished || !state) {
             return std::unexpected(
@@ -167,11 +164,10 @@ class CommandEncoder {
         return Readback<T>{std::move(result)};
     }
 
-    [[nodiscard]] std::expected<void, Error>
-    append_extension(std::shared_ptr<detail::ExtensionCommand> command) {
+    [[nodiscard]] std::expected<void, Error> append_extension(std::shared_ptr<detail::ExtensionCommand> command) {
         if (_finished || !command) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "invalid extension command or finished encoder"});
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding, .message = "invalid extension command or finished encoder"});
         }
         record(std::move(command));
         return {};

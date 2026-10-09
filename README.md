@@ -160,8 +160,8 @@ JVP, VJP and gradient transforms whose generated DSL executes on the existing ba
 [Examples and benchmarks](docs/examples.md) describes the existing executables,
 including the live fractal window and its headless benchmark.
 
-The optional [Window component](docs/runtime.md#portable-windows) provides a portable C++ window
-and event interface for Runtime swapchains. Enable `RUNES_ENABLE_WINDOW=ON` and
-link `Runes::Window`; public headers expose neither GLFW nor Objective-C types.
+The optional [GUI component](docs/runtime.md#portable-windows) provides a portable C++ window
+and event interface for Runtime swapchains. Enable `RUNES_ENABLE_GUI=ON` and
+link `Runes::GUI`; public headers expose neither GLFW nor Objective-C types.
 
 Runes is distributed under the [MIT License](LICENSE).

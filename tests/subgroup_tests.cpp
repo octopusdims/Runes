@@ -1,7 +1,7 @@
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/compute.hpp>
-#include <runes/compute/features.hpp>
+#include <runes/runtime/compute_features.hpp>
 #include <runes/dsl/subgroup.hpp>
 #include <runes/ir/collective.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -15,17 +15,14 @@
 using namespace runes;
 namespace {
 void check(bool value, const char *message) {
-    if (!value)
-        throw std::runtime_error(message);
+    if (!value) throw std::runtime_error(message);
 }
 template <class T> T take(std::expected<T, Error> value) {
-    if (!value)
-        throw std::runtime_error(value.error().describe());
+    if (!value) throw std::runtime_error(value.error().describe());
     return std::move(*value);
 }
 void take(std::expected<void, Error> value) {
-    if (!value)
-        throw std::runtime_error(value.error().describe());
+    if (!value) throw std::runtime_error(value.error().describe());
 }
 void rejected(const auto &kernel, const char *message) {
     check(kernel.build_error().has_value(), message);
@@ -41,8 +38,10 @@ void collective_diagnostic_order() {
     std::vector<ir::NodeId> sums;
     for (auto &node : body->nodes) {
         if (!ir::is_collective(node.kind)) continue;
-        node.location = {.file = "collective-diagnostics", .line = 101u + std::uint32_t(sums.size()),
-                         .column = 7, .function = "ordered_validation"};
+        node.location = {.file = "collective-diagnostics",
+                         .line = 101u + std::uint32_t(sums.size()),
+                         .column = 7,
+                         .function = "ordered_validation"};
         sums.push_back(node.id);
     }
     check(sums.size() == 2, "collective diagnostic fixture changed");
@@ -62,7 +61,7 @@ void collective_diagnostic_order() {
     };
     auto &statements = body->blocks[body->entry_block].statements;
     const ir::Statement anchor{.kind = ir::StatementKind::expression,
-                              .operands = {sums[0], ir::invalid_node, ir::invalid_node, ir::invalid_node}};
+                               .operands = {sums[0], ir::invalid_node, ir::invalid_node, ir::invalid_node}};
     statements = {anchor, anchor};
     check_error(ir::validate(*body), "value has multiple declarations", true);
     check_error(ir::validate_recorded(recorded), "recorded local has multiple declarations", false);
@@ -74,8 +73,8 @@ void collective_diagnostic_order() {
     const auto ordinary_type = ir::validate(*body);
     const auto recorded_type = ir::validate_recorded(recorded);
     check(!ordinary_type && !recorded_type && ordinary_type.error().code == ErrorCode::type_mismatch &&
-              recorded_type.error().code == ErrorCode::type_mismatch &&
-              ordinary_type.error().node_id == sums[0] && recorded_type.error().node_id == sums[0],
+              recorded_type.error().code == ErrorCode::type_mismatch && ordinary_type.error().node_id == sums[0] &&
+              recorded_type.error().node_id == sums[0],
           "collective orphan scan took precedence over type validation");
 }
 void validation() {
@@ -128,8 +127,7 @@ void validation() {
             });
         });
     };
-    if (accepted.build_error())
-        throw std::runtime_error(accepted.build_error()->describe());
+    if (accepted.build_error()) throw std::runtime_error(accepted.build_error()->describe());
     auto prepared = take(ir::prepare_function(accepted.ir_ptr()));
     check(ir::has_collectives(*prepared.function), "optimization removed collective effect");
     auto msl = take(codegen::generate_msl(*prepared.function));
@@ -165,8 +163,7 @@ void validation() {
           "SPIR-V collective lowering missing");
 #endif
     Kernel1D ordinary = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
-    check(take(codegen::generate_msl(ordinary.ir_function())).find("threads_per_simdgroup") ==
-              std::string::npos,
+    check(take(codegen::generate_msl(ordinary.ir_function())).find("threads_per_simdgroup") == std::string::npos,
           "ordinary kernel acquired subgroup ABI parameters");
 }
 
@@ -194,8 +191,7 @@ void native(Device &device) {
     };
     auto features = query_compute_features(device);
     const bool supported = features && available(features->subgroup.size_query) &&
-                           available(features->subgroup.lane_id_query) &&
-                           available(features->subgroup.sum_f32);
+                           available(features->subgroup.lane_id_query) && available(features->subgroup.sum_f32);
     if (!supported) {
         const auto pipeline = device.compile(kernel);
         check(!pipeline && pipeline.error().code == ErrorCode::unsupported,
@@ -204,20 +200,17 @@ void native(Device &device) {
         Kernel1D lane_query = [](BufferWrite<std::uint32_t> out) { out.write(0u, subgroup_lane_id()); };
         if (!features || !available(features->subgroup.size_query)) {
             const auto result = device.compile(size_query);
-            check(!result && result.error().code == ErrorCode::unsupported,
-                  "unsupported size query accepted");
+            check(!result && result.error().code == ErrorCode::unsupported, "unsupported size query accepted");
         }
         if (!features || !available(features->subgroup.lane_id_query)) {
             const auto result = device.compile(lane_query);
-            check(!result && result.error().code == ErrorCode::unsupported,
-                  "unsupported lane query accepted");
+            check(!result && result.error().code == ErrorCode::unsupported, "unsupported lane query accepted");
         }
         return;
     }
     constexpr std::uint32_t group = 128, count = group * 3;
     for (const auto optimize : {false, true}) {
-        auto pipeline =
-            take(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}, .optimize_ir = optimize}));
+        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}, .optimize_ir = optimize}));
         auto metadata = device.create_buffer<std::uint32_t>(count * 2);
         auto output = device.create_buffer<float>(count * 5);
         CommandEncoder commands;
@@ -231,11 +224,9 @@ void native(Device &device) {
             check(group % width == 0, "test fixture needs a whole number of native subgroup widths");
             check(actual[i * 5] == float(width), "subgroup sum missed participating lanes");
             check(actual[i * 5 + 1] == float(width * (i / group + 1)), "subgroup sum crossed workgroups");
-            check(actual[i * 5 + 2] == 2 * actual[i * 5 + 1],
-                  "subgroup result snapshot re-executed incorrectly");
+            check(actual[i * 5 + 2] == 2 * actual[i * 5 + 1], "subgroup result snapshot re-executed incorrectly");
             check(actual[i * 5 + 3] == 2 * float(width), "uniform-loop collective state incorrect");
-            check(actual[i * 5 + 4] == 2 * float((width + 1) / 2),
-                  "masked neutral reduction did not reconverge");
+            check(actual[i * 5 + 4] == 2 * float((width + 1) / 2), "masked neutral reduction did not reconverge");
         }
         CommandEncoder rejected;
         const auto partial = rejected.dispatch(pipeline(metadata, output), count - 1, group);
@@ -249,8 +240,7 @@ void native(Device &device) {
     CommandEncoder commands;
     take(commands.dispatch(pipeline(output), group - 1, group));
     take(take(device.submit(std::move(commands))).wait());
-    for (auto size : take(output.download()))
-        check(size > 0, "partial query returned zero subgroup size");
+    for (auto size : take(output.download())) check(size > 0, "partial query returned zero subgroup size");
 }
 } // namespace
 int main(int argc, char **argv) {

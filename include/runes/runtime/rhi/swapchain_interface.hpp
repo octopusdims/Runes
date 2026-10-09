@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/runtime/rhi/command.hpp>
-#include <runes/presentation/surface.hpp>
+#include <runes/runtime/surface.hpp>
 
 namespace runes::detail {
 

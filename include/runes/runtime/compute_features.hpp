@@ -55,8 +55,19 @@ struct AtomicFeatures {
 };
 
 enum class MatrixComponent : std::uint8_t {
-    unknown, float16, float32, float64, sint8, uint8, sint16, uint16,
-    sint32, uint32, sint64, uint64, bfloat16
+    unknown,
+    float16,
+    float32,
+    float64,
+    sint8,
+    uint8,
+    sint16,
+    uint16,
+    sint32,
+    uint32,
+    sint64,
+    uint64,
+    bfloat16
 };
 enum class MatrixScope : std::uint8_t { unknown, subgroup, workgroup };
 
@@ -100,7 +111,7 @@ struct ComputeFeatures {
 namespace detail {
 // Existing custom DeviceImpl classes need no new virtual member or override.
 class ComputeFeaturesExtension final : public DeviceExtension {
-public:
+  public:
     static constexpr std::string_view extension_name = "runes.compute_features";
     ComputeFeatures features;
     explicit ComputeFeaturesExtension(ComputeFeatures value) : features{std::move(value)} {}

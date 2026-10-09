@@ -1,5 +1,5 @@
 #pragma once
-#include <runes/window.hpp>
+#include <runes/gui/window.hpp>
 #include <expected>
 #include <span>
 #include <vector>

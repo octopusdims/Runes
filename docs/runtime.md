@@ -393,7 +393,7 @@ MAILBOX, then IMMEDIATE, then FIFO.
 
 ## Portable windows
 
-`<runes/window.hpp>` exposes only C++ types and `NativeSurface`. A Window creates
+`<runes/gui/window.hpp>` exposes only C++ types and `NativeSurface`. A Window creates
 no graphics context, device or swapchain. Core/Runtime/backend consumers do not
 import Window or GLFW unless they request that component.
 

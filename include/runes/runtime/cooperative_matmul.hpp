@@ -6,13 +6,15 @@
 #include <memory>
 #include <string>
 
-#include <runes/buffer/buffer.hpp>
+#include <runes/runtime/buffer.hpp>
 #include <runes/error.hpp>
 
 namespace runes {
 class Device;
 class CommandEncoder;
-namespace detail { class CooperativeMatmulImpl; }
+namespace detail {
+class CooperativeMatmulImpl;
+}
 
 struct CooperativeMatmulDesc {
     std::uint32_t m{}, n{}, k{};
@@ -31,10 +33,10 @@ struct CooperativeMatmulSelection {
 // This optional operation is not a general fragment type in the scalar DSL.
 class CooperativeMatmulPipeline {
     std::shared_ptr<detail::CooperativeMatmulImpl> _impl;
-public:
+
+  public:
     CooperativeMatmulPipeline() = default;
-    explicit CooperativeMatmulPipeline(std::shared_ptr<detail::CooperativeMatmulImpl> impl)
-        : _impl{std::move(impl)} {}
+    explicit CooperativeMatmulPipeline(std::shared_ptr<detail::CooperativeMatmulImpl> impl) : _impl{std::move(impl)} {}
     [[nodiscard]] bool valid() const noexcept { return bool(_impl); }
     [[nodiscard]] const CooperativeMatmulDesc &descriptor() const;
     [[nodiscard]] const CooperativeMatmulSelection &selection() const;
@@ -43,9 +45,9 @@ public:
     // zero. Inputs may alias each other; output must have distinct storage.
     // Records exactly one retained extension command. No allocation of tensor
     // staging, upload, readback, submission or wait is hidden in this operation.
-    [[nodiscard]] std::expected<void, Error> encode(CommandEncoder &encoder,
-        const Buffer<std::uint32_t> &packed_a, const Buffer<std::uint32_t> &packed_b,
-        const Buffer<float> &output) const;
+    [[nodiscard]] std::expected<void, Error> encode(CommandEncoder &encoder, const Buffer<std::uint32_t> &packed_a,
+                                                    const Buffer<std::uint32_t> &packed_b,
+                                                    const Buffer<float> &output) const;
 };
 
 // Positive dimensions must be divisible by one implemented, natively supported

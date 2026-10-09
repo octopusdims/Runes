@@ -5,14 +5,14 @@ if(TARGET Runes::CPU)
     set_tests_properties(runes.cpu PROPERTIES TIMEOUT 120)
 endif()
 
-if(TARGET Runes::Window)
+if(TARGET Runes::GUI)
     add_executable(runes-window-tests window_tests.cpp)
-    target_link_libraries(runes-window-tests PRIVATE Runes::Window)
+    target_link_libraries(runes-window-tests PRIVATE Runes::GUI)
     add_test(NAME runes.window COMMAND runes-window-tests)
     set_tests_properties(runes.window PROPERTIES TIMEOUT 20)
     if(APPLE)
         add_executable(runes-window-cocoa-tests window_cocoa_tests.mm)
-        target_link_libraries(runes-window-cocoa-tests PRIVATE Runes::Window "-framework AppKit")
+        target_link_libraries(runes-window-cocoa-tests PRIVATE Runes::GUI "-framework AppKit")
         target_compile_options(runes-window-cocoa-tests PRIVATE -fobjc-arc)
         set_target_properties(runes-window-cocoa-tests PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
         add_test(NAME runes.window.cocoa COMMAND runes-window-cocoa-tests)
@@ -388,7 +388,7 @@ add_test(NAME runes.install_consumer
         -DRUNES_CONFIG=$<CONFIG>
         -DRUNES_CTEST=${CMAKE_CTEST_COMMAND}
         -DRUNES_TEST_DOLLAR_SYNTAX=${RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS}
-        -DRUNES_TEST_WINDOW=${RUNES_ENABLE_WINDOW}
+        -DRUNES_TEST_WINDOW=${RUNES_ENABLE_GUI}
         -DRUNES_TEST_CPU=${RUNES_ENABLE_CPU}
         -DRUNES_LLVM_DIR=${LLVM_DIR}
         "-DRUNES_DIAGUIDS_LIBRARY=${RUNES_DIAGUIDS_LIBRARY}"

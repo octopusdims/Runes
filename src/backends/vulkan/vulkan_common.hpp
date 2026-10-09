@@ -17,7 +17,7 @@
 #undef Bool
 #endif
 #include <runes/vulkan.hpp>
-#include <runes/compute/features.hpp>
+#include <runes/runtime/compute_features.hpp>
 #include <runes/codegen/spirv.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <array>
@@ -110,10 +110,9 @@ struct VulkanSampler final : detail::SamplerState {
     void *native_handle() const noexcept override { return reinterpret_cast<void *>(sampler); }
 };
 
-std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> native, std::size_t size,
-                                              bool host = false, VkBufferUsageFlags extra_usage = 0);
-std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native,
-                                                detail::TextureDesc desc);
+std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> native, std::size_t size, bool host = false,
+                                              VkBufferUsageFlags extra_usage = 0);
+std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native, detail::TextureDesc desc);
 
 struct ShaderModule {
     std::shared_ptr<NativeDevice> native;
@@ -122,8 +121,7 @@ struct ShaderModule {
     codegen::SpirvArtifact artifact;
     ~ShaderModule();
 };
-std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native,
-                                            codegen::SpirvArtifact artifact);
+std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact);
 VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind);
 struct VulkanPipeline final : detail::PipelineImpl {
     std::shared_ptr<ShaderModule> shader;
@@ -170,8 +168,7 @@ class VulkanDevice final : public detail::DeviceImpl {
     std::string name() const override { return "Vulkan: " + std::string{native->properties.deviceName}; }
     DeviceCapabilities capabilities() const noexcept override { return native->capabilities; }
     void *native_handle() const noexcept override { return native->device; }
-    std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-    extension(std::string_view name) override;
+    std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override;
     std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override;
     std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override;
     std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter f, detail::AddressMode u,
@@ -179,11 +176,12 @@ class VulkanDevice final : public detail::DeviceImpl {
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
     std::expected<std::shared_ptr<detail::Completion>, Error> create_completion_source() override;
 
-    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-    create_swapchain(NativeSurface surface, SwapchainOptions options) override;
-protected:
+    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
+                                                                                  SwapchainOptions options) override;
+
+  protected:
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> f,
-                                                                        CompileOptions options) override;
+                                                                             CompileOptions options) override;
 };
 
 struct Timeline {
@@ -242,8 +240,7 @@ struct SubmissionContext {
     explicit SubmissionContext(std::shared_ptr<NativeDevice> device) : native{std::move(device)} {}
     void initialize();
     void reset();
-    VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout,
-                                        std::span<const VkDescriptorPoolSize> sizes);
+    VkDescriptorSet allocate_descriptors(VkDescriptorSetLayout layout, std::span<const VkDescriptorPoolSize> sizes);
     ParameterRange allocate_parameters(std::size_t bytes);
     ParameterRange allocate_transfer(std::size_t bytes);
     void flush_parameters();
