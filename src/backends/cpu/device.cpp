@@ -2,6 +2,7 @@
 #include "resource.hpp"
 #include "pipeline.hpp"
 #include "stream.hpp"
+#include "swapchain.hpp"
 #include <runes/cpu.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"
@@ -19,6 +20,9 @@ class Device final : public detail::DeviceImpl {
     std::string name() const override { return "Runes LLVM CPU"; }
     DeviceCapabilities capabilities() const noexcept override {
         DeviceCapabilities result;
+#if defined(_WIN32) || (defined(__unix__) && !defined(__APPLE__))
+        result.presentation = true;
+#endif
 #ifdef RUNES_BACKEND_RAYTRACING
         result.ray_tracing = true;
 #endif
@@ -51,6 +55,11 @@ class Device final : public detail::DeviceImpl {
     }
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
         return std::make_shared<Stream>(device_id(), _pool);
+    }
+    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
+                                                                                  SwapchainOptions options) override {
+        if (!capabilities().presentation) return detail::DeviceImpl::create_swapchain(std::move(surface), options);
+        return make_swapchain(shared_from_this(), std::move(surface), options);
     }
 
   protected:

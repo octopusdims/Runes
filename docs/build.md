@@ -315,21 +315,26 @@ Use `VK_LAYER_PATH` when the layer is not installed in a default search location
 Native GPU/window tests require a suitable device and desktop session.
 CTest return code 77 reports unavailable hardware as a skip, not a pass.
 
-### Window validation
+### GUI validation
 
 `runes.window` covers shared lifetime, surfaces, sizes, moves, hidden windows and
 thread constraints. On macOS `runes.window.cocoa` adds backing pixels,
 minimize/restore, close, posted Escape and application Quit. The install suite
-checks a Window-only consumer, presentation with installed native backends, and
+checks a GUI-only consumer, presentation with installed native backends, and
 Core/Interpreter with GLFW discovery disabled.
 Native tests require a desktop session. On Linux run `runes-window-tests x11`
 and `runes-window-tests wayland` in the corresponding sessions.
-Software presentation checks verify bilinear scaling, row padding, borrowed
-input lifetime, retained resize frames and native GDI/X11 pixel readback.
+Software presentation checks verify bilinear scaling, row padding, frame ownership,
+retained resize frames and native GDI/X11 pixel readback. `runes.gui.presenter`
+covers frame capacity, ordered worker handoffs, painting errors and UI cleanup.
+`runes.cpu.presentation` runs without GUI and checks texture consumption, reuse,
+quantization, handoff errors and closed targets. `runes.cpu.window` adds native
+CPU Swapchain integration, initial Wayland mapping and retained resize frames.
 To validate Linux without a GPU, install Xvfb and Weston and run:
 
 ```sh
 python3 tests/software_window_linux.py --window-test build/tests/runes-window-tests \
+  --cpu-test build/tests/runes-cpu-window-tests \
   --log-directory out/software-window
 ```
 

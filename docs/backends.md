@@ -12,7 +12,7 @@
 | Partial threadgroups without nested barriers | Active lanes | Device dependent | Barrier-separated active-lane segments | Barrier-separated active-lane segments |
 | Uniform nested barriers | Per-lane continuation | Native MSL control flow | Native SPIR-V control flow | Resumable native entry |
 | Raster execution | Unsupported | Optional Graphics module | Optional Graphics module, dynamic rendering | Unsupported |
-| Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime | Unsupported |
+| Native presentation | Unsupported | Cocoa through Runtime | Win32, Xlib, Wayland through Runtime | Windows/Linux software frames through Runtime and GUI |
 | GPU timestamps | Absent | Optional command-buffer timing | Optional command-buffer timing | Absent |
 
 `DeviceCapabilities` is authoritative for group/shared-memory limits and
@@ -123,6 +123,13 @@ Larger arrays and all state that survives barriers use worker scratch.
 Streams retain command resources until completion and honor
 explicit dependencies. Dispatches from concurrent streams share the pool and
 are scheduled one dispatch at a time.
+
+`device`, `resource`, `pipeline`, `stream` and `command_queue` own device creation,
+host storage, captured compilation/dispatch, submission and ordered execution.
+`swapchain` consumes display textures into owned frames using Runtime's
+`PresentationTarget`. GUI owns scaling and native drawing on the window thread;
+the CPU backend has no GLFW, GDI, X11 or Wayland library dependency. See the
+[software presentation contract](runtime.md#portable-windows).
 
 Debug builds also diagnose integer division by zero, signed division/remainder
 overflow, float-to-integer conversions outside the target range, and non-finite

@@ -3,7 +3,8 @@
 #include "resource.hpp"
 #include <cstring>
 namespace runes::cpu::internal {
-std::expected<void, Error> execute(const detail::RecordedCommand &recorded, ThreadPool &pool) {
+namespace {
+std::expected<void, Error> execute(const detail::RecordedCommand &recorded, ThreadPool &pool, DeviceId device) {
     return std::visit(
         [&](const auto &command) -> std::expected<void, Error> {
             using T = std::decay_t<decltype(command)>;
@@ -40,16 +41,19 @@ std::expected<void, Error> execute(const detail::RecordedCommand &recorded, Thre
                 std::scoped_lock lock{command.source->mutex};
                 if (!command.result->bytes.empty())
                     std::memcpy(command.result->bytes.data(), source.data() + offset, command.result->bytes.size());
-            } else
+            } else if constexpr (std::same_as<T, std::shared_ptr<detail::ExtensionCommand>>)
+                return command->encode({.backend = detail::BackendKind::cpu, .device_id = device});
+            else
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
                                              .message = "CPU backend does not support native extension commands"});
             return {};
         },
         recorded);
 }
+} // namespace
 
 CommandQueue::CommandQueue(DeviceId device, std::shared_ptr<ThreadPool> pool)
-    : _device(device), _worker([queue = _queue, pool = std::move(pool)] {
+    : _device(device), _worker([queue = _queue, pool = std::move(pool), device] {
           for (;;) {
               Work work;
               {
@@ -67,12 +71,15 @@ CommandQueue::CommandQueue(DeviceId device, std::shared_ptr<ThreadPool> pool)
                   }
                   if (result)
                       for (const auto &command : work.commands.commands) {
-                          result = execute(command, *pool);
+                          result = execute(command, *pool, device);
                           if (!result) break;
                       }
               } catch (const std::exception &error) {
                   result = std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
               }
+              // Release reservations even when a dependency or command failed,
+              // before publishing completion to callers that may reserve again.
+              work.commands = {};
               work.completion->finish(std::move(result));
           }
       }) {}

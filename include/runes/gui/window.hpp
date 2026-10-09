@@ -3,9 +3,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <span>
-#include <expected>
-#include <runes/error.hpp>
 #include <runes/runtime/surface.hpp>
 
 namespace runes {
@@ -48,13 +45,6 @@ class Window {
     [[nodiscard]] WindowSize framebuffer_size() const;
     [[nodiscard]] bool should_close() const;
     [[nodiscard]] bool key_pressed(WindowKey key) const;
-    // Synchronous software presentation, independent of a Device or graphics
-    // API. Input is borrowed, top-down opaque RGBA8; stride 0 means width*4.
-    // Bilinear scaling targets framebuffer pixels. The last presented frame
-    // is retained for resize/expose repaint. Hidden/minimized windows and
-    // exhausted Wayland buffers return false without waiting for a drawable.
-    [[nodiscard]] std::expected<bool, Error> present_rgba8(std::span<const std::uint8_t>, WindowSize source,
-                                                           std::size_t stride = 0);
     void request_close(); // Marks a request; destruction remains explicit.
     void resize(WindowSize size);
     void minimize();

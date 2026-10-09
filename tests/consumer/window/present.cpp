@@ -1,6 +1,8 @@
 #include <runes/gui/window.hpp>
-#ifdef RUNES_WINDOW_Metal
+#ifdef RUNES_GUI_Metal
 #include <runes/metal.hpp>
+#elif defined(RUNES_GUI_CPU)
+#include <runes/cpu.hpp>
 #else
 #include <runes/vulkan.hpp>
 #endif
@@ -19,13 +21,16 @@ int main() {
     try {
         using namespace runes;
         Window window{{.title = "Installed Runes presentation", .size = {96, 64}}};
-#ifdef RUNES_WINDOW_Metal
+#ifdef RUNES_GUI_Metal
         auto device = checked(metal::create_device());
+#elif defined(RUNES_GUI_CPU)
+        auto device = checked(cpu::create_device({.worker_threads = 2}));
 #else
         auto device = checked(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
 #endif
         auto stream = checked(device.create_stream());
         auto swapchain = checked(device.create_swapchain(window.surface(), {.width = 96, .height = 64}));
+        Window::poll_events(); // Paint the initial CPU frame before acquiring on Wayland.
         auto image = device.create_texture2d<float4>(16, 16);
         std::vector<float4> pixels(256, float4{0.2f, 0.4f, 0.8f, 1.f});
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);

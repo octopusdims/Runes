@@ -395,7 +395,7 @@ MAILBOX, then IMMEDIATE, then FIFO.
 
 `<runes/gui/window.hpp>` exposes only C++ types and `NativeSurface`. A Window creates
 no graphics context, device or swapchain. Core/Runtime/backend consumers do not
-import Window or GLFW unless they request that component.
+import GUI or GLFW unless they request that component.
 
 ```cpp
 runes::Window window{{.title = "Preview", .size = {640, 480}}};
@@ -413,17 +413,27 @@ Pass `window.surface()` to `Device::create_swapchain`. The application decides
 how Escape and close requests affect rendering and file output. On macOS, GLFW
 turns application Quit into close requests and returns control to the caller.
 
-On Windows and Linux, `window.present_rgba8(bytes, source_size, stride_bytes)`
-displays top-down opaque RGBA8 bytes without a Device or graphics context.
-The default stride is `source_size.width * 4`; nonzero strides may include row
-padding. Pixel-centre bilinear scaling targets drawable framebuffer pixels.
-The call borrows input bytes until it returns and retains the last successful
-frame for resize and expose redraws during `poll_events()`.
-It returns false when closed, hidden, minimized or all three Wayland shared-memory
-buffers are busy; poll events and retry a later complete frame. Other presentation
-failures return Error. Zero dimensions, short storage and invalid strides throw
-`invalid_argument`. The implementation uses Win32 GDI, X11 images or native
-Wayland `wl_shm`; macOS software presentation is unsupported.
+On Windows and Linux, CPU swapchains use the same `CommandEncoder::present`
+path as GPU swapchains. `NativeSurface` carries an optional Runtime RHI
+`PresentationTarget` implemented by GUI. CPU links no native window libraries;
+GUI can be built without LLVM. A custom window adapter may supply its own target.
+
+The CPU stream consumes the RGBA32F display texture in command order, quantizes
+it to an independently owned opaque RGBA8 frame and hands it to GUI. Exposure,
+tone mapping and sRGB conversion belong to the caller's display conversion.
+Submission completion means the texture has been consumed and the frame handed
+off; it does not wait for UI drawing. `Window::poll_events()` performs bilinear
+scaling and native GDI, X11 or Wayland `wl_shm` painting, retaining the last
+successful frame for resize/expose redraws. Creating a software presentation
+target schedules an initial black frame so Wayland can map before compilation.
+
+Reservations, queued frames and the retained frame share `buffer_count` capacity.
+Closed, hidden, minimized or full targets return no reservation, so `present`
+returns false. An abandoned encoder releases its reservation. Closing cancels
+queued and late frames and destroys native presentation state on the UI thread
+before the window. Compute and handoff errors reach Submission; native painting
+errors are reported by event polling. macOS CPU presentation remains unsupported;
+`native_graphics` and `gpu_timing` remain disabled and `vsync` is a best-effort hint.
 
 ### Window contract
 
@@ -459,7 +469,7 @@ This component owns GLFW initialization and termination. Applications already
 managing GLFW or another GUI toolkit should retain their own windows and pass
 `NativeSurface` directly to Runtime instead of mixing global GLFW ownership.
 
-See [build and component setup](build.md#window-component).
+See [build and component setup](build.md#gui-component).
 
 ## Errors and diagnostics
 

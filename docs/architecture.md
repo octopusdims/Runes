@@ -19,10 +19,11 @@ component list, including optional extensions, is in [the build manual](build.md
 | --- | --- | --- |
 | Core / DSL | Types, function recording, common inlining, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `include/runes/ir/recorded_function.hpp`, `src/dsl/builder.cpp`, `src/ir` |
 | Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
+| GUI | Native windows, events, bounded frame handoff, scaling and native software painting | `include/runes/gui`, `src/gui` |
 | CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
 | CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp`, `src/codegen/spirv_*.cpp` |
 | Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter`, `src/execution` |
-| CPU | LLVM IR lowering, host JIT, object cache and worker pool | `src/backends/cpu` |
+| CPU | Device, storage, compilation, pipeline dispatch, ordered command queues and Runtime presentation handoff | `src/backends/cpu` |
 | Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
 | Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
 | GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp`, `src/graphics/raster_msl.cpp` |
@@ -55,6 +56,8 @@ graph TD
     Vulkan --> CodegenSPIRV
     CPU --> Runtime
     CPU --> LLVM
+    GUI --> Runtime
+    GUI --> GLFW
     Interpreter --> Runtime
     Runtime --> Core
     CodegenMSL --> Core

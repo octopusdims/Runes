@@ -28,6 +28,20 @@ template <typename Predicate> void until(Predicate predicate, const char *messag
     }
     check(predicate(), message);
 }
+bool handoff(runes::Window &window, std::span<const std::uint8_t> pixels, runes::WindowSize size) {
+    auto target = window.surface().presentation;
+    if (target->closed()) return false;
+    const auto configured = target->configure({size.width, size.height, false, 3});
+    if (!configured) throw std::runtime_error(configured.error().describe());
+    auto reserved = target->reserve({size.width, size.height});
+    if (!reserved) throw std::runtime_error(reserved.error().describe());
+    if (!*reserved) return false;
+    (*reserved)->pixels.assign(pixels.begin(), pixels.end());
+    const auto queued = target->enqueue(*reserved);
+    if (!queued) throw std::invalid_argument(queued.error().describe());
+    runes::Window::poll_events();
+    return true;
+}
 void software_scaling() {
     const std::array<std::uint8_t, 24> pixels{255, 0, 0,   0, 0,   255, 0,   0, 99, 99, 99, 99,
                                               0,   0, 255, 0, 255, 255, 255, 0, 99, 99, 99, 99};
@@ -106,17 +120,11 @@ int main(int argc, char **argv) {
                 rgba[i + 1] = 64;
                 rgba[i + 2] = 16;
             }
-            until(
-                [&] {
-                    const auto presented = survivor->present_rgba8(rgba, {16, 12});
-                    if (!presented) throw std::runtime_error(presented.error().describe());
-                    return *presented;
-                },
-                "software frame was not presented");
+            until([&] { return handoff(*survivor, rgba, {16, 12}); }, "software frame was not presented");
             software_color(*survivor);
             rejected = false;
             try {
-                (void)survivor->present_rgba8(std::span<const std::uint8_t>{rgba}.first(8), {16, 12});
+                (void)handoff(*survivor, std::span<const std::uint8_t>{rgba}.first(8), {16, 12});
             } catch (const std::invalid_argument &) {
                 rejected = true;
             }
@@ -137,7 +145,7 @@ int main(int argc, char **argv) {
             first.request_close();
             check(first.should_close() && first.framebuffer_size() == WindowSize{}, "close request not observed");
 #ifndef __APPLE__
-            check(first.present_rgba8(rgba, {16, 12}) == false, "closed window accepted a software frame");
+            check(handoff(first, rgba, {16, 12}) == false, "closed window accepted a software frame");
 #endif
             check(!survivor->should_close(), "closing one window closed another");
         }
@@ -157,7 +165,7 @@ int main(int argc, char **argv) {
             check(hidden.framebuffer_size() == WindowSize{}, "hidden window was drawable");
 #ifndef __APPLE__
             const std::array<std::uint8_t, 4> pixel{0, 0, 255, 255};
-            check(hidden.present_rgba8(pixel, {1, 1}) == false, "hidden window accepted a software frame");
+            check(handoff(hidden, pixel, {1, 1}) == false, "hidden window accepted a software frame");
 #endif
             check(!hidden.should_close(), "hidden window reported closed");
         }

@@ -25,6 +25,7 @@ def stop(process):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window-test", type=Path, required=True)
+    parser.add_argument("--cpu-test", type=Path)
     parser.add_argument("--log-directory", type=Path, required=True)
     args = parser.parse_args()
     for program in ("Xvfb", "weston"):
@@ -57,6 +58,8 @@ def main():
                 raise RuntimeError("Xvfb did not report a valid display number")
             environment["DISPLAY"] = ":" + display
             subprocess.run([str(args.window_test.resolve()), "x11"], env=environment, check=True, timeout=30)
+            if args.cpu_test:
+                subprocess.run([str(args.cpu_test.resolve()), "x11"], env=environment, check=True, timeout=30)
             with (args.log_directory / "weston.log").open("w") as log:
                 weston = subprocess.Popen(
                     ["weston", "--backend=x11-backend.so", "--use-pixman", "--no-config",
@@ -69,6 +72,8 @@ def main():
                     raise RuntimeError("software Weston did not create its Wayland socket; inspect weston.log")
                 time.sleep(0.05)
             subprocess.run([str(args.window_test.resolve()), "wayland"], env=environment, check=True, timeout=30)
+            if args.cpu_test:
+                subprocess.run([str(args.cpu_test.resolve()), "wayland"], env=environment, check=True, timeout=30)
         finally:
             if writer is not None:
                 os.close(writer)
