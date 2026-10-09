@@ -61,6 +61,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         });
         auto detected = llvm::orc::JITTargetMachineBuilder::detectHost();
         if (!detected) throw std::runtime_error(llvm_message(detected.takeError()));
+        detected->setCodeGenOptLevel(llvm::CodeGenOptLevel::Aggressive);
         // Entries execute one DSL lane at a time. Avoid AVX-512 mask-register
         // traffic for scalar selects and bounds checks; keep other host features.
         if (detected->getTargetTriple().isX86()) {
@@ -131,9 +132,9 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
 #endif
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi=4;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
-            << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ',' << options.initial_threadgroup.y
-            << ',' << options.initial_threadgroup.z << ';';
+        key << "runes-cpu-abi=4;opt=" << options.optimize_ir << ";O3;codegen=3;" << LLVM_VERSION_STRING << ';'
+            << target_identity << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ','
+            << options.initial_threadgroup.y << ',' << options.initial_threadgroup.z << ';';
         module->print(key, nullptr);
         module->setModuleIdentifier(digest(fingerprint));
         if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);

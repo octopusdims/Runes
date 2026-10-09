@@ -1,5 +1,6 @@
 #include "artifact_snapshot.hpp"
 #include "../src/backends/cpu/compiler.hpp"
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -435,6 +436,39 @@ void snapshot_lowering() {
     }
 }
 
+void strict_math(Device &device) {
+    const auto tiny = std::numeric_limits<float>::denorm_min();
+    const auto infinity = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    const auto maximum = std::numeric_limits<float>::max();
+    const std::array values{float3{0.f, -0.f, 0.f},         float3{-0.f, -0.f, -0.f},
+                            float3{tiny, -tiny, tiny},      float3{infinity, infinity, 0.f},
+                            float3{-1.f, nan, 1.f},         float3{0x1.000002p0f, 0x1.000002p0f, -0x1.000004p0f},
+                            float3{maximum, 2.f, -maximum}, float3{1.234f, .999f, -1.f}};
+    const auto input = check(device.create_buffer<float3>(std::span{values}));
+    auto output = device.create_buffer<float3>(values.size());
+    Kernel1D kernel = [](BufferRead<float3> input, BufferWrite<float3> output) {
+        const auto i = dispatch_id().x;
+        const auto value = input.read(i);
+        const auto x = extract<0>(value), y = extract<1>(value), z = extract<2>(value);
+        output.write(i, make_float3(sqrt(x), floor(y), fma(x, y, z)));
+    };
+    const auto pipeline = check(device.compile(kernel, {.fast_math = false}));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size())));
+    check(check(device.submit(std::move(commands))).wait());
+    const auto actual = check(output.download());
+    for (unsigned i = 0; i < values.size(); ++i) {
+        const auto &v = values[i];
+        const float3 expected{std::sqrt(v[0]), std::floor(v[1]), std::fma(v[0], v[1], v[2])};
+        for (unsigned lane = 0; lane < 3; ++lane)
+            require(std::isnan(expected[lane])
+                        ? std::isnan(actual[i][lane])
+                        : std::bit_cast<std::uint32_t>(actual[i][lane]) == std::bit_cast<std::uint32_t>(expected[lane]),
+                    "strict CPU math changed signed zero, subnormal or fused rounding");
+    }
+}
+
 int main() {
     try {
         snapshot_lowering();
@@ -455,6 +489,7 @@ int main() {
         numeric_casts<std::int32_t>(cpu, {-2147483648.f, -1.75f, 0.f, 2147483520.f},
                                     {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
         numeric_division(cpu);
+        strict_math(cpu);
         loop_budget(cpu);
         captured_padding();
         auto output = cpu.create_buffer<std::uint32_t>(65);

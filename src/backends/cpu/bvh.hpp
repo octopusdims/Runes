@@ -156,6 +156,16 @@ struct Tree {
     template <bool simd = true, typename Visit>
     bool traverse(const Vec &origin, const Vec &direction, float tmin, float &limit, Visit &&visit) const {
         if (nodes.empty()) return false;
+#ifdef RUNES_CPU_BVH_SSE2
+        std::array<float, 3> reciprocal{};
+        std::array<bool, 3> finite_reciprocal{};
+        if constexpr (simd)
+            for (unsigned a = 0; a < 3; ++a)
+                if (direction[a] != 0.f) {
+                    reciprocal[a] = 1.f / direction[a];
+                    finite_reciprocal[a] = std::isfinite(reciprocal[a]);
+                }
+#endif
         struct Entry {
             std::uint32_t node;
             std::uint32_t count;
@@ -185,12 +195,11 @@ struct Tree {
                     if (direction[a] == 0.f)
                         valid = _mm_and_ps(valid, _mm_and_ps(_mm_cmple_ps(minimum, o), _mm_cmple_ps(o, maximum)));
                     else {
-                        const auto reciprocal = 1.f / direction[a];
-                        const auto inv = _mm_set1_ps(reciprocal), d = _mm_set1_ps(direction[a]);
-                        const auto x = std::isfinite(reciprocal) ? _mm_mul_ps(_mm_sub_ps(minimum, o), inv)
-                                                                 : _mm_div_ps(_mm_sub_ps(minimum, o), d);
-                        const auto y = std::isfinite(reciprocal) ? _mm_mul_ps(_mm_sub_ps(maximum, o), inv)
-                                                                 : _mm_div_ps(_mm_sub_ps(maximum, o), d);
+                        const auto inv = _mm_set1_ps(reciprocal[a]), d = _mm_set1_ps(direction[a]);
+                        const auto x = finite_reciprocal[a] ? _mm_mul_ps(_mm_sub_ps(minimum, o), inv)
+                                                            : _mm_div_ps(_mm_sub_ps(minimum, o), d);
+                        const auto y = finite_reciprocal[a] ? _mm_mul_ps(_mm_sub_ps(maximum, o), inv)
+                                                            : _mm_div_ps(_mm_sub_ps(maximum, o), d);
                         lo = _mm_max_ps(lo, _mm_min_ps(x, y));
                         hi = _mm_min_ps(hi, _mm_max_ps(x, y));
                     }

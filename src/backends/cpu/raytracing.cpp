@@ -188,19 +188,29 @@ template <bool simd> Hit trace(const Acceleration &accel, const float *ray, std:
     if (!(ray[3] >= 0.f && ray[7] >= ray[3]) || !std::isfinite(ray[3]) || std::isnan(ray[7])) return hit;
     for (unsigned a = 0; a < 3; ++a)
         if (!std::isfinite(o[a]) || !std::isfinite(d[a])) return hit;
+    const auto visit_instance = [&](std::uint32_t id) {
+        const auto &instance = accel.instances[id];
+        if (!(instance.mask & mask & 255u)) return false;
+        Hit local{.t = hit.t};
+        trace_mesh<simd>(*instance.mesh, transform(instance.inverse, o, true), transform(instance.inverse, d, false),
+                         ray[3], local, any_hit);
+        if (local.hit) {
+            hit = local;
+            hit.instance = id;
+            return any_hit;
+        }
+        return false;
+    };
+    // A singleton TLAS has no instance choice to prune. Its BLAS still applies
+    // the full interval test after the same affine ray transformation.
+    if (accel.instances.size() == 1) {
+        visit_instance(0);
+        return hit;
+    }
     accel.tree.traverse<simd>(o, d, ray[3], hit.t, [&](std::uint32_t first, std::uint32_t count) {
         for (std::uint32_t i = first; i < first + count; ++i) {
             const auto id = accel.tree.order[i];
-            const auto &instance = accel.instances[id];
-            if (!(instance.mask & mask & 255u)) continue;
-            Hit local{.t = hit.t};
-            trace_mesh<simd>(*instance.mesh, transform(instance.inverse, o, true),
-                             transform(instance.inverse, d, false), ray[3], local, any_hit);
-            if (local.hit) {
-                hit = local;
-                hit.instance = id;
-                if (any_hit) return true;
-            }
+            if (visit_instance(id)) return true;
         }
         return false;
     });

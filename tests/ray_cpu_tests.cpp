@@ -36,6 +36,56 @@ void near_origin_interval() {
                 }
 }
 
+void singleton_accel() {
+    using namespace runes;
+    using namespace runes::tests::ray;
+    auto device = require(cpu::create_device({.worker_threads = 1}));
+    auto rt = require(raytracing::create_device(device));
+    const std::array vertices{float3{-1, -1, 0}, float3{1, -1, 0}, float3{1, 1, 0}, float3{-1, 1, 0}};
+    const std::array indices{0u, 1u, 2u, 0u, 2u, 3u};
+    const auto mesh = require(rt.create_mesh(
+        require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input)),
+        require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input))));
+    raytracing::Instance instance{.mesh = mesh, .mask = 2u};
+    instance.object_to_world.columns[0][0] = 2.f;
+    instance.object_to_world.columns[1][1] = 3.f;
+    instance.object_to_world.columns[2][2] = 4.f;
+    instance.object_to_world.columns[3] = float4{1, -2, 5, 1};
+    const std::array one{instance};
+    auto masked = instance;
+    masked.mask = 0;
+    const std::array two{instance, masked};
+    const auto singleton = require(rt.create_accel(one)), general = require(rt.create_accel(two));
+    void *single_native = cpu::internal::acceleration_binding(*singleton.state());
+    void *general_native = cpu::internal::acceleration_binding(*general.state());
+    cpu::internal::Invocation single_invocation{}, general_invocation{};
+    single_invocation.buffers = &single_native;
+    general_invocation.buffers = &general_native;
+    const auto tiny = std::numeric_limits<float>::denorm_min();
+    const std::array<std::array<float, 8>, 9> rays{{
+        {1, -2, 9, 0, 0, 0, -2, 10},
+        {1, -2, 9, 2, -tiny, tiny, -2, 2},
+        {1, -2, 5, 0, -0.f, 0, -1, 1},
+        {10, -2, 9, 0, tiny, 0, -2, 10},
+        {1, -2, 9, 0, 0, 0, -2, 1},
+        {1, -2, 1, 0, 0, 0, -2, 10},
+        {1, -2, 9, 3, 0, 0, -2, 2},
+        {1, -2, 9, 0, 0, 0, -2, INFINITY},
+        {1, -2, 9, 0, INFINITY, 0, -2, 10},
+    }};
+    const std::array expected{true, true, true, false, false, false, false, true, false};
+    for (unsigned i = 0; i < rays.size(); ++i)
+        for (const auto mask : {0u, 1u, 2u, 3u, 255u, 256u, UINT32_MAX})
+            for (const auto any_hit : {0u, 1u}) {
+                std::array<std::uint32_t, 6> direct{}, traversed{}, scalar{};
+                cpu::internal::trace_ray(&single_invocation, 0, rays[i].data(), mask, any_hit, direct.data());
+                cpu::internal::trace_ray(&general_invocation, 0, rays[i].data(), mask, any_hit, traversed.data());
+                cpu::internal::trace_ray_reference(&single_invocation, 0, rays[i].data(), mask, any_hit, scalar.data());
+                check(direct == traversed && direct == scalar, "singleton and general affine traversal differ");
+                check(bool(direct[0]) == (expected[i] && (mask & 2u)), "singleton interval or mask changed hit");
+            }
+}
+
 void randomized_mesh() {
     using namespace runes;
     using namespace runes::tests::ray;
@@ -126,6 +176,7 @@ int main() {
     if (result) return result;
     try {
         near_origin_interval();
+        singleton_accel();
         randomized_mesh();
         return 0;
     } catch (const std::exception &e) {

@@ -99,6 +99,9 @@ reads/writes/sampling are supported. Graphics remains unsupported.
 On x86, the JIT disables AVX-512 foundation and vector-length extensions to avoid
 mask-register traffic in scalar lane execution. Other detected host features
 remain available; the selected features are part of the object-cache key.
+Native code generation uses the aggressive optimization level. Square root,
+floor and fused multiply-add use LLVM's IEEE operations; bounds and loop-budget
+failure exits are cold branches and retain their checks.
 With `RUNES_ENABLE_RAYTRACING=ON`, the CPU device also provides immutable
 triangle BLAS and affine-instance TLAS resources. The software backend uses
 binned SAH construction, near-first four-wide BVH traversal and triangle packets, with SSE2 on x86-64 and

@@ -187,7 +187,8 @@ struct Lowering {
     void guard(llvm::Value *valid, unsigned status = 1) {
         auto *ok = llvm::BasicBlock::Create(context, "valid", function);
         auto *bad = llvm::BasicBlock::Create(context, "invalid", function);
-        b.CreateCondBr(valid, ok, bad);
+        // Invalid bindings and exhausted loop budgets are exceptional exits.
+        b.CreateCondBr(valid, ok, bad, llvm::MDBuilder(context).createBranchWeights(4096, 1));
         b.SetInsertPoint(bad);
         b.CreateStore(b.getInt32(status), pointer_field(offsetof(Invocation, status)));
         b.CreateRetVoid();
@@ -489,6 +490,17 @@ struct Lowering {
                 } else {
                     Values arguments;
                     for (const auto &a : args) arguments.push_back(a[lane]);
+                    // These LLVM operations retain IEEE rounding without an
+                    // external libm call or permission to reassociate arithmetic.
+                    const auto native = n.intrinsic == ir::IntrinsicOp::sqrt    ? llvm::Intrinsic::sqrt
+                                        : n.intrinsic == ir::IntrinsicOp::floor ? llvm::Intrinsic::floor
+                                        : n.intrinsic == ir::IntrinsicOp::fma   ? llvm::Intrinsic::fma
+                                                                                : llvm::Intrinsic::not_intrinsic;
+                    if (native != llvm::Intrinsic::not_intrinsic) {
+                        auto *math = llvm::Intrinsic::getOrInsertDeclaration(&module, native, {b.getFloatTy()});
+                        result.push_back(b.CreateCall(math, arguments));
+                        continue;
+                    }
                     std::vector<llvm::Type *> types(arguments.size(), b.getFloatTy());
                     auto callee = module.getOrInsertFunction(names[static_cast<unsigned>(n.intrinsic)],
                                                              llvm::FunctionType::get(b.getFloatTy(), types, false));
