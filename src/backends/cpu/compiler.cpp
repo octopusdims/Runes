@@ -125,7 +125,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
 #endif
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi=3;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
+        key << "runes-cpu-abi=4;opt=" << options.optimize_ir << ";O3;" << LLVM_VERSION_STRING << ';' << target_identity
             << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ',' << options.initial_threadgroup.y
             << ',' << options.initial_threadgroup.z << ';';
         module->print(key, nullptr);

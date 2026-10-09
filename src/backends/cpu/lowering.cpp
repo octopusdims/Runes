@@ -65,8 +65,27 @@ struct Lowering {
           frozen_buffers(s.parameters.size()), frozen_globals(s.parameters.size()), frozen_words(s.parameters.size()),
           entry_prefix(prefix) {
         for (const auto &buffer : frozen) {
-            const llvm::ArrayRef<std::uint8_t> bytes{reinterpret_cast<const std::uint8_t *>(buffer.bytes.data()),
-                                                     buffer.bytes.size()};
+            const auto type = source.parameters.at(buffer.binding).element_type;
+            auto normalized = buffer.bytes;
+            // Host vector/matrix padding is not shader data. Canonicalize only
+            // the emitted constants; dispatch still guards the original bytes.
+            // Otherwise identical captures get different cache keys between
+            // processes when their padding contains allocator debris.
+            for (std::size_t i = 0; i < buffer.count; ++i) {
+                for (unsigned col = 0; col < type.columns; ++col)
+                    for (unsigned row = type.lanes; row < type.column_stride(); ++row) {
+                        const auto offset = (col * type.column_stride() + row) * sizeof(std::uint32_t);
+                        if (offset + sizeof(std::uint32_t) <= buffer.stride)
+                            std::fill_n(normalized.data() + i * buffer.stride + offset, sizeof(std::uint32_t),
+                                        std::byte{});
+                    }
+                const auto used =
+                    std::min<std::size_t>(type.storage_scalar_count() * sizeof(std::uint32_t), buffer.stride);
+                std::fill(normalized.begin() + i * buffer.stride + used, normalized.begin() + (i + 1) * buffer.stride,
+                          std::byte{});
+            }
+            const llvm::ArrayRef<std::uint8_t> bytes{reinterpret_cast<const std::uint8_t *>(normalized.data()),
+                                                     normalized.size()};
             auto *value = llvm::ConstantDataArray::get(context, bytes);
             auto *global = new llvm::GlobalVariable(module, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
                                                     value, "runes_cpu_capture_" + std::to_string(buffer.binding));
@@ -74,7 +93,6 @@ struct Lowering {
             global->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
             frozen_buffers.at(buffer.binding) = &buffer;
             frozen_globals.at(buffer.binding) = global;
-            const auto type = source.parameters.at(buffer.binding).element_type;
             auto &words = frozen_words.at(buffer.binding);
             for (unsigned col = 0; col < type.columns; ++col)
                 for (unsigned row = 0; row < type.lanes; ++row) {

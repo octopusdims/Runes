@@ -126,22 +126,22 @@ void aliased_resources(Device &device) {
     }
 }
 
-void captured_resources(Device &device) {
-    auto input = device.create_buffer<std::uint32_t>(65);
-    auto output = device.create_buffer<std::uint32_t>(65);
+void captured_resources(Device &device, unsigned count) {
+    auto input = device.create_buffer<std::uint32_t>(count);
+    auto output = device.create_buffer<std::uint32_t>(count);
     auto increment = device.create_uniform(3u);
-    check(input.upload(std::vector<std::uint32_t>(65, 7u)));
+    check(input.upload(std::vector<std::uint32_t>(count, 7u)));
     Kernel1D kernel = [input, increment](BufferWrite<std::uint32_t> out) {
         const auto id = dispatch_id().x;
         out.write(id, id);
         for_(4u, [&](UInt i) { out.write(id, input->read(id) + increment->value() + i); });
     };
     auto pipeline = check(device.compile(kernel));
-    require(pipeline.generated_source().find("runes_cpu_specialized_") != std::string::npos,
-            "read-only buffer capture did not produce a guarded specialized entry");
+    require((pipeline.generated_source().find("runes_cpu_specialized_") != std::string::npos) == (count <= 16384),
+            "read-only buffer capture did not respect the bounded specialization budget");
     auto run = [&](const Buffer<std::uint32_t> &out, bool aliased, unsigned value, unsigned scale) {
         CommandEncoder commands;
-        check(commands.dispatch(pipeline(out), 65u, 32u));
+        check(commands.dispatch(pipeline(out), count, 32u));
         check(check(device.submit(std::move(commands))).wait());
         const auto actual = check(out.download());
         for (unsigned i = 0; i < actual.size(); ++i)
@@ -150,17 +150,17 @@ void captured_resources(Device &device) {
     };
     run(output, false, 7u, 3u);
     run(input, true, 7u, 3u);
-    check(input.upload(std::vector<std::uint32_t>(65, 9u)));
+    check(input.upload(std::vector<std::uint32_t>(count, 9u)));
     check(increment.update(5u));
     run(output, false, 9u, 5u);
     pipeline = check(device.compile(kernel));
     run(output, false, 9u, 5u);
     run(input, true, 9u, 5u);
-    check(input.upload(std::vector<std::uint32_t>(65, 9u)));
+    check(input.upload(std::vector<std::uint32_t>(count, 9u)));
     run(output, false, 9u, 5u);
-    auto oversized = device.create_buffer<std::uint32_t>(66);
+    auto oversized = device.create_buffer<std::uint32_t>(count + 1u);
     CommandEncoder invalid;
-    check(invalid.dispatch(pipeline(oversized), 66u, 32u));
+    check(invalid.dispatch(pipeline(oversized), count + 1u, 32u));
     const auto failed = check(device.submit(std::move(invalid))).wait();
     require(!failed && failed.error().code == ErrorCode::out_of_bounds,
             "CPU frozen capture omitted its dynamic index bounds check");
@@ -323,6 +323,88 @@ void numeric_division(Device &device) {
 #endif
 }
 
+void loop_budget(Device &device) {
+    for (const auto used : {0u, 999968u, 999976u}) {
+        auto output = device.create_buffer<std::uint32_t>(2);
+        check(output.upload(std::vector<std::uint32_t>(2, 0u)));
+        Kernel1D kernel = [used](BufferWrite<std::uint32_t> out) {
+            for_(used, [](UInt) {});
+            for_(32u, [&](UInt i) {
+                if_(i == 4u, [&] { continue_(); });
+                out.write(0u, i + 1u);
+            });
+            out.write(1u, 99u);
+        };
+        auto pipeline = check(device.compile(kernel));
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(output), 1u));
+        const auto status = check(device.submit(std::move(commands))).wait();
+        const bool fits = used <= 999968u;
+        require(bool(status) == fits, "CPU fixed loop changed the iteration budget boundary");
+        if (!fits)
+            require(status.error().code == ErrorCode::execution_failed,
+                    "CPU fixed loop reported the wrong budget failure");
+        require(check(output.download()) == std::vector<std::uint32_t>{fits ? 32u : 24u, fits ? 99u : 0u},
+                "CPU budget failure changed the completed prefix or skipped a continue");
+    }
+    Kernel1D breaks = [](BufferWrite<std::uint32_t> out) {
+        for_(999968u, [](UInt) {});
+        for_(32u, [&](UInt i) { if_(i == 2u, [&] { break_(); }); });
+        for_(29u, [&](UInt i) { out.write(0u, i + 1u); });
+    };
+    auto output = device.create_buffer<std::uint32_t>(1);
+    auto pipeline = check(device.compile(breaks));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(output), 1u));
+    check(check(device.submit(std::move(commands))).wait());
+    require(check(output.download())[0] == 29u, "CPU early break reserved iterations that did not execute");
+}
+
+void captured_padding() {
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("runes-cpu-padding-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{directory};
+    std::string first_source;
+    for (const unsigned padding : {0x35u, 0x79u}) {
+        auto device = check(cpu::create_device({.worker_threads = 1, .cache_directory = directory}));
+        std::array<float3, 2> values{{{1.f, 2.f, 3.f}, {4.f, 5.f, 6.f}}};
+        for (auto &value : values)
+            std::fill_n(reinterpret_cast<std::byte *>(&value) + 12, 4, static_cast<std::byte>(padding));
+        auto input = check(device.create_buffer<float3>(std::span{values}));
+        auto output = device.create_buffer<float3>(values.size());
+        Kernel1D kernel = [input](BufferWrite<float3> out) {
+            out.write(dispatch_id().x, input->read(dispatch_id().x));
+        };
+        ir::CompilationDiagnostics diagnostics;
+        auto pipeline = check(device.compile(kernel, {.diagnostics = &diagnostics}));
+        require(diagnostics.cpu_object_cache_hit == (padding == 0x79u),
+                "CPU capture cache identity included unobservable vector padding");
+        if (first_source.empty())
+            first_source = std::string{pipeline.generated_source()};
+        else
+            require(pipeline.generated_source() == first_source,
+                    "CPU vector padding changed the canonical generated source");
+        auto run = [&] {
+            CommandEncoder commands;
+            check(commands.dispatch(pipeline(output), static_cast<unsigned>(values.size())));
+            check(check(device.submit(std::move(commands))).wait());
+            require(check(output.download()) == std::vector<float3>{values.begin(), values.end()},
+                    "CPU capture normalization changed observable vector fields");
+        };
+        run();
+        values[0][0] = 9.f;
+        check(input.upload(std::span<const float3>{values}));
+        run();
+    }
+}
+
 void snapshot_lowering() {
     if (!std::getenv("RUNES_ARTIFACT_SNAPSHOT_DIR")) return;
     Kernel1D arithmetic = [](BufferWrite<std::uint32_t> out) { // Preserve fixture source locations.
@@ -364,7 +446,8 @@ int main() {
         require(barriers(cpu) == barriers(reference), "CPU barrier/private/shared state differs from Interpreter");
         atomics(cpu);
         aliased_resources(cpu);
-        captured_resources(cpu);
+        captured_resources(cpu, 65);
+        captured_resources(cpu, 20000);
         independent_arrays<13>(cpu);
         independent_arrays<2049>(cpu);
         compilation_cache();
@@ -372,6 +455,8 @@ int main() {
         numeric_casts<std::int32_t>(cpu, {-2147483648.f, -1.75f, 0.f, 2147483520.f},
                                     {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
         numeric_division(cpu);
+        loop_budget(cpu);
+        captured_padding();
         auto output = cpu.create_buffer<std::uint32_t>(65);
         Kernel1D invalid = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x + 65u, def(1u)); };
         auto bad_pipeline = check(cpu.compile(invalid));
