@@ -6,12 +6,16 @@
 #include <runes/cpu.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"
+#include "embree.hpp"
 #endif
 namespace runes::cpu::internal {
 class Device final : public detail::DeviceImpl {
     CpuOptions _options;
     std::shared_ptr<ThreadPool> _pool;
     std::mutex _compile_mutex;
+#ifdef RUNES_BACKEND_RAYTRACING
+    std::shared_ptr<EmbreeDevice> _embree{std::make_shared<EmbreeDevice>()};
+#endif
 
   public:
     explicit Device(CpuOptions options)
@@ -31,7 +35,7 @@ class Device final : public detail::DeviceImpl {
     std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override {
 #ifdef RUNES_BACKEND_RAYTRACING
         if (name == raytracing::detail::RayTracingDeviceImpl::extension_name)
-            return create_raytracing_extension(shared_from_this());
+            return create_raytracing_extension(shared_from_this(), _embree);
 #endif
         return detail::DeviceImpl::extension(name);
     }

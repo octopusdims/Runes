@@ -108,6 +108,28 @@ relocation also applies to Clang's GNU-style driver targeting the Windows
 MSVC ABI. With Ninja, pass the installed DIA library explicitly when neither
 the generator nor `VSINSTALLDIR` identifies a Visual Studio instance.
 
+CPU ray tracing requires an installed Embree 4.4 or newer 4.x package:
+
+```sh
+cmake -S . -B build-embree -DRUNES_ENABLE_CPU=ON \
+  -DRUNES_ENABLE_RAYTRACING=ON \
+  -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm \
+  -DCMAKE_PREFIX_PATH=/path/to/embree
+```
+
+Embree owns CPU BLAS/TLAS construction and traversal. It must enable
+triangle geometry, instances and ray masks, with backface culling disabled.
+Use the same MSVC CRT as LLVM and Runes; a source build with
+`EMBREE_STATIC_LIB=ON`, `CMAKE_POLICY_DEFAULT_CMP0091=NEW` and
+`CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` matches the official LLVM 22.1.8
+Release archive. Embree's `INTERNAL` tasking system can be used without TBB.
+Disable its tutorials, ISPC and SYCL support when building only the CPU library.
+Embree is discovered only for CPU ray tracing and is a private link dependency.
+An installed consumer linking `Runes::CPU` also needs that Embree package;
+Core, Runtime and GUI consumers remain independent of it. Embree is installed
+separately, like LLVM, and is not fetched by `RUNES_FETCH_DEPENDENCIES`.
+With `RUNES_ENABLE_RAYTRACING=OFF`, a compute-only CPU build requires no Embree.
+
 ## CMake options
 
 These are the project-defined build options:

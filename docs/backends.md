@@ -103,11 +103,25 @@ Native code generation uses the aggressive optimization level. Square root,
 floor and fused multiply-add use LLVM's IEEE operations; bounds and loop-budget
 failure exits are cold branches and retain their checks.
 With `RUNES_ENABLE_RAYTRACING=ON`, the CPU device also provides immutable
-triangle BLAS and affine-instance TLAS resources. The software backend uses
-binned SAH construction, near-first four-wide BVH traversal and triangle packets, with SSE2 on x86-64 and
-a scalar traversal on other hosts. Closest-hit and occlusion use the same
-ray-query snapshot contract as the native GPU backends; no GPU or Embree is
-required. Link `Runes::RayTracing` when using its public resource API.
+triangle BLAS and affine-instance TLAS resources. Embree owns their construction,
+traversal and triangle intersection. Closest-hit and occlusion use the same
+ray-query snapshot contract as the native GPU backends. Link `Runes::RayTracing`
+when using its public resource API.
+
+CPU ray tracing requires Embree 4.4 or newer 4.x. Meshes
+own copied geometry inputs in independent BLAS scenes; TLAS instances share
+those scenes and retain the public instance indices and eight-bit masks.
+All ray-tracing extensions of one CPU device share its lazily initialized Embree
+device. Embree scenes use robust traversal. Resource ownership, LLVM JIT compilation
+and ordered submission remain in Runes. Queries call `rtcIntersect1` and
+`rtcOccluded1` directly, without custom filters, a second BVH or scalar traversal.
+As specified by Embree, intersections exactly at or very close to `t_min` or
+`t_max` have no guaranteed hit/miss outcome; subnormal handling also follows
+Embree. Callers must use robust ray offsets instead of relying on on-surface
+`t=0` hits. Public hit snapshots, IDs and masks retain their existing contract.
+Ray inputs follow the public preconditions; there is no per-query input sanitization.
+Compute-only CPU builds with RayTracing disabled require no Embree, and GPU,
+Interpreter, Runtime and GUI components do not acquire this dependency.
 
 A device owns a persistent worker pool. Workgroups run concurrently; lanes
 within a group execute in barrier-separated segments for kernels with only

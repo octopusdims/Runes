@@ -95,8 +95,8 @@ the existing device; it does not create another GPU device or command queue.
 Vulkan and Metal provide native acceleration structures and compute ray queries.
 Metal requires `RUNES_ENABLE_RAYTRACING`, macOS 12 or later and a device reporting
 `supportsRaytracing`; ray kernels compile as MSL 2.4. Interpreter returns
-`unsupported`. LLVM CPU implements the same extension with its own software
-BVH when built with `RUNES_ENABLE_RAYTRACING=ON`. Metal uses standard limits
+`unsupported`. LLVM CPU implements the same extension with Embree when built
+with `RUNES_ENABLE_RAYTRACING=ON`. Metal uses standard limits
 of 2^28 triangles per mesh and 2^24 instances per acceleration structure.
 
 `Device::create_buffer<T>` accepts an optional `BufferUsage` argument after the

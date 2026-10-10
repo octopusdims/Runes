@@ -212,7 +212,9 @@ inline void loop_exits(Device &device, const raytracing::Accel &accel) {
     require(commands.dispatch(pipeline(accel, out), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto result = require(out.download())[0];
-    check(result == float4{9.f, 3.f, 3.f, 3.f}, "trace continue/break/reentered loop results changed");
+    check(result[0] == 9.f && result[2] == 3.f && result[3] == 3.f,
+          "trace continue/break/reentered loop results changed");
+    near(result[1], 3.f, "trace loop accumulated hit distance");
 }
 
 template<typename DeviceFactory>

@@ -59,6 +59,7 @@ function(runes_test_consumer name source)
                 "-DCMAKE_CXX_COMPILER=${RUNES_CXX_COMPILER}"
                 "-DCMAKE_MAKE_PROGRAM=${RUNES_MAKE_PROGRAM}"
                 "-DRUNES_TEST_DOLLAR_SYNTAX=${RUNES_TEST_DOLLAR_SYNTAX}"
+                "-DRUNES_TEST_CPU_RAYTRACING=${RUNES_TEST_CPU_RAYTRACING}"
                 ${configure_options}
         RESULT_VARIABLE configure_result
         OUTPUT_VARIABLE configure_output
