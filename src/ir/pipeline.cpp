@@ -1,4 +1,5 @@
 #include <runes/ir/pipeline.hpp>
+#include "reachable_blocks.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -270,10 +271,11 @@ class Optimizer {
             }
         };
         use_block(f.entry_block);
-        if (f.entry != EntryKind::compute) {
-            for (const auto &b : f.blocks) use_block(b.id);
+        // Graphics keeps stage-input nodes even when no reachable statement
+        // reads them. It must not scan an unreferenced block to preserve that
+        // interface: those statements may hold operands validate() skipped.
+        if (f.entry != EntryKind::compute)
             for (const auto &n : f.nodes) if (n.kind == NodeKind::stage_input) use_node(n.id);
-        }
         std::vector<NodeId> node_ids(f.nodes.size(), invalid_node);
         std::vector<BlockId> block_ids(f.blocks.size(), invalid_block);
         std::vector<Node> nodes;
@@ -313,7 +315,10 @@ public:
         : f{function}, stats{statistics}, writes(f.nodes.size()), initializers(f.nodes.size(), invalid_node),
           aliases(f.nodes.size()), visited(f.nodes.size()), pure_memo(f.nodes.size(), -1) {
         for (NodeId i = 0; i < aliases.size(); ++i) aliases[i] = i;
-        for (const auto &b : f.blocks) for (const auto &s : b.statements) {
+        // Unreferenced blocks may carry operands validate() does not check.
+        // Count writes only in the structural entry tree, in block-id order.
+        const auto reachable = structurally_reachable_blocks(f);
+        for (const auto &b : f.blocks) if (b.id < reachable.size() && reachable[b.id]) for (const auto &s : b.statements) {
             if (s.kind == StatementKind::assign_local || s.kind == StatementKind::for_) ++writes[s.operands[0]];
             if (s.kind == StatementKind::declare_local) initializers[s.operands[0]] = s.operands[1];
         }

@@ -1,4 +1,5 @@
 #include "spirv_generator.hpp"
+#include "../ir/reachable_blocks.hpp"
 #include "../ir/uniformity.hpp"
 #include <algorithm>
 #include <bit>
@@ -13,7 +14,8 @@ void Generator::classify_locals() {
     immutable_values.resize(count);
     float_atomic_buffers.resize(f.parameters.size());
     std::vector<bool> written(count), initialized(count);
-    for (const auto &b : f.blocks)
+    const auto reachable = ir::structurally_reachable_blocks(f);
+    for (const auto &b : f.blocks) if (b.id < reachable.size() && reachable[b.id])
         for (const auto &s : b.statements) {
             if (s.kind == ir::StatementKind::declare_local) {
                 initialized[s.operands[0]] = s.operands[1] != ir::invalid_node;

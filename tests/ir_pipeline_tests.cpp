@@ -2,6 +2,8 @@
 #include <runes/ir/pipeline.hpp>
 #include <runes/ir/recorded_function.hpp>
 #include <runes/codegen/msl.hpp>
+#include <runes/dsl.hpp>
+#include <runes/interpreter.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #include <runes/vulkan.hpp>
@@ -319,10 +321,106 @@ void native_parity() {
     check(pipelines[0]!=pipelines[1],"optimization cache modes aliased");
 }
 #endif
+
+void unreferenced_block_operands_stay_unscanned() {
+    const auto bad_operand = ir::NodeId{1'000'000u};
+    const auto poison = [&](ir::StatementKind kind) {
+        return ir::Statement{.kind = kind,
+            .operands = {bad_operand, ir::invalid_node, ir::invalid_node, ir::invalid_node}};
+    };
+    for (const auto entry : {ir::EntryKind::compute, ir::EntryKind::vertex, ir::EntryKind::fragment}) {
+        ir::Function function;
+        function.entry = entry;
+        function.dimensions = entry == ir::EntryKind::compute ? 1u : 0u;
+        function.blocks.push_back({.id = 0});
+        function.blocks.push_back({.id = 1, .statements = {
+            poison(ir::StatementKind::expression),
+            poison(ir::StatementKind::declare_local),
+            poison(ir::StatementKind::assign_local),
+            poison(ir::StatementKind::for_),
+            ir::Statement{.kind = ir::StatementKind::expression, .body = bad_operand},
+            ir::Statement{.kind = ir::StatementKind::tile_dot, .index = bad_operand},
+        }});
+        require(ir::validate(function));
+        const auto source = std::make_shared<ir::Function>(function);
+        const auto disabled = require(ir::prepare_function(source, {.enabled = false}));
+        check(disabled.function == source, "disabled optimization rewrote an unreferenced block");
+        const auto enabled = require(ir::prepare_function(source, {.enabled = true}));
+        check(enabled.function->blocks.size() == 1u && enabled.diagnostics.optimizations.dead_blocks_removed == 1u,
+              "optimization kept an unreferenced block");
+        // compile_msl is the compute text generator. Vertex and fragment use
+        // the same IR preparation path, which is what drops the unreferenced block.
+        if (entry == ir::EntryKind::compute) {
+            require(codegen::compile_msl(*source));
+            require(codegen::compile_msl(*enabled.function));
+        }
+#ifdef RUNES_TEST_VULKAN
+        require(codegen::compile_spirv(*source, {.immutable_locals = false}));
+        require(codegen::compile_spirv(*source, {.immutable_locals = true}));
+        require(codegen::compile_spirv(*enabled.function, {.immutable_locals = true}));
+#endif
+        ir::RecordedFunction recorded;
+        recorded.body = source;
+        const auto recorded_result = ir::validate_recorded(recorded);
+        check(!recorded_result && recorded_result.error().message.find("invalid node") != std::string::npos,
+              "recorded validation skipped an unreferenced invalid operand");
+    }
+
+    ir::Function false_branch;
+    false_branch.blocks.push_back({.id = 0});
+    false_branch.nodes.push_back({.id = 0, .kind = ir::NodeKind::constant, .type = ir::type_of<bool>(), .immediate = {0}});
+    false_branch.blocks.push_back({.id = 1, .statements = {poison(ir::StatementKind::expression)}});
+    false_branch.blocks[0].statements.push_back({.kind = ir::StatementKind::if_,
+        .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}, .else_body = 1});
+    check(!ir::validate(false_branch), "constant-false branch hid an invalid operand");
+
+    ir::Function after_return;
+    after_return.blocks.push_back({.id = 0, .statements = {
+        {.kind = ir::StatementKind::return_},
+        poison(ir::StatementKind::expression),
+    }});
+    check(!ir::validate(after_return), "statement after return hid an invalid operand");
+
+    ir::Function bad_node;
+    bad_node.blocks.push_back({.id = 0});
+    bad_node.nodes.push_back({.id = 0, .kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(),
+        .operands = {bad_operand, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
+    check(!ir::validate(bad_node), "global node validation skipped an invalid operand");
+
+    ir::Function propagation;
+    propagation.parameters.push_back({"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
+    propagation.blocks.push_back({.id = 0});
+    propagation.nodes.push_back({.id = 0, .kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(),
+        .immediate = {0}});
+    propagation.nodes.push_back({.id = 1, .kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(),
+        .immediate = {1}});
+    propagation.nodes.push_back({.id = 2, .kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    propagation.blocks[0].statements.push_back({.kind = ir::StatementKind::declare_local,
+        .operands = {2u, 1u, ir::invalid_node, ir::invalid_node}});
+    propagation.blocks[0].statements.push_back({.kind = ir::StatementKind::buffer_write,
+        .operands = {0u, 2u, ir::invalid_node, ir::invalid_node}});
+    propagation.blocks.push_back({.id = 1, .statements = {{.kind = ir::StatementKind::assign_local,
+        .operands = {2u, 1u, ir::invalid_node, ir::invalid_node}}}});
+    require(ir::validate(propagation));
+    const auto folded = require(ir::prepare_function(std::make_shared<ir::Function>(propagation)));
+    check(folded.diagnostics.optimizations.copies_propagated >= 1u && folded.diagnostics.optimized.locals == 0u,
+          "unreferenced assign suppressed copy propagation");
+
+    auto device = interpreter::create_device();
+    Kernel1D kernel = [] {};
+    for (const bool optimize : {false, true}) {
+        const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+    }
+}
+
 } // namespace
 int main(int argc,char **argv) {
     try {
         folding_and_modes();long_snapshot_chain();invalid_and_error_preservation();exact_integer_conversions();ordered_operations();recorded_stages();
+        unreferenced_block_operands_stay_unscanned();
         if(argc==2 && std::string_view{argv[1]}=="--vulkan") {
 #ifdef RUNES_TEST_VULKAN
             native_parity();
