@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 
 using namespace runes;
 using namespace runes::graphics;
@@ -22,7 +23,7 @@ void check(bool ok, const char *message) {
 }
 bool close(float4 a, float4 b) {
     for (unsigned i = 0; i < 4; ++i)
-        if (std::abs(a[i] - b[i]) > .001f)
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i]) || std::abs(a[i] - b[i]) > .001f)
             return false;
     return true;
 }
@@ -41,6 +42,18 @@ using Colors = StageIO<Color<0, float4>>;
 } // namespace
 int main() {
     try {
+        check(close(float4{}, float4{.001f, 0, 0, 0}), "color tolerance boundary rejected");
+        check(!close(float4{}, float4{.002f, 0, 0, 0}), "color mismatch accepted");
+        for (float invalid : {std::numeric_limits<float>::quiet_NaN(),
+                              std::numeric_limits<float>::infinity(),
+                              -std::numeric_limits<float>::infinity()}) {
+            for (unsigned channel = 0; channel < 4; ++channel) {
+                float4 value{};
+                value[channel] = invalid;
+                check(!close(value, float4{}) && !close(float4{}, value) && !close(value, value),
+                      "non-finite color accepted by comparison");
+            }
+        }
         auto selected = tests::create_device("--vulkan");
         if (!selected) {
             std::cerr << selected.error().describe();

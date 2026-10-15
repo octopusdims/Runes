@@ -84,7 +84,11 @@ int run_window(std::unique_ptr<Renderer> renderer, Options options) {
         if (swapchain.options().width != static_cast<unsigned>(width) ||
             swapchain.options().height != static_cast<unsigned>(height))
             require(swapchain.resize(width, height));
-        renderer->resize(width, height);
+        const auto render_width = static_cast<std::uint32_t>(
+            std::clamp(double(width) * renderer->resolution_scale, 16.0, 4096.0));
+        const auto render_height = static_cast<std::uint32_t>(
+            std::clamp(double(height) * renderer->resolution_scale, 16.0, 4096.0));
+        renderer->resize(render_width, render_height);
         auto now = Clock::now();
         renderer->advance(std::chrono::duration<double>(now - previous).count());
         previous = now;
