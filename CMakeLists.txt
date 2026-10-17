@@ -25,6 +25,11 @@ if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL" CACHE STRING "MSVC runtime for Runes and source dependencies")
 endif()
 
+# Enable at the common parent before GUI and Metal subdirectories use it.
+if(APPLE AND (RUNES_ENABLE_GUI OR RUNES_ENABLE_METAL))
+    enable_language(OBJCXX)
+endif()
+
 function(runes_register_component)
     set_property(GLOBAL APPEND PROPERTY RUNES_INSTALL_TARGETS ${ARGV})
 endfunction()
@@ -170,7 +175,6 @@ if(RUNES_ENABLE_METAL)
     if(NOT APPLE)
         message(FATAL_ERROR "RUNES_ENABLE_METAL requires Apple platforms")
     endif()
-    enable_language(OBJCXX)
     add_library(runes_metal
         src/backends/metal/metal_device.mm
         src/backends/metal/metal_cooperative_matmul.mm
