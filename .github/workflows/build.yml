@@ -25,6 +25,9 @@ jobs:
           sudo apt-get install -y g++-14 ninja-build libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols
           echo CC=gcc-14 >> "$GITHUB_ENV"
           echo CXX=g++-14 >> "$GITHUB_ENV"
+      - name: Select Xcode 16.2
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build

@@ -404,3 +404,7 @@ are user-managed. Missing offline dependencies stop configuration with the exact
 source override and fetch option. Embedders can set `RUNES_FETCH_OPTION_NAME` to
 name their top-level fetch option in diagnostics; Sowilo uses this integration.
 Existing cached OFF choices remain OFF. Configuration never clears build folders.
+
+macOS CI selects Xcode 16.2 explicitly; the macos-14 image defaults to an older
+AppleClang that rejects constrained friend templates used by the DSL. Use the
+same Xcode toolchain when reproducing CI locally.
