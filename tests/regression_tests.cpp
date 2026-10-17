@@ -133,13 +133,13 @@ void aggregate_components(Device &device) {
                           dsl::extract<Row>(vector)), ...);
             (output.write(i * stride + static_cast<std::uint32_t>(N + N * N + Row),
                           cast<float>(dsl::extract<Row>(mask))), ...);
-            const auto column = [&]<std::size_t Column>() {
-                const auto values = dsl::extract<Column>(matrix);
-                (output.write(i * stride + static_cast<std::uint32_t>(N + Column * N + Row),
-                              dsl::extract<Row>(values)), ...);
-            };
-            (column.template operator()<Row>(), ...);
         }(std::make_index_sequence<N>{});
+        // Flatten the matrix indices to avoid nested pack-capturing lambdas,
+        // which crash MSVC 19.51 during code generation.
+        [&]<std::size_t... Element>(std::index_sequence<Element...>) {
+            (output.write(i * stride + static_cast<std::uint32_t>(N + Element),
+                          dsl::extract<Element % N>(dsl::extract<Element / N>(matrix))), ...);
+        }(std::make_index_sequence<N * N>{});
     };
     std::array<FloatVec<N>, 2> vectors{};
     std::array<FloatMatrix<N>, 2> matrices{};
