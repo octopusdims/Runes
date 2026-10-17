@@ -405,6 +405,7 @@ source override and fetch option. Embedders can set `RUNES_FETCH_OPTION_NAME` to
 name their top-level fetch option in diagnostics; Sowilo uses this integration.
 Existing cached OFF choices remain OFF. Configuration never clears build folders.
 
-macOS CI selects Xcode 16.2 explicitly; the macos-14 image defaults to an older
-AppleClang that rejects constrained friend templates used by the DSL. Use the
-same Xcode toolchain when reproducing CI locally.
+macOS CI selects Xcode 26.3 on macOS 15 explicitly. Use Xcode 26 or newer:
+older Apple standard libraries keep `std::jthread` behind experimental flags.
+The workflow pins the compiler rather than relying on the runner image default.
+See [Apple's C++ library release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes).

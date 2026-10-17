@@ -10,7 +10,7 @@ jobs:
             preset: windows-native
           - os: ubuntu-24.04
             preset: linux-native
-          - os: macos-14
+          - os: macos-15
             preset: macos-native
     runs-on: ${{ matrix.os }}
     steps:
@@ -25,9 +25,9 @@ jobs:
           sudo apt-get install -y g++-14 ninja-build libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols
           echo CC=gcc-14 >> "$GITHUB_ENV"
           echo CXX=g++-14 >> "$GITHUB_ENV"
-      - name: Select Xcode 16.2
+      - name: Select Xcode 26.3
         if: runner.os == 'macOS'
-        run: sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
