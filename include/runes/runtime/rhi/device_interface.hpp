@@ -8,14 +8,11 @@
 #include <vector>
 
 #include <runes/error.hpp>
+#include <runes/ir/recorded_function.hpp>
 #include <runes/runtime/rhi/command.hpp>
 #include <runes/runtime/rhi/device_extension.hpp>
 #include <runes/runtime/rhi/stream_interface.hpp>
 #include <runes/runtime/rhi/swapchain_interface.hpp>
-
-namespace runes::ir {
-struct CapturedResource;
-}
 
 namespace runes::detail {
 
