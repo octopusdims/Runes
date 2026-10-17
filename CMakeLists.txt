@@ -27,7 +27,7 @@ endif()
 
 # Enable at the common parent before GUI and Metal subdirectories use it.
 if(APPLE AND (RUNES_ENABLE_GUI OR RUNES_ENABLE_METAL))
-    enable_language(OBJCXX)
+    enable_language(OBJC OBJCXX)
 endif()
 
 function(runes_register_component)
