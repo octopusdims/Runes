@@ -19,7 +19,11 @@ option(RUNES_ENABLE_NATIVE_INTEROP "Build optional same-device native buffer int
 option(RUNES_ENABLE_GRAPHICS "Build the optional graphics layer" ON)
 option(RUNES_ENABLE_RAYTRACING "Build the optional hardware ray tracing layer" ON)
 option(RUNES_ENABLE_VULKAN "Build the Vulkan 1.3 backend and native SPIR-V generator" OFF)
-option(RUNES_FETCH_DEPENDENCIES "Download pinned missing optional dependencies" OFF)
+option(RUNES_FETCH_DEPENDENCIES "Download pinned missing optional dependencies" ON)
+
+if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL" CACHE STRING "MSVC runtime for Runes and source dependencies")
+endif()
 
 function(runes_register_component)
     set_property(GLOBAL APPEND PROPERTY RUNES_INSTALL_TARGETS ${ARGV})
@@ -315,3 +319,12 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Runes)
+
+if(PROJECT_IS_TOP_LEVEL)
+    message(STATUS "Runes: Vulkan=${RUNES_ENABLE_VULKAN}, Metal=${RUNES_ENABLE_METAL}, CPU=${RUNES_ENABLE_CPU}, GUI=${RUNES_ENABLE_GUI}")
+    message(STATUS "Runes: tests=${RUNES_BUILD_TESTS}, examples=${RUNES_BUILD_EXAMPLES}, fetch=${RUNES_FETCH_DEPENDENCIES}")
+    if(MSVC)
+        message(STATUS "Runes runtime: ${CMAKE_MSVC_RUNTIME_LIBRARY}")
+    endif()
+    message(STATUS "Build: cmake --build ${PROJECT_BINARY_DIR} --config Release --parallel 4")
+endif()

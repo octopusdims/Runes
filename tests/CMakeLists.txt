@@ -429,3 +429,17 @@ get_property(_runes_tests DIRECTORY PROPERTY TESTS)
 foreach(test IN LISTS _runes_tests)
     set_tests_properties(${test} PROPERTIES FAIL_REGULAR_EXPRESSION "Vulkan validation error:")
 endforeach()
+
+# The default graphics test selects a native device; GUI tests open windows.
+# The install consumer also exercises installed native/GUI components.
+foreach(test IN LISTS _runes_tests)
+    if(test STREQUAL "runes.install_consumer")
+        set_property(TEST ${test} APPEND PROPERTY LABELS extended)
+    elseif(test MATCHES "[.](vulkan|metal)([.]|$)" OR
+           test MATCHES "[.]window([.]|$)" OR
+           test STREQUAL "runes.gui.presenter" OR test STREQUAL "runes.graphics")
+        set_property(TEST ${test} APPEND PROPERTY LABELS gpu)
+    else()
+        set_property(TEST ${test} APPEND PROPERTY LABELS host)
+    endif()
+endforeach()

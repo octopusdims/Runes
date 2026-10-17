@@ -14,7 +14,8 @@
   Metal-capable device for execution. The current native window integration is
   macOS Cocoa.
 
-No third-party library is fetched unless `RUNES_FETCH_DEPENDENCIES=ON` is explicit.
+Missing optional dependencies are downloaded from pinned, SHA256-verified sources
+by default. `RUNES_FETCH_DEPENDENCIES=OFF` permits only installed or cached sources.
 Vulkan requires Vulkan-Headers, volk, VMA and SPIRV-Tools; see [Vulkan dependencies](build.md#vulkan-dependencies).
 Backends are independently linked. MSL text generation can be used
 without an Apple SDK or an active GPU.
@@ -58,7 +59,7 @@ include paths in the environment.
 
 ## Vulkan dependencies
 
-Vulkan and automatic dependency downloads are both disabled by default:
+Vulkan is opt-in; automatic downloads of missing dependencies default to ON:
 
 ```sh
 cmake -S . -B build-vk -DRUNES_ENABLE_VULKAN=ON
@@ -144,7 +145,7 @@ These are the project-defined build options:
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
 | `RUNES_ENABLE_GUI` | `OFF` | Build the portable GUI component with GLFW 3.4, independently of examples and backends |
-| `RUNES_FETCH_DEPENDENCIES` | `OFF` | Download pinned missing optional dependencies |
+| `RUNES_FETCH_DEPENDENCIES` | `ON` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
 | `RUNES_BUILD_BENCHMARKS` | `OFF` | Build the hash, DSL cost and interpreter dispatch benchmarks, independently of examples |
@@ -167,7 +168,7 @@ and DollarSyntax execution tests are conditional on the probe.
 
 `RUNES_ENABLE_GUI=ON` builds the optional `Runes::GUI` component using
 GLFW 3.4, independently of examples, graphics and native backends. Install GLFW
-or explicitly enable `RUNES_FETCH_DEPENDENCIES`. Fetched GLFW is installed with
+or keep `RUNES_FETCH_DEPENDENCIES=ON`. Fetched GLFW is installed with
 Runes; an external GLFW installation must remain discoverable by consumers.
 Windows software presentation links GDI. Linux Window builds and installed
 consumers also require pkg-config, X11 and wayland-client development libraries.
@@ -373,3 +374,33 @@ at that path; the host desktop socket directory stays untouched.
 cmake --build build --config Release
 ctest --test-dir build -C Release -R 'runes.(cpu$|.*\.cpu$)' --output-on-failure
 ```
+
+### Reproducible standalone builds
+
+Use `windows-native`, `linux-native`, or `macos-native` to build the platform GPU
+backend and GUI. The corresponding `*-portable` presets build Interpreter without
+a native backend or window library. Each preset owns a separate build directory.
+For example, from the Runes directory:
+
+```sh
+cmake --preset windows-native
+cmake --build --preset windows-native
+ctest --preset windows-native
+```
+
+Test presets select `host`: these tests do not create GPU devices or windows.
+`gpu` requires hardware or a desktop session; `extended` covers installed consumers,
+including optional native components. MSVC compiler-invoking tests still require a
+Visual Studio Developer shell. Windows source dependencies inherit
+`CMAKE_MSVC_RUNTIME_LIBRARY`, defaulting to `/MD` (Release) and `/MDd` (Debug).
+Explicit values are preserved; see the LLVM section before enabling CPU.
+
+For offline reuse, reconfigure the same directory with
+`-DRUNES_FETCH_DEPENDENCIES=OFF`. A fresh build can reuse sources with
+`-DFETCHCONTENT_SOURCE_DIR_GLFW=/path/to/glfw` (similarly `VULKANHEADERS`, `VOLK`,
+`VULKANMEMORYALLOCATOR`, `SPIRV-HEADERS`, and `SPIRV-TOOLS`). Source overrides must
+match the pinned revision. Downloads verify SHA256 in the CMake recipes; overrides
+are user-managed. Missing offline dependencies stop configuration with the exact
+source override and fetch option. Embedders can set `RUNES_FETCH_OPTION_NAME` to
+name their top-level fetch option in diagnostics; Sowilo uses this integration.
+Existing cached OFF choices remain OFF. Configuration never clears build folders.

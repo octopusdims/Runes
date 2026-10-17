@@ -1,16 +1,10 @@
 include_guard(GLOBAL)
-include(FetchContent)
+include(${CMAKE_CURRENT_LIST_DIR}/RunesDependencies.cmake)
 find_package(glfw3 3.4 CONFIG QUIET)
 if(NOT TARGET glfw)
-    if(NOT RUNES_FETCH_DEPENDENCIES)
-        message(FATAL_ERROR "Install GLFW 3.4 or set RUNES_FETCH_DEPENDENCIES=ON")
-    endif()
     set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
     set(GLFW_INSTALL ON CACHE BOOL "" FORCE)
-    FetchContent_Declare(glfw
-        URL https://github.com/glfw/glfw/archive/7b6aead9fb88b3623e3b3725ebb42670cbe4c579.tar.gz
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-    FetchContent_MakeAvailable(glfw)
+    runes_dependency(glfw glfw/glfw 7b6aead9fb88b3623e3b3725ebb42670cbe4c579 169d49096e339caabbc12e1762273c5cb9130a535a282ba46cf5c14ab6e55694)
 endif()

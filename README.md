@@ -51,7 +51,9 @@ For an interpreter-only build, add
 See [build and integration](docs/build.md) for all options and components.
 
 On Windows or Linux, enable Vulkan 1.3 with `-DRUNES_ENABLE_VULKAN=ON`.
-Dependencies are found locally unless `-DRUNES_FETCH_DEPENDENCIES=ON` is explicit.
+Installed dependencies are preferred; missing packages use pinned, SHA256-verified
+sources by default. Set `-DRUNES_FETCH_DEPENDENCIES=OFF` for installed/cached sources
+only. Platform `*-native` and `*-portable` presets are described in [the build guide](docs/build.md#reproducible-standalone-builds).
 Add `-DRUNES_BUILD_WINDOW_EXAMPLE=ON` for GLFW windows. See [build dependencies](docs/build.md#vulkan-dependencies),
 [backend contracts](docs/backends.md#vulkan-implementation), and
 [validation setup](docs/build.md#vulkan-validation).

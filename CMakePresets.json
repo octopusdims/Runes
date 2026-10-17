@@ -1,0 +1,252 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-native",
+      "binaryDir": "${sourceDir}/build/windows-native",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": true,
+        "RUNES_ENABLE_METAL": false,
+        "RUNES_ENABLE_GUI": true
+      }
+    },
+    {
+      "name": "windows-portable",
+      "binaryDir": "${sourceDir}/build/windows-portable",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": false,
+        "RUNES_ENABLE_METAL": false,
+        "RUNES_ENABLE_GUI": false
+      }
+    },
+    {
+      "name": "linux-native",
+      "binaryDir": "${sourceDir}/build/linux-native",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": true,
+        "RUNES_ENABLE_METAL": false,
+        "RUNES_ENABLE_GUI": true
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "linux-portable",
+      "binaryDir": "${sourceDir}/build/linux-portable",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": false,
+        "RUNES_ENABLE_METAL": false,
+        "RUNES_ENABLE_GUI": false
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "macos-native",
+      "binaryDir": "${sourceDir}/build/macos-native",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": false,
+        "RUNES_ENABLE_METAL": true,
+        "RUNES_ENABLE_GUI": true
+      },
+      "generator": "Ninja"
+    },
+    {
+      "name": "macos-portable",
+      "binaryDir": "${sourceDir}/build/macos-portable",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RUNES_FETCH_DEPENDENCIES": true,
+        "RUNES_ENABLE_CPU": false,
+        "RUNES_ENABLE_VULKAN": false,
+        "RUNES_ENABLE_METAL": false,
+        "RUNES_ENABLE_GUI": false
+      },
+      "generator": "Ninja"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-native",
+      "configurePreset": "windows-native",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "windows-portable",
+      "configurePreset": "windows-portable",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "linux-portable",
+      "configurePreset": "linux-portable",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "macos-native",
+      "configurePreset": "macos-native",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "macos-portable",
+      "configurePreset": "macos-portable",
+      "configuration": "Release",
+      "jobs": 4
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-native",
+      "configurePreset": "windows-native",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "windows-portable",
+      "configurePreset": "windows-portable",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux-portable",
+      "configurePreset": "linux-portable",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "macos-native",
+      "configurePreset": "macos-native",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "macos-portable",
+      "configurePreset": "macos-portable",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "label": "host"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}
