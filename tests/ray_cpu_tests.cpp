@@ -1,3 +1,4 @@
+#include "cpu_test_device.hpp"
 #include <runes/cpu.hpp>
 #include "ray_test_cases.hpp"
 #include "../src/backends/cpu/raytracing.hpp"
@@ -6,10 +7,159 @@
 #include <random>
 
 namespace {
+unsigned vector_width = 0;
+void packet_queries() {
+    using namespace runes;
+    using namespace runes::tests::ray;
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 1}, vector_width));
+    auto rt = require(raytracing::create_device(device));
+    const std::array vertices{float3{-2, -2, 0}, float3{2, -2, 0}, float3{0, 2, 0}};
+    const std::array indices{0u, 1u, 2u};
+    const auto mesh = require(rt.create_mesh(
+        require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input)),
+        require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input))));
+    raytracing::Instance first{.mesh = mesh, .mask = 1u}, second{.mesh = mesh, .mask = 2u};
+    second.object_to_world.columns[3] = float4{0, 0, 2, 1};
+    const std::array instances{first, second};
+    const auto accel = require(rt.create_accel(instances));
+    void *native = cpu::internal::acceleration_binding(*accel.state());
+    cpu::internal::Invocation invocation{};
+    invocation.buffers = &native;
+    // Sparse SIMD packets retain their original lane positions, including
+    // inactive NaN rays. Exercise every mask rather than only active prefixes.
+    for (unsigned width : {4u, 8u, 16u})
+    for (unsigned active = 0; active < (1u << width); ++active)
+        for (unsigned any_hit = 0; any_hit < 2; ++any_hit) {
+            std::array<float, 128> rays;
+            rays.fill(std::numeric_limits<float>::quiet_NaN());
+            std::array<std::uint32_t, 16> masks;
+            for (unsigned lane = 0; lane < 16; ++lane)
+                masks[lane] = std::array{257u, 258u, 0u, 255u}[lane % 4];
+            std::array<std::uint32_t, 97> results;
+            results.fill(0xdeadbeefu);
+            std::array<std::array<std::uint32_t, 6>, 16> expected{};
+            for (unsigned lane = 0; lane < width; ++lane) {
+                if (!(active & (1u << lane))) continue;
+                const std::array ray{lane == 3 ? 10.f : .1f, .2f, 4.f, .001f, 0.f, 0.f, -1.f, 10.f};
+                for (unsigned c = 0; c < 8; ++c) rays[c * width + lane] = ray[c];
+                cpu::internal::trace_ray(&invocation, 0, ray.data(), masks[lane], any_hit, expected[lane].data());
+            }
+            cpu::internal::trace_simd(&invocation, 0, rays.data(), masks.data(), active, any_hit, width, results.data());
+            for (unsigned lane = 0; lane < width; ++lane)
+                for (unsigned c = 0; c < 6; ++c) {
+                    const auto actual = results[c * width + lane], reference = expected[lane][c];
+                    if (c == 1 || c >= 4)
+                        near(std::bit_cast<float>(actual), std::bit_cast<float>(reference), "sparse SIMD ray value");
+                    else
+                        check(actual == reference, "sparse SIMD ray identity or inactive lane");
+                }
+            check(results[6 * width] == 0xdeadbeefu, "SIMD query wrote beyond its result");
+        }
+}
+
+void divergent_packets() {
+    using namespace runes;
+    using namespace runes::tests::ray;
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 2}, vector_width));
+    auto rt = require(raytracing::create_device(device));
+    const std::array vertices{float3{-2, -2, 0}, float3{2, -2, 0}, float3{0, 2, 0}};
+    const std::array indices{0u, 1u, 2u};
+    const auto mesh = require(rt.create_mesh(
+        require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input)),
+        require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input))));
+    raytracing::Instance instance{.mesh = mesh};
+    const auto low = require(rt.create_accel(std::span{&instance, 1}));
+    instance.object_to_world.columns[3] = float4{0, 0, 2, 1};
+    const auto high = require(rt.create_accel(std::span{&instance, 1}));
+    Kernel1D kernel = [](AccelRef low, AccelRef high, BufferWrite<float> output) {
+        const auto lane = dispatch_id().x;
+        Var<float> sum = 0.f;
+        for_(0u, lane % 5u + 1u, 1u, [&](UInt i) {
+            const Ray ray{float3{.1f, .2f, 3.f}, float3{0, 0, -1}, 0.f, 10.f};
+            if_else((lane & 1u) == 0u,
+                    [&] { sum.store(sum.load() + low.trace_closest(ray).t); },
+                    [&] { sum.store(sum.load() + high.trace_closest(ray).t); });
+            // Different lanes issue different query kinds and terminate at
+            // different depths, leaving partial packets and multiple bindings.
+            if_((i & 1u) == 0u, [&] { sum.store(sum.load() + cast<float>(high.occluded(ray))); });
+        });
+        output.write(lane, sum.load());
+    };
+    const auto pipeline = require(device.compile(kernel));
+    auto output = device.create_buffer<float>(1029);
+    if (vector_width > 1) {
+        const auto &source = pipeline.generated_source();
+        check(source.find("runes_cpu_trace_simd") != std::string::npos &&
+              source.find("<" + std::to_string(vector_width) + " x float>") != std::string::npos,
+              "SIMD kernel must use matching vector and ray packet widths");
+    }
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(low, high, output), 1029u, 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned lane = 0; lane < values.size(); ++lane) {
+        const auto iterations = lane % 5u + 1u;
+        near(values[lane], float(iterations * (lane % 2u ? 1u : 3u) + (iterations + 1u) / 2u),
+             "divergent packet used the wrong lane or acceleration");
+    }
+}
+
+void private_ray_state() {
+    using namespace runes;
+    using namespace runes::tests::ray;
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 2}, vector_width));
+    const auto accel = scene(device);
+    auto captured = device.create_buffer<float>(1);
+    require(captured.upload(std::array{7.f}));
+    Kernel3D kernel = [captured](AccelRef accel, BufferWrite<float> output) {
+        Array<float, 7> scratch;
+        const auto d = dispatch_id(), extent = dispatch_size();
+        const auto lane = (d.z * extent.y + d.y) * extent.x + d.x;
+        const auto index = lane % 7u;
+        const auto initial = scratch.read(index);
+        scratch.write(index, cast<float>(lane) + captured->read(0u));
+        const auto hit = accel.trace_closest(Ray{float3{.25f, .25f, 3.f}, float3{0, 0, -2}, 0.f, 10.f});
+        const auto shadow = accel.occluded(Ray{float3{4.f, .25f, 3.f}, float3{0, 0, -2}, 0.f, 10.f});
+        output.write(lane, initial + scratch.read(index) + hit.t + cast<float>(shadow));
+    };
+    const auto pipeline = require(device.compile(kernel));
+    auto output = device.create_buffer<float>(31 * 7 * 3);
+    check(pipeline.generated_source().find("runes_cpu_trace_simd") == std::string::npos &&
+          pipeline.generated_source().find("runes_cpu_trace_ray") != std::string::npos,
+          "private-array kernels must retain scalar lowering");
+    // Exercise specialized and generic entries in the same program, including
+    // their independent scalar fallbacks and incomplete 3-D groups.
+    for (const float value : {7.f, 11.f, 7.f}) {
+        require(captured.upload(std::array{value}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(accel, output), DispatchSize{31, 7, 3}, DispatchSize{4, 2, 2}));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned lane = 0; lane < actual.size(); ++lane)
+            near(actual[lane], float(lane) + value + 1.f,
+                 "ray queries corrupted private state, 3-D IDs, captures or a saved hit");
+    }
+    Kernel1D cooperative = [](AccelRef accel, BufferWrite<float> out) {
+        ThreadgroupArray<float, 4> shared;
+        shared.write(thread_id().x, cast<float>(dispatch_id().x));
+        threadgroup_barrier();
+        const auto hit = accel.trace_closest(Ray{float3{.25f, .25f, 3.f}, float3{0, 0, -2}, 0.f, 10.f});
+        threadgroup_barrier();
+        out.write(dispatch_id().x, shared.read(thread_id().x) + hit.t);
+    };
+    const auto cooperative_pipeline = require(device.compile(cooperative));
+    CommandEncoder commands;
+    require(commands.dispatch(cooperative_pipeline(accel, output), 32u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    for (unsigned lane = 0; lane < 32; ++lane)
+        near(actual[lane], float(lane) + 1.f, "ray queries changed cooperative barrier semantics");
+}
+
 void offset_plane_queries() {
     using namespace runes;
     using namespace runes::tests::ray;
-    auto device = require(cpu::create_device({.worker_threads = 1}));
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 1}, vector_width));
     auto rt = require(raytracing::create_device(device));
     const std::array vertices{float3{-2.f, -2.f, 0.f}, float3{2.f, -2.f, 0.f}, float3{2.f, 2.f, 0.f},
                               float3{-2.f, 2.f, 0.f}};
@@ -40,7 +190,7 @@ void offset_plane_queries() {
 void singleton_accel() {
     using namespace runes;
     using namespace runes::tests::ray;
-    auto device = require(cpu::create_device({.worker_threads = 1}));
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 1}, vector_width));
     auto rt = require(raytracing::create_device(device));
     const std::array vertices{float3{-1, -1, 0}, float3{1, -1, 0}, float3{1, 1, 0}, float3{-1, 1, 0}};
     const std::array indices{0u, 1u, 2u, 0u, 2u, 3u};
@@ -92,7 +242,7 @@ void singleton_accel() {
 void randomized_mesh() {
     using namespace runes;
     using namespace runes::tests::ray;
-    auto device = require(cpu::create_device({.worker_threads = 4}));
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 4}, vector_width));
     auto rt = require(raytracing::create_device(device));
     std::vector<float3> vertices;
     std::vector<std::uint32_t> indices;
@@ -166,7 +316,7 @@ void randomized_mesh() {
 void build_input_snapshot() {
     using namespace runes;
     using namespace runes::tests::ray;
-    auto device = require(cpu::create_device({.worker_threads = 1}));
+    auto device = require(runes::tests::create_cpu_device({.worker_threads = 1}, vector_width));
     auto first = require(raytracing::create_device(device));
     auto second = require(raytracing::create_device(device));
     std::array vertices{float3{0, 0, 0}, float3{1, 0, 0}, float3{0, 1, 0}};
@@ -203,7 +353,7 @@ void build_input_snapshot() {
 void closest_retry_progress() {
     using namespace runes;
     using namespace runes::tests::ray;
-    const auto device = require(cpu::create_device({.worker_threads = 1}));
+    const auto device = require(runes::tests::create_cpu_device({.worker_threads = 1}, vector_width));
     const auto rt = require(raytracing::create_device(device));
     const std::array vertices{float3{-100, -100, 0}, float3{100, -100, 0}, float3{100, 100, 0}, float3{-100, 100, 0}};
     const std::array indices{0u, 1u, 2u, 0u, 2u, 3u};
@@ -232,9 +382,10 @@ void closest_retry_progress() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    vector_width = argc > 1 ? std::stoul(argv[1]) : 0;
     using namespace runes::tests::ray;
-    const auto create_device = [] { return runes::cpu::create_device({.worker_threads = 4}); };
+    const auto create_device = [] { return runes::tests::create_cpu_device({.worker_threads = 4}, vector_width); };
     const char *stage = "shared ray queries";
     try {
         auto device = require(create_device());
@@ -251,6 +402,12 @@ int main() {
         // documented native intervals and retry progress below instead.
         stage = "offset plane queries";
         offset_plane_queries();
+        stage = "packet queries";
+        packet_queries();
+        stage = "divergent packets";
+        divergent_packets();
+        stage = "private ray state";
+        private_ray_state();
         stage = "singleton acceleration";
         singleton_accel();
         stage = "randomized mesh";

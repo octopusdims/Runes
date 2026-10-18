@@ -30,6 +30,7 @@ struct Pipeline final : detail::PipelineImpl {
 std::expected<void, Error> dispatch(const detail::DispatchCommand &, ThreadPool &);
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures);
+              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures,
+              unsigned vector_width);
 
 } // namespace runes::cpu::internal

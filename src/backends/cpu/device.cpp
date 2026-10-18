@@ -11,6 +11,7 @@
 namespace runes::cpu::internal {
 class Device final : public detail::DeviceImpl {
     CpuOptions _options;
+    unsigned _vector_width;
     std::shared_ptr<ThreadPool> _pool;
     std::mutex _compile_mutex;
 #ifdef RUNES_BACKEND_RAYTRACING
@@ -18,8 +19,8 @@ class Device final : public detail::DeviceImpl {
 #endif
 
   public:
-    explicit Device(CpuOptions options)
-        : _options(std::move(options)), _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
+    explicit Device(CpuOptions options, unsigned vector_width)
+        : _options(std::move(options)), _vector_width(vector_width), _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
     detail::BackendKind kind() const noexcept override { return detail::BackendKind::cpu; }
     std::string name() const override { return "Runes LLVM CPU"; }
     DeviceCapabilities capabilities() const noexcept override {
@@ -75,12 +76,12 @@ class Device final : public detail::DeviceImpl {
     compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
                           std::span<const ir::CapturedResource> captures) override {
         std::scoped_lock lock{_compile_mutex};
-        return make_pipeline(shared_from_this(), std::move(function), options, _options, captures);
+        return make_pipeline(shared_from_this(), std::move(function), options, _options, captures, _vector_width);
     }
 };
 
-std::shared_ptr<detail::DeviceImpl> make_device(CpuOptions options) {
-    return std::make_shared<Device>(std::move(options));
+std::shared_ptr<detail::DeviceImpl> make_device(CpuOptions options, unsigned vector_width) {
+    return std::make_shared<Device>(std::move(options), vector_width);
 }
 
 } // namespace runes::cpu::internal

@@ -96,9 +96,9 @@ ORC for the host CPU. Fast math is off unless explicitly requested in
 `CompileOptions`. Buffers, uniforms, vectors, matrices, integer and FP32 buffer atomics,
 private and shared arrays, structured control flow, and level-zero texture
 reads/writes/sampling are supported. Graphics remains unsupported.
-On x86, the JIT disables AVX-512 foundation and vector-length extensions to avoid
-mask-register traffic in scalar lane execution. Other detected host features
-remain available; the selected features are part of the object-cache key.
+SIMD kernels retain the detected host ISA features. Scalar
+kernels retain the scalar policy of disabling AVX-512 foundation/vector-length
+extensions to avoid mask-register traffic. Features are part of the cache key.
 Native code generation uses the aggressive optimization level. Square root,
 floor and fused multiply-add use LLVM's IEEE operations; bounds and loop-budget
 failure exits are cold branches and retain their checks.
@@ -113,8 +113,10 @@ own copied geometry inputs in independent BLAS scenes; TLAS instances share
 those scenes and retain the public instance indices and eight-bit masks.
 All ray-tracing extensions of one CPU device share its lazily initialized Embree
 device. Embree scenes use robust traversal. Resource ownership, LLVM JIT compilation
-and ordered submission remain in Runes. Queries call `rtcIntersect1` and
-`rtcOccluded1` directly, without custom filters, a second BVH or scalar traversal.
+and ordered submission remain in Runes. Scalar queries call `rtcIntersect1` and
+`rtcOccluded1`. SIMD queries keep their structure-of-arrays layout and sparse
+active mask through the matching Embree 4/8/16 entry points. When Embree lacks
+native support for a width, only the active query lanes use scalar calls.
 As specified by Embree, intersections exactly at or very close to `t_min` or
 `t_max` have no guaranteed hit/miss outcome; subnormal handling also follows
 Embree. Callers must use robust ray offsets instead of relying on on-surface
@@ -131,8 +133,19 @@ private arrays, captured loop bounds/counters and each lane's loop budget
 survive barriers. Debug builds check that each resume round reaches the same
 barrier or finishes together. The accumulated loop limit is 1,000,000 iterations
 per lane, including nested loops and all resume rounds. Scratch allocations are reused by
-pool workers. Barrier-free kernels reuse one lane's private scratch per worker;
-private arrays up to 4 KiB use bounded native stack storage so LLVM can scalarize them.
+pool workers. Independent kernels without private arrays use masked SIMD lowering with the host ISA's
+FP32 width: AVX-512 16, AVX2 8, SSE2/NEON 4, otherwise 1. Kernels requiring shared
+memory, private arrays, barriers or full-threadgroup operations retain the scalar scheduler.
+Private-array SIMD is excluded because its compilation and execution costs
+regress the volume renderer workloads; no application switch is needed.
+The public device API selects execution width automatically. Internal backend
+tests also exercise scalar and fixed-width lowering. Strict math remains independent:
+SIMD does not enable fast math or approximate trigonometry. Outlined vector-ABI
+helpers retain scalar libm results without expanding every lane at every call
+site in the megakernel. The cache fingerprints
+include vector IR and target features; incompatible native objects cannot collide.
+Barrier-free scalar kernels reuse private scratch per worker;
+private arrays totaling up to 4 KiB per invocation use bounded native stack storage.
 Larger arrays and all state that survives barriers use worker scratch.
 Streams retain command resources until completion and honor
 explicit dependencies. Dispatches from concurrent streams share the pool and

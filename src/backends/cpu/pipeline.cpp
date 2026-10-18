@@ -24,7 +24,8 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
     std::vector<std::unique_lock<std::mutex>> resource_locks;
     for (auto *resource : resources) resource_locks.emplace_back(resource->mutex);
     const auto &program = pipeline->program;
-    const auto &entries = pipeline->captures_unchanged(command) ? program.specialized_segments : program.segments;
+    const bool specialized = pipeline->captures_unchanged(command);
+    const auto &entries = specialized ? program.specialized_segments : program.segments;
     std::vector<void *> pointers;
     std::vector<std::uint64_t> counts, strides;
     for (const auto &binding : command.bindings) {
@@ -65,7 +66,9 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
         const DispatchSize active{std::min(group.x, size.x - origin.x), std::min(group.y, size.y - origin.y),
                                   std::min(group.z, size.z - origin.z)};
         const auto lanes = static_cast<std::size_t>(active.volume());
-        const bool independent = !program.resumable && entries.size() == 1;
+        const auto vector_entry = specialized ? program.specialized_vector_entry : program.vector_entry;
+        const auto width = program.vector_width;
+        const bool independent = vector_entry || (!program.resumable && entries.size() == 1);
         const auto scratch_lanes = independent ? 1 : lanes;
         thread_local std::vector<std::uint32_t> locals, privates, shared;
         locals.assign(scratch_lanes * program.local_words, 0u);
@@ -77,6 +80,23 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
             strides.data(),  {0, 0, 0, size.x, size.y, size.z, 0, 0, 0, gid.x, gid.y, gid.z, group.x, group.y, group.z},
             nullptr,         nullptr,
             shared.data(),   &status};
+        if (vector_entry) {
+            for (std::size_t first = 0; first < lanes; first += width) {
+                std::uint32_t ids[96]{};
+                const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(width, lanes - first));
+                for (unsigned lane = 0; lane < count; ++lane) {
+                    const auto n = first + lane;
+                    const auto x = static_cast<std::uint32_t>(n % active.x);
+                    const auto y = static_cast<std::uint32_t>(n / active.x % active.y);
+                    const auto z = static_cast<std::uint32_t>(n / active.x / active.y);
+                    ids[lane] = origin.x + x; ids[1 * width + lane] = origin.y + y; ids[2 * width + lane] = origin.z + z;
+                    ids[3 * width + lane] = x; ids[4 * width + lane] = y; ids[5 * width + lane] = z;
+                }
+                vector_entry(&invocation, ids, count);
+                if (status) { failure.store(status, std::memory_order_relaxed); return; }
+            }
+            return;
+        }
         if (program.resumable) {
             const auto entry = entries.front();
             while (true) {
@@ -119,7 +139,8 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
                         invocation.ids[6] = x;
                         invocation.ids[7] = y;
                         invocation.ids[8] = z;
-                        invocation.locals = locals.empty() ? nullptr : locals.data() + lane * program.local_words;
+                        invocation.locals = locals.empty() ? nullptr :
+                            locals.data() + (independent ? 0 : lane) * program.local_words;
                         if (independent && !privates.empty()) std::fill(privates.begin(), privates.end(), 0u);
                         invocation.private_memory =
                             privates.empty() ? nullptr
@@ -145,7 +166,8 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
 
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures) {
+              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures,
+              unsigned vector_width) {
 
     auto pipeline = std::make_shared<Pipeline>();
     std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
@@ -176,7 +198,7 @@ make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<
         pipeline->frozen_resources.push_back(std::move(resource));
         remaining -= pipeline->frozen.back().bytes.size();
     }
-    auto program = internal::compile(*function, options, cpu_options, pipeline->frozen);
+    auto program = internal::compile(*function, options, cpu_options, pipeline->frozen, vector_width);
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();

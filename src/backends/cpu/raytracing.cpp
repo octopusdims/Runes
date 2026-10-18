@@ -108,4 +108,9 @@ void trace_ray(Invocation *call, unsigned binding, const float *ray, std::uint32
                std::uint32_t *result) noexcept {
     static_cast<const Acceleration *>(call->buffers[binding])->scene->trace(ray, mask, any_hit != 0, result);
 }
+void trace_simd(Invocation *call, unsigned binding, const float *rays, const std::uint32_t *masks,
+                std::uint32_t active, std::uint32_t any_hit, unsigned width, std::uint32_t *result) noexcept {
+    static_cast<const Acceleration *>(call->buffers[binding])->scene->trace_simd(
+        rays, masks, active, any_hit != 0, width, result);
+}
 } // namespace runes::cpu::internal

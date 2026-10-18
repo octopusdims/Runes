@@ -24,15 +24,21 @@ struct Invocation {
     std::uint32_t *status;
 };
 using Entry = void (*)(Invocation *);
+// Six SoA vectors contain the global and local IDs, followed by an active count.
+using VectorEntry = void (*)(Invocation *, const std::uint32_t *lane_ids, std::uint32_t count);
 void sample_level(Invocation *, unsigned texture, unsigned sampler, float u, float v, float lod,
                   float *result) noexcept;
 void trace_ray(Invocation *, unsigned binding, const float *ray, std::uint32_t mask, std::uint32_t any_hit,
                std::uint32_t *result) noexcept;
+void trace_simd(Invocation *, unsigned binding, const float *rays, const std::uint32_t *masks,
+                 std::uint32_t active, std::uint32_t any_hit, unsigned width, std::uint32_t *result) noexcept;
 
 struct NativeProgram {
+    unsigned vector_width{1};
     std::shared_ptr<void> executable;
     std::vector<Entry> segments;
     std::vector<Entry> specialized_segments;
+    VectorEntry vector_entry{}, specialized_vector_entry{};
     std::size_t local_words{}, private_words{}, shared_words{};
     // Nested-barrier kernels have one native entry. Its continuation word is
     // zero initially, a static barrier ID on yield, and UINT32_MAX on completion.
@@ -48,6 +54,6 @@ struct FrozenBuffer {
 };
 
 [[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,
-                                                          std::span<const FrozenBuffer> = {});
+                                                          std::span<const FrozenBuffer> = {}, unsigned vector_width = 0);
 
 } // namespace runes::cpu::internal

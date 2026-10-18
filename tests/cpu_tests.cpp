@@ -1,3 +1,4 @@
+#include "cpu_test_device.hpp"
 #include "artifact_snapshot.hpp"
 #include "../src/backends/cpu/compiler.hpp"
 #include <bit>
@@ -469,11 +470,129 @@ void strict_math(Device &device) {
     }
 }
 
-int main() {
+void masked_textures(Device &device) {
+    std::vector<float4> pixels;
+    for (unsigned i = 0; i < 21; ++i) pixels.push_back(float4{float(i), float(i + 1), float(i + 2), 1.f});
+    auto input = device.create_texture2d<float4>(7, 3);
+    auto output = device.create_texture2d<float4>(7, 3);
+    check(input.upload(std::span{pixels}));
+    check(output.upload(std::vector<float4>(21, float4{})));
+    auto sampler = device.create_sampler();
+    Kernel2D kernel = [](TextureRead<float4> input, SamplerRef sampler, TextureWrite<float4> output) {
+        const auto d = dispatch_id();
+        const auto id = d.y * 7u + d.x;
+        const auto skip = (id % 4u) == 0u;
+        Var<float2> uv = float2{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
+        if_(skip, [] { return_(); });
+        uv.store(make_float2((cast<float>(d.x) + .5f) / 7.f, (cast<float>(d.y) + .5f) / 3.f));
+        const auto xy = make_uint2(d.x, d.y);
+        const auto sample = input.sample_level(sampler, uv.load(), 0.f);
+        output.write(xy, input.read(xy) + sample);
+    };
+    auto pipeline = check(device.compile(kernel));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(input, sampler, output), DispatchSize{7, 3, 1}, DispatchSize{4, 2, 1}));
+    check(check(device.submit(std::move(commands))).wait());
+    const auto actual = check(output.download());
+    for (unsigned i = 0; i < pixels.size(); ++i)
+        for (unsigned component = 0; component < 4; ++component)
+            require(actual[i][component] == (i % 4u ? pixels[i][component] * 2.f : 0.f),
+                    "masked texture read/write/sample changed values or sampled an inactive invalid coordinate");
+}
+
+void divergent_masks(Device &device) {
+    constexpr unsigned count = 67;
+    auto output = device.create_buffer<std::uint32_t>(count);
+    check(output.upload(std::vector<std::uint32_t>(count, 0xdeadbeefu)));
+    auto input = check(device.create_buffer<std::uint32_t>(std::vector<std::uint32_t>(count, 5u)));
+    Kernel1D kernel = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> address = UINT32_MAX;
+        if_((id % 4u) == 0u, [] { return_(); });
+        address.store(id);
+        // Inactive lanes have an invalid address and a zero divisor.
+        Var<std::uint32_t> sum = input.read(address.load()) + 12u / (id % 4u);
+        const auto quotient = cast<std::uint32_t>(cast<float>(id) / cast<float>(id % 4u));
+        if_(quotient < input.size(), [&] { sum.store(sum.load() + input.read(quotient)); });
+        for_(id % 7u + 1u, [&](UInt i) {
+            if_(i == 1u, [] { continue_(); });
+            for_(6u, [&](UInt j) {
+                if_(j == id % 3u + 2u, [] { break_(); });
+                if_(j == 1u, [] { continue_(); });
+                sum.store(sum.load() + i * 10u + j);
+            });
+            if_((i == 2u) & ((id % 4u) == 2u), [&] {
+                output.write(id, sum.load());
+                return_();
+            });
+        });
+        output.write(id, sum.load() + 1000u);
+    };
+    auto pipeline = check(device.compile(kernel));
+    for (const unsigned group : {1u, 3u, 8u, 31u}) {
+        check(output.upload(std::vector<std::uint32_t>(count, 0xdeadbeefu)));
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(input, output), count, group));
+        check(check(device.submit(std::move(commands))).wait());
+        const auto actual = check(output.download());
+        for (unsigned id = 0; id < count; ++id) {
+            unsigned expected = 0xdeadbeefu;
+            if (id % 4u) {
+                unsigned sum = 10u + 12u / (id % 4u);
+                bool returned = false;
+                for (unsigned i = 0; i < id % 7u + 1u; ++i) {
+                    if (i == 1u) continue;
+                    for (unsigned j = 0; j < 6u; ++j) {
+                        if (j == id % 3u + 2u) break;
+                        if (j == 1u) continue;
+                        sum += i * 10u + j;
+                    }
+                    if (i == 2u && id % 4u == 2u) { returned = true; break; }
+                }
+                expected = sum + (returned ? 0u : 1000u);
+            }
+            require(actual[id] == expected, "divergent masks revived an exited lane or corrupted nested loops");
+        }
+    }
+}
+
+void strict_trigonometry(Device &device) {
+    std::vector<float> values{0.f, -0.f, std::numeric_limits<float>::denorm_min(),
+                             -std::numeric_limits<float>::denorm_min(), 8192.f, -8192.f,
+                             1e30f, -1e30f, INFINITY, -INFINITY, NAN};
+    for (int i = -2048; i <= 2048; ++i) values.push_back(i * .125f);
+    auto input = check(device.create_buffer<float>(values));
+    auto output = check(device.create_buffer<float>(std::vector<float>(values.size() * 2, 123.f)));
+    Kernel1D kernel = [](BufferRead<float> input, BufferWrite<float> output) {
+        const auto id = dispatch_id().x;
+        if_((id % 5u) == 4u, [] { return_(); });
+        const auto value = input.read(id);
+        output.write(id * 2u, sin(value));
+        output.write(id * 2u + 1u, cos(value));
+    };
+    auto pipeline = check(device.compile(kernel, {.fast_math = false}));
+    CommandEncoder commands;
+    check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size()), 31u));
+    check(check(device.submit(std::move(commands))).wait());
+    const auto actual = check(output.download());
+    for (unsigned i = 0; i < values.size(); ++i)
+        for (unsigned op = 0; op < 2; ++op) {
+            const float expected = i % 5u == 4u ? 123.f : op ? std::cos(values[i]) : std::sin(values[i]);
+            const auto value = actual[i * 2u + op];
+            require(std::isnan(expected) ? std::isnan(value) :
+                    std::bit_cast<unsigned>(value) == std::bit_cast<unsigned>(expected),
+                    "SIMD trigonometry differs from strict libm or changed an inactive lane");
+        }
+}
+
+int main(int argc, char **argv) {
     try {
+        const unsigned width = argc == 2 ? std::stoul(argv[1]) : 0;
         snapshot_lowering();
         auto reference = interpreter::create_device();
-        auto cpu = check(cpu::create_device({.worker_threads = 4}));
+        auto cpu = check(runes::tests::create_cpu_device({.worker_threads = 4}, width));
+        divergent_masks(cpu);
+        masked_textures(cpu);
         auto expected = arithmetic(reference), actual = arithmetic(cpu);
         for (std::size_t i = 0; i < actual.size(); ++i)
             require(std::abs(actual[i] - expected[i]) < 2e-5f, "LLVM arithmetic differs from Interpreter");
@@ -490,6 +609,7 @@ int main() {
                                     {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
         numeric_division(cpu);
         strict_math(cpu);
+        strict_trigonometry(cpu);
         loop_budget(cpu);
         captured_padding();
         auto output = cpu.create_buffer<std::uint32_t>(65);

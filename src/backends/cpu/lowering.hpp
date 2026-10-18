@@ -24,5 +24,6 @@ struct LoweringResult {
 // Context and Module remain owned by the compiler, including optimization and JIT handoff.
 [[nodiscard]] LoweringResult lower_function(const ir::Function &, llvm::LLVMContext &, llvm::Module &, bool fast_math,
                                             std::span<const FrozenBuffer> = {},
-                                            std::string_view entry_prefix = "runes_cpu_entry_");
+                                            std::string_view entry_prefix = "runes_cpu_entry_",
+                                            unsigned vector_width = 1);
 } // namespace runes::cpu::internal
