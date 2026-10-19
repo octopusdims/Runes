@@ -11,7 +11,10 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | Include | Exposes | Link target for implementation |
 | --- | --- | --- |
 | `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
-| `runes/math.hpp` | Numeric types and available mathematical DSL helpers | `Runes::Core` |
+| `runes/math/host.hpp` | Immediate vector/matrix math without recording or runtime dependencies; [contracts](dsl.md#standalone-host-math) | Header-only |
+| `runes/math.hpp` | Host math and mathematical DSL helpers | `Runes::Core` for recording |
+| `runes/algorithms/host.hpp` | Multi-input/output `algorithms::host_map` over spans | Header-only |
+| `runes/algorithms.hpp` | Explicit prepared map/gather/reductions, AoS/SoA views; [contracts](algorithms.md) | Optional `Runes::Algorithms` plus the execution backend |
 | `runes/autodiff.hpp` | `ad::jvp`, `ad::vjp`, `ad::grad`, retained derivative Callables and transform reports; [contracts](autodiff.md) | Optional `Runes::Autodiff` |
 | `runes/interop/common.hpp`, `runes/interop/metal.hpp`, `runes/interop/vulkan.hpp` | Exact-device buffer/signal leases, native compute recording and acquire; [contracts](native-interop.md) | Optional `Runes::NativeInterop`, `Runes::MetalInterop`, `Runes::VulkanInterop` |
 | `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |

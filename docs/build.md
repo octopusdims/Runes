@@ -139,6 +139,7 @@ These are the project-defined build options:
 | --- | --- | --- |
 | `RUNES_ENABLE_CPU` | `OFF` | Build the LLVM 22 JIT backend; requires `LLVM_DIR` |
 | `RUNES_ENABLE_AUTODIFF` | `OFF` | Build pure Callable JVP, VJP and gradient transforms over Core |
+| `RUNES_ENABLE_ALGORITHMS` | `OFF` | Export explicit prepared batch map, gather and reductions over Runtime |
 | `RUNES_ENABLE_NATIVE_INTEROP` | `OFF` | Build common native buffer contracts and adapters for enabled Metal/Vulkan backends |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
@@ -148,7 +149,7 @@ These are the project-defined build options:
 | `RUNES_FETCH_DEPENDENCIES` | `ON` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
 | `RUNES_BUILD_EXAMPLES` | `ON` | Build the example targets; also enables fractal tests when tests are on |
-| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build the hash, DSL cost and interpreter dispatch benchmarks, independently of examples |
+| `RUNES_BUILD_BENCHMARKS` | `OFF` | Build hash, DSL cost, interpreter dispatch and enabled Algorithms benchmarks, independently of examples |
 | `RUNES_BUILD_WINDOW_EXAMPLE` | `OFF` | Enable native window examples when examples and their platform/module requirements are enabled |
 
 Graphics can be enabled without a native backend for shader recording and offline
@@ -187,6 +188,7 @@ with `find_package`. The matching build option controls optional components.
 | --- | --- | --- |
 | `Core` | `runes/dsl.hpp`, `runes/ir.hpp` | DSL recording, IR, diagnostics, validation and hashing |
 | `Autodiff` | `runes/autodiff.hpp` | Core only; optional first-order transforms for pure scalar/vector Callables; see [contracts and limits](autodiff.md) |
+| `Algorithms` | `runes/algorithms.hpp` | Runtime; optional prepared map/gather and float/u32 reductions with explicit commands and caller workspace; see [contracts](algorithms.md) |
 | `NativeInterop` | `runes/interop/common.hpp` | Runtime; common buffer-use and external producer status contracts |
 | `MetalInterop` / `VulkanInterop` | `runes/interop/metal.hpp` / `runes/interop/vulkan.hpp` | Matching backend plus NativeInterop; Vulkan's opt-in header also requires VulkanHeaders |
 | `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |

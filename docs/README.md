@@ -13,6 +13,7 @@ contains a complete executable example.
 | [API index](api.md) | Header entry points and major types and functions |
 | [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
 | [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
+| [Explicit batch algorithms](algorithms.md) | AoS/SoA views, host spans, prepare/encode, aliasing, gather diagnostics and fixed-tree reductions |
 | [Native buffer interoperability](native-interop.md) | Optional exact-device buffer leases, native compute, ownership and two-way synchronization |
 | [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
@@ -32,6 +33,7 @@ host execution; see [its build requirements](build.md#llvm-cpu-dependencies).
 | --- | --- |
 | Choose headers and link targets | [API entry points](api.md#header-entry-points), [components](build.md#components) |
 | Distinguish host execution from device recording | [Recording model](dsl.md#recording-model) |
+| Use math without recording or Runtime | [Standalone host math](dsl.md#standalone-host-math) |
 | Share data between commands or streams | [Resource ownership](runtime.md#resource-ownership), [ordering](runtime.md#streams-and-events) |
 | Diagnose invalid programs or execution failures | [Errors and diagnostics](runtime.md#errors-and-diagnostics) |
 | Use raster and compute together | [Shared command submission](graphics.md#shared-command-submission) |

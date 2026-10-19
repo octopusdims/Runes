@@ -19,6 +19,9 @@ shares resources and command submission with compute.
   capability-gated native GPU execution.
 - Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered
   streams, events, and asynchronous readback.
+- Header-only [host math](docs/dsl.md#standalone-host-math), optional
+  [explicit batch algorithms](docs/algorithms.md), and pure Callable
+  [first-order differentiation](docs/autodiff.md).
 - Portable strict FP16/BF16 storage conversions, queried native subgroup
   primitives and optional prepared FP16 matrix commands. See
   [precision](docs/precision.md), [subgroups](docs/subgroups.md) and
