@@ -74,10 +74,53 @@ int main(int argc, char **argv) {
         check(nop.dispatch_count() == 0, "empty map");
         run(d, take(prepare_reduce_sum(d, read_view(empty), write_view(total), empty)));
         check(take(total.read(0)) == 0.f, "empty reduction");
+        run(d, take(prepare_reduce_min(d, read_view(empty), write_view(total), empty)));
+        check(take(total.read(0)) == std::numeric_limits<float>::infinity(), "empty min");
+        run(d, take(prepare_reduce_max(d, read_view(empty), write_view(total), empty)));
+        check(take(total.read(0)) == -std::numeric_limits<float>::infinity(), "empty max");
+        auto empty_indices = d.create_buffer<std::uint32_t>(0);
+        check(take(prepare_gather(d, std::tuple{read_view(empty)}, read_view(empty_indices),
+                                 std::tuple{write_view(empty)}, write_view(empty_indices))).dispatch_count() == 0,
+              "empty gather");
+        auto first_value = take(d.create_buffer<float>(std::span<const float>{std::array{3.f}}));
+        auto second_value = take(d.create_buffer<float>(std::span<const float>{std::array{7.f}}));
+        auto swap = take(prepare_map(d, std::tuple{read_view(first_value), read_view(second_value)},
+                                     std::tuple{write_view(first_value), write_view(second_value)},
+                                     [](dsl::Float x, dsl::Float y) { return std::tuple{y, x}; }));
+        run(d, swap);
+        check(take(first_value.read(0)) == 7.f && take(second_value.read(0)) == 3.f,
+              "single-element multi-output in-place snapshots");
+        check(!prepare_map(d, std::tuple{read_view(first_value)},
+                           std::tuple{write_view(second_value), write_view(second_value)},
+                           [](dsl::Float x) { return std::tuple{x, x}; }), "output alias");
+        SoAView<2, Access::write> soa_output{{b, c}, 0, data.size()};
+        run(d, take(prepare_map(d, std::tuple{read_view(vectors)}, std::tuple{soa_output},
+                                [](dsl::Float2 v) { return std::tuple{v}; })));
+        check(take(b.read(132)) == 266.f && take(c.read(132)) == 134.f, "AoS to SoA");
+        const std::array sentinels{-123.f, -123.f, -123.f};
+        auto gathered_a = take(d.create_buffer<float>(std::span{sentinels}));
+        auto gathered_b = take(d.create_buffer<float>(std::span{sentinels}));
+        run(d, take(prepare_gather(d, std::tuple{read_view(b), read_view(c)}, read_view(ids),
+                                   std::tuple{write_view(gathered_a), write_view(gathered_b)}, write_view(status))));
+        check(take(gathered_a.read(0)) == 266.f && take(gathered_b.read(0)) == 134.f &&
+              take(gathered_a.read(2)) == -123.f && take(gathered_b.read(2)) == -123.f &&
+              take(status.read(0)) == 0u && take(status.read(2)) == 1u, "multi-output gather status and preservation");
         std::vector<float> host_a{1, 2}, host_b(2), host_c(2);
         host_map(std::tuple{std::span{host_a}}, std::tuple{std::span{host_b}, std::span{host_c}},
                  [](float v) { return std::tuple{v * 2, v + 3}; });
         check(host_b[1] == 4 && host_c[0] == 4, "host multi-output map");
+        bool rejected = false;
+        try {
+            host_map(std::tuple{std::span{host_a}}, std::tuple{std::span{host_b}.first(1)},
+                     [](float v) { return std::tuple{v}; });
+        } catch (const std::invalid_argument &) { rejected = true; }
+        check(rejected, "host length mismatch");
+        rejected = false;
+        try {
+            host_map(std::tuple{std::span{host_a}.first(1)}, std::tuple{std::span{host_a}.subspan(1)},
+                     [](float v) { return std::tuple{v}; });
+        } catch (const std::invalid_argument &) { rejected = true; }
+        check(!rejected && host_a[1] == host_a[0], "host disjoint subranges");
         auto other = interpreter::create_device();
         auto foreign = other.create_buffer<float>(data.size());
         check(!prepare_map(d, std::tuple{read_view(a)}, std::tuple{write_view(foreign)},
