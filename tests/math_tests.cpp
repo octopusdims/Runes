@@ -48,7 +48,7 @@ static_assert(!HasDot<Float, Float> && !HasDot<Float2, Float3>);
 static_assert(HasCross<Float3, float3> && !HasCross<Float2, Float2> && !HasCross<Float4, Float4>);
 static_assert(HasScale<Float3, float> && HasScale<Float3, Float> && !HasScale<Float3, UInt>);
 
-void ordered_values(Device &device) {
+void ordered_values(Device &device, bool fast_math = false) {
     const auto nan = std::bit_cast<float>(0xffc01234u);
     const auto inf = std::numeric_limits<float>::infinity();
     const std::array<float2, 9> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
@@ -65,7 +65,7 @@ void ordered_values(Device &device) {
     };
     auto input = require(device.create_buffer<float2>(std::span{inputs}));
     auto output = device.create_buffer<uint4>(inputs.size());
-    auto pipeline = require(device.compile(kernel));
+    auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 1));
     require(require(device.submit(std::move(commands))).wait());
@@ -601,6 +601,7 @@ int main(int argc, char **argv) {
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         ordered_values(*device);
+        ordered_values(*device, true);
         composed_vectors<float2>(*device);
         composed_vectors<float3>(*device);
         composed_vectors<float4>(*device);

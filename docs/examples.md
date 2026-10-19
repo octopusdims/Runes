@@ -22,6 +22,8 @@ created under the build directory's `examples` subdirectory.
 | `runes-streams` | `examples/07_streams.cpp` | Explicit backend selection, streams/events and readback; defaults to Interpreter |
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
 | `runes-reduction` | `examples/09_reduction.cpp` | Interpreter/Metal/Vulkan; exact integer group partials with host aggregation |
+| `runes-callable-math` | `examples/10_callable_math.cpp` | Autodiff and Algorithms enabled; explicit batch evaluation of a pure vector-math gradient |
+| `runes-algorithms-benchmark` | `benchmarks/algorithms.cpp` | Algorithms and benchmarks enabled; two rounds of seven alternating separate/fused map pairs on CPU or Vulkan |
 | `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; Release cost measurements and JSONL/Markdown reports under `benchmarks` |
 | `runes-interpreter-benchmark` | `benchmarks/interpreter_dispatch.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; dispatch latency, built at build root |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; independent of the examples option, built at build root |

@@ -123,60 +123,20 @@ template<typename A, typename B, typename C> requires detail::FloatMathArguments
         ir::type_of<T>(), location), location);
 }
 
-namespace detail {
-template<typename T, typename Operation>
-[[nodiscard]] auto math_components(Value<T> value, Operation operation) {
-    if constexpr (is_vec_v<T>) {
-        return [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return make_vector<float, sizeof...(I)>(operation(extract<I>(value))...);
-        }(std::make_index_sequence<is_vec<T>::size>{});
-    } else return operation(value);
-}
-template<bool Maximum, typename T>
-[[nodiscard]] auto ordered_extreme(Value<T> a, Value<T> b) {
-    if constexpr (is_vec_v<T>) {
-        return [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return make_vector<float, sizeof...(I)>(
-                ordered_extreme<Maximum, float>(extract<I>(a), extract<I>(b))...);
-        }(std::make_index_sequence<is_vec<T>::size>{});
-    } else {
-        // Guard unordered inputs and zero ties in integer space. Vulkan's
-        // default float mode may otherwise fold this into fmin/fmax semantics.
-        const auto a_bits = bitcast<std::uint32_t>(a);
-        const auto b_bits = bitcast<std::uint32_t>(b);
-        const auto a_magnitude = a_bits & 0x7fffffffu;
-        const auto b_magnitude = b_bits & 0x7fffffffu;
-        Var<std::uint32_t> result = a_bits;
-        if_((a_magnitude <= 0x7f800000u) & (b_magnitude <= 0x7f800000u) &
-            ((a_magnitude | b_magnitude) != 0u), [&] {
-            if constexpr (Maximum) if_(b > a, [&] { result.store(b_bits); });
-            else if_(b < a, [&] { result.store(b_bits); });
-        });
-        return bitcast<float>(result.load());
-    }
-}
-} // namespace detail
-
-// Ordered comparisons retain the first operand on ties or unordered inputs.
+// Semantic operations preserve first-operand ties/NaNs and the sign-bit abs contract.
 template<typename L, typename R> requires detail::FloatMathOperands<L, R>
-[[nodiscard]] auto min(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    return detail::ordered_extreme<false>(detail::as_value<T>(std::forward<L>(lhs)),
-                                         detail::as_value<T>(std::forward<R>(rhs)));
+[[nodiscard]] auto min(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
+    return detail::math_binary<ir::IntrinsicOp::ordered_min>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
 template<typename L, typename R> requires detail::FloatMathOperands<L, R>
-[[nodiscard]] auto max(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    return detail::ordered_extreme<true>(detail::as_value<T>(std::forward<L>(lhs)),
-                                        detail::as_value<T>(std::forward<R>(rhs)));
+[[nodiscard]] auto max(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
+    return detail::math_binary<ir::IntrinsicOp::ordered_max>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
 template<detail::FloatMathValue X>
-[[nodiscard]] auto abs(X &&value) {
-    using T = detail::dsl_value_type_t<X>;
-    return detail::math_components(detail::as_value<T>(std::forward<X>(value)), [](auto x) {
-        return bitcast<float>(bitcast<std::uint32_t>(x) & 0x7fffffffu);
-    });
+[[nodiscard]] auto abs(X &&value, const std::source_location &where = std::source_location::current()) {
+    return detail::math_unary<ir::IntrinsicOp::abs>(std::forward<X>(value), where);
 }
+
 template<detail::FloatMathValue X, typename L, typename H>
     requires detail::math_operand_matches<L, detail::dsl_value_type_t<X>> &&
              detail::math_operand_matches<H, detail::dsl_value_type_t<X>>

@@ -91,6 +91,16 @@ int main(int argc, char **argv) {
         auto infinity = take(d.create_buffer<float>(std::span<const float>{singular}));
         run(d, take(prepare_reduce_min(d, read_view(infinity), write_view(total), empty)));
         check(std::isinf(take(total.read(0))), "min padding changed infinity");
+        const std::array ties{-0.f, 0.f};
+        auto tied = take(d.create_buffer<float>(std::span{ties}));
+        run(d, take(prepare_reduce_min(d, read_view(tied), write_view(total), empty)));
+        check(std::bit_cast<std::uint32_t>(take(total.read(0))) == 0x80000000u, "min tie changed first zero");
+        run(d, take(prepare_reduce_max(d, read_view(tied), write_view(total), empty)));
+        check(std::bit_cast<std::uint32_t>(take(total.read(0))) == 0x80000000u, "max tie changed first zero");
+        const std::array unordered{std::bit_cast<float>(0x7fc01234u), 1.f};
+        auto nan = take(d.create_buffer<float>(std::span{unordered}));
+        run(d, take(prepare_reduce_min(d, read_view(nan), write_view(total), empty)));
+        check(std::bit_cast<std::uint32_t>(take(total.read(0))) == 0x7fc01234u, "reduction NaN payload");
         Prepared retained;
         {
             auto local = take(d.create_buffer<float>(std::span<const float>{data}));

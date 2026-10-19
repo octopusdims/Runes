@@ -223,6 +223,10 @@ template <Reduction R, class T> constexpr T identity() {
 template <Reduction R, class T> auto combine(dsl::Value<T> a, dsl::Value<T> b) {
     if constexpr (R == Reduction::sum)
         return a + b;
+    else if constexpr (std::same_as<T, float> && R == Reduction::min)
+        return dsl::min(a, b);
+    else if constexpr (std::same_as<T, float> && R == Reduction::max)
+        return dsl::max(a, b);
     else {
         dsl::Var<T> value = a;
         if constexpr (R == Reduction::min)

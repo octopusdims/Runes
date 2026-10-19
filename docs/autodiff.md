@@ -73,7 +73,9 @@ The first-order transform accepts primitive scalar/vector expressions, local
 variables, assignment, nested pure calls, vector construction/extraction, and
 structured `if`/`else`. Differentiable float operations are negation,
 addition, subtraction, multiplication, division, `sqrt`, `sin`, `cos`, `exp`,
-`exp2`, `log2`, and `fma`. Comparisons, boolean/integer expressions and
+`exp2`, `log2`, `fma`, `acos`, `atan2`, positive-base `pow`, and semantic
+`min`/`max`/`abs`. `clamp`, dot/cross products, lengths and normalization
+compose these rules. Comparisons, boolean/integer expressions and
 `isfinite` can form passive control flow. Pure helpers may have primitive
 boolean or integer signatures even though the public differentiated signature
 must contain only supported float values.
@@ -104,7 +106,7 @@ work. Resource parameters/captures, buffer or texture operations, private or
 shared allocations, atomics, barriers, subgroup operations, dispatch builtins,
 and reference parameters are rejected, including unused occurrences. Bitcasts,
 casts crossing the float/integer/boolean boundary, and intrinsics outside the
-listed rule set (`floor`, `pow`, `acos`, and `atan2`, for example) are also
+listed rule set (`floor` and `nextafter`, for example) are also
 rejected. In particular, placing an unsupported intrinsic only in a predicate
 does not make it acceptable.
 
@@ -129,6 +131,23 @@ not evaluate derivative expressions from an untaken arm, so an inactive
 `sqrt` or `log2` domain does not contaminate the selected branch. At a branch
 boundary the reported derivative is that of the selected path; it does not
 differentiate the decision or resolve nondifferentiability.
+
+`min(a,b)` and `max(a,b)` propagate through the first operand on a tie or
+unordered comparison, matching their primal semantics. `clamp(x,lo,hi)` is
+`min(max(x,lo),hi)` and inherits those decisions (including equality at either
+bound). Ordinary `abs` clears the primal sign bit and has derivative +1 for
+positive input, -1 for negative input, and zero at both signed zeros. Reverse
+mode sends no contribution into an unselected min/max operand; a singular
+derivative in that operand cannot contaminate an otherwise finite gradient.
+
+For `atan2(y,x)` the partials are `x/(x*x+y*y)` and `-y/(x*x+y*y)`;
+the origin and branch cut have no finite derivative guarantee. `acos` uses
+`-1/sqrt(1-x*x)` and is singular at +/-1. `pow(x,y)` differentiates on `x>0`,
+using `y*pow(x,y)/x` and `pow(x,y)*log(x)`; other bases are outside this AD
+contract even when the primal happens to exist. Ordinary normalization is
+singular at zero; `normalize_safe` only changes the squared-length denominator
+according to its explicit lower bound. None of these APIs promises finite
+derivatives at invalid domains or differentiates IEEE rounding/bit operations.
 
 Activity is structural and lane-specific. An unused vector lane contributes
 zero without evaluating its derivative rule. This differs from supplying a

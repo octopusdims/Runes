@@ -269,7 +269,7 @@ std::string dump(const Function &f) {
         }
         if (node.kind == NodeKind::intrinsic) {
             constexpr std::array names{"sqrt", "sin",      "cos", "floor", "atan2", "acos",
-                                       "exp",  "isfinite", "pow", "exp2",  "log2",  "fma"};
+                                       "exp",  "isfinite", "pow", "exp2",  "log2",  "fma", "ordered_min", "ordered_max", "abs"};
             const auto op = static_cast<std::size_t>(node.intrinsic);
             out << " [op=" << (op < names.size() ? names[op] : "unknown") << ']';
         }

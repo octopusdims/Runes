@@ -87,6 +87,30 @@ class Lowering {
     NodeId add(NodeId a, NodeId b) { return binary(ir::BinaryOp::add, a, b); }
     NodeId mul(NodeId a, NodeId b) { return binary(ir::BinaryOp::multiply, a, b); }
     NodeId div(NodeId a, NodeId b) { return binary(ir::BinaryOp::divide, a, b); }
+    NodeId compare(ir::BinaryOp op, NodeId a, NodeId b) {
+        return node({.kind = ir::NodeKind::binary, .type = type(Scalar::bool_),
+                     .operands = {a, b, ir::invalid_node, ir::invalid_node}, .binary = op});
+    }
+    NodeId choose(BlockId destination, NodeId predicate, NodeId a, NodeId b) {
+        const auto result = local(Scalar::f32), yes = block(), no = block();
+        statement(destination, {.kind = ir::StatementKind::if_,
+            .operands = {predicate, ir::invalid_node, ir::invalid_node, ir::invalid_node}, .body = yes, .else_body = no});
+        assign(yes, result, a); assign(no, result, b);
+        return result;
+    }
+    template<class Yes, class No>
+    void reverse_branch(BlockId destination, NodeId predicate, Yes when_yes, No when_no) {
+        const auto yes = block(), no = block();
+        statement(destination, {.kind = ir::StatementKind::if_,
+            .operands = {predicate, ir::invalid_node, ir::invalid_node, ir::invalid_node}, .body = yes, .else_body = no});
+        const auto incoming = accumulated;
+        when_yes(yes);
+        const auto yes_accumulated = accumulated;
+        accumulated = incoming;
+        when_no(no);
+        for (std::size_t i = 0; i != accumulated.size(); ++i)
+            if (accumulated[i] != yes_accumulated[i]) accumulated[i] = Accumulation::conditional;
+    }
 
     std::vector<ValueId> differentiable_operands(const Evaluate &e) const {
         if (source.values[e.result].scalar != Scalar::f32) return {};
@@ -140,7 +164,7 @@ class Lowering {
 
     // Multiply a tangent/adjoint by one elementary partial. Identity rules
     // deliberately preserve the supplied value instead of multiplying by 1.
-    NodeId weighted(const Evaluate &e, std::size_t operand, NodeId weight) {
+    NodeId weighted(BlockId destination, const Evaluate &e, std::size_t operand, NodeId weight) {
         const auto a = primal[e.operands[0]];
         if (e.kind == ir::NodeKind::unary && e.unary == ir::UnaryOp::negate) return neg(weight);
         if (e.kind == ir::NodeKind::binary) {
@@ -162,6 +186,24 @@ class Lowering {
             case ir::IntrinsicOp::exp: return mul(weight, primal[e.result]);
             case ir::IntrinsicOp::exp2: return mul(mul(weight, number(0.6931471805599453f)), primal[e.result]);
             case ir::IntrinsicOp::log2: return div(weight, mul(a, number(0.6931471805599453f)));
+            case ir::IntrinsicOp::acos:
+                return neg(div(weight, intrinsic(ir::IntrinsicOp::sqrt, binary(ir::BinaryOp::subtract, number(1.f), mul(a,a)))));
+            case ir::IntrinsicOp::atan2: {
+                const auto b = primal[e.operands[1]];
+                return div(mul(weight, operand == 0 ? b : neg(a)), add(mul(a,a), mul(b,b)));
+            }
+            case ir::IntrinsicOp::pow:
+                return operand == 0 ? div(mul(mul(weight, primal[e.operands[1]]), primal[e.result]), a)
+                    : mul(mul(weight, primal[e.result]), mul(intrinsic(ir::IntrinsicOp::log2, a), number(0.6931471805599453f)));
+            case ir::IntrinsicOp::ordered_min: case ir::IntrinsicOp::ordered_max: {
+                const auto selected = compare(e.intrinsic == ir::IntrinsicOp::ordered_min ? ir::BinaryOp::less : ir::BinaryOp::greater,
+                                              primal[e.operands[1]], a);
+                return choose(destination, selected, operand == 1 ? weight : number(0.f), operand == 0 ? weight : number(0.f));
+            }
+            case ir::IntrinsicOp::abs: {
+                const auto negative = choose(destination, compare(ir::BinaryOp::less, a, number(0.f)), neg(weight), number(0.f));
+                return choose(destination, compare(ir::BinaryOp::greater, a, number(0.f)), weight, negative);
+            }
             case ir::IntrinsicOp::fma:
                 return operand == 2 ? weight : mul(weight, primal[e.operands[1 - operand]]);
             default: fail("unsupported active intrinsic");
@@ -216,7 +258,7 @@ class Lowering {
                     NodeId value = ir::invalid_node;
                     const auto operands = differentiable_operands(*e);
                     for (std::size_t i = 0; i != operands.size(); ++i) if (live(operands[i])) {
-                        const auto contribution = weighted(*e, i, derivative[operands[i]]);
+                        const auto contribution = weighted(destination, *e, i, derivative[operands[i]]);
                         value = value == ir::invalid_node ? contribution : add(value, contribution);
                     }
                     assign(destination, derivative[e->result], value == ir::invalid_node ? number(0.f) : value);
@@ -263,9 +305,37 @@ class Lowering {
         for (auto iterator = instructions.rbegin(); iterator != instructions.rend(); ++iterator) {
             if (const auto *e = std::get_if<Evaluate>(&*iterator)) {
                 if (!live(e->result)) continue;
-                origin_value(e->result); const auto operands = differentiable_operands(*e);
-                for (std::size_t i = 0; i != operands.size(); ++i) if (live(operands[i]))
-                    accumulate(destination, operands[i], weighted(*e, i, derivative[e->result]));
+                origin_value(e->result);
+                const auto propagate = [&](BlockId target) {
+                    const auto weight = derivative[e->result];
+                    if (e->kind == ir::NodeKind::intrinsic &&
+                        (e->intrinsic == ir::IntrinsicOp::ordered_min || e->intrinsic == ir::IntrinsicOp::ordered_max)) {
+                        const auto predicate = compare(e->intrinsic == ir::IntrinsicOp::ordered_min ? ir::BinaryOp::less : ir::BinaryOp::greater,
+                            primal[e->operands[1]], primal[e->operands[0]]);
+                        reverse_branch(target, predicate,
+                            [&](BlockId arm) { accumulate(arm, e->operands[1], weight); },
+                            [&](BlockId arm) { accumulate(arm, e->operands[0], weight); });
+                    } else if (e->kind == ir::NodeKind::intrinsic && e->intrinsic == ir::IntrinsicOp::abs) {
+                        const auto a = primal[e->operands[0]];
+                        reverse_branch(target, compare(ir::BinaryOp::greater, a, number(0.f)),
+                            [&](BlockId arm) { accumulate(arm, e->operands[0], weight); },
+                            [&](BlockId arm) {
+                                reverse_branch(arm, compare(ir::BinaryOp::less, a, number(0.f)),
+                                    [&](BlockId negative) { accumulate(negative, e->operands[0], neg(weight)); },
+                                    [](BlockId) {});
+                            });
+                    } else {
+                        const auto operands = differentiable_operands(*e);
+                        for (std::size_t i = 0; i != operands.size(); ++i) if (live(operands[i]))
+                            accumulate(target, operands[i], weighted(target, *e, i, weight));
+                    }
+                };
+                // A semantic selection must not send a zero adjoint through an
+                // unselected singular expression (e.g. sqrt(0)). Track whether
+                // an actual contribution was written, independently of its value.
+                if (accumulated[e->result] == Accumulation::known) propagate(destination);
+                else if (accumulated[e->result] == Accumulation::conditional)
+                    reverse_branch(destination, written[e->result], propagate, [](BlockId) {});
             } else {
                 const auto &c = std::get<Conditional>(*iterator); origin(c.origin);
                 const auto yes = block(), no = block();

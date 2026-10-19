@@ -560,6 +560,26 @@ struct Lowering {
                 if (n.intrinsic == ir::IntrinsicOp::isfinite) {
                     auto *bits = b.CreateAnd(b.CreateBitCast(args[0][lane], scalar(Kind::u32)), integer(0x7f800000));
                     result.push_back(b.CreateICmpNE(bits, integer(0x7f800000)));
+                } else if (n.intrinsic == ir::IntrinsicOp::abs || n.intrinsic == ir::IntrinsicOp::ordered_min ||
+                           n.intrinsic == ir::IntrinsicOp::ordered_max) {
+                    auto *a = b.CreateBitCast(args[0][lane], scalar(Kind::u32));
+                    auto *am = b.CreateAnd(a, integer(0x7fffffff));
+                    llvm::Value *bits = am;
+                    if (n.intrinsic != ir::IntrinsicOp::abs) {
+                        auto *other = b.CreateBitCast(args[1][lane], scalar(Kind::u32));
+                        auto *bm = b.CreateAnd(other, integer(0x7fffffff));
+                        const auto key = [&](llvm::Value *v) {
+                            return b.CreateSelect(b.CreateICmpNE(b.CreateAnd(v, integer(0x80000000)), integer(0)),
+                                                  b.CreateNot(v), b.CreateXor(v, integer(0x80000000)));
+                        };
+                        auto *ak = key(a), *bk = key(other);
+                        auto *ordered = b.CreateAnd(b.CreateICmpULE(am, integer(0x7f800000)),
+                                                    b.CreateICmpULE(bm, integer(0x7f800000)));
+                        ordered = b.CreateAnd(ordered, b.CreateICmpNE(b.CreateOr(am, bm), integer(0)));
+                        auto *choose_b = n.intrinsic == ir::IntrinsicOp::ordered_min ? b.CreateICmpULT(bk, ak) : b.CreateICmpUGT(bk, ak);
+                        bits = b.CreateSelect(b.CreateAnd(ordered, choose_b), other, a);
+                    }
+                    result.push_back(b.CreateBitCast(bits, scalar(Kind::f32)));
                 } else {
                     Values arguments;
                     for (const auto &a : args) arguments.push_back(a[lane]);

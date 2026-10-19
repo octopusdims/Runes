@@ -54,6 +54,8 @@ bool supported_intrinsic(ir::IntrinsicOp op) {
     switch (op) {
         case ir::IntrinsicOp::sqrt: case ir::IntrinsicOp::sin: case ir::IntrinsicOp::cos:
         case ir::IntrinsicOp::exp: case ir::IntrinsicOp::exp2: case ir::IntrinsicOp::log2:
+        case ir::IntrinsicOp::acos: case ir::IntrinsicOp::atan2: case ir::IntrinsicOp::pow:
+        case ir::IntrinsicOp::ordered_min: case ir::IntrinsicOp::ordered_max: case ir::IntrinsicOp::abs:
         case ir::IntrinsicOp::fma: case ir::IntrinsicOp::isfinite: return true;
         default: return false;
     }

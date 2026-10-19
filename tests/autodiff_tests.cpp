@@ -461,6 +461,82 @@ void malformed_operation_codes() {
     }
 }
 
+void generic_math(Device &device) {
+    scalar_case(device, "acos", Callable<float(float)>{[](Float x) { return acos(x); }}, {-.75f,-.1f,.2f,.9f},
+        [](double x) { return std::acos(x); }, [](double x) { return -1/std::sqrt(1-x*x); });
+    scalar_case(device, "atan2", Callable<float(float)>{[](Float x) { return atan2(x,1.f+x*x); }}, {-2.f,-.2f,.5f,2.f},
+        [](double x) { return std::atan2(x,1+x*x); }, [](double x) { return (1-x*x)/(x*x+(1+x*x)*(1+x*x)); });
+    scalar_case(device, "positive-pow", Callable<float(float)>{[](Float x) { return pow(x,x+.5f); }}, {.2f,.75f,1.5f,3.f},
+        [](double x) { return std::pow(x,x+.5); }, [](double x) { return std::pow(x,x+.5)*(std::log(x)+(x+.5)/x); });
+    scalar_case(device, "abs", Callable<float(float)>{[](Float x) { return runes::abs(x); }}, {-2.f,-.1f,.1f,2.f},
+        [](double x) { return std::abs(x); }, [](double x) { return x<0?-1.:1.; });
+    scalar_case(device, "clamp", Callable<float(float)>{[](Float x) { return runes::clamp(x,.5f,2.f); }}, {-.1f,.75f,1.5f,3.f},
+        [](double x) { return std::clamp(x,.5,2.); }, [](double x) { return x>.5 && x<2 ? 1.:0.; });
+    for (auto policy : {ad::PrimalStorage::save_all,ad::PrimalStorage::recompute_bounded}) {
+        const ad::TransformOptions options{.primal_storage=policy};
+        Callable<float(float,float)> lo=[](Float a,Float b) { return runes::min(a,b); };
+        Callable<float(float,float)> hi=[](Float a,Float b) { return runes::max(a,b); };
+        Callable<float(float)> limited=[](Float x) { return runes::clamp(x,0.f,1.f); };
+        Callable<float(float)> absolute=[](Float x) { return runes::abs(x); };
+        Callable<float(float,float)> singular=[](Float x,Float y) { return runes::max(x,sqrt(y)); };
+        auto lg=take(ad::grad(lo,options)), hg=take(ad::grad(hi,options)), sg=take(ad::grad(singular,options));
+        auto cg=take(ad::grad(limited,options)), ag=take(ad::grad(absolute,options));
+        auto sj=take(ad::jvp(singular,options));
+        auto out=device.create_buffer<float>(12);
+        const std::array edge_values{float2{-0.f,0.f},float2{0.f,1.f},float2{2.f,0.f}};
+        auto edge_input=take(device.create_buffer<float2>(std::span{edge_values}));
+        Kernel1D edge=[=](BufferRead<float2> inputs,BufferWrite<float> out) {
+            auto z=inputs.read(0u), bounds=inputs.read(1u), singular_args=inputs.read(2u);
+            auto l=lg(extract<0>(z),extract<1>(z)), h=hg(extract<1>(z),extract<0>(z));
+            out.write(0u,l.template get<0>()); out.write(1u,l.template get<1>());
+            out.write(2u,h.template get<0>()); out.write(3u,h.template get<1>());
+            out.write(4u,cg(extract<0>(bounds)).template get<0>()); out.write(5u,cg(extract<1>(bounds)).template get<0>());
+            out.write(6u,ag(extract<0>(z)).template get<0>()); out.write(7u,ag(extract<1>(z)).template get<0>());
+            auto s=sg(extract<0>(singular_args),extract<1>(singular_args));
+            auto j=sj(extract<0>(singular_args),extract<1>(singular_args),1.f,1.f);
+            out.write(8u,s.template get<0>()); out.write(9u,s.template get<1>());
+            out.write(10u,j.template get<0>()); out.write(11u,j.template get<1>());
+        };
+        dispatch(device,edge,1,edge_input,out);
+        const auto values=take(out.download());
+        const std::array expected{1.f,0.f,1.f,0.f,1.f,1.f,0.f,0.f,1.f,0.f,2.f,1.f};
+        for(unsigned i=0;i<expected.size();++i) near(values[i],expected[i],0,0);
+    }
+    Callable<float(float3)> vectors=[](Float3 v) {
+        return dot(normalize(cross(v,Float3{float3{1,2,3}})),float3{.2f,.4f,-.3f})+length(v);
+    };
+    auto j=take(ad::jvp(vectors)); auto v=take(ad::vjp(vectors));
+    const std::array samples{float3{1,0,1},float3{2,-1,4},float3{.2f,3,-2}};
+    auto input=take(device.create_buffer<float3>(std::span{samples}));
+    auto out=device.create_buffer<float4>(samples.size()*2);
+    Kernel1D kernel=[=](BufferRead<float3> in,BufferWrite<float4> out) {
+        auto i=dispatch_id().x; auto x=in.read(i);
+        auto a=j(x,Float3{float3{.3f,-.2f,.1f}}); auto b=v(x,.7f);
+        auto g=b.template get<1>();
+        out.write(i*2u,make_float4(extract<0>(g),extract<1>(g),extract<2>(g),a.template get<1>()));
+        out.write(i*2u+1u,make_float4(a.template get<0>(),b.template get<0>(),0.f,0.f));
+    };
+    dispatch(device,kernel,samples.size(),input,out);
+    const auto result=take(out.download());
+    const auto oracle=[](std::array<double,3> x) {
+        const std::array c{x[1]*3-x[2]*2,x[2]-x[0]*3,x[0]*2-x[1]};
+        return (c[0]*double(.2f)+c[1]*double(.4f)-c[2]*double(.3f))/std::hypot(c[0],c[1],c[2])+std::hypot(x[0],x[1],x[2]);
+    };
+    for(unsigned i=0;i<samples.size();++i) {
+        std::array<double,3> x{samples[i][0],samples[i][1],samples[i][2]};
+        double tangent=0, inner=0;
+        for(unsigned k=0;k<3;++k) {
+            auto a=x,b=x; a[k]+=1e-6;b[k]-=1e-6;
+            const auto d=(oracle(a)-oracle(b))/2e-6;
+            near(result[i*2][k],.7*d);
+            const auto direction=std::array{.3,-.2,.1}[k];
+            tangent+=d*direction; inner+=result[i*2][k]*direction;
+        }
+        near(result[i*2][3],tangent);near(inner,.7*result[i*2][3]);
+        near(result[i*2+1][0],oracle(x));near(result[i*2+1][1],oracle(x));
+    }
+}
+
 void unsupported_sources(Device &device) {
     const auto reject = [](const Callable<float(float)> &source, std::string_view name, bool located = true) {
         check(!source.build_error(), std::string(name) + " fixture must be valid ordinary Callable");
@@ -469,9 +545,7 @@ void unsupported_sources(Device &device) {
         check(source.dump_ir() == original, "rejected AD modified its source");
     };
     reject(Callable<float(float)>{[](Float x) { return floor(x); }}, "active floor");
-    reject(Callable<float(float)>{[](Float x) { return pow(x, 2.f); }}, "active pow");
-    reject(Callable<float(float)>{[](Float x) { return acos(x); }}, "active acos");
-    reject(Callable<float(float)>{[](Float x) { return atan2(x, 1.f); }}, "active atan2");
+    reject(Callable<float(float)>{[](Float x) { return nextafter(x, 1.f); }}, "nextafter");
     reject(Callable<float(float)>{[](Float x) { return cast<float>(cast<std::uint32_t>(x)); }}, "float integer conversion");
     reject(Callable<float(float)>{[](Float x) { return bitcast<float>(bitcast<std::uint32_t>(x)); }}, "float bitcast");
     reject(Callable<float(float)>{[](Float x) { (void)dispatch_id(); return x; }}, "unused dispatch builtin");
@@ -608,7 +682,7 @@ int main(int argc, char **argv) {
         std::cout << "autodiff device=" << device->name() << '\n';
         elementary_and_storage(*device); branches_and_loops(*device); vectors(*device); raw_ir(*device);
         masked_shift_loop_bounds(*device);
-        malformed_operation_codes(); unsupported_sources(*device); reverse_first_contribution(*device);
+        malformed_operation_codes(); generic_math(*device); unsupported_sources(*device); reverse_first_contribution(*device);
         primal_storage_policy(*device); limits_and_context(*device);
         std::cout << "autodiff tests passed\n";
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

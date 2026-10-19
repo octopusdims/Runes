@@ -122,6 +122,12 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
                                         std::bit_cast<float>(addend.words[lane])); break;
                     case ir::IntrinsicOp::isfinite:
                         result.words[lane] = std::isfinite(x) ? 1u : 0u; continue;
+                    case ir::IntrinsicOp::abs:
+                        result.words[lane] = lhs->words[lane] & 0x7fffffffu; continue;
+                    case ir::IntrinsicOp::ordered_min:
+                        result.words[lane] = std::bit_cast<float>(rhs.words[lane]) < x ? rhs.words[lane] : lhs->words[lane]; continue;
+                    case ir::IntrinsicOp::ordered_max:
+                        result.words[lane] = std::bit_cast<float>(rhs.words[lane]) > x ? rhs.words[lane] : lhs->words[lane]; continue;
                 }
                 result.words[lane] = std::bit_cast<std::uint32_t>(value);
             }

@@ -188,6 +188,30 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             const auto inf = value("OpIsInf", n.type, x);
             return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
         }
+        if (n.intrinsic == ir::IntrinsicOp::abs || n.intrinsic == ir::IntrinsicOp::ordered_min ||
+            n.intrinsic == ir::IntrinsicOp::ordered_max) {
+            T u = n.type, predicate = n.type;
+            u.scalar = S::u32; predicate.scalar = S::bool_;
+            const auto mask = constant(0x7fffffffu, u), sign = constant(0x80000000u, u);
+            const auto inf = constant(0x7f800000u, u), z = constant(0u, u);
+            const auto a = value("OpBitcast", u, x);
+            const auto am = value("OpBitwiseAnd", u, a + ' ' + mask);
+            if (n.intrinsic == ir::IntrinsicOp::abs) return value("OpBitcast", n.type, am);
+            const auto b = value("OpBitcast", u, expression(n.operands[1]));
+            const auto bm = value("OpBitwiseAnd", u, b + ' ' + mask);
+            const auto key = [&](const std::string &v) {
+                const auto negative = value("OpINotEqual", predicate, value("OpBitwiseAnd", u, v + ' ' + sign) + ' ' + z);
+                return value("OpSelect", u, negative + ' ' + value("OpNot", u, v) + ' ' + value("OpBitwiseXor", u, v + ' ' + sign));
+            };
+            const auto ak = key(a), bk = key(b);
+            auto ordered = value("OpLogicalAnd", predicate,
+                value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' + value("OpULessThanEqual", predicate, bm + ' ' + inf));
+            ordered = value("OpLogicalAnd", predicate, ordered + ' ' +
+                value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
+            const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpULessThan" : "OpUGreaterThan", predicate, bk + ' ' + ak);
+            const auto select = value("OpLogicalAnd", predicate, ordered + ' ' + compare);
+            return value("OpBitcast", n.type, value("OpSelect", u, select + ' ' + b + ' ' + a));
+        }
         uses_math = true;
         if (n.intrinsic == ir::IntrinsicOp::acos && !options.fast_math) return accurate_acos(n.type, x);
         constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos",

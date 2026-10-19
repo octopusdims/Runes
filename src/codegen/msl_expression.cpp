@@ -201,6 +201,22 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         case ir::NodeKind::bitcast:
             return "as_type<" + msl_type(node.type) + ">(" + reference(node.operands[0]) + ')';
         case ir::NodeKind::intrinsic: {
+            if (node.intrinsic == ir::IntrinsicOp::abs || node.intrinsic == ir::IntrinsicOp::ordered_min ||
+                node.intrinsic == ir::IntrinsicOp::ordered_max) {
+                auto u = node.type; u.scalar = ir::ScalarKind::u32;
+                const auto a = "as_type<" + msl_type(u) + ">(" + reference(node.operands[0]) + ")";
+                const auto am = "(" + a + " & 0x7fffffffu)";
+                const auto cast = "as_type<" + msl_type(node.type) + ">";
+                if (node.intrinsic == ir::IntrinsicOp::abs) return cast + "(" + am + ")";
+                const auto b = "as_type<" + msl_type(u) + ">(" + reference(node.operands[1]) + ")";
+                const auto bm = "(" + b + " & 0x7fffffffu)";
+                const auto key = [](const std::string &v) {
+                    return "select((" + v + " ^ 0x80000000u), ~" + v + ", (" + v + " & 0x80000000u) != 0u)";
+                };
+                const auto compare = "(" + key(b) + (node.intrinsic == ir::IntrinsicOp::ordered_min ? " < " : " > ") + key(a) + ")";
+                const auto ordered = "((" + am + " <= 0x7f800000u) & (" + bm + " <= 0x7f800000u) & ((" + am + " | " + bm + ") != 0u))";
+                return cast + "(select(" + a + ", " + b + ", " + ordered + " & " + compare + "))";
+            }
             std::string name;
             switch (node.intrinsic) {
                 case ir::IntrinsicOp::sqrt: name = "sqrt"; break;
@@ -215,6 +231,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
                 case ir::IntrinsicOp::log2: name = "log2"; break;
                 case ir::IntrinsicOp::fma: name = "fma"; break;
                 case ir::IntrinsicOp::isfinite: name = "isfinite"; break;
+                case ir::IntrinsicOp::abs: case ir::IntrinsicOp::ordered_min: case ir::IntrinsicOp::ordered_max: break;
             }
             auto value = name + '(' + reference(node.operands[0]);
             for (unsigned i = 1; i < ir::intrinsic_arity(node.intrinsic); ++i) {
