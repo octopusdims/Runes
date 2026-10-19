@@ -51,23 +51,46 @@ static_assert(HasScale<Float3, float> && HasScale<Float3, Float> && !HasScale<Fl
 void ordered_values(Device &device, bool fast_math = false) {
     const auto nan = std::bit_cast<float>(0xffc01234u);
     const auto inf = std::numeric_limits<float>::infinity();
-    const std::array<float2, 12> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
+    std::vector<float2> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
         float2{0.f, -0.f}, float2{inf, -inf}, float2{-inf, inf}, float2{-3.f, 2.f},
         float2{std::numeric_limits<float>::min(), -std::numeric_limits<float>::min()}, float2{1.f, 1.f},
         float2{std::numeric_limits<float>::denorm_min(), 0.f},
         float2{0.f, -std::numeric_limits<float>::denorm_min()},
-        float2{std::bit_cast<float>(0x00012345u), std::bit_cast<float>(0x00001234u)}};
+        float2{std::bit_cast<float>(0x00012345u), std::bit_cast<float>(0x00001234u)},
+        float2{-3.f, -2.f}, float2{-2.f, -3.f}, float2{-inf, -1.f}, float2{-1.f, -inf},
+        float2{-0.f, -std::numeric_limits<float>::denorm_min()},
+        float2{-0.f, -1.f}, float2{-1.f, -0.f}, float2{0.f, 1.f}, float2{1.f, -0.f},
+        float2{-std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::denorm_min()},
+        float2{std::bit_cast<float>(0x007fffffu), std::bit_cast<float>(0x807fffffu)},
+        float2{std::bit_cast<float>(0x807fffffu), std::bit_cast<float>(0x007fffffu)},
+        float2{std::bit_cast<float>(0x80012345u), std::bit_cast<float>(0x80001234u)}};
+    // Independent float comparisons exercise both signs, all exponent bands,
+    // and NaN payloads against the backend's integer selection implementation.
+    std::uint32_t state = 0x2917a5b3u;
+    const auto random_bits = [&] { state = state * 1664525u + 1013904223u; return state; };
+    for (unsigned i = 0; i < 4096; ++i)
+        inputs.push_back({std::bit_cast<float>(random_bits()), std::bit_cast<float>(random_bits())});
     Kernel1D kernel = [](BufferRead<float2> input, BufferWrite<uint4> output) {
         const auto i = dispatch_id().x;
         auto pair = input.read(i);
         Var<float> a = extract<0>(pair), b = extract<1>(pair);
         auto lo = runes::min(a.load(), b.load()), hi = runes::max(a.load(), b.load());
         auto positive = runes::abs(a.load()), limited = runes::clamp(a.load(), -1.f, 1.f);
+        auto bounded = make_float4(runes::min(a.load(), 0.f), runes::max(a.load(), 0.f),
+                                  runes::min(0.f, a.load()), runes::max(-0.f, a.load()));
+        auto signed_bound = make_float4(runes::min(a.load(), -0.f), runes::max(a.load(), -0.f),
+                                       runes::min(-0.f, a.load()), runes::max(0.f, a.load()));
+        const auto mixed_bound = float2{std::numeric_limits<float>::denorm_min(), 2.f};
+        const auto vector_low = runes::min(pair, mixed_bound), vector_high = runes::max(pair, mixed_bound);
         a.store(42.f); b.store(43.f); // All four results must already be snapshots.
         output.write(i, bitcast<uint4>(make_float4(lo, hi, positive, limited)));
+        output.write(i + input.size(), bitcast<uint4>(bounded));
+        output.write(i + input.size() * 2u, bitcast<uint4>(make_float4(
+            extract<0>(vector_low), extract<1>(vector_low), extract<0>(vector_high), extract<1>(vector_high))));
+        output.write(i + input.size() * 3u, bitcast<uint4>(signed_bound));
     };
     auto input = require(device.create_buffer<float2>(std::span{inputs}));
-    auto output = device.create_buffer<uint4>(inputs.size());
+    auto output = device.create_buffer<uint4>(inputs.size() * 4);
     auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 1));
@@ -84,6 +107,24 @@ void ordered_values(Device &device, bool fast_math = false) {
                 throw std::runtime_error("ordered math input=" + std::to_string(i) + " operation=" +
                     std::to_string(k) + " actual bits=" + std::to_string(values[i][k]) +
                     " expected bits=" + std::to_string(expected[k]));
+        const std::array bounded{0.f < a ? 0.f : a, 0.f > a ? 0.f : a,
+                                 a < 0.f ? a : 0.f, a > -0.f ? a : -0.f};
+        for (unsigned k = 0; k < 4; ++k)
+            check(values[i + inputs.size()][k] == std::bit_cast<std::uint32_t>(bounded[k]),
+                  "constant-bound ordered math changed operand bits");
+        const std::array signed_bound{-0.f < a ? -0.f : a, -0.f > a ? -0.f : a,
+                                     a < -0.f ? a : -0.f, a > 0.f ? a : 0.f};
+        for (unsigned k = 0; k < 4; ++k)
+            check(values[i + inputs.size() * 3][k] == std::bit_cast<std::uint32_t>(signed_bound[k]),
+                  "signed-zero bound ordered math changed operand bits");
+        const auto tiny = std::numeric_limits<float>::denorm_min();
+        const std::array vector_expected{tiny < a ? tiny : a, 2.f < b ? 2.f : b,
+                                         tiny > a ? tiny : a, 2.f > b ? 2.f : b};
+        for (unsigned k = 0; k < 4; ++k)
+            if (values[i + inputs.size() * 2][k] != std::bit_cast<std::uint32_t>(vector_expected[k]))
+                throw std::runtime_error("mixed ordered math input=" + std::to_string(i) + " operation=" +
+                    std::to_string(k) + " actual bits=" + std::to_string(values[i + inputs.size() * 2][k]) +
+                    " expected bits=" + std::to_string(std::bit_cast<std::uint32_t>(vector_expected[k])));
     }
 }
 

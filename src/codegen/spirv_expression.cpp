@@ -200,36 +200,63 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             const auto y = expression(n.operands[1]);
             const auto b = value("OpBitcast", u, y);
             const auto bm = value("OpBitwiseAnd", u, b + ' ' + mask);
-            auto ordered = value("OpLogicalAnd", predicate,
-                value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' + value("OpULessThanEqual", predicate, bm + ' ' + inf));
-            ordered = value("OpLogicalAnd", predicate, ordered + ' ' +
-                value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
-            // Native comparisons can flush subnormals. Only pairs entirely in
-            // that range need integer ordering; keep the common path compact.
-            const auto magnitude = value("OpBitwiseOr", u, am + ' ' + bm);
-            const auto small = value("OpLogicalAnd", predicate,
-                value("OpULessThan", predicate, magnitude + ' ' + constant(0x00800000u, u)) + ' ' +
-                value("OpINotEqual", predicate, magnitude + ' ' + z));
-            const auto condition = n.type.lanes == 1 ? small : value("OpAny", T{S::bool_}, small);
-            const auto slow = id(), fast = id(), merge = id();
-            body << "OpSelectionMerge " << merge << " None\nOpBranchConditional " << condition << ' ' << slow << ' ' << fast << '\n';
-            body << slow << " = OpLabel\n";
-            const auto key = [&](const std::string &v) {
-                T signed_type = u; signed_type.scalar = S::i32;
-                const auto sign_bits = value("OpShiftRightArithmetic", signed_type,
-                    value("OpBitcast", signed_type, v) + ' ' + constant(31u, u));
-                const auto mask = value("OpBitwiseOr", u, value("OpBitcast", u, sign_bits) + ' ' + constant(0x80000000u, u));
-                return value("OpBitwiseXor", u, v + ' ' + mask);
+            const auto constant_guard = [&] {
+                const auto finite_or_inf = value("OpLogicalAnd", predicate,
+                    value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' +
+                    value("OpULessThanEqual", predicate, bm + ' ' + inf));
+                return value("OpLogicalAnd", predicate, finite_or_inf + ' ' +
+                    value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
             };
-            const auto ak = key(a), bk = key(b);
-            const auto slow_compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpULessThan" : "OpUGreaterThan", predicate, bk + ' ' + ak);
-            body << "OpBranch " << merge << '\n' << fast << " = OpLabel\n";
-            const auto fast_compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
-                predicate, y + ' ' + x);
-            body << "OpBranch " << merge << '\n' << merge << " = OpLabel\n";
-            const auto compare = value("OpPhi", predicate, slow_compare + ' ' + slow + ' ' + fast_compare + ' ' + fast);
-            const auto select = value("OpLogicalAnd", predicate, ordered + ' ' + compare);
-            return value("OpBitcast", n.type, value("OpSelect", u, select + ' ' + b + ' ' + a));
+            bool native_compare = false, nonnegative_operand = false;
+            for (const auto &[key, name] : constants) {
+                if (key.first != n.type || (name != x && name != y)) continue;
+                const auto magnitude = key.second & 0x7fffffffu;
+                if (magnitude == 0u) {
+                    // Strictly positive/negative, non-NaN floats each occupy
+                    // one unsigned bit interval. Excluding both signed zeros
+                    // retains the first operand on every zero tie. Select the
+                    // original bits so subnormals do not depend on float mode.
+                    const bool zero_left = name == x;
+                    const bool positive = (n.intrinsic == ir::IntrinsicOp::ordered_max) == zero_left;
+                    const auto offset = constant(positive ? 1u : 0x80000001u, u);
+                    const auto shifted = value("OpISub", u, (zero_left ? b : a) + ' ' + offset);
+                    const auto choose_b = value("OpULessThan", predicate, shifted + ' ' + inf);
+                    return value("OpBitcast", n.type, value("OpSelect", u, choose_b + ' ' + b + ' ' + a));
+                }
+                // Flushing the other operand cannot change its relation to a
+                // known normal value or infinity. Keep the integer NaN guard.
+                native_compare |= magnitude >= 0x00800000u && magnitude <= 0x7f800000u;
+                nonnegative_operand |= (key.second & 0x80000000u) == 0u;
+            }
+            if (native_compare) {
+                const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
+                                           predicate, y + ' ' + x);
+                const auto selected = value("OpLogicalAnd", predicate, constant_guard() + ' ' + compare);
+                return value("OpBitcast", n.type, value("OpSelect", u, selected + ' ' + b + ' ' + a));
+            }
+            // Signed bit ordering reverses for two negative values. Use a
+            // single guarded predicate to select the original operand bits.
+            uses_math = true;
+            T signed_type = u; signed_type.scalar = S::i32;
+            const auto ai = value("OpBitcast", signed_type, a), bi = value("OpBitcast", signed_type, b);
+            if (nonnegative_operand) {
+                const auto selected = value("OpBitcast", u, value("OpExtInst", signed_type,
+                    std::string{"%glsl "} + (n.intrinsic == ir::IntrinsicOp::ordered_min ? "SMin " : "SMax ") + ai + ' ' + bi));
+                return value("OpBitcast", n.type, value("OpSelect", u, constant_guard() + ' ' + selected + ' ' + a));
+            }
+            const auto nan = value("OpLogicalOr", predicate,
+                value("OpIsNan", predicate, x) + ' ' + value("OpIsNan", predicate, y));
+            const auto nonzero = value("OpINotEqual", predicate,
+                value("OpBitwiseAnd", u, value("OpBitwiseOr", u, a + ' ' + b) + ' ' + mask) + ' ' + z);
+            const auto ordered = value("OpLogicalAnd", predicate,
+                value("OpLogicalNot", predicate, nan) + ' ' + nonzero);
+            const auto negative = value("OpSLessThan", predicate,
+                value("OpBitwiseAnd", signed_type, ai + ' ' + bi) + ' ' + constant(0u, signed_type));
+            const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpSLessThan" : "OpSGreaterThan",
+                                       predicate, bi + ' ' + ai);
+            const auto choose_b = value("OpLogicalAnd", predicate, ordered + ' ' +
+                value("OpLogicalNotEqual", predicate, compare + ' ' + negative));
+            return value("OpBitcast", n.type, value("OpSelect", u, choose_b + ' ' + b + ' ' + a));
         }
         uses_math = true;
         if (n.intrinsic == ir::IntrinsicOp::acos && !options.fast_math) return accurate_acos(n.type, x);
