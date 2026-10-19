@@ -151,7 +151,7 @@ std::expected<Prepared, Error> prepare_map(const Device &device, std::tuple<In..
             }(std::index_sequence_for<Out...>{});
         });
     };
-    auto pipeline = device.compile(kernel);
+    auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
     if (!pipeline) return std::unexpected(pipeline.error());
     result.append((*pipeline)(), static_cast<std::uint32_t>(count));
     return result;
@@ -188,7 +188,7 @@ prepare_gather(const Device &device, std::tuple<In...> inputs, ArrayView<std::ui
             });
         });
     };
-    auto pipeline = device.compile(kernel);
+    auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
     if (!pipeline) return std::unexpected(pipeline.error());
     result.append((*pipeline)(), static_cast<std::uint32_t>(count));
     return result;
@@ -290,7 +290,7 @@ std::expected<Prepared, Error> prepare_reduce(const Device &device, ArrayView<T,
                          [&] { target.write(group, detail::tree<R, 64>(input, group * 64u)); });
             }
         };
-        auto pipeline = device.compile(kernel);
+        auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
         if (!pipeline) return std::unexpected(pipeline.error());
         if (parallel && groups > UINT32_MAX / 64)
             return std::unexpected(detail::invalid("reduction dispatch exceeds u32"));

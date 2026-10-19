@@ -36,6 +36,8 @@ passes use disjoint workspace ranges. Integer sum wraps modulo 2^32.
 Factories return `expected<Prepared, Error>` and do not execute device work.
 Prepared objects retain their bound resources and compiled pipelines. Reuse
 them for the same buffers, or prepare a new object for different bindings.
+Preparation compiles the 64-thread variant used by encoding, so the first
+submission does not defer compilation of that workgroup variant.
 `prepared.encode(encoder)` only appends dispatches; the caller submits and waits.
 An empty map/gather appends nothing. An empty reduction still writes its identity.
 Concurrent reductions must use distinct workspaces and output ranges.
