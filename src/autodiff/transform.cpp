@@ -91,6 +91,25 @@ class Lowering {
         return node({.kind = ir::NodeKind::binary, .type = type(Scalar::bool_),
                      .operands = {a, b, ir::invalid_node, ir::invalid_node}, .binary = op});
     }
+    NodeId representation(NodeId value) {
+        return node({.kind = ir::NodeKind::bitcast, .type = type(Scalar::u32),
+                     .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
+    }
+    NodeId selected_second(const Evaluate &e) {
+        // Semantic extrema copy one operand exactly. A different result
+        // representation proves that the second operand won; ties (including
+        // signed zeros) and unordered inputs retain the first. This consumes
+        // the semantic primal, without recognizing its backend implementation.
+        return compare(ir::BinaryOp::not_equal, representation(primal[e.result]), representation(primal[e.operands[0]]));
+    }
+    NodeId positive(NodeId value) {
+        const auto bits = representation(value);
+        return compare(ir::BinaryOp::logical_and, compare(ir::BinaryOp::greater, bits, literal(Scalar::u32,0)),
+                       compare(ir::BinaryOp::less, bits, literal(Scalar::u32,0x80000000u)));
+    }
+    NodeId negative(NodeId value) {
+        return compare(ir::BinaryOp::greater, representation(value), literal(Scalar::u32,0x80000000u));
+    }
     NodeId choose(BlockId destination, NodeId predicate, NodeId a, NodeId b) {
         const auto result = local(Scalar::f32), yes = block(), no = block();
         statement(destination, {.kind = ir::StatementKind::if_,
@@ -196,13 +215,12 @@ class Lowering {
                 return operand == 0 ? div(mul(mul(weight, primal[e.operands[1]]), primal[e.result]), a)
                     : mul(mul(weight, primal[e.result]), mul(intrinsic(ir::IntrinsicOp::log2, a), number(0.6931471805599453f)));
             case ir::IntrinsicOp::ordered_min: case ir::IntrinsicOp::ordered_max: {
-                const auto selected = compare(e.intrinsic == ir::IntrinsicOp::ordered_min ? ir::BinaryOp::less : ir::BinaryOp::greater,
-                                              primal[e.operands[1]], a);
+                const auto selected = selected_second(e);
                 return choose(destination, selected, operand == 1 ? weight : number(0.f), operand == 0 ? weight : number(0.f));
             }
             case ir::IntrinsicOp::abs: {
-                const auto negative = choose(destination, compare(ir::BinaryOp::less, a, number(0.f)), neg(weight), number(0.f));
-                return choose(destination, compare(ir::BinaryOp::greater, a, number(0.f)), weight, negative);
+                const auto nonpositive = choose(destination, negative(a), neg(weight), number(0.f));
+                return choose(destination, positive(a), weight, nonpositive);
             }
             case ir::IntrinsicOp::fma:
                 return operand == 2 ? weight : mul(weight, primal[e.operands[1 - operand]]);
@@ -310,17 +328,16 @@ class Lowering {
                     const auto weight = derivative[e->result];
                     if (e->kind == ir::NodeKind::intrinsic &&
                         (e->intrinsic == ir::IntrinsicOp::ordered_min || e->intrinsic == ir::IntrinsicOp::ordered_max)) {
-                        const auto predicate = compare(e->intrinsic == ir::IntrinsicOp::ordered_min ? ir::BinaryOp::less : ir::BinaryOp::greater,
-                            primal[e->operands[1]], primal[e->operands[0]]);
+                        const auto predicate = selected_second(*e);
                         reverse_branch(target, predicate,
                             [&](BlockId arm) { accumulate(arm, e->operands[1], weight); },
                             [&](BlockId arm) { accumulate(arm, e->operands[0], weight); });
                     } else if (e->kind == ir::NodeKind::intrinsic && e->intrinsic == ir::IntrinsicOp::abs) {
                         const auto a = primal[e->operands[0]];
-                        reverse_branch(target, compare(ir::BinaryOp::greater, a, number(0.f)),
+                        reverse_branch(target, positive(a),
                             [&](BlockId arm) { accumulate(arm, e->operands[0], weight); },
                             [&](BlockId arm) {
-                                reverse_branch(arm, compare(ir::BinaryOp::less, a, number(0.f)),
+                                reverse_branch(arm, negative(a),
                                     [&](BlockId negative) { accumulate(negative, e->operands[0], neg(weight)); },
                                     [](BlockId) {});
                             });

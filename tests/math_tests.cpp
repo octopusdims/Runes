@@ -51,9 +51,12 @@ static_assert(HasScale<Float3, float> && HasScale<Float3, Float> && !HasScale<Fl
 void ordered_values(Device &device, bool fast_math = false) {
     const auto nan = std::bit_cast<float>(0xffc01234u);
     const auto inf = std::numeric_limits<float>::infinity();
-    const std::array<float2, 9> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
+    const std::array<float2, 12> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
         float2{0.f, -0.f}, float2{inf, -inf}, float2{-inf, inf}, float2{-3.f, 2.f},
-        float2{std::numeric_limits<float>::min(), -std::numeric_limits<float>::min()}, float2{1.f, 1.f}};
+        float2{std::numeric_limits<float>::min(), -std::numeric_limits<float>::min()}, float2{1.f, 1.f},
+        float2{std::numeric_limits<float>::denorm_min(), 0.f},
+        float2{0.f, -std::numeric_limits<float>::denorm_min()},
+        float2{std::bit_cast<float>(0x00012345u), std::bit_cast<float>(0x00001234u)}};
     Kernel1D kernel = [](BufferRead<float2> input, BufferWrite<uint4> output) {
         const auto i = dispatch_id().x;
         auto pair = input.read(i);

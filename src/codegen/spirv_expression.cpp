@@ -192,23 +192,42 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             n.intrinsic == ir::IntrinsicOp::ordered_max) {
             T u = n.type, predicate = n.type;
             u.scalar = S::u32; predicate.scalar = S::bool_;
-            const auto mask = constant(0x7fffffffu, u), sign = constant(0x80000000u, u);
+            const auto mask = constant(0x7fffffffu, u);
             const auto inf = constant(0x7f800000u, u), z = constant(0u, u);
             const auto a = value("OpBitcast", u, x);
             const auto am = value("OpBitwiseAnd", u, a + ' ' + mask);
             if (n.intrinsic == ir::IntrinsicOp::abs) return value("OpBitcast", n.type, am);
-            const auto b = value("OpBitcast", u, expression(n.operands[1]));
+            const auto y = expression(n.operands[1]);
+            const auto b = value("OpBitcast", u, y);
             const auto bm = value("OpBitwiseAnd", u, b + ' ' + mask);
-            const auto key = [&](const std::string &v) {
-                const auto negative = value("OpINotEqual", predicate, value("OpBitwiseAnd", u, v + ' ' + sign) + ' ' + z);
-                return value("OpSelect", u, negative + ' ' + value("OpNot", u, v) + ' ' + value("OpBitwiseXor", u, v + ' ' + sign));
-            };
-            const auto ak = key(a), bk = key(b);
             auto ordered = value("OpLogicalAnd", predicate,
                 value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' + value("OpULessThanEqual", predicate, bm + ' ' + inf));
             ordered = value("OpLogicalAnd", predicate, ordered + ' ' +
                 value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
-            const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpULessThan" : "OpUGreaterThan", predicate, bk + ' ' + ak);
+            // Native comparisons can flush subnormals. Only pairs entirely in
+            // that range need integer ordering; keep the common path compact.
+            const auto magnitude = value("OpBitwiseOr", u, am + ' ' + bm);
+            const auto small = value("OpLogicalAnd", predicate,
+                value("OpULessThan", predicate, magnitude + ' ' + constant(0x00800000u, u)) + ' ' +
+                value("OpINotEqual", predicate, magnitude + ' ' + z));
+            const auto condition = n.type.lanes == 1 ? small : value("OpAny", T{S::bool_}, small);
+            const auto slow = id(), fast = id(), merge = id();
+            body << "OpSelectionMerge " << merge << " None\nOpBranchConditional " << condition << ' ' << slow << ' ' << fast << '\n';
+            body << slow << " = OpLabel\n";
+            const auto key = [&](const std::string &v) {
+                T signed_type = u; signed_type.scalar = S::i32;
+                const auto sign_bits = value("OpShiftRightArithmetic", signed_type,
+                    value("OpBitcast", signed_type, v) + ' ' + constant(31u, u));
+                const auto mask = value("OpBitwiseOr", u, value("OpBitcast", u, sign_bits) + ' ' + constant(0x80000000u, u));
+                return value("OpBitwiseXor", u, v + ' ' + mask);
+            };
+            const auto ak = key(a), bk = key(b);
+            const auto slow_compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpULessThan" : "OpUGreaterThan", predicate, bk + ' ' + ak);
+            body << "OpBranch " << merge << '\n' << fast << " = OpLabel\n";
+            const auto fast_compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
+                predicate, y + ' ' + x);
+            body << "OpBranch " << merge << '\n' << merge << " = OpLabel\n";
+            const auto compare = value("OpPhi", predicate, slow_compare + ' ' + slow + ' ' + fast_compare + ' ' + fast);
             const auto select = value("OpLogicalAnd", predicate, ordered + ' ' + compare);
             return value("OpBitcast", n.type, value("OpSelect", u, select + ' ' + b + ' ' + a));
         }

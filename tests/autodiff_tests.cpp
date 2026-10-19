@@ -482,8 +482,9 @@ void generic_math(Device &device) {
         auto lg=take(ad::grad(lo,options)), hg=take(ad::grad(hi,options)), sg=take(ad::grad(singular,options));
         auto cg=take(ad::grad(limited,options)), ag=take(ad::grad(absolute,options));
         auto sj=take(ad::jvp(singular,options));
-        auto out=device.create_buffer<float>(12);
-        const std::array edge_values{float2{-0.f,0.f},float2{0.f,1.f},float2{2.f,0.f}};
+        auto out=device.create_buffer<float>(18);
+        const std::array edge_values{float2{-0.f,0.f},float2{0.f,1.f},float2{2.f,0.f},
+            float2{std::numeric_limits<float>::denorm_min(),-std::numeric_limits<float>::denorm_min()}};
         auto edge_input=take(device.create_buffer<float2>(std::span{edge_values}));
         Kernel1D edge=[=](BufferRead<float2> inputs,BufferWrite<float> out) {
             auto z=inputs.read(0u), bounds=inputs.read(1u), singular_args=inputs.read(2u);
@@ -496,10 +497,15 @@ void generic_math(Device &device) {
             auto j=sj(extract<0>(singular_args),extract<1>(singular_args),1.f,1.f);
             out.write(8u,s.template get<0>()); out.write(9u,s.template get<1>());
             out.write(10u,j.template get<0>()); out.write(11u,j.template get<1>());
+            const auto tiny=inputs.read(3u);
+            const auto tiny_min=lg(extract<0>(tiny),0.f), tiny_max=hg(extract<1>(tiny),0.f);
+            out.write(12u,tiny_min.template get<0>());out.write(13u,tiny_min.template get<1>());
+            out.write(14u,tiny_max.template get<0>());out.write(15u,tiny_max.template get<1>());
+            out.write(16u,ag(extract<0>(tiny)).template get<0>());out.write(17u,ag(extract<1>(tiny)).template get<0>());
         };
         dispatch(device,edge,1,edge_input,out);
         const auto values=take(out.download());
-        const std::array expected{1.f,0.f,1.f,0.f,1.f,1.f,0.f,0.f,1.f,0.f,2.f,1.f};
+        const std::array expected{1.f,0.f,1.f,0.f,1.f,1.f,0.f,0.f,1.f,0.f,2.f,1.f,0.f,1.f,0.f,1.f,1.f,-1.f};
         for(unsigned i=0;i<expected.size();++i) near(values[i],expected[i],0,0);
     }
     Callable<float(float3)> vectors=[](Float3 v) {
