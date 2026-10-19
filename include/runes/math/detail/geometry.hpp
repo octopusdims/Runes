@@ -1,0 +1,17 @@
+#pragma once
+#include <cstddef>
+#include <utility>
+
+namespace runes::math_detail {
+// Operations are supplied by the immediate-value or recording adapter. Keep
+// evaluation order identical in both paths (in particular, do not add FMA).
+template <class Ops, class V, std::size_t... I> constexpr auto dot(V a, V b, std::index_sequence<I...>) {
+    return (... + (Ops::template get<I>(a) * Ops::template get<I>(b)));
+}
+template <class Ops, class V> constexpr auto cross(V a, V b) {
+    return Ops::make(
+        Ops::template get<1>(a) * Ops::template get<2>(b) - Ops::template get<2>(a) * Ops::template get<1>(b),
+        Ops::template get<2>(a) * Ops::template get<0>(b) - Ops::template get<0>(a) * Ops::template get<2>(b),
+        Ops::template get<0>(a) * Ops::template get<1>(b) - Ops::template get<1>(a) * Ops::template get<0>(b));
+}
+} // namespace runes::math_detail

@@ -41,7 +41,7 @@ template<typename L, typename R> concept HasDot = requires(L l, R r) { runes::do
 template<typename L, typename R> concept HasCross = requires(L l, R r) { runes::cross(l, r); };
 template<typename L, typename R> concept HasScale = requires(L l, R r) { runes::scale(l, r); };
 static_assert(HasMin<Float, float> && HasMin<float, Float> && HasMin<Float3, float3>);
-static_assert(!HasMin<float, float> && !HasMin<Float3, Float2> && !HasMin<Float, UInt>);
+static_assert(HasMin<float, float> && !HasMin<Float3, Float2> && !HasMin<Float, UInt>);
 static_assert(!HasMin<UInt, UInt> && !HasMin<dsl::Value<float3x3>, dsl::Value<float3x3>>);
 static_assert(HasDot<Float2, Float2> && HasDot<Float3, Float3> && HasDot<Float4, Float4>);
 static_assert(!HasDot<Float, Float> && !HasDot<Float2, Float3>);
@@ -157,18 +157,18 @@ void composed_contracts(Device &device) {
 template<typename X, typename Y> concept HasPow = requires(X x, Y y) { runes::pow(x, y); };
 template<typename X> concept HasLog2 = requires(X x) { runes::log2(x); runes::exp2(x); };
 static_assert(HasPow<Float, float> && HasPow<float, Float> && HasPow<Float3, float3>);
-static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && !HasPow<float, float>);
+static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && HasPow<float, float>);
 static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Value<float3x3>>);
 
 template<typename A, typename B, typename C>
 concept HasFma = requires(A a, B b, C c) { runes::fma(a, b, c); };
 template<typename T> concept HasDeterminant = requires(T m) { runes::determinant(m); };
 static_assert(HasFma<Float, float, float> && HasFma<float, Float, float> && HasFma<float, float, Float>);
-static_assert(HasFma<Float3, float3, Float3> && !HasFma<float, float, float>);
+static_assert(HasFma<Float3, float3, Float3> && HasFma<float, float, float>);
 static_assert(!HasFma<Float, Float, UInt> && !HasFma<Float3, Float2, Float3>);
 static_assert(!HasFma<dsl::Value<float3x3>, dsl::Value<float3x3>, dsl::Value<float3x3>>);
 static_assert(HasDeterminant<dsl::Value<float2x2>> && HasDeterminant<dsl::Value<float3x3>> &&
-              HasDeterminant<dsl::Value<float4x4>> && !HasDeterminant<Float4> && !HasDeterminant<float3x3>);
+              HasDeterminant<dsl::Value<float4x4>> && !HasDeterminant<Float4> && HasDeterminant<float3x3>);
 
 void fused_contracts() {
     Kernel1D kernel = [](BufferRead<float> in, BufferWrite<float> out) {

@@ -554,3 +554,20 @@ coordinates with source/IR context. Release builds require valid numeric domains
 Those diagnostics do not establish identical runtime bounds checking on Metal.
 Validate kernels with a Debug interpreter and obey the
 [backend contracts](backends.md) when deploying them to a GPU.
+
+## Standalone host math
+
+`runes/math/host.hpp` provides immediate arithmetic on `float2/3/4` and square
+matrices without DSL or Runtime dependencies. `runes/math.hpp` exposes both host
+and recording overloads. Matrix storage is column-major; `m(row, column)`,
+`matrix_from_rows<N>`, and `matrix_to_rows` make external row-major boundaries
+explicit. Default matrices remain zero; request `identity_matrix<N>()` explicitly.
+Vector padding and `float3` alignment are unchanged.
+
+Host and DSL support dot, cross, length, normalization and transpose.
+`normalize_safe(v, minimum_squared_length)` clamps the squared length before
+normalizing; callers choose a positive threshold. `normalize` is unguarded.
+Host min/max keep the first operand on equal/unordered comparisons, and abs
+clears the sign bit including negative zero. Host matrix determinant uses the
+same compensated formula as the DSL. Host FP64 validation remains the caller's
+responsibility; no new device precision is implied.

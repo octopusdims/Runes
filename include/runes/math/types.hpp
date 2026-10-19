@@ -50,6 +50,8 @@ template<std::size_t N>
 struct alignas(16) FloatMatrix {
     static_assert(N >= 2u && N <= 4u);
     std::array<FloatVec<N>, N> columns{};
+    [[nodiscard]] constexpr float &operator()(std::size_t row, std::size_t column) noexcept { return columns[column][row]; }
+    [[nodiscard]] constexpr float operator()(std::size_t row, std::size_t column) const noexcept { return columns[column][row]; }
     [[nodiscard]] constexpr auto operator<=>(const FloatMatrix &) const = default;
 };
 

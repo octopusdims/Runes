@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/math/types.hpp>
+#include <runes/math/host.hpp>
 #include <runes/math/functions.hpp>
 #include <runes/math/floating_point.hpp>
 #include <runes/math/matrix.hpp>
@@ -32,4 +33,9 @@ using dsl::next_float_up;
 using dsl::next_float_down;
 using dsl::nextafter;
 using dsl::horner;
+using dsl::length_squared;
+using dsl::length;
+using dsl::normalize;
+using dsl::normalize_safe;
+using dsl::transpose;
 } // namespace runes

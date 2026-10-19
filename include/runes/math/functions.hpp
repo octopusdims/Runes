@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/dsl/stmt.hpp>
+#include <runes/math/detail/geometry.hpp>
 
 namespace runes::dsl {
 
@@ -197,24 +198,36 @@ template<detail::FloatMathValue X, typename S>
     return detail::as_value<T>(std::forward<X>(value)) *
         dsl::splat<is_vec<T>::size>(detail::as_value<float>(std::forward<S>(factor)));
 }
+namespace detail {
+struct GeometryOps {
+    template<std::size_t I, class V> static auto get(V v) { return dsl::extract<I>(v); }
+    template<class... T> static auto make(T... v) { return dsl::make_float3(v...); }
+};
+} // namespace detail
+
 template<typename L, typename R>
     requires detail::FloatMathOperands<L, R> && is_vec_v<detail::binary_value_t<L, R>>
 [[nodiscard]] auto dot(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
     auto a = detail::as_value<T>(std::forward<L>(lhs));
     auto b = detail::as_value<T>(std::forward<R>(rhs));
-    return [&]<std::size_t... I>(std::index_sequence<I...>) {
-        return (... + (extract<I>(a) * extract<I>(b)));
-    }(std::make_index_sequence<is_vec<T>::size>{});
+    return runes::math_detail::dot<detail::GeometryOps>(a, b, std::make_index_sequence<is_vec<T>::size>{});
 }
 template<typename L, typename R>
     requires detail::FloatMathOperands<L, R> && std::same_as<detail::binary_value_t<L, R>, float3>
 [[nodiscard]] auto cross(L &&lhs, R &&rhs) {
     auto a = detail::as_value<float3>(std::forward<L>(lhs));
     auto b = detail::as_value<float3>(std::forward<R>(rhs));
-    return make_float3(extract<1>(a) * extract<2>(b) - extract<2>(a) * extract<1>(b),
-                       extract<2>(a) * extract<0>(b) - extract<0>(a) * extract<2>(b),
-                       extract<0>(a) * extract<1>(b) - extract<1>(a) * extract<0>(b));
+    return runes::math_detail::cross<detail::GeometryOps>(a, b);
 }
+
+template<detail::FloatMathValue X> requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] auto length_squared(X x) { return dsl::dot(x, x); }
+template<detail::FloatMathValue X> requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] auto length(X x) { return dsl::sqrt(dsl::length_squared(x)); }
+template<detail::FloatMathValue X> requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] auto normalize(X x) { return dsl::scale(x, 1.f / dsl::length(x)); }
+template<detail::FloatMathValue X, class S> requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] auto normalize_safe(X x, S minimum) { return dsl::scale(x, 1.f / dsl::sqrt(dsl::max(dsl::dot(x,x), minimum))); }
 
 } // namespace runes::dsl

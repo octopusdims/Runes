@@ -2,9 +2,14 @@ cmake_minimum_required(VERSION 3.25)
 project(RunesConsumer LANGUAGES CXX)
 
 find_package(Runes 0.1 REQUIRED COMPONENTS Core Runtime CodegenMSL Interpreter DollarSyntax
-    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing Autodiff MetalInterop VulkanInterop)
+    OPTIONAL_COMPONENTS Metal Vulkan Graphics CodegenSPIRV RayTracing Autodiff Algorithms MetalInterop VulkanInterop)
 
 enable_testing()
+if(TARGET Runes::Algorithms)
+    add_executable(runes-algorithms-consumer algorithms.cpp)
+    target_link_libraries(runes-algorithms-consumer PRIVATE Runes::Algorithms Runes::Interpreter)
+    add_test(NAME external.algorithms_consumer COMMAND runes-algorithms-consumer)
+endif()
 if(RUNES_TEST_CPU)
     find_package(Runes 0.1 REQUIRED COMPONENTS CPU)
     add_executable(runes-cpu-consumer cpu.cpp)
