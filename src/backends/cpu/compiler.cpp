@@ -42,6 +42,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         };
         if (options.diagnostics) {
+            options.diagnostics->cpu_selected_vector_width.reset();
+            options.diagnostics->cpu_effective_vector_width.reset();
             options.diagnostics->llvm_lowering_ms.reset();
             options.diagnostics->llvm_optimization_ms.reset();
             options.diagnostics->native_codegen_and_link_ms.reset();
@@ -83,6 +85,10 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         const bool vectorized = vector_width > 1 && !has_barriers &&
                                 source.private_allocations.empty() && source.shared_allocations.empty() &&
                                 !ir::detail::requires_full_threadgroups(source);
+        if (options.diagnostics) {
+            options.diagnostics->cpu_selected_vector_width = vector_width;
+            options.diagnostics->cpu_effective_vector_width = vectorized ? vector_width : 1u;
+        }
         if (!vectorized) vector_width = 1;
         if (vector_width == 1 && detected->getTargetTriple().isX86()) {
             detected->getFeatures().AddFeature("avx512f", false);

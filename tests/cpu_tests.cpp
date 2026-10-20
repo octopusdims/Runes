@@ -202,9 +202,10 @@ void compilation_cache() {
     } cleanup{directory};
     auto statistics = std::make_shared<cpu::CompilationStatistics>();
     std::string first_source;
-    auto run = [&](float increment, bool fast_math = false, bool expect_cached = false) {
+    auto run = [&](float increment, bool fast_math = false, bool expect_cached = false, unsigned width = 0) {
         auto device =
-            check(cpu::create_device({.worker_threads = 2, .cache_directory = directory, .statistics = statistics}));
+            check(cpu::create_device({.worker_threads = 2, .cache_directory = directory,
+                                      .statistics = statistics, .vector_width = width}));
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
         ir::CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
@@ -212,6 +213,9 @@ void compilation_cache() {
                     diagnostics.cpu_object_cache_lookup_ms && diagnostics.native_codegen_and_link_ms &&
                     diagnostics.llvm_optimization_ms.has_value() != expect_cached,
                 "CPU cache diagnostics do not describe the current compile request");
+        require(diagnostics.cpu_selected_vector_width == diagnostics.cpu_effective_vector_width &&
+                    (!width || diagnostics.cpu_effective_vector_width == width),
+                "cached compilation reported the wrong CPU vector width");
         if (increment == 3.0f) {
             if (first_source.empty())
                 first_source = pipeline.generated_source();
@@ -235,6 +239,9 @@ void compilation_cache() {
     const auto strict = statistics->compilations.load();
     run(4.0f, true);
     require(statistics->compilations > strict, "compiler options did not invalidate cache");
+    // The same IR in one cache directory must never reuse another packet ABI.
+    for (unsigned width : {4u, 8u, 16u}) run(5.0f, false, false, width);
+    for (unsigned width : {4u, 8u, 16u}) run(5.0f, false, true, width);
     for (const auto &entry : std::filesystem::directory_iterator(directory)) {
         std::ofstream corrupt(entry.path(), std::ios::binary | std::ios::trunc);
         corrupt << "truncated object";
@@ -556,33 +563,48 @@ void divergent_masks(Device &device) {
     }
 }
 
-void strict_trigonometry(Device &device) {
+void strict_libm(Device &device) {
     std::vector<float> values{0.f, -0.f, std::numeric_limits<float>::denorm_min(),
                              -std::numeric_limits<float>::denorm_min(), 8192.f, -8192.f,
                              1e30f, -1e30f, INFINITY, -INFINITY, NAN};
     for (int i = -2048; i <= 2048; ++i) values.push_back(i * .125f);
-    auto input = check(device.create_buffer<float>(values));
-    auto output = check(device.create_buffer<float>(std::vector<float>(values.size() * 2, 123.f)));
-    Kernel1D kernel = [](BufferRead<float> input, BufferWrite<float> output) {
-        const auto id = dispatch_id().x;
-        if_((id % 5u) == 4u, [] { return_(); });
-        const auto value = input.read(id);
-        output.write(id * 2u, sin(value));
-        output.write(id * 2u + 1u, cos(value));
-    };
-    auto pipeline = check(device.compile(kernel, {.fast_math = false}));
-    CommandEncoder commands;
-    check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size()), 31u));
-    check(check(device.submit(std::move(commands))).wait());
-    const auto actual = check(output.download());
-    for (unsigned i = 0; i < values.size(); ++i)
-        for (unsigned op = 0; op < 2; ++op) {
-            const float expected = i % 5u == 4u ? 123.f : op ? std::cos(values[i]) : std::sin(values[i]);
-            const auto value = actual[i * 2u + op];
-            require(std::isnan(expected) ? std::isnan(value) :
-                    std::bit_cast<unsigned>(value) == std::bit_cast<unsigned>(expected),
-                    "SIMD trigonometry differs from strict libm or changed an inactive lane");
+    const auto run = [&](bool sparse) {
+        auto input = check(device.create_buffer<float>(values));
+        constexpr unsigned operations = 8;
+        auto output = check(device.create_buffer<float>(std::vector<float>(values.size() * operations, 123.f)));
+        Kernel1D kernel = [operations, sparse](BufferRead<float> input, BufferWrite<float> output) {
+            const auto id = dispatch_id().x;
+            if (sparse) if_((id % 5u) == 4u, [] { return_(); });
+            const auto value = input.read(id);
+            output.write(id * operations, sin(value));
+            output.write(id * operations + 1u, cos(value));
+            output.write(id * operations + 2u, acos(value));
+            output.write(id * operations + 3u, atan2(value, Float{-.75f}));
+            output.write(id * operations + 4u, exp(value));
+            output.write(id * operations + 5u, exp2(value));
+            output.write(id * operations + 6u, log2(value));
+            output.write(id * operations + 7u, pow(value, Float{1.25f}));
+        };
+        auto pipeline = check(device.compile(kernel, {.fast_math = false}));
+        CommandEncoder commands;
+        check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size()), 31u));
+        check(check(device.submit(std::move(commands))).wait());
+        const auto actual = check(output.download());
+        for (unsigned i = 0; i < values.size(); ++i) {
+            const float x = values[i];
+            const float reference[]{std::sin(x), std::cos(x), std::acos(x), std::atan2(x, -.75f),
+                                    std::exp(x), std::exp2(x), std::log2(x), std::pow(x, 1.25f)};
+            for (unsigned op = 0; op < operations; ++op) {
+                const float expected = sparse && i % 5u == 4u ? 123.f : reference[op];
+                const auto value = actual[i * operations + op];
+                require(std::isnan(expected) ? std::isnan(value) :
+                        std::bit_cast<unsigned>(value) == std::bit_cast<unsigned>(expected),
+                        "SIMD math differs from strict libm or changed an inactive lane");
+            }
         }
+    };
+    run(false);
+    run(true);
 }
 
 int main(int argc, char **argv) {
@@ -591,6 +613,22 @@ int main(int argc, char **argv) {
         snapshot_lowering();
         auto reference = interpreter::create_device();
         auto cpu = check(runes::tests::create_cpu_device({.worker_threads = 4}, width));
+        require(!cpu::create_device({.vector_width = 3}), "invalid CPU width accepted");
+        ir::CompilationDiagnostics width_diagnostics;
+        Kernel1D width_kernel = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
+        check(cpu.compile(width_kernel, {.diagnostics = &width_diagnostics}));
+        require(width_diagnostics.cpu_selected_vector_width.has_value() &&
+                    width_diagnostics.cpu_selected_vector_width == width_diagnostics.cpu_effective_vector_width &&
+                    (!width || *width_diagnostics.cpu_effective_vector_width == width),
+                "CPU packet width diagnostics disagree with request");
+        Kernel1D cooperative = [](BufferWrite<float> out) {
+            threadgroup_barrier();
+            out.write(dispatch_id().x, 1.f);
+        };
+        check(cpu.compile(cooperative, {.diagnostics = &width_diagnostics}));
+        require(width_diagnostics.cpu_effective_vector_width == 1 &&
+                    (!width || width_diagnostics.cpu_selected_vector_width == width),
+                "CPU scalar fallback must retain selected width diagnostics");
         divergent_masks(cpu);
         masked_textures(cpu);
         auto expected = arithmetic(reference), actual = arithmetic(cpu);
@@ -609,7 +647,7 @@ int main(int argc, char **argv) {
                                     {std::numeric_limits<std::int32_t>::min(), -1, 0, 2147483520});
         numeric_division(cpu);
         strict_math(cpu);
-        strict_trigonometry(cpu);
+        strict_libm(cpu);
         loop_budget(cpu);
         captured_padding();
         auto output = cpu.create_buffer<std::uint32_t>(65);

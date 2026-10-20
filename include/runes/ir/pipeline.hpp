@@ -55,6 +55,8 @@ struct CompilationDiagnostics {
     std::optional<double> llvm_lowering_ms, llvm_optimization_ms, native_codegen_and_link_ms;
     std::optional<double> cpu_object_cache_lookup_ms;
     std::optional<bool> cpu_object_cache_hit;
+    // ISA-selected/explicit packet width and effective width after scalar fallback.
+    std::optional<unsigned> cpu_selected_vector_width, cpu_effective_vector_width;
     bool backend_cache_hit{};
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};
