@@ -23,12 +23,12 @@ void EmbreeDevice::check() const {
         throw std::runtime_error("Embree error " + std::to_string(static_cast<unsigned>(error)));
 }
 
-EmbreeScene::EmbreeScene(std::shared_ptr<EmbreeDevice> device)
+EmbreeScene::EmbreeScene(std::shared_ptr<EmbreeDevice> device, RayPacketCapabilities limit)
     : _device(std::move(device)), _handle(rtcNewScene(_device->handle()), rtcReleaseScene) {
     _device->check();
-    _packet4 = rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY4_SUPPORTED) != 0;
-    _packet8 = rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY8_SUPPORTED) != 0;
-    _packet16 = rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY16_SUPPORTED) != 0;
+    _packets.width4 = limit.width4 && rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY4_SUPPORTED) != 0;
+    _packets.width8 = limit.width8 && rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY8_SUPPORTED) != 0;
+    _packets.width16 = limit.width16 && rtcGetDeviceProperty(_device->handle(), RTC_DEVICE_PROPERTY_NATIVE_RAY16_SUPPORTED) != 0;
     rtcSetSceneFlags(_handle.get(), RTC_SCENE_FLAG_ROBUST);
     rtcSetSceneBuildQuality(_handle.get(), RTC_BUILD_QUALITY_HIGH);
     _device->check();
@@ -104,18 +104,18 @@ void EmbreeScene::trace(const float *ray, std::uint32_t mask, bool any_hit, std:
 namespace {
 template <unsigned N, class Packet, class Intersect, class Occluded>
 void trace_packet(RTCScene scene, const float *rays, const std::uint32_t *masks,
-                  std::uint32_t active, bool any_hit, std::uint32_t *result,
+                  std::uint32_t active, bool any_hit, unsigned stride, std::uint32_t *result,
                   Intersect intersect, Occluded occluded) noexcept {
     alignas(64) int valid[N];
     alignas(64) Packet packet{};
     std::memcpy(packet.ray.org_x, rays, N * sizeof(float));
-    std::memcpy(packet.ray.org_y, rays + 1 * N, N * sizeof(float));
-    std::memcpy(packet.ray.org_z, rays + 2 * N, N * sizeof(float));
-    std::memcpy(packet.ray.tnear, rays + 3 * N, N * sizeof(float));
-    std::memcpy(packet.ray.dir_x, rays + 4 * N, N * sizeof(float));
-    std::memcpy(packet.ray.dir_y, rays + 5 * N, N * sizeof(float));
-    std::memcpy(packet.ray.dir_z, rays + 6 * N, N * sizeof(float));
-    std::memcpy(packet.ray.tfar, rays + 7 * N, N * sizeof(float));
+    std::memcpy(packet.ray.org_y, rays + 1 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.org_z, rays + 2 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.tnear, rays + 3 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.dir_x, rays + 4 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.dir_y, rays + 5 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.dir_z, rays + 6 * stride, N * sizeof(float));
+    std::memcpy(packet.ray.tfar, rays + 7 * stride, N * sizeof(float));
     for (unsigned lane = 0; lane < N; ++lane) {
         valid[lane] = (active & (1u << lane)) ? -1 : 0;
         packet.ray.mask[lane] = masks[lane] & 255u;
@@ -128,17 +128,17 @@ void trace_packet(RTCScene scene, const float *rays, const std::uint32_t *masks,
         intersect(valid, scene, &packet, nullptr);
     for (unsigned lane = 0; lane < N; ++lane) {
         if (!valid[lane]) continue;
-        result[1 * N + lane] = std::bit_cast<std::uint32_t>(rays[7 * N + lane]);
-        result[2 * N + lane] = result[3 * N + lane] = UINT32_MAX;
+        result[1 * stride + lane] = std::bit_cast<std::uint32_t>(rays[7 * stride + lane]);
+        result[2 * stride + lane] = result[3 * stride + lane] = UINT32_MAX;
         if (any_hit) {
             result[lane] = packet.ray.tfar[lane] < 0.f;
         } else if (packet.hit.geomID[lane] != RTC_INVALID_GEOMETRY_ID) {
             result[lane] = 1;
-            result[1 * N + lane] = std::bit_cast<std::uint32_t>(packet.ray.tfar[lane]);
-            result[2 * N + lane] = packet.hit.instID[0][lane];
-            result[3 * N + lane] = packet.hit.primID[lane];
-            result[4 * N + lane] = std::bit_cast<std::uint32_t>(packet.hit.u[lane]);
-            result[5 * N + lane] = std::bit_cast<std::uint32_t>(packet.hit.v[lane]);
+            result[1 * stride + lane] = std::bit_cast<std::uint32_t>(packet.ray.tfar[lane]);
+            result[2 * stride + lane] = packet.hit.instID[0][lane];
+            result[3 * stride + lane] = packet.hit.primID[lane];
+            result[4 * stride + lane] = std::bit_cast<std::uint32_t>(packet.hit.u[lane]);
+            result[5 * stride + lane] = std::bit_cast<std::uint32_t>(packet.hit.v[lane]);
         }
     }
 }
@@ -147,12 +147,23 @@ void EmbreeScene::trace_simd(const float *rays, const std::uint32_t *masks, std:
                              bool any_hit, unsigned width, std::uint32_t *result) const noexcept {
     std::fill_n(result, 6 * width, 0u);
     if (!active) return;
-    if (width == 4 && _packet4)
-        return trace_packet<4, RTCRayHit4>(_handle.get(), rays, masks, active, any_hit, result, rtcIntersect4, rtcOccluded4);
-    if (width == 8 && _packet8)
-        return trace_packet<8, RTCRayHit8>(_handle.get(), rays, masks, active, any_hit, result, rtcIntersect8, rtcOccluded8);
-    if (width == 16 && _packet16)
-        return trace_packet<16, RTCRayHit16>(_handle.get(), rays, masks, active, any_hit, result, rtcIntersect16, rtcOccluded16);
+    const auto packet_width = _packets.select(width);
+    if (packet_width > 1) {
+        for (unsigned offset = 0; offset < width; offset += packet_width) {
+            const auto mask = (active >> offset) & ((1u << packet_width) - 1u);
+            if (!mask) continue;
+            if (packet_width == 16)
+                trace_packet<16, RTCRayHit16>(_handle.get(), rays + offset, masks + offset, mask, any_hit,
+                                             width, result + offset, rtcIntersect16, rtcOccluded16);
+            else if (packet_width == 8)
+                trace_packet<8, RTCRayHit8>(_handle.get(), rays + offset, masks + offset, mask, any_hit,
+                                           width, result + offset, rtcIntersect8, rtcOccluded8);
+            else
+                trace_packet<4, RTCRayHit4>(_handle.get(), rays + offset, masks + offset, mask, any_hit,
+                                           width, result + offset, rtcIntersect4, rtcOccluded4);
+        }
+        return;
+    }
     for (unsigned lane = 0; lane < width; ++lane) {
         if (!(active & (1u << lane))) continue;
         float ray[8];

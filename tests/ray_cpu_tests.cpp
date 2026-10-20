@@ -2,12 +2,80 @@
 #include <runes/cpu.hpp>
 #include "ray_test_cases.hpp"
 #include "../src/backends/cpu/raytracing.hpp"
+#include "../src/backends/cpu/embree.hpp"
 #include <bit>
 #include <limits>
 #include <random>
 
 namespace {
 unsigned vector_width = 0;
+void split_packets() {
+    using namespace runes;
+    using namespace runes::tests::ray;
+    using namespace runes::cpu::internal;
+    for (unsigned bits = 0; bits < 8; ++bits) {
+        const RayPacketCapabilities caps{bool(bits & 1), bool(bits & 2), bool(bits & 4)};
+        for (unsigned width : {1u, 4u, 8u, 16u}) {
+            unsigned expected = 1;
+            for (unsigned i = 0; i < 3; ++i)
+                if ((bits & (1u << i)) && (4u << i) <= width) expected = 4u << i;
+            check(caps.select(width) == expected, "native ray packet width selection");
+        }
+    }
+    auto device = std::make_shared<EmbreeDevice>();
+    const std::array vertices{float3{-2, -2, 0}, float3{2, -2, 0},
+                              float3{2, 2, 0}, float3{-2, 2, 0}};
+    // Shared diagonal and a degenerate triangle exercise traversal boundaries.
+    const std::array indices{0u, 1u, 2u, 0u, 2u, 3u, 0u, 0u, 0u};
+    EmbreeScene mesh{device};
+    mesh.build_mesh(std::as_bytes(std::span{vertices}), std::as_bytes(std::span{indices}));
+    for (const auto caps : {RayPacketCapabilities{}, RayPacketCapabilities{true, true, false},
+                           RayPacketCapabilities{true, false, false}, RayPacketCapabilities{false, false, false}}) {
+        EmbreeScene accel{device, caps};
+        float4x4 transform{};
+        for (unsigned i = 0; i < 4; ++i) transform(i, i) = 1.f;
+        accel.add_instance(0, mesh, transform, 1u);
+        transform.columns[3] = float4{0, 0, 2, 1};
+        accel.add_instance(1, mesh, transform, 2u);
+        accel.commit();
+        for (unsigned width : {4u, 8u, 16u})
+            for (unsigned active : {0u, 1u, 0x80u, 0x180u, 0x8108u, 0xaaaau, 0xffffu})
+                for (bool any_hit : {false, true}) {
+                    active &= (1u << width) - 1u;
+                    std::array<float, 128> rays;
+                    rays.fill(std::numeric_limits<float>::quiet_NaN());
+                    std::array<std::uint32_t, 16> masks{};
+                    std::array<std::uint32_t, 97> result;
+                    result.fill(0xdeadbeefu);
+                    std::array<std::array<std::uint32_t, 6>, 16> reference{};
+                    for (unsigned lane = 0; lane < width; ++lane) {
+                        masks[lane] = std::array{1u, 2u, 0u, 255u}[lane % 4];
+                        if (!(active & (1u << lane))) continue;
+                        const auto z = lane % 5 == 0 ? 2.00001f : 4.f;
+                        const auto dz = lane % 5 == 0 ? -0.00001f : -1.f;
+                        const auto dx = lane % 5 == 0 ? 1.f : 0.f;
+                        const std::array ray{lane % 7 == 0 ? 8.f : .25f, lane % 3 == 0 ? .25f : -.25f,
+                                             z, 0.f, dx, 0.f, dz, 1e7f};
+                        for (unsigned c = 0; c < 8; ++c) rays[c * width + lane] = ray[c];
+                        accel.trace(ray.data(), masks[lane], any_hit, reference[lane].data());
+                    }
+                    accel.trace_simd(rays.data(), masks.data(), active, any_hit, width, result.data());
+                    for (unsigned lane = 0; lane < width; ++lane)
+                        for (unsigned c = 0; c < 6; ++c) {
+                            const auto actual = result[c * width + lane], expected = reference[lane][c];
+                            if (c == 1 || c >= 4) {
+                                const auto a = std::bit_cast<float>(actual), b = std::bit_cast<float>(expected);
+                                near(a, b, "split ray value");
+                                check(std::abs(a - b) <= 1e-6f + 1e-5f * std::abs(b),
+                                      "split ray value exceeds fixed error bound");
+                            } else
+                                check(actual == expected, "split ray identity or inactive lane");
+                        }
+                    check(result[6 * width] == 0xdeadbeefu, "split ray result overrun");
+                }
+    }
+}
+
 void packet_queries() {
     using namespace runes;
     using namespace runes::tests::ray;
@@ -404,6 +472,8 @@ int main(int argc, char **argv) {
         offset_plane_queries();
         stage = "packet queries";
         packet_queries();
+        stage = "split packets";
+        split_packets();
         stage = "divergent packets";
         divergent_packets();
         stage = "private ray state";

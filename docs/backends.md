@@ -121,7 +121,10 @@ device. Embree scenes use robust traversal. Resource ownership, LLVM JIT compila
 and ordered submission remain in Runes. Scalar queries call `rtcIntersect1` and
 `rtcOccluded1`. SIMD queries keep their structure-of-arrays layout and sparse
 active mask through the matching Embree 4/8/16 entry points. When Embree lacks
-native support for a width, only the active query lanes use scalar calls.
+native support for the computation width, queries split into the largest supported
+native width no larger than it (16, 8 or 4). Blocks retain the original SoA
+component stride and lane order; empty blocks issue no query. Only when no
+applicable native packet width is available do active lanes use scalar calls.
 As specified by Embree, intersections exactly at or very close to `t_min` or
 `t_max` have no guaranteed hit/miss outcome; subnormal handling also follows
 Embree. Callers must use robust ray offsets instead of relying on on-surface

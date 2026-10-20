@@ -9,6 +9,16 @@
 #include <span>
 
 namespace runes::cpu::internal {
+struct RayPacketCapabilities {
+    bool width4{true}, width8{true}, width16{true};
+    [[nodiscard]] constexpr unsigned select(unsigned width) const noexcept {
+        if (width >= 16 && width16) return 16;
+        if (width >= 8 && width8) return 8;
+        if (width >= 4 && width4) return 4;
+        return 1;
+    }
+};
+
 class EmbreeDevice {
     std::once_flag _init;
     std::unique_ptr<RTCDeviceTy, decltype(&rtcReleaseDevice)> _handle{nullptr, rtcReleaseDevice};
@@ -22,10 +32,10 @@ class EmbreeDevice {
 class EmbreeScene {
     std::shared_ptr<EmbreeDevice> _device;
     std::unique_ptr<RTCSceneTy, decltype(&rtcReleaseScene)> _handle;
-    bool _packet4{}, _packet8{}, _packet16{};
+    RayPacketCapabilities _packets;
 
   public:
-    explicit EmbreeScene(std::shared_ptr<EmbreeDevice>);
+    explicit EmbreeScene(std::shared_ptr<EmbreeDevice>, RayPacketCapabilities limit = {});
     void build_mesh(std::span<const std::byte> vertices, std::span<const std::byte> indices);
     void add_instance(std::uint32_t id, const EmbreeScene &mesh, const float4x4 &transform, std::uint32_t mask);
     void commit();
