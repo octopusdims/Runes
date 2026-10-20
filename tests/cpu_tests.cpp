@@ -203,9 +203,8 @@ void compilation_cache() {
     auto statistics = std::make_shared<cpu::CompilationStatistics>();
     std::string first_source;
     auto run = [&](float increment, bool fast_math = false, bool expect_cached = false, unsigned width = 0) {
-        auto device =
-            check(cpu::create_device({.worker_threads = 2, .cache_directory = directory,
-                                      .statistics = statistics, .vector_width = width}));
+        auto device = check(runes::tests::create_cpu_device(
+            {.worker_threads = 2, .cache_directory = directory, .statistics = statistics}, width));
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
         ir::CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
@@ -613,7 +612,6 @@ int main(int argc, char **argv) {
         snapshot_lowering();
         auto reference = interpreter::create_device();
         auto cpu = check(runes::tests::create_cpu_device({.worker_threads = 4}, width));
-        require(!cpu::create_device({.vector_width = 3}), "invalid CPU width accepted");
         ir::CompilationDiagnostics width_diagnostics;
         Kernel1D width_kernel = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
         check(cpu.compile(width_kernel, {.diagnostics = &width_diagnostics}));

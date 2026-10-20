@@ -89,10 +89,10 @@ auto device = runes::cpu::create_device({
 Device creation returns `std::expected<Device, Error>`. Zero worker threads
 selects the hardware concurrency. An empty cache path disables disk caching.
 `CpuOptions::statistics` optionally records native compilation and cache-hit
-counts for benchmark reporting. `CpuOptions::vector_width` accepts 0 (host ISA
-selection, the default), 1, 4, 8, or 16. Invalid widths fail device creation.
-The override does not remove scalar fallbacks for cooperative or array kernels.
-`CompilationDiagnostics::cpu_selected_vector_width` records the selected packet
+counts for benchmark reporting. CPU execution width is selected automatically
+from the host ISA, with scalar fallbacks for cooperative or array kernels.
+When requested through `CompileOptions::diagnostics`,
+`CompilationDiagnostics::cpu_selected_vector_width` records the ISA-selected packet
 width; `cpu_effective_vector_width` records the width after those fallbacks.
 Both are reported on native object-cache hits as well as fresh compilations.
 
@@ -143,9 +143,8 @@ FP32 width: AVX-512 16, AVX2 8, SSE2/NEON 4, otherwise 1. Kernels requiring shar
 memory, private arrays, barriers or full-threadgroup operations retain the scalar scheduler.
 Private-array SIMD is excluded because its compilation and execution costs
 regress the volume renderer workloads; no application switch is needed.
-The public device API selects execution width automatically unless overridden
-with `CpuOptions::vector_width`. Backend tests exercise the same public factory
-for scalar and fixed-width lowering. Strict math remains independent:
+The public device API selects execution width automatically. Internal backend
+tests also exercise scalar and fixed-width lowering. Strict math remains independent:
 SIMD does not enable fast math or approximate trigonometry. Outlined vector-ABI
 helpers retain scalar libm results without expanding every lane at every call
 site in the megakernel. The cache fingerprints

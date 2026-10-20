@@ -16,8 +16,5 @@ struct CpuOptions {
     std::filesystem::path cache_directory;
     // Optional counters for reporting cold compilation and cache reuse.
     std::shared_ptr<CompilationStatistics> statistics;
-    // Zero selects the host ISA width. Explicit widths: 1, 4, 8, 16.
-    // Kernels requiring scalar execution still fall back to width one.
-    unsigned vector_width{0};
 };
 } // namespace runes::cpu
