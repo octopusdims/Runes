@@ -34,14 +34,15 @@ void host_map(std::tuple<std::span<In>...> inputs, std::tuple<std::span<Out>...>
     };
     std::apply([&](auto... out) { (validate_inputs(out), ...); }, outputs);
     [&]<std::size_t... I>(std::index_sequence<I...>) {
-        const auto validate_output = [&]<std::size_t A>() {
-            (
-                [&] {
-                    if constexpr (I > A) overlap(std::get<A>(outputs), std::get<I>(outputs), false);
-                }(),
-                ...);
+        // GCC 14: avoid pack I inside nested non-template lambda + if constexpr.
+        auto check = [&]<std::size_t A, std::size_t B>() {
+            if constexpr (B > A) overlap(std::get<A>(outputs), std::get<B>(outputs), false);
         };
-        (validate_output.template operator()<I>(), ...);
+        (
+            [&]<std::size_t A>() {
+                (check.template operator()<A, I>(), ...);
+            }.template operator()<I>(),
+            ...);
         for (std::size_t i = 0; i < count; ++i) {
             auto values = std::apply([&](auto... v) { return function(v[i]...); }, inputs);
             ((std::get<I>(outputs)[i] = std::get<I>(values)), ...);
