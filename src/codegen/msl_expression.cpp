@@ -211,9 +211,10 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         case ir::NodeKind::private_read:
             return "private" + std::to_string(node.index) + '[' +
                    reference(node.operands[0]) + ']';
-        case ir::NodeKind::shared_read:
-            return "shared" + std::to_string(node.index) + '[' +
-                   reference(node.operands[0]) + ']';
+        case ir::NodeKind::shared_read: {
+            auto value = "shared" + std::to_string(node.index) + '[' + reference(node.operands[0]) + ']';
+            return node.type.is_bool() ? msl_type(node.type) + '(' + value + ')' : value;
+        }
         case ir::NodeKind::subgroup_sum:
         case ir::NodeKind::atomic_fetch_add:
             return "v" + std::to_string(node.id);

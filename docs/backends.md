@@ -556,3 +556,8 @@ presentation test or skipped GPU case does not establish native correctness.
 Compiler/frontend limits apply across backends. The current implementation has
 no CUDA backend, dynamic plugins, inter-device copy, public memory-pool API,
 asynchronous compiler service or persistent GPU pipeline cache.
+
+Metal stores threadgroup boolean scalars and vectors as unsigned integer words,
+with explicit boolean conversions on reads and writes. This avoids lost mask
+writes observed with native threadgroup boolean storage while retaining the IR
+boolean type, barrier ordering, and snapshot behavior.

@@ -26,6 +26,58 @@ void submit(Device &device, CommandEncoder encoder) {
     take(take(device.submit(std::move(encoder))).wait());
 }
 
+void boolean_shared_snapshots(Device &device) {
+    Kernel1D kernel = [](BufferWrite<uint4> out) {
+        ThreadgroupArray<bool, 4> scalar;
+        ThreadgroupArray<bool2, 4> pairs;
+        ThreadgroupArray<bool3, 4> triples;
+        ThreadgroupArray<bool4, 4> quads;
+        const auto lane = thread_id().x;
+        for_(3u, [&](UInt round) {
+            const auto a = (lane + round) % 2u, b = lane / 2u, c = round % 2u;
+            const auto d = lane == 3u;
+            scalar.write(lane, a != 0u);
+            pairs.write(lane, cast<bool2>(make_uint2(a, b)));
+            triples.write(lane, cast<bool3>(make_uint3(a, b, c)));
+            quads.write(lane, cast<bool4>(make_uint4(a, b, c, cast<unsigned>(d))));
+            threadgroup_barrier();
+            const auto other = (lane + 1u) % 4u;
+            const auto saved = scalar.read(other);
+            const auto p = cast<uint2>(pairs.read(other));
+            const auto t = cast<uint3>(triples.read(other));
+            const auto q = cast<uint4>(quads.read(other));
+            threadgroup_barrier();
+            scalar.write(lane, false);
+            pairs.write(lane, bool2{});
+            triples.write(lane, bool3{});
+            quads.write(lane, bool4{});
+            threadgroup_barrier();
+            out.write(round * 8u + dispatch_id().x,
+                      make_uint4(cast<unsigned>(saved), extract<0>(p) + 2u * extract<1>(p),
+                                 extract<0>(t) + 2u * extract<1>(t) + 4u * extract<2>(t),
+                                 extract<0>(q) + 2u * extract<1>(q) + 4u * extract<2>(q) + 8u * extract<3>(q)));
+        });
+    };
+    const auto msl = take(codegen::compile_msl(kernel.ir_function())).source;
+    check(msl.find("threadgroup bool") == std::string::npos &&
+              msl.find("threadgroup uint4") != std::string::npos,
+          "MSL did not use integer storage for shared booleans");
+    for (const bool optimize : {false, true}) {
+        auto output = device.create_buffer<uint4>(24);
+        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        CommandEncoder encoder;
+        take(encoder.dispatch(pipeline(output), 8u, 4u));
+        submit(device, std::move(encoder));
+        const auto actual = take(output.download());
+        for (unsigned round = 0; round < 3; ++round) for (unsigned global = 0; global < 8; ++global) {
+            const auto other = (global % 4u + 1u) % 4u;
+            const auto a = (other + round) % 2u, b = other / 2u, c = round % 2u, d = unsigned(other == 3u);
+            check(actual[round * 8 + global] == uint4{a, a + 2u * b, a + 2u * b + 4u * c, a + 2u * b + 4u * c + 8u * d},
+                  "shared boolean barrier or snapshot changed a scalar/vector component");
+        }
+    }
+}
+
 void repeated_sync(Device &device) {
     // Bounds become uniform only after Callable expansion. Groups execute
     // different iteration counts, including zero; lanes within a group agree.
@@ -223,6 +275,7 @@ int main(int argc, char **argv) {
             return result.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         auto device = std::move(*result);
+        boolean_shared_snapshots(device);
         repeated_sync(device);
         uniform_branches_and_exits(device);
         atomic_snapshot(device);

@@ -162,12 +162,19 @@ private:
                          << expression(statement.operands[0]) << "] = "
                          << expression(statement.operands[1]) << ";\n";
                     break;
-                case ir::StatementKind::shared_write:
+                case ir::StatementKind::shared_write: {
+                    auto type = _function.shared_allocations[statement.index].element_type;
+                    const bool boolean = type.is_bool();
+                    if (boolean) type.scalar = ir::ScalarKind::u32;
                     indent(depth);
                     _out << "shared" << statement.index << '['
-                         << expression(statement.operands[0]) << "] = "
-                         << expression(statement.operands[1]) << ";\n";
+                         << expression(statement.operands[0]) << "] = ";
+                    if (boolean) _out << msl_type(type) << '(';
+                    _out << expression(statement.operands[1]);
+                    if (boolean) _out << ')';
+                    _out << ";\n";
                     break;
+                }
                 case ir::StatementKind::set_position:
                 case ir::StatementKind::set_varying:
                 case ir::StatementKind::set_color:
@@ -354,7 +361,11 @@ public:
         for (std::size_t i = 0; i < _function.shared_allocations.size(); ++i) {
             const auto &allocation = _function.shared_allocations[i];
             indent(1);
-            _out << "threadgroup " << msl_type(allocation.element_type)
+            // Use word storage for booleans; native threadgroup bool storage
+            // loses mask writes on the tested Apple Metal compiler.
+            auto storage = allocation.element_type;
+            if (storage.is_bool()) storage.scalar = ir::ScalarKind::u32;
+            _out << "threadgroup " << msl_type(storage)
                  << " shared" << i << '[' << allocation.count << "];\n";
         }
         if (_matrices.used()) {
