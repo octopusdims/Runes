@@ -387,13 +387,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     std::optional<Error> error;
     std::ostringstream vertex_body;
     StageGenerator vertex_generator{vertex, layout, vertex_body, error};
-    for (std::size_t i = 0; i < vertex.private_allocations.size(); ++i) {
-        const auto &allocation = vertex.private_allocations[i];
-        out << "    thread " << msl_type(allocation.element_type) << " private" << i << '[' << allocation.count
-            << "]{};\n";
-    }
+    out << codegen::detail::msl_private_declarations(vertex, 1u);
     vertex_generator.emit_block(vertex.entry_block, 1u);
-    out << vertex_generator.declarations(1u) << vertex_body.str();
+    out << vertex_generator.declarations(1u) << codegen::detail::msl_private_initialization(vertex, 1u)
+        << vertex_body.str();
     out << "    return runes_out;\n}\n\n"
            "fragment float4 runes_fragment_main(\n"
            "    RunesRasterOut runes_in [[stage_in]],\n";
@@ -403,13 +400,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
         << "    float4 runes_color{};\n";
     std::ostringstream fragment_body;
     StageGenerator fragment_generator{fragment, layout, fragment_body, error};
-    for (std::size_t i = 0; i < fragment.private_allocations.size(); ++i) {
-        const auto &allocation = fragment.private_allocations[i];
-        out << "    thread " << msl_type(allocation.element_type) << " private" << i << '[' << allocation.count
-            << "]{};\n";
-    }
+    out << codegen::detail::msl_private_declarations(fragment, 1u);
     fragment_generator.emit_block(fragment.entry_block, 1u);
-    out << fragment_generator.declarations(1u) << fragment_body.str();
+    out << fragment_generator.declarations(1u) << codegen::detail::msl_private_initialization(fragment, 1u)
+        << fragment_body.str();
     out << "    return runes_color;\n}\n";
     if (error) {
         error->generated_source = out.str();

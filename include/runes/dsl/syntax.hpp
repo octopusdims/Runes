@@ -22,6 +22,7 @@ using dsl::Bool2;
 using dsl::Bool3;
 using dsl::Bool4;
 using dsl::Array;
+using dsl::PrivateArray;
 using dsl::BufferRead;
 using dsl::BufferReadWrite;
 using dsl::BufferWrite;

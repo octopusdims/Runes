@@ -45,6 +45,35 @@ std::string MslLocals::declarations(std::size_t depth) const {
     return name;
 }
 
+std::string msl_private_declarations(const ir::Function &function, std::size_t depth) {
+    std::ostringstream out;
+    const std::string indent(depth * 4u, ' ');
+    for (std::size_t i = 0; i != function.private_allocations.size(); ++i) {
+        const auto &allocation = function.private_allocations[i];
+        out << indent << "thread " << msl_type(allocation.element_type) << " private" << i << '[' << allocation.count
+            << "];\n";
+    }
+    return out.str();
+}
+
+std::string msl_private_initialization(const ir::Function &function, std::size_t depth) {
+    std::ostringstream out;
+    const std::string indent(depth * 4u, ' ');
+    for (std::size_t i = 0; i != function.private_allocations.size(); ++i) {
+        const auto &allocation = function.private_allocations[i];
+        // Apple M4's compiler can miscompile aggregate zero initialization
+        // followed by a fully unrolled write loop. Keep zero initialization
+        // explicit and rolled; user loops and exact storage extents are unchanged.
+        const auto index = "runes_private_init" + std::to_string(i);
+        out << indent << "#pragma clang loop unroll(disable)\n"
+            << indent << "for (uint " << index << " = 0u; " << index << " < " << allocation.count << "u; ++" << index
+            << ") {\n"
+            << indent << "    private" << i << '[' << index << "] = " << msl_type(allocation.element_type) << "{};\n"
+            << indent << "}\n";
+    }
+    return out.str();
+}
+
 namespace {
 
 [[nodiscard]] std::string binary_symbol(ir::BinaryOp op) {

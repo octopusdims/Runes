@@ -9,6 +9,8 @@
 namespace runes::codegen::detail {
 
 [[nodiscard]] std::string msl_type(ir::Type type);
+[[nodiscard]] std::string msl_private_declarations(const ir::Function &function, std::size_t depth);
+[[nodiscard]] std::string msl_private_initialization(const ir::Function &function, std::size_t depth);
 
 // Declare ordinary numeric locals at function entry to avoid a suspected Metal
 // compiler miscompilation of loop exits across declarations. Register only locals

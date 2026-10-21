@@ -350,12 +350,7 @@ public:
                 }
             }
         }
-        for (std::size_t i = 0; i < _function.private_allocations.size(); ++i) {
-            const auto &allocation = _function.private_allocations[i];
-            indent(1);
-            _out << "thread " << msl_type(allocation.element_type)
-                 << " private" << i << '[' << allocation.count << "]{};\n";
-        }
+        _out << detail::msl_private_declarations(_function, 1u);
         for (std::size_t i = 0; i < _function.shared_allocations.size(); ++i) {
             const auto &allocation = _function.shared_allocations[i];
             indent(1);
@@ -389,7 +384,8 @@ public:
         }
         if (_uses_occluded) { prelude += detail::msl_trace_occluded_helper; }
         return prelude + prefix + _locals.declarations(1u) + trace_declarations() +
-               _expressions.declarations(1u) + _out.str();
+               _expressions.declarations(1u) +
+               detail::msl_private_initialization(_function, 1u) + _out.str();
     }
 };
 

@@ -489,10 +489,16 @@ Runtime validation checks dimensionality and device limits. Partial final groups
 are supported only when the device advertises `non_uniform_threadgroups` and
 the prepared kernel has no nested barriers.
 
-`Array<T, N>` allocates private per-lane storage. `ThreadgroupArray<T, N>`
-allocates storage shared within a group. Both expose `read(index)` and
-`write(index, value)` and use fixed compile-time counts. Private arrays must
-have a nonzero count. Shared allocations contribute to the device's shared
+`PrivateArray<T>(count)` allocates private per-lane storage with an extent
+chosen on the host during recording. The count must be in `[1, UINT32_MAX]`;
+it is fixed in the recorded IR and is not a device-side allocation.
+`Array<T, N>` delegates to the same storage with a compile-time count.
+Both expose `size()`, `read(index)` and `write(index, value)`. A read returns a
+snapshot that survives later writes, and each lane starts with zero values.
+Arrays belong to their recording context and cannot escape it.
+
+`ThreadgroupArray<T, N>` allocates storage shared within a group with a fixed
+compile-time count. Shared allocations contribute to the device's shared
 memory limit. There is no synchronization between different threadgroups in a
 single dispatch.
 

@@ -1,0 +1,142 @@
+#include "backend_device.hpp"
+#include <runes/codegen/msl.hpp>
+#include <array>
+#include <bit>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <iostream>
+
+using namespace runes;
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) throw std::runtime_error(value.error().describe());
+    return std::move(*value);
+}
+void require(std::expected<void, Error> value) {
+    if (!value) throw std::runtime_error(value.error().describe());
+}
+template <typename Index>
+concept PrivateIndex = requires(const PrivateArray<float> &a, Index index) { a.read(index); };
+static_assert(PrivateIndex<UInt> && PrivateIndex<unsigned> && !PrivateIndex<Float> && !PrivateIndex<bool>);
+
+void contracts() {
+    for (const auto count : {std::size_t{0}, std::size_t{std::numeric_limits<std::uint32_t>::max()} + 1u}) {
+        Kernel1D invalid = [&] { PrivateArray<float> values(count); };
+        check(invalid.build_error().has_value(), "invalid private array extent was accepted");
+        check(invalid.build_error()->message.find("private array count") != std::string::npos,
+              "invalid private array extent lost its diagnostic");
+    }
+    std::optional<PrivateArray<float>> escaped;
+    Kernel1D first = [&] { escaped.emplace(7u); };
+    Kernel1D second = [&] { (void)escaped->read(0u); };
+    check(!first.build_error() && second.build_error(), "private array crossed recording contexts");
+    bool expired = false;
+    try {
+        escaped->write(0u, 1.f);
+    } catch (const dsl::detail::BuildFailure &) {
+        expired = true;
+    }
+    check(expired, "private array survived its recording lifetime");
+    Kernel1D fixed = [](BufferWrite<float> out) {
+        Array<float, 7> a;
+        a.write(0u, 3.f);
+        out.write(0u, a.read(0u));
+    };
+    Kernel1D selected = [](BufferWrite<float> out) {
+        PrivateArray<float> a(7u);
+        a.write(0u, 3.f);
+        out.write(0u, a.read(0u));
+    };
+    check(!fixed.build_error() && !selected.build_error(), "private array recording failed");
+    check(ir::stable_hash(fixed.ir_function()) == ir::stable_hash(selected.ir_function()),
+          "host extent changed static array IR");
+    const auto msl = require(codegen::compile_msl(selected.ir_function()));
+    check(msl.source.find("thread float private0[7];") != std::string::npos &&
+              msl.source.find("#pragma clang loop unroll(disable)") != std::string::npos &&
+              msl.source.find("private0[runes_private_init0] = float{};") != std::string::npos,
+          "MSL private storage lost its exact extent or explicit zero initialization");
+
+}
+
+void execution(Device &device) {
+    for (const unsigned count : {1u, 2u, 7u, 64u, 128u}) {
+        Kernel1D kernel = [count](BufferWrite<std::uint32_t> out) {
+            PrivateArray<std::uint32_t> values(count);
+            const auto lane = dispatch_id().x;
+            const auto index = lane % count;
+            const auto initial = values.read(index);
+            for_(values.size(), [&](UInt i) { values.write(i, lane * 1000u + i); });
+            // Dynamic index, branch, snapshot and overwrite all share one array.
+            const auto saved = values.read(index);
+            if_(index < count, [&] { values.write(index, values.read(index) + 100u); });
+            out.write(lane * 3u, initial);
+            out.write(lane * 3u + 1u, saved);
+            out.write(lane * 3u + 2u, values.read(index));
+        };
+        check(!kernel.build_error(), "selected extent kernel recording failed");
+        check(kernel.ir_function().private_allocations.size() == 1u &&
+                  kernel.ir_function().private_allocations.front().count == count,
+              "private array did not retain the exact host extent");
+        for (const auto optimize : {false, true}) {
+            auto output = device.create_buffer<std::uint32_t>(51u);
+            auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+            CommandEncoder commands;
+            require(commands.dispatch(shader(output), 17u, 1u));
+            require(require(device.submit(std::move(commands))).wait());
+            const auto actual = require(output.download());
+            for (unsigned lane = 0; lane < 17u; ++lane) {
+                const auto expected = lane * 1000u + lane % count;
+                if (actual[lane * 3u] != 0u || actual[lane * 3u + 1u] != expected ||
+                    actual[lane * 3u + 2u] != expected + 100u) {
+                    std::cerr << "extent=" << count << " optimize=" << optimize << " lane=" << lane
+                              << " actual=" << actual[lane * 3u] << ',' << actual[lane * 3u + 1u] << ','
+                              << actual[lane * 3u + 2u] << " expected=0," << expected << ',' << expected + 100u << '\n';
+                    throw std::runtime_error("private array zero initialization, indexing, lane isolation or read snapshot changed");
+                }
+            }
+        }
+    }
+}
+
+void aggregate_initialization(Device &device) {
+    Kernel1D kernel = [](BufferWrite<float4> output) {
+        PrivateArray<float3> vectors(3u);
+        PrivateArray<bool> flags(3u);
+        PrivateArray<float2x2> matrices(3u);
+        const auto index = dispatch_id().x % 3u;
+        const auto vector = vectors.read(index);
+        const auto matrix = matrices.read(index);
+        output.write(dispatch_id().x, make_float4(extract<0>(vector), extract<2>(vector),
+                                                  cast<float>(flags.read(index)), extract<1>(extract<1>(matrix))));
+    };
+    for (const auto optimize : {false, true}) {
+        auto output = device.create_buffer<float4>(7u);
+        auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(output), 7u, 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        for (const auto &value : require(output.download()))
+            check(value == float4{}, "private vector, boolean or matrix initialization changed");
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        contracts();
+        auto device = tests::create_device(argc > 1 ? argv[1] : "");
+        if (!device) {
+            std::cerr << device.error().describe() << '\n';
+            return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
+        }
+        execution(*device);
+        aggregate_initialization(*device);
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
