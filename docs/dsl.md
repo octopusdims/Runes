@@ -81,7 +81,10 @@ returning. A whole `store()` accepts a value, host data, or another position.
 Position input is completely snapshotted before any destination field is written,
 so exchanging fields through a value does not observe intermediate writes.
 Individual mutable fields use the same explicit `load()`/`store()` boundary as
-primitive positions. Host defaults are preserved.
+primitive positions. Value and position constructors can initialize a leading
+member sequence in registration order; omitted members use the host record
+defaults, including nested records. A fully supplied sequence also supports
+records without a default constructor.
 
 Callables accept and return records by value, and `dispatch` can return a record
 with the same default rules as primitive values. Anonymous `Struct` and named

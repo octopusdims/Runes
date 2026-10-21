@@ -20,6 +20,11 @@ RUNES_RECORD(SingleData, value);
 struct IndexData { unsigned indices{}; float from_value{}; unsigned Fields{}; };
 RUNES_RECORD(IndexData, indices, from_value, Fields);
 
+struct DefaultData { float first{2.f}; PairData pair{7.f, 11.f}; unsigned tail{13u}; };
+RUNES_RECORD(DefaultData, first, pair, tail);
+struct RequiredData { float x; unsigned tag; RequiredData() = delete; };
+RUNES_RECORD(RequiredData, x, tag);
+
 template <typename T> concept BufferElement = requires { typename Buffer<T>; };
 static_assert(!BufferElement<PairData>);
 static_assert(std::is_copy_constructible_v<Value<PairData>> && !std::is_copy_assignable_v<Value<PairData>>);
@@ -202,6 +207,28 @@ void calls_and_dispatch(Device &device) {
             check(result[i * 2 + 1] == float4{5.f, 10.f, 3.f, 0.f}, "nested callable field value changed");
     }
 }
+void field_initialization(Device &device) {
+    Kernel1D kernel = [](BufferWrite<float4> out) {
+        const Value<DefaultData> value{5.f};
+        Var<DefaultData> position{17.f, Value<PairData>{19.f, 23.f}};
+        Var<PairData> pair{29.f, 31.f};
+        Var<SingleData> single{37.f};
+        const Value<RequiredData> required{41.f, 43u};
+        out.write(0u, make_float4(value.first, value.pair.x, value.pair.y, cast<float>(value.tail)));
+        const auto saved = position.load();
+        out.write(1u, make_float4(saved.first, saved.pair.x, saved.pair.y, cast<float>(saved.tail)));
+        out.write(2u, make_float4(pair.x.load(), pair.y.load(), single.value.load(), required.x));
+    };
+    auto output = device.create_buffer<float4>(3);
+    auto shader = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(shader(output), 1u, 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(output.download());
+    check(actual == std::vector<float4>{{5.f, 7.f, 11.f, 13.f}, {17.f, 19.f, 23.f, 13.f},
+                                       {29.f, 31.f, 37.f, 41.f}},
+          "field initialization lost supplied values, host defaults or nested members");
+}
 void value_bits(Device &device) {
     const std::array<unsigned, 10> words{0u, 0x80000000u, 1u, 0x80000001u, 0x7f800000u,
                                         0xff800000u, 0x7fc12345u, 0xffc23456u, 0x3f333333u, 0xbecccccdu};
@@ -237,6 +264,7 @@ int main(int argc, char **argv) {
         snapshots(device);
         calls_and_dispatch(device);
         value_bits(device);
+        field_initialization(device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

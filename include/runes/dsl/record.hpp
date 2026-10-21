@@ -9,7 +9,17 @@ using record_fields_t = typename record_traits<R>::template runes_record_fields<
 
 template <typename R, template <typename> typename Field, typename Tuple, std::size_t... I>
 record_fields_t<R, Field> record_from_tuple(Tuple &&values, std::index_sequence<I...>) {
-    return {Field<record_member_t<R, I>>{std::get<I>(std::forward<Tuple>(values))}...};
+    if constexpr (std::tuple_size_v<std::remove_cvref_t<Tuple>> == record_size_v<R>) {
+        return {Field<record_member_t<R, I>>{std::get<I>(std::forward<Tuple>(values))}...};
+    } else {
+        const R defaults{};
+        return {([&] {
+            if constexpr (I < std::tuple_size_v<std::remove_cvref_t<Tuple>>)
+                return Field<record_member_t<R, I>>{std::get<I>(std::forward<Tuple>(values))};
+            else
+                return Field<record_member_t<R, I>>{defaults.*std::get<I>(record_traits<R>::members)};
+        }())...};
+    }
 }
 template <typename R, std::size_t... I>
 record_fields_t<R, Value> record_from_host(const R &value, std::index_sequence<I...>) {
@@ -41,7 +51,8 @@ template <DslRecord R> class Value<R> : public detail::record_fields_t<R, Value>
         : detail::record_fields_t<R, Value>{detail::record_from_host(value,
               std::make_index_sequence<detail::record_size_v<R>>{})} {}
     template <typename... Members>
-        requires(sizeof...(Members) == detail::record_size_v<R> &&
+        requires(sizeof...(Members) > 0 && sizeof...(Members) <= detail::record_size_v<R> &&
+                 (sizeof...(Members) == detail::record_size_v<R> || std::default_initializable<R>) &&
                  !(sizeof...(Members) == 1 && ((std::same_as<std::remove_cvref_t<Members>, R> ||
                                                 std::same_as<std::remove_cvref_t<Members>, Value>) || ...)))
     Value(Members &&...members)
@@ -64,6 +75,13 @@ template <DslRecord R> class Var<R> : public detail::record_fields_t<R, Var> {
         : detail::record_fields_t<R, Var>{detail::record_from_tuple<R, Var>(value.fields_tuple(),
               std::make_index_sequence<detail::record_size_v<R>>{})} {}
     Var(const R &value) : Var{Value<R>{value}} {}
+    template <typename... Members>
+        requires(sizeof...(Members) > 0 && sizeof...(Members) <= detail::record_size_v<R> &&
+                 (sizeof...(Members) == detail::record_size_v<R> || std::default_initializable<R>) &&
+                 !(sizeof...(Members) == 1 && ((std::same_as<std::remove_cvref_t<Members>, R> ||
+                                                std::same_as<std::remove_cvref_t<Members>, Value<R>> ||
+                                                std::same_as<std::remove_cvref_t<Members>, Var>) || ...)))
+    Var(Members &&...members) : Var{Value<R>{std::forward<Members>(members)...}} {}
     Var(const Var &) = delete;
     Var &operator=(const Var &) = delete;
     Var(Var &&) noexcept = default;
