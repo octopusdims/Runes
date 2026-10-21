@@ -47,7 +47,8 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     create_swapchain(NativeSurface surface, SwapchainOptions options);
     [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> function, CompileOptions options,
-            std::span<const ir::CapturedResource> captures = {});
+            std::span<const ir::CapturedResource> captures = {},
+            std::shared_ptr<const ir::RecordedFunction> recorded = {});
 
   protected:
     // Receives a non-null, validated compute entry before any backend cache lookup.

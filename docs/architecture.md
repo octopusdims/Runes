@@ -169,12 +169,17 @@ or callable construction and the host call sequence determine that count.
 
 A `Callable` records once in its own builder and owns an immutable source
 function graph. Calls reference that graph with value, reference, or resource
-arguments, and each function has its own return domain. Kernel, vertex, and
-fragment construction invoke the common `ir::finalize_entry` path: it validates
-and inlines the graph, remaps locals/resources, lowers callable returns, and
-validates the resulting `ir::Function`. All backends consume this same prepared
-entry. There is no native device call ABI for `Callable` or storage ABI for DSL
-`Struct`.
+arguments, and each function has its own return domain. Compute kernel
+construction validates the graph and collects a stable transitive capture layout.
+`Device::compile` expands calls before shared preparation. A separate lazy
+`ir_function()`/`ir_ptr()` expansion remains available for inspection and direct
+code generation, and does not replace the graph used by compilation.
+`compilation_signature()` exposes resource parameters only and is not executable
+IR. `RecordedKernel` follows the same rules, including retained capture ownership.
+Vertex and fragment construction retain their immediate `ir::finalize_entry`
+path. Finalization remaps locals/resources, lowers callable returns, and validates
+the resulting `ir::Function`. All backends consume call-free prepared entries;
+there is no native call ABI for `Callable` or storage ABI for DSL `Struct`.
 
 A typed pipeline owns its compiled representation, shared const function, and
 captured resource bindings. Explicit parameters precede deduplicated captures;

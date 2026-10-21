@@ -191,10 +191,10 @@ class Device {
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
         if (auto validation =
-                detail::validate_captures(kernel.captures(), kernel.ir_function(), kernel.parameter_count(), id());
+                detail::validate_captures(kernel.captures(), *kernel.compilation_signature(), kernel.parameter_count(), id());
             !validation)
             return std::unexpected(validation.error());
-        auto compiled = _impl->compile(kernel.ir_ptr(), options, kernel.captures());
+        auto compiled = _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
         if (!compiled) return std::unexpected(compiled.error());
         return RecordedPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
     }
@@ -211,11 +211,11 @@ class Device {
             return std::unexpected(*kernel.build_error());
         }
         if (auto validation =
-                detail::validate_captures(kernel.captures(), kernel.ir_function(), std::tuple_size_v<Tuple>, id());
+                detail::validate_captures(kernel.captures(), *kernel.compilation_signature(), std::tuple_size_v<Tuple>, id());
             !validation) {
             return std::unexpected(validation.error());
         }
-        auto compiled = _impl->compile(kernel.ir_ptr(), options, kernel.captures());
+        auto compiled = _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
         if (!compiled) {
             return std::unexpected(compiled.error());
         }

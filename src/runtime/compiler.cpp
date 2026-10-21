@@ -8,7 +8,8 @@ namespace runes::detail {
 
 std::expected<std::shared_ptr<PipelineImpl>, Error>
 DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                    std::span<const ir::CapturedResource> captures) {
+                    std::span<const ir::CapturedResource> captures,
+                    std::shared_ptr<const ir::RecordedFunction> recorded) {
     if (options.diagnostics) *options.diagnostics = {};
     if (!function) {
         return std::unexpected(
@@ -26,8 +27,23 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "initial threadgroup dimensions exceed device limits"});
     }
+    std::optional<ir::PreparationDiagnostics> expansion;
+    if (recorded) {
+        auto entry = ir::finalize_entry(recorded, {.capture_layout = captures});
+        if (!entry) return std::unexpected(entry.error());
+        function = std::move(entry->function);
+        expansion = std::move(entry->diagnostics);
+    }
     auto prepared = ir::prepare_function(std::move(function), {.enabled = options.optimize_ir});
     if (!prepared) return std::unexpected(prepared.error());
+    if (expansion) {
+        prepared->diagnostics.recorded = expansion->recorded;
+        prepared->diagnostics.expanded = expansion->expanded;
+        prepared->diagnostics.record_validation_ms = expansion->record_validation_ms;
+        prepared->diagnostics.expansion_ms = expansion->expansion_ms;
+        prepared->diagnostics.finalization_validation_ms = expansion->expanded_validation_ms;
+        prepared->diagnostics.expansion_sources = std::move(expansion->expansion_sources);
+    }
     for (const auto &dot : prepared->function->tile_dots) {
         if (group.x != dot.group_size || group.y != 1 || group.z != 1)
             return std::unexpected(

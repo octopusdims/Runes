@@ -7,6 +7,7 @@
 #include <runes/compute/kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
+#include <runes/dsl/dispatch.hpp>
 #include <runes/math.hpp>
 #include <runes/dsl/operators.hpp>
 #include <runes/dsl/buffer.hpp>
@@ -27,6 +28,7 @@ using dsl::BufferRead;
 using dsl::BufferReadWrite;
 using dsl::BufferWrite;
 using dsl::Callable;
+using dsl::DispatchCandidates;
 using dsl::Value;
 using dsl::Var;
 using dsl::Float;
@@ -64,6 +66,8 @@ using dsl::occluded;
 using dsl::break_;
 using dsl::continue_;
 using dsl::dispatch_id;
+using dsl::dispatch;
+using dsl::dispatch_case;
 using dsl::dispatch_size;
 using dsl::for_;
 using dsl::if_;

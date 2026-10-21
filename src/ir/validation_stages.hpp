@@ -3,6 +3,10 @@
 #include <runes/ir.hpp>
 #include <span>
 
+namespace runes::ir {
+struct RecordedFunction;
+}
+
 namespace runes::ir::validation {
 
 [[nodiscard]] constexpr bool valid_value_type(Type type) noexcept {
@@ -32,5 +36,6 @@ std::expected<void, Error> validate_block(const Function &, BlockId, std::uint32
 std::expected<void, Error> validate_node_graph(const Function &);
 std::expected<void, Error> validate_scope(const Function &, std::span<const NodeId>);
 std::expected<void, Error> validate_uniformity(const Function &);
+std::expected<void, Error> validate_uniformity(const RecordedFunction &);
 
 } // namespace runes::ir::validation

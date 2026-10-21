@@ -1,0 +1,174 @@
+#pragma once
+
+#include <array>
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include <runes/dsl/stmt.hpp>
+#include <runes/dsl/var.hpp>
+
+namespace runes::dsl {
+
+// An implementation registry, not a promise about the selector's runtime
+// range. Unregistered tags still execute the required default. The registry
+// owns its tags; callbacks/spans are consumed synchronously during recording.
+class DispatchCandidates {
+    bool _all{true};
+    std::vector<std::uint32_t> _tags;
+
+  public:
+    DispatchCandidates() = default;
+    explicit DispatchCandidates(std::span<const std::uint32_t> tags) : _all{false} {
+        for (auto tag : tags) {
+            const auto found = std::lower_bound(_tags.begin(), _tags.end(), tag);
+            if (found == _tags.end() || *found != tag) _tags.insert(found, tag);
+        }
+    }
+    [[nodiscard]] bool contains(std::uint32_t tag) const noexcept {
+        return _all || std::binary_search(_tags.begin(), _tags.end(), tag);
+    }
+    [[nodiscard]] bool unrestricted() const noexcept { return _all; }
+    [[nodiscard]] std::span<const std::uint32_t> tags() const noexcept { return _tags; }
+};
+
+template <typename Function> struct DispatchCase {
+    std::uint32_t tag;
+    Function function;
+};
+
+// Candidate functions record their bodies once. Device execution selects one
+// candidate or the required fallback; the tag is not a device function pointer.
+template <typename Function> [[nodiscard]] auto dispatch_case(std::uint32_t tag, Function &&function) {
+    return DispatchCase<std::decay_t<Function>>{tag, std::forward<Function>(function)};
+}
+
+namespace detail {
+template <typename Match, typename Otherwise>
+void dispatch_branch(const UInt &tag, std::uint32_t candidate, Match &&match, Otherwise &&otherwise) {
+    auto &builder = tag.builder();
+    const auto parent = builder.current_block();
+    const auto statement = builder.function().block(parent).statements.size();
+    const auto body = builder.create_block(), fallback = builder.create_block();
+    const auto key = builder.literal(ir::type_of<std::uint32_t>(), {candidate, 0, 0, 0});
+    const auto condition = builder.binary(ir::BinaryOp::equal, tag.node(), key, ir::type_of<bool>());
+    builder.append_statement(ir::Statement{.kind = ir::StatementKind::if_,
+                                           .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                           .body = body,
+                                           .else_body = fallback});
+    builder.recorded_function()->dispatch_cases.push_back({parent, statement, tag.node(), candidate});
+    builder.push_block(body);
+    std::invoke(std::forward<Match>(match));
+    builder.pop_block();
+    builder.push_block(fallback);
+    std::invoke(std::forward<Otherwise>(otherwise));
+    builder.pop_block();
+}
+
+template <typename Result, typename Fallback>
+void dispatch_record(const UInt &, const DispatchCandidates &, Result &&result, Fallback &fallback) {
+    std::invoke(result, fallback);
+}
+
+template <typename Result, typename Fallback, typename Candidate, typename... Rest>
+void dispatch_record(const UInt &tag, const DispatchCandidates &registry, Result &&result, Fallback &fallback,
+                     Candidate &candidate, Rest &...rest) {
+    if (!registry.contains(candidate.tag)) {
+        dispatch_record(tag, registry, result, fallback, rest...);
+        return;
+    }
+    dispatch_branch(
+        tag, candidate.tag, [&] { std::invoke(result, candidate.function); },
+        [&] { dispatch_record(tag, registry, result, fallback, rest...); });
+}
+
+template <typename Result, typename Fallback, typename Function>
+void dispatch_record_range(const UInt &tag, const DispatchCandidates &registry, Result &result, Fallback &fallback,
+                           std::span<const DispatchCase<Function>> candidates) {
+    if (candidates.empty()) {
+        std::invoke(result, fallback);
+        return;
+    }
+    if (!registry.contains(candidates.front().tag)) {
+        dispatch_record_range(tag, registry, result, fallback, candidates.subspan(1u));
+        return;
+    }
+    dispatch_branch(
+        tag, candidates.front().tag, [&] { std::invoke(result, candidates.front().function); },
+        [&] { dispatch_record_range(tag, registry, result, fallback, candidates.subspan(1u)); });
+}
+} // namespace detail
+
+// All callbacks take no arguments and return either void or the same Value<T>.
+// Captures pass typed DSL inputs without erasing host callable types. A finite
+// candidate set bounds recorded code independently of a scene's instance count.
+template <typename Fallback, typename... Functions>
+auto dispatch(const UInt &tag, const DispatchCandidates &registry, Fallback &&fallback,
+              DispatchCase<Functions>... candidates) {
+    (void)tag.builder();
+    const std::array<std::uint32_t, sizeof...(Functions)> tags{candidates.tag...};
+    for (std::size_t i = 0; i < tags.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (tags[i] == tags[j])
+                throw detail::BuildFailure{
+                    Error{.code = ErrorCode::invalid_program, .message = "dispatch candidate tags must be unique"}};
+
+    using Result = std::invoke_result_t<Fallback &>;
+    static_assert((std::same_as<Result, std::invoke_result_t<Functions &>> && ...),
+                  "dispatch callbacks must return the same Value<T> or void");
+    if constexpr (std::is_void_v<Result>) {
+        auto record = [](auto &function) { std::invoke(function); };
+        detail::dispatch_record(tag, registry, record, fallback, candidates...);
+    } else {
+        static_assert(detail::is_value_v<Result>, "dispatch callbacks must return Value<T> or void");
+        Var<typename Result::value_type> result;
+        auto record = [&](auto &function) { result.store(std::invoke(function)); };
+        detail::dispatch_record(tag, registry, record, fallback, candidates...);
+        return result.load();
+    }
+}
+
+template <typename Fallback, typename... Functions>
+auto dispatch(const UInt &tag, Fallback &&fallback, DispatchCase<Functions>... candidates) {
+    return dispatch(tag, DispatchCandidates{}, std::forward<Fallback>(fallback), std::move(candidates)...);
+}
+
+// A host-sized finite table keeps a single callable type (for example resource
+// bank handles). The span is consumed during recording and is never captured by
+// the device program. Tags still select exactly one body or the fallback.
+template <typename Fallback, typename Function, std::size_t Extent>
+auto dispatch(const UInt &tag, const DispatchCandidates &registry, Fallback &&fallback,
+              std::span<const DispatchCase<Function>, Extent> candidates) {
+    (void)tag.builder();
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (candidates[i].tag == candidates[j].tag)
+                throw detail::BuildFailure{
+                    Error{.code = ErrorCode::invalid_program, .message = "dispatch candidate tags must be unique"}};
+    using Result = std::invoke_result_t<Fallback &>;
+    static_assert(std::same_as<Result, std::invoke_result_t<const Function &>>,
+                  "dispatch callbacks must return the same Value<T> or void");
+    if constexpr (std::is_void_v<Result>) {
+        auto record = [](auto &function) { std::invoke(function); };
+        detail::dispatch_record_range(tag, registry, record, fallback,
+                                      std::span<const DispatchCase<Function>>{candidates});
+    } else {
+        static_assert(detail::is_value_v<Result>, "dispatch callbacks must return Value<T> or void");
+        Var<typename Result::value_type> result;
+        auto record = [&](auto &function) { result.store(std::invoke(function)); };
+        detail::dispatch_record_range(tag, registry, record, fallback,
+                                      std::span<const DispatchCase<Function>>{candidates});
+        return result.load();
+    }
+}
+
+template <typename Fallback, typename Function, std::size_t Extent>
+auto dispatch(const UInt &tag, Fallback &&fallback, std::span<const DispatchCase<Function>, Extent> candidates) {
+    return dispatch(tag, DispatchCandidates{}, std::forward<Fallback>(fallback), candidates);
+}
+
+} // namespace runes::dsl

@@ -5,7 +5,9 @@
 #include <runes/ir.hpp>
 #include <runes/ir/pipeline.hpp>
 
-namespace runes::detail { struct ResourceState; }
+namespace runes::detail {
+struct ResourceState;
+}
 
 namespace runes::ir {
 
@@ -56,6 +58,16 @@ struct ReturnSite {
     SourceLocation location;
 };
 
+// Finite candidate identity survives recording independently of numeric table
+// facts. The ordinary if/default shape remains available to all frontends;
+// validation checks this descriptor against the recorded conditional.
+struct DispatchCaseSite {
+    BlockId block{invalid_block};
+    std::size_t statement{};
+    NodeId selector{invalid_node};
+    std::uint32_t tag{};
+};
+
 struct RecordedFunction {
     std::shared_ptr<const Function> body;
     bool callable{false};
@@ -66,6 +78,7 @@ struct RecordedFunction {
     std::vector<ReturnSite> returns;
     std::vector<CapturedResource> captures;
     DerivativeOrigin derivative_origin{DerivativeOrigin::none};
+    std::vector<DispatchCaseSite> dispatch_cases;
 };
 
 struct PreparedEntry {
@@ -74,9 +87,20 @@ struct PreparedEntry {
     PreparationDiagnostics diagnostics;
 };
 
+struct EntryPreparationOptions {
+    // Compilation can retain the original expanded signature even when a
+    // constant branch removes a transitive capture's only call site.
+    std::span<const CapturedResource> capture_layout{};
+};
+
 [[nodiscard]] std::expected<void, Error> validate_recorded(const RecordedFunction &function);
+// Validates the recorded graph and collects its stable transitive resource
+// layout without expanding calls. The returned Function is a signature only;
+// use finalize_entry before passing executable IR to a backend.
 [[nodiscard]] std::expected<PreparedEntry, Error>
-finalize_entry(const std::shared_ptr<const RecordedFunction> &function);
+describe_entry(const std::shared_ptr<const RecordedFunction> &function);
+[[nodiscard]] std::expected<PreparedEntry, Error>
+finalize_entry(const std::shared_ptr<const RecordedFunction> &function, EntryPreparationOptions options = {});
 [[nodiscard]] std::string dump_recorded(const RecordedFunction &function);
 
 } // namespace runes::ir

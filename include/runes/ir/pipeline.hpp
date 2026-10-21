@@ -28,6 +28,7 @@ struct PreparationDiagnostics {
     StageMetrics recorded, expanded, optimized;
     // Frontend definition invocation; separate from validation and expansion.
     double recording_ms{}, record_validation_ms{}, expansion_ms{}, expanded_validation_ms{};
+    double finalization_validation_ms{};
     double optimization_ms{}, optimized_validation_ms{};
     OptimizationStatistics optimizations;
     std::vector<ExpansionContribution> expansion_sources;

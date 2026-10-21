@@ -52,6 +52,39 @@ resource bindings separately from its executable IR.
 
 ## Types and expressions
 
+`dispatch(tag, fallback, dispatch_case(host_tag, callback)...)` records a finite,
+typed candidate set for a device `UInt` tag. Callbacks take no arguments and
+return either `void` or the same `Value<T>` type; capture their typed inputs.
+Exactly one body executes on the device. The fallback is required and handles
+unmatched tags even with a single candidate; an empty candidate list always uses
+the fallback. Duplicate host tags fail recording. Every callback runs once on
+the host to record its body, so host side effects happen during recording.
+Recorded candidate descriptors retain the selector/tag/default relationship
+until entry preparation; the backend receives ordinary structured branches and
+needs no device function pointers. Keep candidates bounded by program kinds
+instead of creating one candidate for every scene instance.
+For a host-sized table of one callable type, pass
+`std::span<const DispatchCase<Function>>` as the third argument. The span is
+consumed synchronously during recording; it is not device storage. This form has
+the same duplicate-tag and fallback contracts.
+
+Pass `DispatchCandidates{registered_tags}` between `tag` and `fallback` to
+register a subset of the supplied implementations. The registry owns and
+deduplicates its host tags. Only registered candidate bodies and the fallback
+are recorded; an unregistered runtime tag executes the fallback. This defines
+the program's implementation set, without asserting that the selector is in
+range or consuming the numeric-buffer fact budget. A default-constructed registry
+registers all supplied cases; an explicitly empty span registers none. Callbacks
+are still consumed synchronously: no DSL references or host factories are kept
+for later replay. Type checks and duplicate-tag checks include all supplied
+cases, while errors from executing a body belong to registered bodies only.
+
+```cpp
+const auto weight = dispatch(kind, [] { return def(0.f); },
+    dispatch_case(1u, [&] { return coefficient * 2.f; }),
+    dispatch_case(4u, [&] { return coefficient + 1.f; }));
+```
+
 | Category | Host representation | Recording representation |
 | --- | --- | --- |
 | Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | Immutable `Value<T>`; aliases `Bool`, `Int`, `UInt`, `Float` |

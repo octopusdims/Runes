@@ -10,14 +10,20 @@
 using namespace runes;
 namespace {
 void check(bool condition, const char *message) {
-    if (!condition) { throw std::runtime_error{message}; }
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
 }
-template<typename T> T require(std::expected<T, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
     return std::move(*value);
 }
 void require(std::expected<void, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
 }
 void call_site_locations() {
     Callable<float(float)> helper = [](Float value) { return value + 1.0f; };
@@ -30,15 +36,19 @@ void call_site_locations() {
     check(!explicit_site.build_error() && !ordinary.build_error(), "explicit Callable call site failed recording");
     const auto &calls = explicit_site.recorded_ir().calls;
     check(calls.size() == 1u && calls[0].location.file == requested.file_name() &&
-          calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
-          calls[0].location.function == requested.function_name(), "call_at lost the supplied caller location");
+              calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
+              calls[0].location.function == requested.function_name(),
+          "call_at lost the supplied caller location");
     check(explicit_site.ir_function().nodes.size() == ordinary.ir_function().nodes.size() &&
-          explicit_site.ir_function().blocks.size() == ordinary.ir_function().blocks.size(),
+              explicit_site.ir_function().blocks.size() == ordinary.ir_function().blocks.size(),
           "call_at changed expanded code instead of only source diagnostics");
     const auto &sources = explicit_site.preparation_diagnostics().expansion_sources;
-    check(std::any_of(sources.begin(), sources.end(), [&](const auto &source) {
-        return source.call_site.file == requested.file_name() && source.call_site.line == requested.line();
-    }), "expansion diagnostics lost the explicit call site");
+    check(std::any_of(sources.begin(), sources.end(),
+                      [&](const auto &source) {
+                          return source.call_site.file == requested.file_name() &&
+                                 source.call_site.line == requested.line();
+                      }),
+          "expansion diagnostics lost the explicit call site");
 }
 void expansion_limit_locations() {
     // A valid depth-64 Callable graph crosses the unchanged limit only when
@@ -54,16 +64,18 @@ void expansion_limit_locations() {
     Kernel1D kernel = [nested, outer] { nested.call_at(outer); };
     check(kernel.build_error().has_value(), "Callable expansion depth limit was not enforced");
     const auto &error = *kernel.build_error();
-    const bool complete = error.message.find("call depth greater than 64") != std::string::npos &&
-          error.message.find("call to ") != std::string::npos &&
-          error.message.find(std::string{outer.file_name()} + ':' + std::to_string(outer.line())) != std::string::npos &&
-          error.message.find(std::string{requested.file_name()} + ':' + std::to_string(requested.line())) != std::string::npos &&
-          error.location.file == requested.file_name() && error.location.line == requested.line();
-    if (!complete) throw std::runtime_error{
-        "expansion limit lost its source chain or call_at caller location; actual error:\n" + error.describe()};
+    const bool complete =
+        error.message.find("call depth greater than 64") != std::string::npos &&
+        error.message.find("call to ") != std::string::npos &&
+        error.message.find(std::string{outer.file_name()} + ':' + std::to_string(outer.line())) != std::string::npos &&
+        error.message.find(std::string{requested.file_name()} + ':' + std::to_string(requested.line())) !=
+            std::string::npos &&
+        error.location.file == requested.file_name() && error.location.line == requested.line();
+    if (!complete)
+        throw std::runtime_error{"expansion limit lost its source chain or call_at caller location; actual error:\n" +
+                                 error.describe()};
 }
-template<typename K, typename... A>
-void dispatch(Device &device, const K &kernel, A &&...arguments) {
+template <typename K, typename... A> void dispatch(Device &device, const K &kernel, A &&...arguments) {
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(std::forward<A>(arguments)...), 1u));
@@ -84,8 +96,11 @@ void independent_recording(Device &device) {
     };
     check(recorded == 1 && !add.build_error(), "Callable was not recorded independently");
     Callable twice = [add](Float value) { return add(value) + add(value); };
-    Callable<void(float&, float)> update = [](Var<float> &target, Float value) { target.store(value + 1.0f); };
-    Callable<void(float&, float&)> alias = [](Var<float> &a, Var<float> &b) { a.store(a.load() + (1.0f)); b.store(b.load() + (2.0f)); };
+    Callable<void(float &, float)> update = [](Var<float> &target, Float value) { target.store(value + 1.0f); };
+    Callable<void(float &, float &)> alias = [](Var<float> &a, Var<float> &b) {
+        a.store(a.load() + (1.0f));
+        b.store(b.load() + (2.0f));
+    };
     Kernel1D kernel = [add, twice, update, alias](BufferWrite<float> output) {
         Var<float> x = 3.0f;
         auto saved = add(x.load());
@@ -117,7 +132,7 @@ void lifetime_and_effects(Device &device) {
     Callable<std::uint32_t(BufferReadWrite<std::uint32_t>)> next = [](BufferReadWrite<std::uint32_t> counter) {
         return counter.atomic_fetch_add(def(0u), 1u);
     };
-    Callable<void(std::uint32_t&)> increment = [](Var<std::uint32_t> &value) {
+    Callable<void(std::uint32_t &)> increment = [](Var<std::uint32_t> &value) {
         value.store(value.load() + (1u));
         return_();
         value.store(value.load() + (100u));
@@ -139,7 +154,7 @@ void lifetime_and_effects(Device &device) {
 }
 
 void early_return(Device &device) {
-    Callable<std::uint32_t(std::uint32_t&, std::uint32_t)> find = [](Var<std::uint32_t> &steps, UInt limit) {
+    Callable<std::uint32_t(std::uint32_t &, std::uint32_t)> find = [](Var<std::uint32_t> &steps, UInt limit) {
         for_(3u, [&](auto i) {
             for_(4u, [&](auto j) {
                 steps.store(steps.load() + (1u));
@@ -185,25 +200,19 @@ void resources_and_structs(Device &device) {
 Float increment_function(Float value) { return value + 1.0f; }
 
 void wide_signatures(Device &device) {
-    Callable<float(float, float, float, float, float, float)> sum =
-        [](Float a, Float b, Float c, Float d, Float e, Float f) { return a + b + c + d + e + f; };
+    Callable<float(float, float, float, float, float, float)> sum = [](Float a, Float b, Float c, Float d, Float e,
+                                                                       Float f) { return a + b + c + d + e + f; };
     Callable<float(float)> generic = [](auto value) { return value * 2.0f; };
     Callable pointer = &increment_function;
     using Record = Struct<float, float, float, float, float2, float2x2>;
-    Callable<Record(Record)> copy = [](Record value) {
-        dsl::return_at(SourceLocation::current(), value);
-    };
-    Kernel1D kernel = [sum, generic, pointer, copy](BufferRead<float2x2> matrix,
-                                                  BufferWrite<float> scalars,
-                                                  BufferWrite<float2> vectors,
-                                                  BufferWrite<float2x2> matrices) {
+    Callable<Record(Record)> copy = [](Record value) { dsl::return_at(SourceLocation::current(), value); };
+    Kernel1D kernel = [sum, generic, pointer, copy](BufferRead<float2x2> matrix, BufferWrite<float> scalars,
+                                                    BufferWrite<float2> vectors, BufferWrite<float2x2> matrices) {
         Var<float> first = 1.0f;
-        auto original = make_struct(first.load(), 2.0f, 3.0f, 4.0f,
-                                    Float2{float2{5.0f, 6.0f}}, matrix.read(0u));
+        auto original = make_struct(first.load(), 2.0f, 3.0f, 4.0f, Float2{float2{5.0f, 6.0f}}, matrix.read(0u));
         first.store(99.0f);
         auto result = copy(original);
-        scalars.write(def(0u), sum(result.get<0>(), result.get<1>(), result.get<2>(),
-                              result.get<3>(), 5.0f, 6.0f));
+        scalars.write(def(0u), sum(result.get<0>(), result.get<1>(), result.get<2>(), result.get<3>(), 5.0f, 6.0f));
         scalars.write(def(1u), pointer(generic(result.get<0>())));
         vectors.write(def(0u), result.get<4>());
         matrices.write(def(0u), result.get<5>());
@@ -221,9 +230,8 @@ void wide_signatures(Device &device) {
           "wide/generic/function-pointer signatures or Struct value arguments failed");
     const auto vector = require(vectors.download())[0];
     const auto matrix = require(matrices.download())[0];
-    check(vector[0] == 5.0f && vector[1] == 6.0f &&
-          matrix.columns[0][0] == 1.0f && matrix.columns[0][1] == 2.0f &&
-          matrix.columns[1][0] == 3.0f && matrix.columns[1][1] == 4.0f,
+    check(vector[0] == 5.0f && vector[1] == 6.0f && matrix.columns[0][0] == 1.0f && matrix.columns[0][1] == 2.0f &&
+              matrix.columns[1][0] == 3.0f && matrix.columns[1][1] == 4.0f,
           "multi-result Callable lost vector/matrix fields");
     check(copy.recorded_ir().formals.size() == 6 && copy.recorded_ir().return_types.size() == 6,
           "Struct arguments/results were not flattened without an operand-count limit");
@@ -232,24 +240,26 @@ void wide_signatures(Device &device) {
 void predicate_calls(Device &device) {
     int definition_recordings = 0;
     int predicate_recordings = 0;
-    Callable<bool(std::uint32_t&, std::uint32_t)> predicate =
-        [&definition_recordings](Var<std::uint32_t> &evaluations, UInt iteration) {
-            ++definition_recordings;
-            evaluations.store(evaluations.load() + (1u));
-            return iteration < 3u;
-        };
+    Callable<bool(std::uint32_t &, std::uint32_t)> predicate = [&definition_recordings](Var<std::uint32_t> &evaluations,
+                                                                                        UInt iteration) {
+        ++definition_recordings;
+        evaluations.store(evaluations.load() + (1u));
+        return iteration < 3u;
+    };
     Kernel1D kernel = [predicate, &predicate_recordings](BufferWrite<std::uint32_t> output) {
         Var<std::uint32_t> evaluations = 0u;
         Var<std::uint32_t> iteration = 0u;
         Var<std::uint32_t> visited = 0u;
-        while_([&] {
-            ++predicate_recordings;
-            return predicate(evaluations, iteration.load());
-        }, [&] {
-            iteration.store(iteration.load() + (1u));
-            if_(iteration.load() == 2u, [&] { continue_(); });
-            visited.store(visited.load() + (1u));
-        });
+        while_(
+            [&] {
+                ++predicate_recordings;
+                return predicate(evaluations, iteration.load());
+            },
+            [&] {
+                iteration.store(iteration.load() + (1u));
+                if_(iteration.load() == 2u, [&] { continue_(); });
+                visited.store(visited.load() + (1u));
+            });
         output.write(def(0u), evaluations.load());
         output.write(def(1u), iteration.load());
         output.write(def(2u), visited.load());
@@ -277,13 +287,12 @@ void capture_order(Device &device) {
         first->write(0u, value + next);
         output.write(def(0u), value);
     };
-    check(kernel.captures().size() == 2 &&
-          kernel.captures()[0].resource == first.state() &&
-          kernel.captures()[1].resource == second.state(),
+    check(kernel.captures().size() == 2 && kernel.captures()[0].resource == first.state() &&
+              kernel.captures()[1].resource == second.state(),
           "captures did not follow nested-call then direct-use order");
     check(kernel.captures()[0].parameter_index == 1u && kernel.captures()[1].parameter_index == 2u &&
-          kernel.captures()[0].descriptor.access == ir::Access::read_write &&
-          kernel.captures()[1].descriptor.access == ir::Access::read,
+              kernel.captures()[0].descriptor.access == ir::Access::read_write &&
+              kernel.captures()[1].descriptor.access == ir::Access::read,
           "transitive capture merging changed binding order or access requirements");
     check(outer.captures()[0].descriptor.access == ir::Access::read,
           "entry access merging mutated the independently recorded Callable");
@@ -306,11 +315,8 @@ void source_resource_contracts() {
         return graph;
     };
 
-    auto readonly_writer = corrupt_writer([](ir::Function &body) {
-        body.parameters[0].access = ir::Access::read;
-    });
-    check(!ir::validate_recorded(*readonly_writer),
-          "Callable source accepted a write through its read-only formal");
+    auto readonly_writer = corrupt_writer([](ir::Function &body) { body.parameters[0].access = ir::Access::read; });
+    check(!ir::validate_recorded(*readonly_writer), "Callable source accepted a write through its read-only formal");
     auto readonly_entry = std::make_shared<ir::RecordedFunction>(entry.recorded_ir());
     readonly_entry->calls[0].callee = readonly_writer;
     check(!ir::finalize_entry(readonly_entry),
@@ -325,14 +331,12 @@ void source_resource_contracts() {
             }
         }
     });
-    check(!ir::validate_recorded(*invalid_index),
-          "Callable source accepted an out-of-range resource parameter");
+    check(!ir::validate_recorded(*invalid_index), "Callable source accepted an out-of-range resource parameter");
     auto invalid_kind = corrupt_writer([](ir::Function &body) {
         body.parameters[0].kind = ir::ParameterKind::uniform;
         body.parameters[0].access = ir::Access::read;
     });
-    check(!ir::validate_recorded(*invalid_kind),
-          "Callable source accepted a buffer write to a uniform parameter");
+    check(!ir::validate_recorded(*invalid_kind), "Callable source accepted a buffer write to a uniform parameter");
 
     Callable<std::uint32_t()> first = [] {
         Array<std::uint32_t, 1> data;
@@ -357,40 +361,60 @@ void source_resource_contracts() {
         }
     }
     bad_first->body = std::move(first_body);
-    check(!ir::validate_recorded(*bad_first),
-          "Callable source accepted a private allocation outside its own function");
+    check(!ir::validate_recorded(*bad_first), "Callable source accepted a private allocation outside its own function");
     auto bad_arrays = std::make_shared<ir::RecordedFunction>(arrays.recorded_ir());
     bad_arrays->calls[0].callee = bad_first;
-    check(!ir::finalize_entry(bad_arrays),
-          "later callee allocation concealed a source allocation remapping error");
+    check(!ir::finalize_entry(bad_arrays), "later callee allocation concealed a source allocation remapping error");
+}
+
+void lazy_compilation(Device &device) {
+    const std::array data{19u};
+    const auto input = require(device.create_immutable_buffer<unsigned>(data));
+    Callable<unsigned()> helper = [input] { return input->read(0u); };
+    Kernel1D kernel = [helper](BufferWrite<unsigned> out) { out.write(0u, helper()); };
+    check(!kernel.build_error() && kernel.preparation_diagnostics().expanded.nodes == 0 &&
+              kernel.captures().size() == 1, "recording expanded calls or lost transitive captures");
+    auto output = device.create_buffer<unsigned>(1);
+    ir::CompilationDiagnostics report;
+    const auto pipeline = require(device.compile(kernel, {.diagnostics = &report}));
+    check(kernel.preparation_diagnostics().expanded.nodes == 0 && report.preparation.expanded.nodes > 0,
+          "compilation requested the separate generic inspection expansion");
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(output), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.read(0)) == 19u, "lazy compilation lost a captured resource");
+    require(codegen::compile_msl(kernel.ir_function()));
+    check(kernel.preparation_diagnostics().expanded.nodes > 0, "inspection did not finalize executable IR");
 }
 
 void diagnostics() {
     Callable<void()> zero_step = [] { for_(0u, 4u, 0u, [](UInt) {}); };
-    check(zero_step.build_error() &&
-          zero_step.build_error()->code == ErrorCode::invalid_control_flow &&
-          !zero_step.build_error()->location.file.empty(),
+    check(zero_step.build_error() && zero_step.build_error()->code == ErrorCode::invalid_control_flow &&
+              !zero_step.build_error()->location.file.empty(),
           "invalid loop step was not diagnosed during Callable construction");
-    Callable<float4(TextureRead<float4>, SamplerRef)> invalid_lod =
-        [](TextureRead<float4> image, SamplerRef sampler) {
-            return image.sample_level(sampler, dsl::make_float2(0.f, 0.f), 1.f);
-        };
+    Callable<float4(TextureRead<float4>, SamplerRef)> invalid_lod = [](TextureRead<float4> image, SamplerRef sampler) {
+        return image.sample_level(sampler, dsl::make_float2(0.f, 0.f), 1.f);
+    };
     check(invalid_lod.build_error() && invalid_lod.build_error()->code == ErrorCode::unsupported,
           "invalid LOD was not diagnosed during Callable construction");
-    Callable<float(float)> missing = [](Float value) {
-        if_(value > 0.0f, [&] { return_(value); });
-    };
+    Callable<float(float)> missing = [](Float value) { if_(value > 0.0f, [&] { return_(value); }); };
     check(missing.build_error().has_value(), "non-void Callable accepted a missing return path");
     Callable<void()> wrong = [] { return_(def(1.0f)); };
     check(wrong.build_error().has_value(), "void Callable accepted a value return");
     Callable<float()> escaped = [] {
         std::optional<Value<float>> value;
-        if_(def(false), [&] { Float local = def(1.0f) + 0.0f; value.emplace(local); });
+        if_(def(false), [&] {
+            Float local = def(1.0f) + 0.0f;
+            value.emplace(local);
+        });
         return *value;
     };
     check(escaped.build_error().has_value(), "Callable-local escape was not diagnosed during independent recording");
     Callable<float()> unreachable = [] {
-        loop_([&] { break_(); return_(def(1.0f)); });
+        loop_([&] {
+            break_();
+            return_(def(1.0f));
+        });
     };
     check(unreachable.build_error().has_value(), "unreachable return concealed a missing return path");
     bool foreign_rejected = false;
@@ -436,6 +460,7 @@ int main(int argc, char **argv) {
         wide_signatures(*selected);
         predicate_calls(*selected);
         capture_order(*selected);
+        lazy_compilation(*selected);
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';
