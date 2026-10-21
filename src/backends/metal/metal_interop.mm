@@ -315,6 +315,7 @@ import_buffer_state(const Context& context, const NativeDeviceLease& token, void
 
 std::expected<std::shared_ptr<const BufferLeaseState>, Error>
 export_buffer_state(const Context& context, const std::shared_ptr<runes::detail::BufferState>& state, ir::Type type) {
+    if (state && state->is_immutable()) return failure("immutable buffers cannot be exported");
     const auto& owner = Access::context(context);
     if (!valid_context(owner) || !state || !supported_type(type) || state->type != type)
         return failure("Metal buffer export has an invalid context/type");

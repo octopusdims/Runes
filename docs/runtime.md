@@ -70,6 +70,7 @@ the same ordering requirements as explicitly bound resources. See
 | --- | --- | --- |
 | `create_buffer<T>(count)` | `Buffer<T>` | Allocate primitive non-bool elements |
 | `create_buffer<T>(span<const T>)` | `expected<Buffer<T>, Error>` | Allocate and synchronously upload initial elements |
+| `create_immutable_buffer<T>(span<const T>)` | `expected<ImmutableBuffer<T>, Error>` | Initialize and seal primitive non-bool storage |
 | `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive value |
 | `create_texture2d<float4>(width, height)` | `Texture2D<float4>` | Allocate RGBA32F pixels |
 | `create_sampler(SamplerDesc)` | `Sampler` | Nearest/linear filter; clamp-to-edge/repeat addressing |
@@ -85,6 +86,23 @@ allocations throw `std::length_error`, allocation failures may throw
 `std::bad_alloc`, and synchronous initialization helpers returning raw handles
 can throw `std::runtime_error` for transfer failures. An expected return does
 not suppress allocation exceptions raised before that result is constructed.
+
+`ImmutableBuffer<T>` supports `size()`, `empty()`, host `read()`/`download()`,
+read-only captures, and binding to `BufferRead<T>` parameters. Encoder copies
+may use it as a source, and encoder downloads retain their normal asynchronous
+semantics. It has no upload/write operations or conversion to `Buffer<T>` or
+write-capable DSL arguments. Runtime also rejects writes through raw commands,
+writable aliases and extension declarations. Native interop cannot export or
+wrap immutable storage, including a lease declared as a native read, because
+the lease would expose a writable address.
+
+Immutability and compiler facts are separate policies. The default
+`ImmutableBufferPolicy::bounded_facts` retains at most 64 KiB of semantic contents
+per buffer; larger allocations retain no host fact mirror. Pass
+`ImmutableBufferPolicy::opaque` as the second creation argument to retain no
+compiler contents at any size, for example for a voxel arena. Both policies
+keep the same write and native-interop restrictions.
+
 
 ## Native ray tracing
 

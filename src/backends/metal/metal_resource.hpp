@@ -38,7 +38,7 @@ class MetalBuffer final : public detail::BufferState {
     bool interop_automatic_heap{false};
 #endif
     __strong id<MTLBuffer> handle{nil};
-    void *native_handle() const noexcept override { return (__bridge void *)handle; }
+    void *native_handle() const noexcept override { return is_immutable() ? nullptr : (__bridge void *)handle; }
 };
 
 class MetalTexture final : public detail::TextureState {
@@ -64,7 +64,10 @@ class MetalCompletion : public detail::Completion {
 };
 
 inline id<MTLBuffer> native_buffer(const detail::BufferState &state) {
-    return (__bridge id<MTLBuffer>)state.native_handle();
+    // Internal encoders may read immutable storage after Runtime validation.
+    // The public native_handle() intentionally never exposes that allocation.
+    const auto *buffer = dynamic_cast<const MetalBuffer *>(&state);
+    return buffer ? buffer->handle : nil;
 }
 inline id<MTLTexture> native_texture(const detail::TextureState &state) {
     return (__bridge id<MTLTexture>)state.native_handle();

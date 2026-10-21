@@ -28,8 +28,7 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
     wait.pSemaphores = &c.timeline->semaphore;
     wait.pValues = &c.value;
     VkResult status = VK_TIMEOUT;
-    while (status == VK_TIMEOUT && !n.lost.load())
-        status = n.vk.vkWaitSemaphores(n.device, &wait, 50'000'000);
+    while (status == VK_TIMEOUT && !n.lost.load()) status = n.vk.vkWaitSemaphores(n.device, &wait, 50'000'000);
     if (status != VK_SUCCESS || n.lost.load()) {
         n.lost = true;
         throw Failure{error("Vulkan completion failed or device was lost")};
@@ -46,10 +45,8 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
                                        VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             const auto bits = n.families[n.family].timestampValidBits;
             const auto mask = bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
-            double ms = static_cast<double>((stamps[1] - stamps[0]) & mask) *
-                        n.properties.limits.timestampPeriod / 1e6;
-            if (std::isfinite(ms) && ms > 0)
-                gpu = ms;
+            double ms = static_cast<double>((stamps[1] - stamps[0]) & mask) * n.properties.limits.timestampPeriod / 1e6;
+            if (std::isfinite(ms) && ms > 0) gpu = ms;
         }
     }
     return gpu;
@@ -70,7 +67,9 @@ std::expected<std::shared_ptr<detail::Completion>, Error> VulkanDevice::create_c
         check(native->vk.vkCreateSemaphore(native->device, &create, nullptr, &completion->timeline->semaphore),
               "create host completion timeline");
         return completion;
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    }
 }
 
 VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device)
@@ -89,8 +88,7 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
             {
                 std::unique_lock lock{queue->mutex};
                 queue->changed.wait(lock, [&] { return queue->stopping || !queue->pending.empty(); });
-                if (queue->pending.empty())
-                    return;
+                if (queue->pending.empty()) return;
                 work = std::move(queue->pending.front());
                 queue->pending.pop_front();
             }
@@ -102,8 +100,7 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
                 gpu = complete(work);
                 work->context->reset();
                 reusable = true;
-                if (work->failure)
-                    result = std::unexpected(*work->failure);
+                if (work->failure) result = std::unexpected(*work->failure);
             } catch (const Failure &e) {
                 result = std::unexpected(e.error);
             } catch (const std::exception &e) {
@@ -112,8 +109,7 @@ VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device
             // enqueue() can still hold a shared_ptr after releasing queue->mutex.
             // Retire explicitly instead of relying on the last owner's destructor.
             auto context = std::move(work->context);
-            if (!reusable)
-                context.reset();
+            if (!reusable) context.reset();
             work->commands = {};
             work->readbacks.clear();
             work->retained.clear();
@@ -147,15 +143,15 @@ VulkanStream::~VulkanStream() {
 std::expected<void, Error> VulkanStream::validate_submission() const {
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     if (native_interop_callback_running())
-        return std::unexpected(error("native interop callbacks cannot submit Runes work recursively",
-            ErrorCode::invalid_control_flow));
+        return std::unexpected(
+            error("native interop callbacks cannot submit Runes work recursively", ErrorCode::invalid_control_flow));
 #endif
     return {};
 }
 
-std::expected<std::shared_ptr<detail::Completion>, Error>
-VulkanStream::enqueue(detail::CommandList commands) {
+std::expected<std::shared_ptr<detail::Completion>, Error> VulkanStream::enqueue(detail::CommandList commands) {
     try {
+        if (auto valid = detail::validate_immutable_writes(commands); !valid) return std::unexpected(valid.error());
         if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
         auto work = std::make_shared<NativeSubmission>();
         work->native = _native;
@@ -166,14 +162,11 @@ VulkanStream::enqueue(detail::CommandList commands) {
         c.dependencies = work->commands.waits;
         c.timeline = _timeline;
         std::scoped_lock lock{_native->submit_mutex};
-        if (_native->lost.load())
-            throw Failure{error("Vulkan device is lost")};
-        if (_value == std::numeric_limits<std::uint64_t>::max())
-            throw Failure{error("Vulkan timeline exhausted")};
+        if (_native->lost.load()) throw Failure{error("Vulkan device is lost")};
+        if (_value == std::numeric_limits<std::uint64_t>::max()) throw Failure{error("Vulkan timeline exhausted")};
         {
             std::scoped_lock queue_lock{_queue->mutex};
-            if (_queue->idle_count)
-                work->context = std::move(_queue->idle[--_queue->idle_count]);
+            if (_queue->idle_count) work->context = std::move(_queue->idle[--_queue->idle_count]);
         }
         if (!work->context) {
             work->context = std::make_unique<SubmissionContext>(_native);
@@ -205,8 +198,7 @@ VulkanStream::enqueue(detail::CommandList commands) {
                                              context.queries, 0);
         }
         VulkanCommandEncoder encoder{*work};
-        for (auto &command : work->commands.commands)
-            encoder.encode(command, _device);
+        for (auto &command : work->commands.commands) encoder.encode(command, _device);
         context.flush_parameters();
         if (context.queries)
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -230,12 +222,10 @@ VulkanStream::enqueue(detail::CommandList commands) {
         // throw away in-flight native resources after vkQueueSubmit2 succeeds.
         std::unique_lock queue_lock{_queue->mutex};
         _queue->pending.push_back(work);
-        auto submitted =
-            _native->vk.vkQueueSubmit2(_native->queues[_native->family], 1, &submit, VK_NULL_HANDLE);
+        auto submitted = _native->vk.vkQueueSubmit2(_native->queues[_native->family], 1, &submit, VK_NULL_HANDLE);
         if (submitted != VK_SUCCESS) {
             _queue->pending.pop_back();
-            if (submitted == VK_ERROR_DEVICE_LOST)
-                _native->lost = true;
+            if (submitted == VK_ERROR_DEVICE_LOST) _native->lost = true;
             check(submitted, "submit command buffer");
         }
         _value = c.value;

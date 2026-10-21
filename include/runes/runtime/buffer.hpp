@@ -19,6 +19,55 @@ namespace detail {
 struct InteropAccess;
 }
 
+// Immutable storage is initialized at creation and cannot be converted to a
+// mutable Buffer or write-capable shader argument. Copies retain the storage.
+template <DslPrimitive T> class ImmutableBuffer {
+    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+    std::shared_ptr<detail::BufferState> _state;
+    explicit ImmutableBuffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
+    friend class Device;
+
+  public:
+    using value_type = T;
+    ImmutableBuffer() = default;
+    [[nodiscard]] detail::CapturedBuffer<T, false> operator->() const {
+        return detail::CapturedBuffer<T, false>{binding()};
+    }
+    [[nodiscard]] operator dsl::BufferArg<T, ir::Access::read>() const {
+        return detail::capture_buffer<T, ir::Access::read>(binding(), SourceLocation::current());
+    }
+    [[nodiscard]] std::size_t size() const noexcept { return _state ? _state->count : 0u; }
+    [[nodiscard]] bool empty() const noexcept { return size() == 0; }
+    [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
+    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
+        return detail::ResourceBinding{.kind = ir::ParameterKind::buffer, .buffer = _state};
+    }
+    [[nodiscard]] std::expected<std::vector<T>, Error>
+    download(const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "cannot download from an empty immutable buffer handle"});
+        std::vector<T> result(_state->count);
+        auto bytes = detail::download_buffer(_state, 0, _state->size_bytes());
+        if (!bytes) return std::unexpected(bytes.error());
+        if (!bytes->empty()) std::memcpy(result.data(), bytes->data(), bytes->size());
+        return result;
+    }
+    [[nodiscard]] std::expected<T, Error>
+    read(std::size_t index, const std::source_location &where = std::source_location::current()) const {
+        detail::reject_host_access_during_recording("buffer", where);
+        if (!_state || index >= _state->count)
+            return std::unexpected(
+                Error{.code = ErrorCode::out_of_bounds, .message = "host immutable buffer read is out of bounds"});
+        auto bytes = detail::download_buffer(_state, index * sizeof(T), sizeof(T));
+        if (!bytes) return std::unexpected(bytes.error());
+        T result{};
+        std::memcpy(&result, bytes->data(), sizeof(T));
+        return result;
+    }
+};
+
 template <DslPrimitive T> class Buffer {
   private:
     static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,

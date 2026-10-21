@@ -3,6 +3,7 @@
 
 #include <runes/graphics.hpp>
 #include <runes/metal.hpp>
+#include "metal_resource.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -105,7 +106,7 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
             auto command_buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
             auto device = command_buffer.device;
             auto resource_buffer = [](runes::detail::BufferState &state) {
-                return (__bridge id<MTLBuffer>)state.native_handle();
+                return metal::native_buffer(state);
             };
             auto vertex_buffer = [&](detail::VertexBufferState &state) {
                 return resource_buffer(*state.storage);

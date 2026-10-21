@@ -80,16 +80,15 @@ struct NativeCommandContext {
 };
 
 class ExtensionCommand {
-public:
+  public:
     virtual ~ExtensionCommand() = default;
     [[nodiscard]] virtual std::vector<ResourceUsage> resource_usages() const = 0;
     [[nodiscard]] virtual std::expected<void, Error> validate(DeviceId device) const = 0;
     [[nodiscard]] virtual std::expected<void, Error> encode(const NativeCommandContext &) const = 0;
 };
 
-using RecordedCommand = std::variant<DispatchCommand, BufferCopyCommand,
-    BufferUploadCommand, BufferDownloadCommand, TextureUploadCommand,
-    TextureDownloadCommand, std::shared_ptr<ExtensionCommand>>;
+using RecordedCommand = std::variant<DispatchCommand, BufferCopyCommand, BufferUploadCommand, BufferDownloadCommand,
+                                     TextureUploadCommand, TextureDownloadCommand, std::shared_ptr<ExtensionCommand>>;
 
 struct CommandList {
     std::vector<RecordedCommand> commands;
@@ -99,8 +98,11 @@ struct CommandList {
 };
 
 [[nodiscard]] std::vector<ResourceUsage> command_usages(const RecordedCommand &command);
+// Backend queue entry points also use this check because direct RHI submissions
+// need not pass through Runtime's ordinary command validation.
+[[nodiscard]] std::expected<void, Error> validate_immutable_writes(const CommandList &list);
 void build_dependencies(CommandList &list);
-[[nodiscard]] std::expected<void, Error>
-validate_commands(const CommandList &list, DeviceId device, const DeviceCapabilities &capabilities);
+[[nodiscard]] std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device,
+                                                           const DeviceCapabilities &capabilities);
 
 } // namespace runes::detail

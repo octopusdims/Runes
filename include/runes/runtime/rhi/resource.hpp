@@ -15,8 +15,13 @@
 
 namespace runes {
 
+class Device;
 enum class BufferUsage : std::uint8_t { ordinary, acceleration_build_input };
 enum class BufferInitialization : std::uint8_t { zero, uninitialized };
+// Immutability controls writes. Retaining contents for compilation is a
+// separate policy; opaque storage never keeps a host fact mirror.
+enum class ImmutableBufferPolicy : std::uint8_t { bounded_facts, opaque };
+inline constexpr std::size_t immutable_buffer_fact_limit = 64 * 1024;
 
 namespace detail {
 
@@ -45,11 +50,23 @@ struct TextureDesc {
 };
 
 struct BufferState : ResourceState {
+  private:
+    // Published once, after initialization has completed. Semantic components
+    // exclude vector/matrix ABI padding and never require a device readback.
+    bool _immutable{};
+    bool _has_immutable_contents{};
+    std::vector<std::uint32_t> _immutable_words;
+    friend class ::runes::Device;
+
+  public:
     ir::Type type{};
     std::size_t element_size{0};
     std::size_t count{0};
     BufferUsage usage{BufferUsage::ordinary};
     [[nodiscard]] std::size_t size_bytes() const noexcept { return element_size * count; }
+    [[nodiscard]] bool is_immutable() const noexcept { return _immutable; }
+    [[nodiscard]] bool has_immutable_contents() const noexcept { return _has_immutable_contents; }
+    [[nodiscard]] std::span<const std::uint32_t> immutable_words() const noexcept { return _immutable_words; }
 };
 
 struct TextureState : ResourceState {
@@ -76,8 +93,7 @@ struct SamplerState : ResourceState {
 // Internal native allocations may omit an owner until attached to a device.
 void initialize_resource(BufferState &, BufferDesc, std::shared_ptr<DeviceImpl> owner = {});
 void initialize_resource(TextureState &, TextureDesc, std::shared_ptr<DeviceImpl> owner = {});
-void initialize_resource(SamplerState &, Filter, AddressMode u, AddressMode v,
-                         std::shared_ptr<DeviceImpl> owner = {});
+void initialize_resource(SamplerState &, Filter, AddressMode u, AddressMode v, std::shared_ptr<DeviceImpl> owner = {});
 
 struct AccelerationStructureState : ResourceState {
     enum class Kind : std::uint8_t { triangles, instances };
@@ -95,14 +111,13 @@ struct ResourceBinding {
 };
 
 // Synchronous convenience transfers are submitted to the owning device's default stream.
-[[nodiscard]] std::expected<void, Error> upload_buffer(
-    const std::shared_ptr<BufferState> &, std::span<const std::byte>, std::size_t offset = 0);
-[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_buffer(
-    const std::shared_ptr<BufferState> &, std::size_t offset, std::size_t size);
-[[nodiscard]] std::expected<void, Error> upload_texture(
-    const std::shared_ptr<TextureState> &, std::span<const std::byte>);
-[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_texture(
-    const std::shared_ptr<TextureState> &);
+[[nodiscard]] std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &, std::span<const std::byte>,
+                                                       std::size_t offset = 0);
+[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_ptr<BufferState> &,
+                                                                           std::size_t offset, std::size_t size);
+[[nodiscard]] std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &,
+                                                        std::span<const std::byte>);
+[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &);
 
 } // namespace detail
 

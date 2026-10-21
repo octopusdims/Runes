@@ -9,8 +9,7 @@ std::expected<void, Error> CommandEncoder::wait(const Event &event) {
                                      .message = "cannot record into an encoder after submission"});
     }
     if (!event.valid()) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "cannot record an empty event"});
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "cannot record an empty event"});
     }
     if (std::find(_list.waits.begin(), _list.waits.end(), event._state) == _list.waits.end()) {
         _list.waits.push_back(event._state);
@@ -23,8 +22,7 @@ void CommandEncoder::record(detail::RecordedCommand command) {
     _list.commands.emplace_back(std::move(command));
 }
 
-std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, DispatchSize size,
-                                                    ThreadgroupSize group) {
+std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, DispatchSize size, ThreadgroupSize group) {
     if (_finished) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "cannot record into an encoder after submission"});
@@ -39,29 +37,34 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
     }
     if (kernel._pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
         (size.x % group.x || size.y % group.y || size.z % group.z)) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-            .message = "kernels with nested barriers or subgroup collectives require full threadgroups; pad the dispatch and mask data accesses"});
+        return std::unexpected(Error{
+            .code = ErrorCode::invalid_binding,
+            .message =
+                "kernels with nested barriers or subgroup collectives require full threadgroups; pad the dispatch and mask data accesses"});
     }
     const auto dimensions = kernel._pipeline->function->dimensions;
     for (const auto &dot : kernel._pipeline->function->tile_dots) {
         if (group.x != dot.group_size || group.y != 1 || group.z != 1)
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                .message = "tile dot dispatch requires its recorded one-dimensional threadgroup size"});
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding,
+                      .message = "tile dot dispatch requires its recorded one-dimensional threadgroup size"});
     }
-    if ((dimensions < 2u && (size.y != 1u || group.y != 1u)) ||
-        (dimensions < 3u && (size.z != 1u || group.z != 1u))) {
+    if ((dimensions < 2u && (size.y != 1u || group.y != 1u)) || (dimensions < 3u && (size.z != 1u || group.z != 1u))) {
         return std::unexpected(Error{
             .code = ErrorCode::invalid_binding,
             .message = "dispatch dimensionality does not match the kernel entry",
         });
     }
     if (kernel._bindings.size() != kernel._pipeline->function->parameters.size()) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "bound resource count does not match the kernel"});
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_binding, .message = "bound resource count does not match the kernel"});
     }
     for (std::size_t i = 0; i < kernel._bindings.size(); ++i) {
         const auto &binding = kernel._bindings[i];
         const auto &parameter = kernel._pipeline->function->parameters[i];
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ir::Access::read)
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding, .message = "immutable buffers cannot be bound for writing"});
         if (binding.kind != parameter.kind) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
@@ -87,15 +90,15 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
             });
         }
         if (parameter.kind == ir::ParameterKind::sampler && !binding.sampler) {
-            return std::unexpected(
-                Error{.code = ErrorCode::invalid_binding,
-                      .message = "empty sampler bound to kernel parameter " + std::to_string(i)});
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "empty sampler bound to kernel parameter " + std::to_string(i)});
         }
         if (parameter.kind == ir::ParameterKind::acceleration_structure &&
             (!binding.acceleration_structure ||
              binding.acceleration_structure->kind != detail::AccelerationStructureState::Kind::instances)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                .message = "kernel parameter " + std::to_string(i) + " requires a nonempty instance acceleration structure"});
+                                         .message = "kernel parameter " + std::to_string(i) +
+                                                    " requires a nonempty instance acceleration structure"});
         }
     }
     record(detail::DispatchCommand{
@@ -141,8 +144,8 @@ std::expected<Submission, Error> Device::submit(CommandEncoder encoder) const {
 
 std::expected<Stream, Error> Device::create_stream() const {
     if (!_impl) {
-        return std::unexpected(Error{.code = ErrorCode::backend_unavailable,
-                                     .message = "cannot create a stream on an invalid device"});
+        return std::unexpected(
+            Error{.code = ErrorCode::backend_unavailable, .message = "cannot create a stream on an invalid device"});
     }
     auto stream = _impl->create_stream();
     if (!stream) {
@@ -185,8 +188,7 @@ std::expected<Event, Error> Stream::signal() const {
 
 std::expected<Submission, Error> Stream::wait(const Event &event) const {
     if (!event.valid()) {
-        return std::unexpected(
-            Error{.code = ErrorCode::invalid_binding, .message = "cannot enqueue an empty event"});
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "cannot enqueue an empty event"});
     }
     detail::CommandList list;
     list.waits.push_back(event._state);

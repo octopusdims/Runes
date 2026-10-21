@@ -1,4 +1,5 @@
 #include <runes/runtime/rhi/device_interface.hpp>
+#include <stdexcept>
 
 namespace runes::detail {
 namespace {
@@ -6,8 +7,9 @@ void initialize_owner(ResourceState &state, std::shared_ptr<DeviceImpl> owner) {
     state.device_id = owner ? owner->device_id() : 0;
     state.owner = std::move(owner);
 }
-}
+} // namespace
 void initialize_resource(BufferState &state, BufferDesc desc, std::shared_ptr<DeviceImpl> owner) {
+    if (state.is_immutable()) throw std::logic_error{"cannot reinitialize immutable buffer storage"};
     initialize_owner(state, std::move(owner));
     state.type = desc.type;
     state.element_size = desc.element_size;

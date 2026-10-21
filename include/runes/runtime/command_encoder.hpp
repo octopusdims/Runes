@@ -61,8 +61,9 @@ class CommandEncoder {
         return dispatch(std::move(kernel), DispatchSize::one(count), ThreadgroupSize::one(group_size));
     }
 
-    template <DslPrimitive T>
-    [[nodiscard]] std::expected<void, Error> copy(const Buffer<T> &source, Buffer<T> &target, std::size_t count,
+    template <DslPrimitive T, typename Source>
+        requires(std::same_as<Source, Buffer<T>> || std::same_as<Source, ImmutableBuffer<T>>)
+    [[nodiscard]] std::expected<void, Error> copy(const Source &source, Buffer<T> &target, std::size_t count,
                                                   std::size_t source_offset = 0u, std::size_t target_offset = 0u) {
         if (_finished) {
             return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
@@ -133,6 +134,17 @@ class CommandEncoder {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid buffer"});
         }
+        auto result = std::make_shared<detail::ReadbackState>();
+        result->bytes.resize(source.state()->size_bytes());
+        record(detail::BufferDownloadCommand{source.state(), 0, result});
+        return Readback<T>{std::move(result)};
+    }
+
+    template <DslPrimitive T>
+    [[nodiscard]] std::expected<Readback<T>, Error> download(const ImmutableBuffer<T> &source) {
+        if (_finished || !source.state())
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "download requires an open encoder and valid immutable buffer"});
         auto result = std::make_shared<detail::ReadbackState>();
         result->bytes.resize(source.state()->size_bytes());
         record(detail::BufferDownloadCommand{source.state(), 0, result});

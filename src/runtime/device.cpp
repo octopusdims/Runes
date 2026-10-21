@@ -10,9 +10,7 @@ namespace runes::detail {
 namespace {
 std::atomic<DeviceId> next_device_id{1};
 
-Error invalid(std::string message) {
-    return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)};
-}
+Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 
 std::vector<std::shared_ptr<ReadbackState>> readbacks(const CommandList &list) {
     std::vector<std::shared_ptr<ReadbackState>> result;
@@ -27,8 +25,7 @@ std::vector<std::shared_ptr<ReadbackState>> readbacks(const CommandList &list) {
 }
 } // namespace
 
-DeviceImpl::DeviceImpl() : _id{next_device_id.fetch_add(1)} {
-}
+DeviceImpl::DeviceImpl() : _id{next_device_id.fetch_add(1)} {}
 
 std::expected<std::shared_ptr<StreamImpl>, Error> DeviceImpl::default_stream() {
     std::scoped_lock lock{_stream_mutex};
@@ -78,11 +75,9 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
             } else if constexpr (std::same_as<T, BufferCopyCommand>) {
                 add(command.source, ir::Access::read);
                 add(command.target, ir::Access::write);
-            } else if constexpr (std::same_as<T, BufferUploadCommand> ||
-                                 std::same_as<T, TextureUploadCommand>) {
+            } else if constexpr (std::same_as<T, BufferUploadCommand> || std::same_as<T, TextureUploadCommand>) {
                 add(command.target, ir::Access::write);
-            } else if constexpr (std::same_as<T, BufferDownloadCommand> ||
-                                 std::same_as<T, TextureDownloadCommand>) {
+            } else if constexpr (std::same_as<T, BufferDownloadCommand> || std::same_as<T, TextureDownloadCommand>) {
                 add(command.source, ir::Access::read);
             } else {
                 if (command) {
@@ -105,6 +100,37 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
     return merged;
 }
 
+std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
+    const auto writable = [](const std::shared_ptr<BufferState> &buffer) { return buffer && buffer->is_immutable(); };
+    for (const auto &recorded : list.commands) {
+        const bool forbidden = std::visit(
+            [&](const auto &command) {
+                using T = std::decay_t<decltype(command)>;
+                if constexpr (std::same_as<T, BufferUploadCommand> || std::same_as<T, BufferCopyCommand>) {
+                    return writable(command.target);
+                } else if constexpr (std::same_as<T, DispatchCommand>) {
+                    for (std::size_t i = 0; i < command.bindings.size(); ++i) {
+                        if (writable(command.bindings[i].buffer) &&
+                            (!command.pipeline || !command.pipeline->function ||
+                             i >= command.pipeline->function->parameters.size() ||
+                             command.pipeline->function->parameters[i].access != ir::Access::read))
+                            return true;
+                    }
+                } else if constexpr (std::same_as<T, std::shared_ptr<ExtensionCommand>>) {
+                    if (command)
+                        for (const auto &use : command->resource_usages())
+                            if (use.access != ir::Access::read &&
+                                writable(std::dynamic_pointer_cast<BufferState>(use.resource)))
+                                return true;
+                }
+                return false;
+            },
+            recorded);
+        if (forbidden) return std::unexpected(invalid("immutable buffer storage cannot be written"));
+    }
+    return {};
+}
+
 void build_dependencies(CommandList &list) {
     struct Use {
         std::size_t command;
@@ -121,8 +147,8 @@ void build_dependencies(CommandList &list) {
         for (const auto &usage : list.usages[i]) {
             auto &h = history[usage.resource.get()];
             auto depend = [&](Use before) {
-                list.dependencies.push_back({before.command, i, usage.resource, before.access, usage.access,
-                                             before.stage, usage.stage});
+                list.dependencies.push_back(
+                    {before.command, i, usage.resource, before.access, usage.access, before.stage, usage.stage});
             };
             if (h.writer) {
                 depend(*h.writer);
@@ -140,8 +166,8 @@ void build_dependencies(CommandList &list) {
     }
 }
 
-std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device,
-                                             const DeviceCapabilities &caps) {
+std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device, const DeviceCapabilities &caps) {
+    if (auto valid = validate_immutable_writes(list); !valid) return valid;
     for (const auto &wait : list.waits) {
         if (!wait || wait->device_id != device) {
             return std::unexpected(invalid("event belongs to a different device"));
@@ -152,6 +178,9 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
             if (!usage.resource || !usage.resource->owner || usage.resource->device_id != device) {
                 return std::unexpected(invalid("resource belongs to a different device"));
             }
+            if (const auto buffer = std::dynamic_pointer_cast<BufferState>(usage.resource);
+                buffer && buffer->is_immutable() && usage.access != ir::Access::read)
+                return std::unexpected(invalid("immutable buffer storage cannot be written"));
         }
     }
     for (const auto &recorded : list.commands) {
@@ -159,8 +188,7 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
             [&](const auto &command) -> std::expected<void, Error> {
                 using T = std::decay_t<decltype(command)>;
                 if constexpr (std::same_as<T, DispatchCommand>) {
-                    if (!command.pipeline || command.pipeline->device_id != device ||
-                        !command.pipeline->function) {
+                    if (!command.pipeline || command.pipeline->device_id != device || !command.pipeline->function) {
                         return std::unexpected(invalid("pipeline belongs to a different device"));
                     }
                     const auto &g = command.threadgroup;
@@ -179,7 +207,8 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                     }
                     if (command.pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
                         (command.dispatch.x % g.x || command.dispatch.y % g.y || command.dispatch.z % g.z)) {
-                        return std::unexpected(invalid("kernels with nested barriers or subgroup collectives require full threadgroups"));
+                        return std::unexpected(
+                            invalid("kernels with nested barriers or subgroup collectives require full threadgroups"));
                     }
                     std::size_t shared = 0;
                     for (const auto &a : command.pipeline->function->shared_allocations) {
@@ -190,17 +219,14 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                         shared += size * a.count;
                     }
                     for (const auto &binding : command.bindings) {
-                        if (binding.buffer &&
-                            binding.buffer->count > std::numeric_limits<std::uint32_t>::max()) {
-                            return std::unexpected(
-                                invalid("buffer count exceeds the 32-bit DSL address space"));
+                        if (binding.buffer && binding.buffer->count > std::numeric_limits<std::uint32_t>::max()) {
+                            return std::unexpected(invalid("buffer count exceeds the 32-bit DSL address space"));
                         }
                     }
                 } else if constexpr (std::same_as<T, BufferCopyCommand>) {
                     if (!command.source || !command.target ||
                         command.source->element_size != command.target->element_size ||
-                        command.source->type != command.target->type ||
-                        command.source_offset > command.source->count ||
+                        command.source->type != command.target->type || command.source_offset > command.source->count ||
                         command.count > command.source->count - command.source_offset ||
                         command.target_offset > command.target->count ||
                         command.count > command.target->count - command.target_offset) {
@@ -289,8 +315,10 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
         if (!completion) {
             return fail(completion.error());
         }
-        if (explicit_wait) stream->pending_waits = waits;
-        else stream->pending_waits.clear();
+        if (explicit_wait)
+            stream->pending_waits = waits;
+        else
+            stream->pending_waits.clear();
         attach(*completion);
         return completion;
     } catch (const std::exception &error) {
@@ -335,8 +363,8 @@ std::expected<void, Error> transfer(const std::shared_ptr<ResourceState> &resour
 }
 } // namespace
 
-std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &state,
-                                         std::span<const std::byte> data, std::size_t offset) {
+std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &state, std::span<const std::byte> data,
+                                         std::size_t offset) {
     return transfer(state, BufferUploadCommand{state, offset, {data.begin(), data.end()}});
 }
 
@@ -350,8 +378,7 @@ std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_p
     return std::move(result->bytes);
 }
 
-std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &state,
-                                          std::span<const std::byte> data) {
+std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &state, std::span<const std::byte> data) {
     return transfer(state, TextureUploadCommand{state, {data.begin(), data.end()}});
 }
 

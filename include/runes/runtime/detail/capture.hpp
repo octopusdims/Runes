@@ -56,6 +56,10 @@ inline void reject_host_access_during_recording(
         }};
     }
     const auto device_id = resource->device_id;
+    if (binding.buffer && binding.buffer->is_immutable() && access != ir::Access::read)
+        throw dsl::detail::BuildFailure{Error{.code = ErrorCode::invalid_binding,
+                                              .message = "immutable buffers cannot be captured for writing",
+                                              .location = std::move(location)}};
     return builder.capture_resource(kind, type, access, std::move(resource), device_id,
                                     std::move(location));
 }
@@ -102,6 +106,9 @@ inline void reject_host_access_during_recording(
         }
         const auto &parameter = function.parameters[capture.parameter_index];
         const auto binding = captured_binding(capture);
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ir::Access::read)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "immutable buffers cannot be captured for writing"});
         if (parameter.kind != capture.descriptor.kind ||
             parameter.element_type != capture.descriptor.element_type ||
             parameter.access != capture.descriptor.access ||

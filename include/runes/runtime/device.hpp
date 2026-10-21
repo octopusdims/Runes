@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -113,6 +114,55 @@ class Device {
             return std::unexpected(result.error());
         }
         return buffer;
+    }
+
+    template <DslPrimitive T>
+    [[nodiscard]] std::expected<ImmutableBuffer<T>, Error>
+    create_immutable_buffer(std::span<const T> initial,
+                            ImmutableBufferPolicy policy = ImmutableBufferPolicy::bounded_facts) const {
+        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+        detail::reject_host_access_during_recording("buffer");
+        constexpr auto type = ir::type_of<T>();
+        if (initial.size() > std::vector<std::byte>{}.max_size() / sizeof(T))
+            throw std::length_error{"buffer allocation size exceeds the storage limit"};
+        const bool retain = policy == ImmutableBufferPolicy::bounded_facts &&
+                            initial.size() <= immutable_buffer_fact_limit / (type.scalar_count() * sizeof(std::uint32_t));
+        std::vector<std::uint32_t> words;
+        if (retain) words.reserve(initial.size() * type.scalar_count());
+        // Packed semantic words already have the device layout. Only padded
+        // vectors/matrices need a second layout buffer with zero-filled padding.
+        constexpr bool packed = sizeof(T) == type.scalar_count() * sizeof(std::uint32_t);
+        std::vector<std::byte> storage;
+        if constexpr (!packed)
+            if (retain) storage.resize(initial.size_bytes(), std::byte{0});
+        for (std::size_t i = 0; retain && i < initial.size(); ++i) {
+            for (unsigned column = 0; column < type.columns; ++column) {
+                for (unsigned lane = 0; lane < type.lanes; ++lane) {
+                    const auto bits = [&] {
+                        if constexpr (is_float_matrix_v<T>)
+                            return std::bit_cast<std::uint32_t>(initial[i](lane, column));
+                        else if constexpr (is_vec_v<T>)
+                            return std::bit_cast<std::uint32_t>(initial[i][lane]);
+                        else
+                            return std::bit_cast<std::uint32_t>(initial[i]);
+                    }();
+                    words.push_back(bits);
+                    if constexpr (!packed) {
+                        const auto offset = i * sizeof(T) + (column * type.column_stride() + lane) * sizeof(bits);
+                        std::memcpy(storage.data() + offset, &bits, sizeof(bits));
+                    }
+                }
+            }
+        }
+        auto state = require_impl().create_buffer(
+            {type, sizeof(T), initial.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
+        const auto bytes = !retain ? std::as_bytes(initial)
+                           : packed ? std::as_bytes(std::span{words}) : std::span<const std::byte>{storage};
+        if (auto uploaded = detail::upload_buffer(state, bytes); !uploaded) return std::unexpected(uploaded.error());
+        state->_immutable_words = std::move(words);
+        state->_has_immutable_contents = retain;
+        state->_immutable = true;
+        return ImmutableBuffer<T>{std::move(state)};
     }
 
     template <typename Definition>

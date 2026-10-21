@@ -21,7 +21,7 @@ template <DslPrimitive T>
 
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
-template <typename T> class CapturedBuffer {
+template <typename T, bool Writable = true> class CapturedBuffer {
     ResourceBinding _binding;
 
   public:
@@ -34,13 +34,14 @@ template <typename T> class CapturedBuffer {
         return proxy.read(std::forward<I>(index), where);
     }
     template <dsl::detail::ResourceIndexArgument I, typename V>
-        requires(dsl::detail::is_value_v<V> || std::convertible_to<V, T>)
+        requires(Writable && (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::write>(_binding, SourceLocation::current(where));
         proxy.write(std::forward<I>(index), std::forward<V>(value), where);
     }
     template <dsl::detail::ResourceIndexArgument I, typename V>
-        requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> || std::same_as<T, float>) &&
+        requires(Writable &&
+                 (std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> || std::same_as<T, float>) &&
                  (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
                                         const std::source_location &where = std::source_location::current()) const {

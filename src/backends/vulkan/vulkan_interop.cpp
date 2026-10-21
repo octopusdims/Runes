@@ -318,6 +318,8 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
 
 std::expected<std::shared_ptr<const BufferLeaseState>, Error> export_buffer_state(
     const Context &context, const std::shared_ptr<rhi::BufferState> &source, ir::Type type) {
+    if (source && source->is_immutable())
+        return std::unexpected(error("immutable buffers cannot be exported", ErrorCode::invalid_binding));
     try {
         auto state = checked_context(context);
         auto buffer = checked_buffer(state->device, source);

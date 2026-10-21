@@ -89,7 +89,9 @@ struct VulkanBuffer final : detail::BufferState {
     std::shared_ptr<void> external_owner;
     ResourceHistory history;
     ~VulkanBuffer() override;
-    void *native_handle() const noexcept override { return reinterpret_cast<void *>(buffer); }
+    void *native_handle() const noexcept override {
+        return is_immutable() ? nullptr : reinterpret_cast<void *>(buffer);
+    }
 };
 struct VulkanTexture final : detail::TextureState {
     std::shared_ptr<NativeDevice> native;

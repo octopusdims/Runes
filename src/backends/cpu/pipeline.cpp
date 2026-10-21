@@ -189,6 +189,7 @@ make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<
         if (capture.descriptor.kind != ir::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
         auto resource = std::dynamic_pointer_cast<Buffer>(capture.resource);
         if (!resource || resource->bytes.empty() || resource->bytes.size() > remaining) continue;
+        if (resource->is_immutable() && !resource->has_immutable_contents()) continue;
         const bool aliased_writer = std::any_of(captures.begin(), captures.end(), [&](const auto &other) {
             return written.at(other.parameter_index) && other.resource == resource;
         });
