@@ -32,6 +32,7 @@ class Optimizer {
     }
     void make_constant(Node &n, std::array<std::uint32_t, 4> words) {
         n.kind = NodeKind::constant;
+        n.immutable = false;
         n.operands.fill(invalid_node);
         n.immediate = words;
         n.index = 0;

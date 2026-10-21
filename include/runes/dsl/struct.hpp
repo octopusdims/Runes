@@ -5,11 +5,11 @@
 #include <type_traits>
 #include <utility>
 
-#include <runes/dsl/var.hpp>
+#include <runes/dsl/record.hpp>
 
 namespace runes::dsl {
 
-template<DslPrimitive... Members>
+template<DslData... Members>
 class Struct {
 private:
     std::tuple<Value<Members>...> _members;
@@ -23,6 +23,8 @@ public:
     [[nodiscard]] const auto &get() const noexcept {
         return std::get<Index>(_members);
     }
+
+    [[nodiscard]] const auto &fields_tuple() const noexcept { return _members; }
 
     static constexpr std::size_t size = sizeof...(Members);
 };
@@ -44,7 +46,7 @@ using struct_member_type_t = typename struct_member_type<T>::type;
 } // namespace detail
 
 template<typename... Values>
-    requires((DslPrimitive<detail::struct_member_type_t<Values>>) && ...)
+    requires((DslData<detail::struct_member_type_t<Values>>) && ...)
 [[nodiscard]] auto make_struct(Values &&...values) {
     return Struct<detail::struct_member_type_t<Values>...>{
         detail::as_value<detail::struct_member_type_t<Values>>(

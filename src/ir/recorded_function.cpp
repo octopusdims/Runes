@@ -314,6 +314,9 @@ class GraphValidator {
                 fail("Callable value/reference formal is invalid or duplicated");
             }
         }
+        for (const auto &formal : f.formals)
+            if (formal.mode == PassingMode::reference && body.node(formal.node).immutable)
+                fail("Callable reference formal cannot be an immutable definition");
         for (const auto &capture : f.captures) {
             if (!capture.resource || capture.parameter_index >= body.parameters.size()) {
                 fail("recorded resource capture has no resource or parameter");
@@ -393,7 +396,8 @@ class GraphValidator {
                              ErrorCode::invalid_binding);
                     }
                 } else if (a.node >= body.nodes.size() || body.node(a.node).type != p.type ||
-                           (p.mode == PassingMode::reference && body.node(a.node).kind != NodeKind::local)) {
+                           (p.mode == PassingMode::reference &&
+                             (body.node(a.node).kind != NodeKind::local || body.node(a.node).immutable))) {
                     fail("Callable value/reference argument has the wrong type", c.location, ErrorCode::type_mismatch);
                 }
             }

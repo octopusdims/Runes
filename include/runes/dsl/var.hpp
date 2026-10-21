@@ -7,12 +7,12 @@
 #include <runes/dsl/value.hpp>
 
 namespace runes::dsl {
-template <DslPrimitive T> class Var;
+template <typename T> class Var;
 namespace detail {
 template <DslPrimitive T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &, ir::NodeId) noexcept;
 }
 // Move-only position handle. Host moves record no IR; values use load/store.
-template <DslPrimitive T> class Var {
+template <DslPrimitive T> class Var<T> {
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
     std::weak_ptr<const ir::Function> _context;
@@ -129,7 +129,8 @@ template <typename U>
         return std::remove_cvref_t<U>{std::forward<U>(v)};
     } else {
         using T = std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std::int32_t, std::remove_cvref_t<U>>;
-        return detail::literal_value<T>(static_cast<T>(std::forward<U>(v)));
+        if constexpr (DslRecord<T>) return Value<T>{std::forward<U>(v)};
+        else return detail::literal_value<T>(static_cast<T>(std::forward<U>(v)));
     }
 }
 using Bool = Value<bool>;

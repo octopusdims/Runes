@@ -168,6 +168,9 @@ struct Node {
     UnaryOp unary{UnaryOp::negate};
     BinaryOp binary{BinaryOp::add};
     IntrinsicOp intrinsic{IntrinsicOp::sqrt};
+    // A local definition is initialized once per execution of its declaration.
+    // A declaration inside a loop executes again on every iteration.
+    bool immutable{false};
     SourceLocation location{};
 };
 

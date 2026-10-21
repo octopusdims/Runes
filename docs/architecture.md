@@ -189,6 +189,16 @@ recorded commands and transfer snapshots. The common submission path derives
 resource usage, checks ownership/capabilities, builds dependencies and delegates
 the resulting list to a stream implementation.
 
+Named local records use one host member registration and the same recursive
+leaf layout as anonymous `Struct`. Value fields remain snapshots; mutable fields
+remain positions, and whole-record stores snapshot position inputs first.
+The IR marks immutable local definitions explicitly. Validation rejects writes,
+reference aliases and mutable induction through them; cloning and compaction
+retain the marker, and canonical semantic/cache encoding includes it. Callable
+return slots stay mutable during return lowering, with explicit definitions
+anchored immediately after each call. This marker describes a declaration's
+execution, including repeated execution in a loop, rather than loop invariance.
+
 ## Preparation and optimization
 
 Runes separates host recording, resource execution and backend compilation.

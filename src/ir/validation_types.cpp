@@ -16,6 +16,8 @@ namespace runes::ir::validation {
                                      .location = node.location,
                                      .node_id = node.id});
     };
+    if (node.immutable && node.kind != NodeKind::local)
+        return fail("immutable definition metadata requires a local node");
     if (!valid_value_type(node.type)) {
         return fail("IR node has an invalid value type");
     }
@@ -422,11 +424,15 @@ namespace runes::ir::validation {
             return fail(ErrorCode::type_mismatch, "local initializer type does not match its declaration",
                         statement.operands[1]);
         }
+        if (f.node(statement.operands[0]).immutable && statement.operands[1] == invalid_node)
+            return fail(ErrorCode::invalid_program, "immutable definition requires an initializer", statement.operands[0]);
         break;
     case StatementKind::assign_local:
         if (f.node(statement.operands[0]).kind != NodeKind::local || operand_type(0u) != operand_type(1u)) {
             return fail(ErrorCode::type_mismatch, "local assignment types do not match", statement.operands[1]);
         }
+        if (f.node(statement.operands[0]).immutable)
+            return fail(ErrorCode::invalid_program, "cannot assign an immutable definition", statement.operands[0]);
         break;
     case StatementKind::buffer_write:
         if (statement.index < f.parameters.size() && f.parameters[statement.index].kind == ParameterKind::buffer &&
@@ -493,6 +499,8 @@ namespace runes::ir::validation {
             return fail(ErrorCode::invalid_control_flow, "v0.1 requires a positive compile-time for-loop step",
                         statement.operands[3]);
         }
+        if (f.node(statement.operands[0]).immutable)
+            return fail(ErrorCode::invalid_program, "for induction requires mutable storage", statement.operands[0]);
         break;
     default:
         break;

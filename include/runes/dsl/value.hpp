@@ -1,11 +1,12 @@
 #pragma once
 #include <source_location>
+#include <runes/dsl/detail/record_traits.hpp>
 #include <type_traits>
 #include <utility>
 #include <runes/dsl/detail/function_builder.hpp>
 
 namespace runes::dsl {
-template <DslPrimitive T> class Value;
+template <typename T> class Value;
 namespace detail {
 template <DslPrimitive T>
 [[nodiscard]] ir::NodeId value_literal_node(FunctionBuilder &b, const T &value, const SourceLocation &where) {
@@ -23,7 +24,7 @@ template <DslPrimitive T>
 template <DslPrimitive T> [[nodiscard]] Value<T> adopt_value(FunctionBuilder &, ir::NodeId) noexcept;
 } // namespace detail
 // Immutable device-value snapshot. Copy/move only copies the recording handle.
-template <DslPrimitive T> class Value {
+template <DslPrimitive T> class Value<T> {
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
     std::weak_ptr<const ir::Function> _context;
@@ -76,7 +77,7 @@ template <DslPrimitive T>
 template <DslPrimitive T>
 [[nodiscard]] Value<T> materialize(FunctionBuilder &b, ir::NodeId node, SourceLocation location = {}) {
     // Immutable snapshot anchor: this local is never exposed as a Var.
-    return adopt_value<T>(b, b.local(ir::type_of<T>(), node, std::move(location)));
+    return adopt_value<T>(b, b.definition(ir::type_of<T>(), node, std::move(location)));
 }
 template <DslPrimitive T> [[nodiscard]] Value<T> as_value(const Value<T> &v) { return v; }
 template <DslPrimitive T, typename U>

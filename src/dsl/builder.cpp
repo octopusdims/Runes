@@ -23,6 +23,7 @@ ir::NodeId FunctionBuilder::add_value_parameter(ir::Type type, bool reference,
                                                SourceLocation location) {
     auto node = append_node(ir::Node{.kind = ir::NodeKind::local, .type = type,
                                      .location = std::move(location)});
+    _function->node(node).immutable = !reference;
     _recorded->formals.push_back({reference ? ir::PassingMode::reference : ir::PassingMode::value,
                                   type, node, 0});
     return node;
@@ -58,6 +59,11 @@ std::vector<ir::NodeId> FunctionBuilder::call(
                                 std::move(callee), std::move(arguments), results, location});
     append_statement(ir::Statement{.kind = ir::StatementKind::expression,
                                     .location = std::move(location)});
+    // Return slots are not exposed as DSL values. Define snapshots after the
+    // call anchor, including when inlining lowers returns to assignments.
+    for (auto &result : results) {
+        result = definition(_function->node(result).type, result, _function->node(result).location);
+    }
     return results;
 }
 
@@ -157,6 +163,15 @@ ir::NodeId FunctionBuilder::local(ir::Type type, std::optional<ir::NodeId> initi
         .operands = {id, initial.value_or(ir::invalid_node), ir::invalid_node, ir::invalid_node},
         .location = std::move(location),
     });
+    return id;
+}
+
+ir::NodeId FunctionBuilder::definition(ir::Type type, ir::NodeId initial, SourceLocation location) {
+    if (initial == ir::invalid_node)
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program,
+                                 .message = "immutable definitions require an initializer", .location = location}};
+    const auto id = local(type, initial, std::move(location));
+    _function->node(id).immutable = true;
     return id;
 }
 
@@ -485,6 +500,9 @@ void FunctionBuilder::shared_write(std::uint32_t allocation, ir::NodeId index,
 
 void FunctionBuilder::assign(ir::NodeId local, ir::NodeId value,
                              SourceLocation location) {
+    if (local < _function->nodes.size() && _function->node(local).immutable)
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program,
+                                 .message = "cannot assign an immutable definition", .location = location}};
     append_statement(ir::Statement{
         .kind = ir::StatementKind::assign_local,
         .operands = {local, value, ir::invalid_node, ir::invalid_node},

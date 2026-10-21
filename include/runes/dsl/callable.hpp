@@ -12,7 +12,8 @@
 #include <runes/dsl/detail/resource_parameter.hpp>
 #include <runes/dsl/detail/callable_struct.hpp>
 #include <runes/dsl/stmt.hpp>
-#include <runes/raytracing/detail/callable.hpp>
+#include <runes/raytracing/ray.hpp>
+#include <runes/raytracing/hit.hpp>
 
 namespace runes::ad::detail { struct CallableAccess; }
 
@@ -42,7 +43,9 @@ template<typename R> std::vector<ir::Type> callable_return_types() {
 template<typename R, typename Value>
 void record_callable_return(FunctionBuilder &builder, Value &&value) {
     using T = native_callable_type_t<R>;
-    if constexpr (callable_struct<T>::value) {
+    if constexpr (DslRecord<T>) {
+        builder.return_values(callable_struct<T>::nodes(as_value<T>(std::forward<Value>(value))));
+    } else if constexpr (callable_struct<T>::value) {
         static_assert(std::same_as<T, std::remove_cvref_t<Value>>, "Callable Struct return type mismatch");
         builder.return_values(callable_struct<T>::nodes(std::forward<Value>(value)));
     } else {
@@ -57,7 +60,7 @@ struct CallablePlaceholder {
     std::shared_ptr<void> reference_proxy;
 };
 
-template<typename Formal, bool = DslPrimitive<native_callable_type_t<Formal>>>
+template<typename Formal, bool = DslData<native_callable_type_t<Formal>>>
 struct default_callable_definition_argument { using type = native_callable_type_t<Formal>; };
 template<typename Formal>
 struct default_callable_definition_argument<Formal, true> {
@@ -99,8 +102,9 @@ CallablePlaceholder callable_placeholder(FunctionBuilder &builder) {
         (void)make_placeholder<T>(builder, placeholder.resource);
         builder.add_resource_parameter(placeholder.resource);
     } else if constexpr (callable_struct<T>::value) {
-        static_assert(!std::is_reference_v<Formal> && std::same_as<T, D>,
-                      "Callable Struct parameters are passed by value");
+        using Wrapped = decltype(callable_struct<T>::wrap(builder, placeholder.nodes));
+        static_assert(!std::is_reference_v<Formal> && std::same_as<Wrapped, D>,
+                      "Callable aggregate parameters are passed by value");
         for (auto type : callable_struct<T>::types()) { placeholder.nodes.push_back(builder.add_value_parameter(type, false)); }
     } else {
         static_assert(DslPrimitive<T> && is_dsl_value_v<D>,
@@ -143,6 +147,9 @@ void callable_argument(FunctionBuilder &builder, std::vector<ir::CallArgument> &
                                      .message = "Callable resource belongs to another recording context"}};
         }
         arguments.push_back({ir::PassingMode::resource, ir::invalid_node, proxy.parameter()});
+    } else if constexpr (DslRecord<T>) {
+        const auto snapshot = as_value<T>(std::forward<Actual>(actual));
+        for (auto node : callable_struct<T>::nodes(snapshot)) arguments.push_back({ir::PassingMode::value, node, 0});
     } else if constexpr (callable_struct<T>::value) {
         static_assert(std::same_as<T, std::remove_cvref_t<Actual>>, "Callable Struct argument type mismatch");
         for (auto node : callable_struct<T>::nodes(actual)) { arguments.push_back({ir::PassingMode::value, node, 0}); }
@@ -275,15 +282,25 @@ public:
 template<typename Definition>
 Callable(Definition) -> Callable<detail::deduced_callable_signature_t<Definition>>;
 
-template<DslPrimitive... T>
+template<DslData... T>
 inline void return_at(SourceLocation location, const Struct<T...> &value) {
     auto &builder = detail::FunctionBuilder::current();
     builder.return_values(detail::callable_struct<Struct<T...>>::nodes(value), std::move(location));
 }
 
-template<DslPrimitive... T>
+template<DslData... T>
 inline void return_(const Struct<T...> &value,
                     const std::source_location &where = std::source_location::current()) {
+    return_at(SourceLocation::current(where), value);
+}
+
+template <DslRecord R>
+inline void return_at(SourceLocation location, const Value<R> &value) {
+    auto &builder = detail::FunctionBuilder::current();
+    builder.return_values(detail::callable_struct<R>::nodes(value), std::move(location));
+}
+template <DslRecord R>
+inline void return_(const Value<R> &value, const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where), value);
 }
 

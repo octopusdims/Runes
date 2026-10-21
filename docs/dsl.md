@@ -50,6 +50,52 @@ by its caller. `recorded_ir()`,
 independent functions and call sites. `captures()` exposes the finalized entry's
 resource bindings separately from its executable IR.
 
+## Named records
+
+Include `runes/dsl/record.hpp`, or use the main DSL header. Define ordinary C++
+data and register its members once at global namespace scope. Qualify a type
+that belongs to another namespace. Members can be DSL primitive scalars, vectors,
+matrices, or previously registered records; registration supports 1 to 32 fields.
+The names `load`, `store`, `fields_tuple`, `value_type`, `Value`, `Var`, and the
+`runes_record_` prefix are reserved for the generated interface.
+
+```cpp
+struct EvaluationData { runes::float3 f{}; float pdf{}; };
+RUNES_RECORD(EvaluationData, f, pdf);
+
+Callable<EvaluationData(EvaluationData, float)> scale =
+    [](Value<EvaluationData> value, Float weight) {
+        return Value<EvaluationData>{value.f * weight, value.pdf};
+    };
+Kernel1D kernel = [scale](BufferWrite<float> output) {
+    Var<EvaluationData> result{EvaluationData{}};
+    const auto snapshot = result.load();
+    result.store(scale(snapshot, def(0.5f)));
+    output.write(0u, result.pdf.load());
+};
+```
+
+`Value<Record>` has immutable named value fields. `Var<Record>` has named
+positions; `load()` snapshots every field, including nested records, before
+returning. A whole `store()` accepts a value, host data, or another position.
+Position input is completely snapshotted before any destination field is written,
+so exchanging fields through a value does not observe intermediate writes.
+Individual mutable fields use the same explicit `load()`/`store()` boundary as
+primitive positions. Host defaults are preserved.
+
+Callables accept and return records by value, and `dispatch` can return a record
+with the same default rules as primitive values. Anonymous `Struct` and named
+records share recursive flattening, including nested records. `Ray` and `Hit`
+use named records; use their fields instead of positional `get<N>()` bridges.
+These are local values and call arguments. Registration does not provide a
+structured device-buffer ABI, and `Buffer<Record>` remains unsupported.
+
+Immutable local definitions are explicit in IR and in semantic/cache identity.
+Each declaration fixes its snapshot at that execution point; a declaration in a
+loop executes on every iteration. Definitions cannot be assigned or passed as
+mutable references. Memory reads, atomic/trace results, barriers, and numeric
+error effects retain their execution positions.
+
 ## Types and expressions
 
 `dispatch(tag, fallback, dispatch_case(host_tag, callback)...)` records a finite,
@@ -90,8 +136,8 @@ const auto weight = dispatch(kind, [] { return def(0.f); },
 | Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | Immutable `Value<T>`; aliases `Bool`, `Int`, `UInt`, `Float` |
 | Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | Immutable `Value<T>` and aliases such as `Bool2`, `Float4` |
 | Matrix | `float2x2`, `float3x3`, `float4x4` | Immutable `Value<T>` |
-| Mutable position | Any primitive above | Move-only `Var<T>`, explicit `load()` / `store(value)` |
-| Composite value | No buffer ABI representation | `Struct<T...>` containing immutable member snapshots |
+| Mutable position | Any primitive or registered record | Move-only `Var<T>`, explicit `load()` / `store(value)` |
+| Composite value | No buffer ABI representation | `Struct<T...>` and `Value<Record>` containing immutable member snapshots |
 
 `Value<T>` is an immutable recording handle. Copying or moving it records no IR;
 assignment is deleted. Arithmetic and resource reads return snapshots at their
@@ -471,7 +517,7 @@ Primitive and `Struct` parameters pass independent values. A mutable reference
 parameter, such as `Callable<void(float&)>`, requires a `Var<float>&` definition
 parameter and a mutable `Var<float>` lvalue argument, and updates that caller local.
 Resource parameters use proxies such as `BufferRead<float>` and preserve their
-access contracts. Return types can be a primitive, `Struct`, or `void`, but not
+access contracts. Return types can be a primitive, registered record, `Struct`, or `void`, but not
 a device reference, mutable Var, or a resource. A definition may borrow an
 immutable Value through `const Value<T>&`; this still records a value formal,
 never an alias of the caller's mutable position. Mutable state parameters

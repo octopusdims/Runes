@@ -74,6 +74,8 @@ public:
     [[nodiscard]] ir::NodeId local(ir::Type type,
                                    std::optional<ir::NodeId> initial,
                                    SourceLocation location);
+    [[nodiscard]] ir::NodeId definition(ir::Type type, ir::NodeId initial,
+                                        SourceLocation location = {});
     [[nodiscard]] ir::NodeId unary(ir::UnaryOp op, ir::NodeId value, ir::Type type,
                                    SourceLocation location = {});
     [[nodiscard]] ir::NodeId binary(ir::BinaryOp op, ir::NodeId lhs, ir::NodeId rhs,
