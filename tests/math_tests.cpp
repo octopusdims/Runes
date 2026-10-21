@@ -97,34 +97,41 @@ void ordered_values(Device &device, bool fast_math = false) {
     require(require(device.submit(std::move(commands))).wait());
     auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        const float a = inputs[i][0], b = inputs[i][1];
-        const float low = a < -1.f ? -1.f : a;
-        const std::array expected{std::bit_cast<std::uint32_t>(b < a ? b : a),
-            std::bit_cast<std::uint32_t>(b > a ? b : a), std::bit_cast<std::uint32_t>(a) & 0x7fffffffu,
-            std::bit_cast<std::uint32_t>(1.f < low ? 1.f : low)};
+        const auto a = std::bit_cast<std::uint32_t>(inputs[i][0]);
+        const auto b = std::bit_cast<std::uint32_t>(inputs[i][1]);
+        // Compute the reference from operand bits, independently of host FP
+        // selection optimizations and the backend integer implementation.
+        const auto less = [](std::uint32_t x, std::uint32_t y) {
+            const auto xm = x & 0x7fffffffu, ym = y & 0x7fffffffu;
+            if (xm > 0x7f800000u || ym > 0x7f800000u || (xm | ym) == 0u) return false;
+            const auto key = [](std::uint32_t bits) { return (bits & 0x80000000u) ? ~bits : bits ^ 0x80000000u; };
+            return key(x) < key(y);
+        };
+        const auto low = less(a, 0xbf800000u) ? 0xbf800000u : a;
+        const std::array expected{less(b, a) ? b : a, less(a, b) ? b : a, a & 0x7fffffffu,
+                                  less(0x3f800000u, low) ? 0x3f800000u : low};
         for (unsigned k = 0; k < 4; ++k)
             if (values[i][k] != expected[k])
-                throw std::runtime_error("ordered math input=" + std::to_string(i) + " operation=" +
-                    std::to_string(k) + " actual bits=" + std::to_string(values[i][k]) +
-                    " expected bits=" + std::to_string(expected[k]));
-        const std::array bounded{0.f < a ? 0.f : a, 0.f > a ? 0.f : a,
-                                 a < 0.f ? a : 0.f, a > -0.f ? a : -0.f};
+                throw std::runtime_error("ordered math input=" + std::to_string(i) + " operation=" + std::to_string(k) +
+                                         " actual bits=" + std::to_string(values[i][k]) +
+                                         " expected bits=" + std::to_string(expected[k]));
+        const std::array bounded{less(0u, a) ? 0u : a, less(a, 0u) ? 0u : a, less(a, 0u) ? a : 0u,
+                                 less(0x80000000u, a) ? a : 0x80000000u};
         for (unsigned k = 0; k < 4; ++k)
-            check(values[i + inputs.size()][k] == std::bit_cast<std::uint32_t>(bounded[k]),
-                  "constant-bound ordered math changed operand bits");
-        const std::array signed_bound{-0.f < a ? -0.f : a, -0.f > a ? -0.f : a,
-                                     a < -0.f ? a : -0.f, a > 0.f ? a : 0.f};
+            check(values[i + inputs.size()][k] == bounded[k], "constant-bound ordered math changed operand bits");
+        const std::array signed_bound{less(0x80000000u, a) ? 0x80000000u : a, less(a, 0x80000000u) ? 0x80000000u : a,
+                                      less(a, 0x80000000u) ? a : 0x80000000u, less(0u, a) ? a : 0u};
         for (unsigned k = 0; k < 4; ++k)
-            check(values[i + inputs.size() * 3][k] == std::bit_cast<std::uint32_t>(signed_bound[k]),
+            check(values[i + inputs.size() * 3][k] == signed_bound[k],
                   "signed-zero bound ordered math changed operand bits");
-        const auto tiny = std::numeric_limits<float>::denorm_min();
-        const std::array vector_expected{tiny < a ? tiny : a, 2.f < b ? 2.f : b,
-                                         tiny > a ? tiny : a, 2.f > b ? 2.f : b};
+        const std::array vector_expected{less(1u, a) ? 1u : a, less(0x40000000u, b) ? 0x40000000u : b,
+                                         less(a, 1u) ? 1u : a, less(b, 0x40000000u) ? 0x40000000u : b};
         for (unsigned k = 0; k < 4; ++k)
-            if (values[i + inputs.size() * 2][k] != std::bit_cast<std::uint32_t>(vector_expected[k]))
-                throw std::runtime_error("mixed ordered math input=" + std::to_string(i) + " operation=" +
-                    std::to_string(k) + " actual bits=" + std::to_string(values[i + inputs.size() * 2][k]) +
-                    " expected bits=" + std::to_string(std::bit_cast<std::uint32_t>(vector_expected[k])));
+            if (values[i + inputs.size() * 2][k] != vector_expected[k])
+                throw std::runtime_error("mixed ordered math input=" + std::to_string(i) +
+                                         " operation=" + std::to_string(k) +
+                                         " actual bits=" + std::to_string(values[i + inputs.size() * 2][k]) +
+                                         " expected bits=" + std::to_string(vector_expected[k]));
     }
 }
 
