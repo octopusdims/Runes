@@ -25,6 +25,13 @@ RUNES_RECORD(DefaultData, first, pair, tail);
 struct RequiredData { float x; unsigned tag; RequiredData() = delete; };
 RUNES_RECORD(RequiredData, x, tag);
 
+struct WideData { unsigned f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31; };
+RUNES_RECORD(WideData, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31);
+static_assert(std::tuple_size_v<decltype(runes::dsl::detail::record_traits<WideData>::members)> == 32);
+static_assert(runes::dsl::detail::record_traits<WideData>::names[0] == "f0");
+static_assert(runes::dsl::detail::record_traits<WideData>::names[31] == "f31");
+static_assert(std::same_as<decltype(std::declval<Value<WideData>>().f31), Value<unsigned>>);
+
 template <typename T> concept BufferElement = requires { typename Buffer<T>; };
 static_assert(!BufferElement<PairData>);
 static_assert(std::is_copy_constructible_v<Value<PairData>> && !std::is_copy_assignable_v<Value<PairData>>);
