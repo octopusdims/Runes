@@ -110,8 +110,11 @@ void aggregate_initialization(Device &device) {
         const auto index = dispatch_id().x % 3u;
         const auto vector = vectors.read(index);
         const auto matrix = matrices.read(index);
-        output.write(dispatch_id().x, make_float4(extract<0>(vector), extract<2>(vector),
-                                                  cast<float>(flags.read(index)), extract<1>(extract<1>(matrix))));
+        for_(2u, [&](UInt) {
+            output.write(dispatch_id().x, make_float4(extract<0>(vector), extract<2>(vectors.read(index)),
+                         cast<float>(flags.read(index)), extract<1>(extract<1>(matrix)) +
+                         extract<0>(extract<0>(matrices.read(index)))));
+        });
     };
     for (const auto optimize : {false, true}) {
         auto output = device.create_buffer<float4>(7u);
@@ -123,6 +126,66 @@ void aggregate_initialization(Device &device) {
             check(value == float4{}, "private vector, boolean or matrix initialization changed");
     }
 }
+// A fixed cache with an uncached overflow tail is reused by successive
+// iterations. Its incoming state and its final checksum cross a loop boundary.
+void loop_carried_storage(Device &device) {
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> output, Uniform<std::uint32_t> bias) {
+        PrivateArray<uint4> a(64u), b(64u), c(64u);
+        const auto lane = dispatch_id().x;
+        Var<std::uint32_t> checksum = extract<0>(a.read(lane % 64u));
+        for_(2u, [&](UInt epoch) {
+            for_(96u, [&](UInt row) {
+                const auto value = lane * 257u + epoch * 65537u + row + 1u + bias.value();
+                if_(row < 64u, [&] {
+                    a.write(row, make_uint4(value, value + 1u, value + 2u, value + 3u));
+                    b.write(row, make_uint4(value + 4u, value * 2u, value + 5u, value + 6u));
+                    c.write(row, make_uint4(value + 7u, value + 8u, value * 3u, value + 9u));
+                });
+            });
+            for_(96u, [&](UInt row) {
+                Var<std::uint32_t> value = (lane * 257u + epoch * 65537u + row + 1u + bias.value()) * 6u;
+                if_(row < 64u, [&] {
+                    value.store(extract<0>(a.read(row)) + extract<1>(b.read(row)) + extract<2>(c.read(row)));
+                });
+                checksum.store(checksum.load() + value.load());
+            });
+            checksum.store(checksum.load() + output.size());
+            output.write(lane * 3u + epoch, checksum.load());
+        });
+        output.write(lane * 3u + 2u, checksum.load());
+    };
+    check(!kernel.build_error(), "loop-carried private storage did not record");
+    const auto &function = kernel.ir_function();
+    check(function.private_allocations.size() == 3u, "loop boundary changed logical allocations");
+    for (const auto &allocation : function.private_allocations)
+        check(allocation.count == 64u, "loop boundary changed logical capacity");
+    const auto msl = require(codegen::compile_msl(function));
+    check(msl.source.find("__attribute__((noinline)) void runes_loop_") != std::string::npos,
+          "MSL lost the private loop entry boundary");
+    for (const bool optimize : {false, true}) {
+        auto output = device.create_buffer<std::uint32_t>(51u);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        auto bias = device.create_uniform(7u);
+        for (const unsigned offset : {7u, 11u}) {
+            CommandEncoder commands;
+            require(commands.update(bias, offset));
+            require(commands.dispatch(pipeline(output, bias), 17u, 1u));
+            require(require(device.submit(std::move(commands))).wait());
+            const auto values = require(output.download());
+            for (unsigned lane = 0; lane < 17u; ++lane) {
+                std::uint32_t expected = 0u;
+                for (unsigned epoch = 0; epoch < 2u; ++epoch) {
+                    for (unsigned row = 0; row < 96u; ++row)
+                        expected += (lane * 257u + epoch * 65537u + row + 1u + offset) * 6u;
+                    expected += 51u;
+                    check(values[lane * 3u + epoch] == expected, "loop boundary changed cached/overflow values");
+                }
+                check(values[lane * 3u + 2u] == expected, "loop boundary discarded a final store");
+            }
+        }
+    }
+}
+
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -134,6 +197,7 @@ int main(int argc, char **argv) {
         }
         execution(*device);
         aggregate_initialization(*device);
+        loop_carried_storage(*device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

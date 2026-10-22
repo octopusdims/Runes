@@ -2,6 +2,7 @@
 #include "msl_expression.hpp"
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"
+#include "msl_loop_outlining.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -25,6 +26,64 @@ private:
     bool _uses_occluded{false};
     bool _uses_float_atomic_add{false};
     detail::TileMatrixStorage _matrices;
+    MslOptions _options;
+    const ir::Statement *_only_statement{};
+    std::vector<detail::MslLoopOutline> _outlines;
+
+    std::string loop_arguments(const detail::MslLoopOutline &outline, bool declarations) const {
+        std::string result;
+        const auto add = [&](std::string value) {
+            if (!result.empty()) result += ", ";
+            result += std::move(value);
+        };
+        for (const auto index : outline.parameters) {
+            const auto &p = _function.parameters[index];
+            std::string value = "arg" + std::to_string(index);
+            if (declarations) {
+                if (p.kind == ir::ParameterKind::uniform)
+                    value = "constant " + msl_type(p.element_type) + " &" + value;
+                else
+                    value = std::string{"device "} + (p.access == ir::Access::read ? "const " : "") +
+                            msl_type(p.element_type) + " *" + value;
+            }
+            add(std::move(value));
+        }
+        if (outline.metadata)
+            add(declarations ? "constant RunesParams &runes_params" : "runes_params");
+        for (const auto index : outline.private_arrays) {
+            const auto &a = _function.private_allocations[index];
+            std::string value = "private" + std::to_string(index);
+            if (declarations)
+                value = "thread " + msl_type(a.element_type) + " (&" + value + ")[" + std::to_string(a.count) + "]";
+            add(std::move(value));
+        }
+        for (const auto id : outline.locals) {
+            std::string value = "v" + std::to_string(id);
+            if (declarations) value = "thread " + msl_type(_function.node(id).type) + " &" + value;
+            add(std::move(value));
+        }
+        for (const auto kind : outline.builtins)
+            add((declarations ? std::string{"uint3 "} : std::string{}) + detail::msl_outline_builtin(kind));
+        return result;
+    }
+
+    std::string loop_helpers() {
+        std::string result;
+        for (const auto &outline : _outlines) {
+            Generator helper{_function, _layout, _options};
+            helper._only_statement = outline.statement;
+            helper.emit_block(_function.entry_block, 1u);
+            if (helper._error) { _error = std::move(helper._error); return {}; }
+            result += "__attribute__((noinline)) void runes_loop_" + std::to_string(outline.index) +
+                      "(" + loop_arguments(outline, true) + ") {\n";
+            result += helper._locals.declarations(1u) + helper._expressions.declarations(1u);
+            result += helper._out.str() + "}\n\n";
+        }
+        return result;
+    }
+
+
+
 
     void indent(std::size_t depth) {
         for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
@@ -120,7 +179,17 @@ private:
     void emit_block(ir::BlockId id, std::size_t depth) {
         const auto &statements = _function.block(id).statements;
         for (const auto &statement : statements) {
+            if (_only_statement && id == _function.entry_block && &statement != _only_statement) continue;
             source_comment(statement.location, depth);
+            if (!_only_statement && id == _function.entry_block) {
+                const auto found = std::find_if(_outlines.begin(), _outlines.end(),
+                    [&](const auto &outline) { return outline.statement == &statement; });
+                if (found != _outlines.end()) {
+                    indent(depth);
+                    _out << "runes_loop_" << found->index << '(' << loop_arguments(*found, false) << ");\n";
+                    continue;
+                }
+            }
             switch (statement.kind) {
                 case ir::StatementKind::declare_local:
                     _locals.add(statement.operands[0]);
@@ -270,9 +339,10 @@ public:
     Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options)
         : _function{function}, _layout{layout}, _expressions{function, _error},
           _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
-              options.native_tile_matmul ? options.threadgroup_size : 0, options.max_shared_bytes)} {}
+              options.native_tile_matmul ? options.threadgroup_size : 0, options.max_shared_bytes)}, _options{options} {}
 
     [[nodiscard]] std::expected<std::string, Error> run() {
+        _outlines = detail::msl_loop_outlines(_function);
         const auto count = std::max<std::size_t>(1u, _function.parameters.size());
         _out << "struct RunesParams {\n"
                 "    uint3 dispatch_size;\n"
@@ -394,6 +464,12 @@ public:
             prelude += detail::msl_trace_closest_helper;
         }
         if (_uses_occluded) { prelude += detail::msl_trace_occluded_helper; }
+        const auto helpers = loop_helpers();
+        if (_error) return std::unexpected(*_error);
+        if (!helpers.empty()) {
+            const auto entry = prefix.find("kernel void ");
+            prefix.insert(entry, helpers);
+        }
         return prelude + prefix + _locals.declarations(1u) + trace_declarations() +
                _expressions.declarations(1u) +
                detail::msl_private_initialization(_function, 1u) + _out.str();

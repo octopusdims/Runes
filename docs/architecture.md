@@ -486,3 +486,21 @@ validation, backend encoding and completion behavior. Graphics and presentation
 use `ExtensionCommand` rather than inserting native types into portable public
 headers. A complete backend's obligations and verification entry points are in
 [backend implementation](backends.md).
+
+
+### Metal private loop entry boundaries
+
+For buffer/uniform compute programs with private arrays, the MSL generator can
+emit top-level structured loops as device functions with `noinline`. The kernel
+retains the incoming state initialization and the private allocations. Each
+function receives only the resources, arrays, builtins and outer locals that
+the loop uses; outer locals are references so updates remain visible afterward.
+IR snapshots, physical operation order, array extents, initialization and the
+targets of break/continue do not change.
+
+This bounds a demonstrated GPU-validation compiler failure on the tested Apple
+compiler. Merely moving the complete kernel body or its array allocations did
+not resolve that failure. The initial implementation retains ordinary emission
+for shared/tile storage, texture/acceleration resources, anchored or subgroup
+operations, and loops containing a kernel return or barrier. These are backend
+eligibility limits; they do not change the supported DSL or add renderer flags.
