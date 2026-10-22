@@ -185,6 +185,51 @@ void loop_carried_storage(Device &device) {
         }
     }
 }
+void unused_private_storage(Device &device) {
+    Kernel1D empty = [] { PrivateArray<uint4> unused(64u); };
+    const auto unoptimized = require(ir::prepare_function(empty.ir_ptr(), {.enabled = false}));
+    const auto optimized = require(ir::prepare_function(empty.ir_ptr()));
+    check(unoptimized.function->private_allocations.size() == 1u && optimized.function->private_allocations.empty(),
+          "unreferenced private storage survived preparation or changed recording");
+    Kernel1D kernel = [](BufferWrite<uint4> output, Uniform<unsigned> enabled) {
+        PrivateArray<uint4> dead_head(64u);
+        PrivateArray<uint4> values(3u);
+        PrivateArray<float2x2> dead_matrix(2u);
+        PrivateArray<unsigned> write_only(1u);
+        PrivateArray<bool> dead_tail(7u);
+        const auto lane = dispatch_id().x;
+        const auto index = lane % 3u;
+        values.write(index, make_uint4(lane, lane + 17u, lane * 3u, 0x80000000u ^ lane));
+        // Even without a read, this write can report a bounds error. Its
+        // allocation must survive; only the truly unused declarations go.
+        if_(enabled.value() != 0u, [&] { write_only.write(lane, lane); });
+        output.write(lane, values.read(index));
+    };
+    const auto kept = require(ir::prepare_function(kernel.ir_ptr()));
+    check(kept.function->private_allocations.size() == 2u &&
+              kept.function->private_allocations[0].count == 3u && kept.function->private_allocations[1].count == 1u,
+          "private remapping lost a live extent or write-only storage");
+    for (const bool optimize : {false, true}) {
+        auto output = device.create_buffer<uint4>(17u);
+        auto enabled = device.create_uniform(0u);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output, enabled), 17u, 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned lane = 0; lane < actual.size(); ++lane)
+            check(actual[lane] == uint4{lane, lane + 17u, lane * 3u, 0x80000000u ^ lane},
+                  "private allocation compaction changed lane isolation or indexed values");
+        if (device.implementation()->kind() == detail::BackendKind::interpreter) {
+            CommandEncoder invalid;
+            require(invalid.update(enabled, 1u));
+            require(invalid.dispatch(pipeline(output, enabled), 17u, 1u));
+            auto submission = device.submit(std::move(invalid));
+            check(!submission || !submission->wait(),
+                  "discarding private declarations suppressed a write-only bounds error");
+        }
+    }
+}
 
 } // namespace
 int main(int argc, char **argv) {
@@ -198,6 +243,7 @@ int main(int argc, char **argv) {
         execution(*device);
         aggregate_initialization(*device);
         loop_carried_storage(*device);
+        unused_private_storage(*device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

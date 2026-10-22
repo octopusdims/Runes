@@ -255,17 +255,24 @@ class Optimizer {
     }
     void compact() {
         std::vector<bool> used_nodes(f.nodes.size()), used_blocks(f.blocks.size());
+        std::vector<bool> used_private(f.private_allocations.size());
         std::function<void(NodeId)> use_node = [&](NodeId id) {
             if (id == invalid_node || used_nodes[id]) return;
             used_nodes[id] = true;
-            for (auto operand : f.node(id).operands) use_node(operand);
+            const auto &n = f.node(id);
+            if (n.kind == NodeKind::private_read) used_private[n.index] = true;
+            for (auto operand : n.operands) use_node(operand);
         };
         std::vector<bool> used_dots(f.tile_dots.size());
         std::function<void(BlockId)> use_block = [&](BlockId id) {
             if (used_blocks[id]) return;
             used_blocks[id] = true;
             for (const auto &s : f.block(id).statements) {
-                if (s.kind == StatementKind::tile_dot) used_dots[s.index] = true;
+                if (s.kind == StatementKind::private_write) used_private[s.index] = true;
+                if (s.kind == StatementKind::tile_dot) {
+                    used_dots[s.index] = true;
+                    used_private[f.tile_dots[s.index].private_output] = true;
+                }
                 for (auto operand : s.operands) use_node(operand);
                 if (s.body != invalid_block) use_block(s.body);
                 if (s.else_body != invalid_block) use_block(s.else_body);
@@ -279,12 +286,23 @@ class Optimizer {
             for (const auto &n : f.nodes) if (n.kind == NodeKind::stage_input) use_node(n.id);
         std::vector<NodeId> node_ids(f.nodes.size(), invalid_node);
         std::vector<BlockId> block_ids(f.blocks.size(), invalid_block);
+        // Keep every referenced allocation, including write-only storage and
+        // tile outputs. An unused declaration has no observable address and
+        // needs neither initialization nor a physical allocation.
+        std::vector<std::uint32_t> private_ids(f.private_allocations.size());
+        decltype(f.private_allocations) private_allocations;
+        for (std::size_t i = 0; i < f.private_allocations.size(); ++i)
+            if (used_private[i]) {
+                private_ids[i] = static_cast<std::uint32_t>(private_allocations.size());
+                private_allocations.push_back(std::move(f.private_allocations[i]));
+            }
         std::vector<Node> nodes;
         std::vector<Block> blocks;
         std::vector<TileDot> dots;
         std::vector<std::uint32_t> dot_ids(f.tile_dots.size());
         for (std::size_t i=0; i<f.tile_dots.size(); ++i) if (used_dots[i]) {
             dot_ids[i] = static_cast<std::uint32_t>(dots.size()); dots.push_back(f.tile_dots[i]);
+            dots.back().private_output = private_ids[dots.back().private_output];
         }
         for (const auto &n : f.nodes) if (used_nodes[n.id]) {
             node_ids[n.id] = static_cast<NodeId>(nodes.size()); nodes.push_back(n);
@@ -294,12 +312,14 @@ class Optimizer {
         }
         for (auto &n : nodes) {
             n.id = node_ids[n.id];
+            if (n.kind == NodeKind::private_read) n.index = private_ids[n.index];
             for (auto &operand : n.operands) if (operand != invalid_node) operand = node_ids[operand];
         }
         for (auto &b : blocks) {
             b.id = block_ids[b.id];
             for (auto &s : b.statements) {
                 if (s.kind == StatementKind::tile_dot) s.index = dot_ids[s.index];
+                if (s.kind == StatementKind::private_write) s.index = private_ids[s.index];
                 for (auto &operand : s.operands) if (operand != invalid_node) operand = node_ids[operand];
                 if (s.body != invalid_block) s.body = block_ids[s.body];
                 if (s.else_body != invalid_block) s.else_body = block_ids[s.else_body];
@@ -308,6 +328,7 @@ class Optimizer {
         stats.dead_nodes_removed = f.nodes.size() - nodes.size();
         stats.dead_blocks_removed = f.blocks.size() - blocks.size();
         f.entry_block = block_ids[f.entry_block];
+        f.private_allocations = std::move(private_allocations);
         f.nodes = std::move(nodes); f.blocks = std::move(blocks);
         f.tile_dots = std::move(dots);
     }

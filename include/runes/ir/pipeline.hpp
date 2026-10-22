@@ -74,8 +74,9 @@ struct PreparedFunction {
 [[nodiscard]] StageMetrics measure(const Function &function);
 // Validates before optimization, then validates the resulting ordinary IR.
 // Reachable resource/atomic/trace operations are never moved or duplicated;
-// only proven-unreachable branches are removed. Allocation layout and
-// floating-point expression order are preserved.
+// proven-unreachable branches and unreferenced private allocations may be
+// removed. Live allocation extents and floating-point expression order remain.
+// Private IDs are remapped together with reads, writes and tile outputs.
 [[nodiscard]] std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> function,
                                                                       OptimizationOptions options = {});
 [[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &diagnostics);
