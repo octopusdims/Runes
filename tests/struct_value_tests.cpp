@@ -45,6 +45,46 @@ void require(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
 }
 
+void default_members(Device &device) {
+    static_assert(std::is_constructible_v<Value<fixture::Pair>, UInt>);
+    static_assert(!std::is_constructible_v<Value<fixture::Pair>, UInt, UInt, UInt>);
+    static_assert(!std::is_constructible_v<Value<fixture::Pair>, Float3>);
+    Callable<fixture::State(std::uint32_t)> make = [](UInt id) {
+        return Value<fixture::State>{Value<fixture::Pair>{id}};
+    };
+    Kernel1D kernel = [&](BufferWrite<std::uint32_t> out) {
+        const auto id = dispatch_id().x;
+        const auto value = make(id);
+        Var<fixture::State> state{Value<fixture::Pair>{id + 1u}};
+        const auto saved = state.load();
+        state.pair.second.store(101u);
+        out.write(id * 9u, value.pair.first);
+        out.write(id * 9u + 1u, value.pair.second + saved.pair.second);
+        out.write(id * 9u + 2u, saved.pair.first);
+        out.write(id * 9u + 3u, state.pair.second.load());
+        out.write(id * 9u + 4u, cast<std::uint32_t>(dsl::extract<2>(value.normal)));
+        out.write(id * 9u + 5u, cast<std::uint32_t>(dsl::extract<1>(dsl::extract<1>(value.matrix))));
+        out.write(id * 9u + 6u, cast<std::uint32_t>(value.active));
+        out.write(id * 9u + 7u, value.history[1].second);
+        out.write(id * 9u + 8u, value.indices[1]);
+    };
+    if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
+    require(codegen::compile_msl(kernel.ir_function()));
+#ifdef RUNES_TEST_VULKAN
+    require(codegen::compile_spirv(kernel.ir_function()));
+#endif
+    auto output = device.create_buffer<std::uint32_t>(18);
+    for (const bool optimize : {false, true}) {
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), 2u, 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(output.download()) ==
+                  std::vector<std::uint32_t>{0, 6, 1, 101, 3, 4, 1, 13, 19, 1, 6, 2, 101, 3, 4, 1, 13, 19},
+              "omitted record members lost defaults or snapshot semantics");
+    }
+}
+
 void values_and_calls(Device &device) {
     Callable<fixture::Pair(fixture::Pair, bool)> choose = [](Value<fixture::Pair> value, Bool reverse) {
         if_(reverse, [&] { return_(Value<fixture::Pair>{value.second, value.first}); });
@@ -300,6 +340,7 @@ int main(int argc, char **argv) {
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         lifetime_and_validation();
+        default_members(*device);
         values_and_calls(*device);
         colliding_field_names(*device);
         overlapping_assignment(*device);

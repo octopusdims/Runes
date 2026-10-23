@@ -70,7 +70,8 @@ template <typename T, typename U> consteval bool field_initializable() {
 template <typename T, typename... U> consteval bool aggregate_initializable() {
     if constexpr (!AggregateType<T>)
         return false;
-    else if constexpr (sizeof...(U) != data_layout<T>().member_count())
+    else if constexpr (sizeof...(U) > data_layout<T>().member_count() ||
+                       (!RegisteredStruct<T> && sizeof...(U) != data_layout<T>().member_count()))
         return false;
     else
         return []<std::size_t... I>(std::index_sequence<I...>) {
@@ -176,6 +177,12 @@ template <AggregateType T, typename... U> ir::NodeId aggregate_value_node(Functi
     [&]<std::size_t... I>(std::index_sequence<I...>) {
         ((result = b.insert_field(result, I, as_value<aggregate_element_t<T, I>>(std::get<I>(tuple)).node())), ...);
     }(std::index_sequence_for<U...>{});
+    if constexpr (sizeof...(U) < data_layout<T>().member_count()) {
+        // Omitted members retain the registered C++ record's default values.
+        for_each_field(T{}, [&](std::size_t index, const auto &field) {
+            if (index >= sizeof...(U)) result = b.insert_field(result, index, value_literal_node(b, field, {}));
+        });
+    }
     return result;
 }
 } // namespace detail

@@ -57,8 +57,8 @@ header for recording. Register ordinary C++ data once with `RUNES_STRUCT`.
 Named `Value<T>` fields are immutable snapshots; named `Var<T>` fields are
 mutable positions with explicit `load()` and `store()`. Nested records and
 fixed arrays use the same mechanism. Default construction preserves host
-member defaults, while whole construction accepts a host object or one value
-per registered field.
+member defaults, while whole construction accepts a host object or a leading
+sequence of field values. Omitted record members keep their C++ defaults.
 
 ```cpp
 struct EvaluationData { runes::float3 f{}; float pdf{}; };

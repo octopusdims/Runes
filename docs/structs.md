@@ -40,11 +40,15 @@ the same field list without renderer-specific adapters.
 
 `Value<T>` exposes immutable named fields. `Var<T>` exposes named state fields
 and uses explicit `load()`/`store()` operations. Default initialization honors
-the C++ defaults; whole initialization accepts a host `T` or one DSL value per
-field. Fixed-array elements can be addressed by a checked host index.
+the C++ defaults; whole initialization accepts a host `T` or a leading sequence
+of DSL values in registration order. Omitted record members retain their C++
+defaults, including nested records and fixed arrays. Fixed-array elements can
+be addressed by a checked host index.
 
 ```cpp
 runes::Var<example::Particle> state;
+const runes::Value<example::Particle> placed{runes::Float3{runes::float3{1, 2, 3}}};
+// placed.mass == 1, placed.active == true, and placed.weights are zero.
 const auto saved = state.load();
 state.mass.store(saved.mass * 2.0f);
 state.weights[1].store(0.5f);
@@ -71,8 +75,8 @@ Neither tuples nor ray values have a separate Callable encoding.
 Migration from the former local-record API uses `RUNES_STRUCT` in place of
 `RUNES_RECORD` and `<runes/struct.hpp>` in place of `<runes/dsl/record.hpp>`.
 Use `destination.store(source.load())` for a whole copy from mutable state.
-A DSL field list supplies every member; use a host aggregate such as
-`Value<T>{T{first}}` to retain C++ defaults for omitted members. RayData and
+A DSL field list may omit trailing record members; `Value<T>{first}` and
+`Var<T>{first}` retain their C++ defaults. RayData and
 HitData now live in `runes::raytracing` and require no Runtime dependency.
 
 Source IR retains record types and field operations. Shared legalization
