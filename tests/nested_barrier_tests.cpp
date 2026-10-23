@@ -15,16 +15,14 @@ namespace {
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error{message};
 }
-template<class T> T take(std::expected<T, Error> result) {
+template <class T> T take(std::expected<T, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
     return std::move(*result);
 }
 void take(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
 }
-void submit(Device &device, CommandEncoder encoder) {
-    take(take(device.submit(std::move(encoder))).wait());
-}
+void submit(Device &device, CommandEncoder encoder) { take(take(device.submit(std::move(encoder))).wait()); }
 
 void boolean_shared_snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<uint4> out) {
@@ -59,9 +57,10 @@ void boolean_shared_snapshots(Device &device) {
         });
     };
     const auto msl = take(codegen::compile_msl(kernel.ir_function())).source;
-    check(msl.find("threadgroup bool") == std::string::npos &&
-              msl.find("threadgroup uint4") != std::string::npos,
-          "MSL did not use integer storage for shared booleans");
+    check(msl.find("threadgroup bool") == std::string::npos, "MSL emitted native shared boolean storage");
+    for (const auto storage : {"uint ", "uint2 ", "uint3 ", "uint4 "})
+        check(msl.find(std::string{"threadgroup "} + storage) != std::string::npos,
+              "MSL did not retain a scalar/vector shared boolean storage shape");
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(24);
         const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
@@ -69,12 +68,14 @@ void boolean_shared_snapshots(Device &device) {
         take(encoder.dispatch(pipeline(output), 8u, 4u));
         submit(device, std::move(encoder));
         const auto actual = take(output.download());
-        for (unsigned round = 0; round < 3; ++round) for (unsigned global = 0; global < 8; ++global) {
-            const auto other = (global % 4u + 1u) % 4u;
-            const auto a = (other + round) % 2u, b = other / 2u, c = round % 2u, d = unsigned(other == 3u);
-            check(actual[round * 8 + global] == uint4{a, a + 2u * b, a + 2u * b + 4u * c, a + 2u * b + 4u * c + 8u * d},
-                  "shared boolean barrier or snapshot changed a scalar/vector component");
-        }
+        for (unsigned round = 0; round < 3; ++round)
+            for (unsigned global = 0; global < 8; ++global) {
+                const auto other = (global % 4u + 1u) % 4u;
+                const auto a = (other + round) % 2u, b = other / 2u, c = round % 2u, d = unsigned(other == 3u);
+                check(actual[round * 8 + global] ==
+                          uint4{a, a + 2u * b, a + 2u * b + 4u * c, a + 2u * b + 4u * c + 8u * d},
+                      "shared boolean barrier or snapshot changed a scalar/vector component");
+            }
     }
 }
 
@@ -102,8 +103,7 @@ void repeated_sync(Device &device) {
         out.write(global, shared.read(lane) + saved.read(0u));
     };
     for (const bool optimize : {false, true}) {
-        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1},
-                                                          .optimize_ir = optimize}));
+        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(16);
         for (const auto extra : {0u, 1u, 3u}) {
             auto parameter = device.create_uniform(extra);
@@ -145,13 +145,14 @@ void uniform_branches_and_exits(Device &device) {
             threadgroup_barrier();
         });
         Var<std::uint32_t> step = 0u;
-        while_([&] { return step.load() < group % 3u; }, [&] {
-            shared.write(lane, value.load());
-            threadgroup_barrier();
-            value.store(shared.read((lane + 1u) % 4u) + 1u);
-            step.store(step.load() + 1u);
-            threadgroup_barrier();
-        });
+        while_([&] { return step.load() < group % 3u; },
+               [&] {
+                   shared.write(lane, value.load());
+                   threadgroup_barrier();
+                   value.store(shared.read((lane + 1u) % 4u) + 1u);
+                   step.store(step.load() + 1u);
+                   threadgroup_barrier();
+               });
         for_(4u, [&](UInt iteration) {
             if_(iteration == 1u, [&] { continue_(); });
             if_(iteration == 3u, [&] { break_(); });
@@ -223,8 +224,7 @@ void nested_loop_state(Device &device) {
         out.write(dispatch_id().x, value.load());
     };
     for (const bool optimize : {false, true}) {
-        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1},
-                                                     .optimize_ir = optimize}));
+        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(16);
         CommandEncoder encoder;
         take(encoder.dispatch(pipeline(output), 16u, 4u));
@@ -255,8 +255,7 @@ void persistent_loop_budget(Device &device, std::string_view backend) {
             threadgroup_barrier();
         });
     };
-    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {1, 1, 1},
-                                                 .optimize_ir = false}));
+    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {1, 1, 1}, .optimize_ir = false}));
     CommandEncoder encoder;
     take(encoder.dispatch(pipeline(), 1u, 1u));
     auto completion = take(device.submit(std::move(encoder)));

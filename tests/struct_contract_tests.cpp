@@ -256,6 +256,47 @@ void calls_and_dispatch(Device &device) {
             check(result[i * 2 + 1] == float4{5.f, 10.f, 3.f, 0.f}, "nested callable field value changed");
     }
 }
+void aliased_call_snapshots(Device &device) {
+    Callable<PairData(PairData, PairData &)> advance = [](Value<PairData> before, Var<PairData> &state) {
+        state.x.store(before.y + 1.f);
+        state.y.store(before.x + 2.f);
+        return before;
+    };
+    Kernel1D kernel = [advance](BufferRead<float> input, BufferWrite<float4> out) {
+        const auto lane = dispatch_id().x;
+        Var<PairData> state{input.read(lane), 7.f};
+        const auto initial = state.load();
+        const auto first = advance(state.load(), state);
+        const auto second = advance(state.load(), state);
+        out.write(lane * 3u, make_float4(first.x, first.y, second.x, second.y));
+        for_(3u, [&](UInt round) {
+            const auto previous = advance(state.load(), state);
+            // A call result is a snapshot even after a second reference write.
+            state.x.store(previous.x + cast<float>(round));
+            state.y.store(previous.y - cast<float>(round));
+        });
+        out.write(lane * 3u + 1u, make_float4(initial.x, initial.y, first.x, first.y));
+        out.write(lane * 3u + 2u, make_float4(state.x.load(), state.y.load(), second.x, second.y));
+    };
+    const std::array values{-3.f, 0.f, 11.f};
+    const auto input = require(device.create_buffer<float>(values));
+    for (const bool optimize : {false, true}) {
+        auto output = device.create_buffer<float4>(values.size() * 3);
+        const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(input, output), unsigned(values.size()), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto result = require(output.download());
+        for (unsigned i = 0; i < values.size(); ++i) {
+            check(result[i * 3] == float4{values[i], 7.f, 8.f, values[i] + 2.f},
+                  "aliased reference writes changed an earlier call argument or result");
+            check(result[i * 3 + 1] == float4{values[i], 7.f, values[i], 7.f},
+                  "loop execution overwrote an outer record snapshot");
+            check(result[i * 3 + 2] == float4{values[i] + 6.f, 7.f, 8.f, values[i] + 2.f},
+                  "a repeated call reused a stale result or observed later reference writes");
+        }
+    }
+}
 void field_initialization(Device &device) {
     Kernel1D kernel = [](BufferWrite<float4> out) {
         const Value<DefaultData> value{DefaultData{5.f}};
@@ -310,6 +351,7 @@ int main(int argc, char **argv) {
         auto device = require(std::move(result));
         snapshots(device);
         calls_and_dispatch(device);
+        aliased_call_snapshots(device);
         value_bits(device);
         field_initialization(device);
         return 0;
