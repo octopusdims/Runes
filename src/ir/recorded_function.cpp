@@ -1,4 +1,5 @@
 #include <runes/ir/recorded_function.hpp>
+#include <runes/ir/aggregate.hpp>
 #include <runes/ir/collective.hpp>
 #include "validation_detail.hpp"
 #include "validation_stages.hpp"
@@ -378,35 +379,33 @@ class GraphValidator {
     }
     void validate_call(const RecordedFunction &f, const CallSite &c) {
         const auto &body = *f.body;
-            if (c.arguments.size() != c.callee->formals.size() || c.results.size() != c.callee->return_types.size()) {
-                fail("Callable argument/result count does not match its signature", c.location,
-                     ErrorCode::type_mismatch);
+        if (c.arguments.size() != c.callee->formals.size() || c.results.size() != c.callee->return_types.size()) {
+            fail("Callable argument/result count does not match its signature", c.location, ErrorCode::type_mismatch);
+        }
+        for (std::size_t i = 0; i < c.arguments.size(); ++i) {
+            const auto &a = c.arguments[i];
+            const auto &p = c.callee->formals[i];
+            if (a.mode != p.mode) {
+                fail("Callable argument passing mode mismatch", c.location);
             }
-            for (std::size_t i = 0; i < c.arguments.size(); ++i) {
-                const auto &a = c.arguments[i];
-                const auto &p = c.callee->formals[i];
-                if (a.mode != p.mode) {
-                    fail("Callable argument passing mode mismatch", c.location);
+            if (p.mode == PassingMode::resource) {
+                if (a.resource_parameter >= body.parameters.size() ||
+                    !compatible(body.parameters[a.resource_parameter],
+                                c.callee->body->parameters[p.resource_parameter])) {
+                    fail("Callable resource argument violates its access/type contract", c.location,
+                         ErrorCode::invalid_binding);
                 }
-                if (p.mode == PassingMode::resource) {
-                    if (a.resource_parameter >= body.parameters.size() ||
-                        !compatible(body.parameters[a.resource_parameter],
-                                    c.callee->body->parameters[p.resource_parameter])) {
-                        fail("Callable resource argument violates its access/type contract", c.location,
-                             ErrorCode::invalid_binding);
-                    }
-                } else if (a.node >= body.nodes.size() || body.node(a.node).type != p.type ||
-                           (p.mode == PassingMode::reference &&
-                             (body.node(a.node).kind != NodeKind::local || body.node(a.node).immutable))) {
-                    fail("Callable value/reference argument has the wrong type", c.location, ErrorCode::type_mismatch);
-                }
+            } else if (a.node >= body.nodes.size() || body.node(a.node).type != p.type ||
+                       (p.mode == PassingMode::reference && !validation::local_reference(body, a.node))) {
+                fail("Callable value/reference argument has the wrong type", c.location, ErrorCode::type_mismatch);
             }
-            for (std::size_t i = 0; i < c.results.size(); ++i) {
-                if (c.results[i] >= body.nodes.size() || body.node(c.results[i]).kind != NodeKind::local ||
-                    body.node(c.results[i]).type != c.callee->return_types[i]) {
-                    fail("Callable result local has the wrong type", c.location, ErrorCode::type_mismatch);
-                }
+        }
+        for (std::size_t i = 0; i < c.results.size(); ++i) {
+            if (c.results[i] >= body.nodes.size() || body.node(c.results[i]).kind != NodeKind::local ||
+                body.node(c.results[i]).type != c.callee->return_types[i]) {
+                fail("Callable result local has the wrong type", c.location, ErrorCode::type_mismatch);
             }
+        }
     }
 
   public:
@@ -921,7 +920,7 @@ std::expected<PreparedEntry, Error> finalize_entry(const std::shared_ptr<const R
     };
     count(*function);
     try {
-        return Inliner{std::move(diagnostics), options}.run(*function);
+        return Inliner{std::move(diagnostics), options}.run(*lower_aggregates(function));
     } catch (const Failure &e) {
         return std::unexpected(e.error);
     } catch (const std::exception &e) {

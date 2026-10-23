@@ -1,3 +1,4 @@
+#include <runes/ir/aggregate.hpp>
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -233,8 +234,12 @@ void wide_signatures(Device &device) {
     check(vector[0] == 5.0f && vector[1] == 6.0f && matrix.columns[0][0] == 1.0f && matrix.columns[0][1] == 2.0f &&
               matrix.columns[1][0] == 3.0f && matrix.columns[1][1] == 4.0f,
           "multi-result Callable lost vector/matrix fields");
-    check(copy.recorded_ir().formals.size() == 6 && copy.recorded_ir().return_types.size() == 6,
-          "Struct arguments/results were not flattened without an operand-count limit");
+    check(copy.recorded_ir().formals.size() == 1 && copy.recorded_ir().return_types.size() == 1 &&
+              copy.recorded_ir().return_types[0].is_aggregate(),
+          "source IR did not retain the tuple's complete type");
+    const auto lowered = ir::lower_aggregates(copy.recorded_ir_ptr());
+    check(lowered->formals.size() == 6 && lowered->return_types.size() == 6,
+          "shared tuple lowering imposed an operand-count limit");
 }
 
 void predicate_calls(Device &device) {
@@ -373,7 +378,8 @@ void lazy_compilation(Device &device) {
     Callable<unsigned()> helper = [input] { return input->read(0u); };
     Kernel1D kernel = [helper](BufferWrite<unsigned> out) { out.write(0u, helper()); };
     check(!kernel.build_error() && kernel.preparation_diagnostics().expanded.nodes == 0 &&
-              kernel.captures().size() == 1, "recording expanded calls or lost transitive captures");
+              kernel.captures().size() == 1,
+          "recording expanded calls or lost transitive captures");
     auto output = device.create_buffer<unsigned>(1);
     ir::CompilationDiagnostics report;
     const auto pipeline = require(device.compile(kernel, {.diagnostics = &report}));

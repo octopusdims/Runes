@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <runes/error.hpp>
-#include <runes/math/types.hpp>
+#include <runes/ir/type.hpp>
 
 namespace runes::ir {
 
@@ -19,65 +19,6 @@ using BlockId = std::uint32_t;
 
 inline constexpr NodeId invalid_node = ~NodeId{0};
 inline constexpr BlockId invalid_block = ~BlockId{0};
-
-enum class ScalarKind : std::uint8_t { void_, bool_, i32, u32, f32 };
-
-struct Type {
-    ScalarKind scalar{ScalarKind::void_};
-    std::uint8_t lanes{1};
-    std::uint8_t columns{1};
-
-    [[nodiscard]] constexpr bool is_void() const noexcept { return scalar == ScalarKind::void_; }
-    [[nodiscard]] constexpr bool is_bool() const noexcept { return scalar == ScalarKind::bool_; }
-    [[nodiscard]] constexpr bool is_integer() const noexcept {
-        return scalar == ScalarKind::i32 || scalar == ScalarKind::u32;
-    }
-    [[nodiscard]] constexpr bool is_scalar() const noexcept {
-        return lanes == 1u && columns == 1u;
-    }
-    [[nodiscard]] constexpr bool is_vector() const noexcept {
-        return lanes > 1u && columns == 1u;
-    }
-    [[nodiscard]] constexpr bool is_matrix() const noexcept { return columns > 1u; }
-    [[nodiscard]] constexpr std::size_t scalar_count() const noexcept {
-        return static_cast<std::size_t>(lanes) * columns;
-    }
-    [[nodiscard]] constexpr std::size_t column_stride() const noexcept {
-        return lanes == 3u ? 4u : lanes;
-    }
-    [[nodiscard]] constexpr std::size_t storage_scalar_count() const noexcept {
-        return column_stride() * columns;
-    }
-    [[nodiscard]] constexpr auto operator<=>(const Type &) const = default;
-    [[nodiscard]] std::string to_string() const;
-    [[nodiscard]] std::size_t size_bytes() const;
-};
-
-template<typename T>
-[[nodiscard]] consteval Type type_of() {
-    using U = std::remove_cv_t<T>;
-    if constexpr (std::same_as<U, bool>) {
-        return {ScalarKind::bool_, 1, 1};
-    } else if constexpr (std::same_as<U, std::int32_t>) {
-        return {ScalarKind::i32, 1, 1};
-    } else if constexpr (std::same_as<U, std::uint32_t>) {
-        return {ScalarKind::u32, 1, 1};
-    } else if constexpr (std::same_as<U, float>) {
-        return {ScalarKind::f32, 1, 1};
-    } else if constexpr (is_vec_v<U>) {
-        using S = typename is_vec<U>::scalar_type;
-        auto type = type_of<S>();
-        type.lanes = static_cast<std::uint8_t>(is_vec<U>::size);
-        return type;
-    } else if constexpr (is_float_matrix_v<U>) {
-        constexpr auto n = is_float_matrix<U>::size;
-        return {ScalarKind::f32, static_cast<std::uint8_t>(n),
-                static_cast<std::uint8_t>(n)};
-    } else {
-        static_assert(std::is_void_v<U>, "Type is not representable in Runes IR");
-        return {};
-    }
-}
 
 enum class Access : std::uint8_t { read, write, read_write };
 enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler, acceleration_structure };
@@ -91,14 +32,29 @@ struct Parameter {
 
 enum class UnaryOp : std::uint8_t { negate, logical_not, bit_not };
 enum class IntrinsicOp : std::uint8_t {
-    sqrt, sin, cos, floor, atan2, acos, exp, isfinite, pow, exp2, log2, fma,
-    ordered_min, ordered_max, abs
+    sqrt,
+    sin,
+    cos,
+    floor,
+    atan2,
+    acos,
+    exp,
+    isfinite,
+    pow,
+    exp2,
+    log2,
+    fma,
+    ordered_min,
+    ordered_max,
+    abs
 };
 [[nodiscard]] constexpr unsigned intrinsic_arity(IntrinsicOp op) noexcept {
     if (op > IntrinsicOp::abs) return 0u;
     if (op == IntrinsicOp::fma) return 3u;
-    return op == IntrinsicOp::atan2 || op == IntrinsicOp::pow ||
-           op == IntrinsicOp::ordered_min || op == IntrinsicOp::ordered_max ? 2u : 1u;
+    return op == IntrinsicOp::atan2 || op == IntrinsicOp::pow || op == IntrinsicOp::ordered_min ||
+                   op == IntrinsicOp::ordered_max
+               ? 2u
+               : 1u;
 }
 enum class BinaryOp : std::uint8_t {
     add,
@@ -154,6 +110,8 @@ enum class NodeKind : std::uint8_t {
     subgroup_size,
     subgroup_lane_id,
     subgroup_sum,
+    aggregate_extract,
+    aggregate_insert,
 };
 
 enum class TraceResultKind : std::uint8_t { distance, instance_id, primitive_id, barycentric };

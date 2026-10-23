@@ -191,7 +191,8 @@ std::string Generator::emit_expression(ir::NodeId id_) {
         if (n.intrinsic == ir::IntrinsicOp::abs || n.intrinsic == ir::IntrinsicOp::ordered_min ||
             n.intrinsic == ir::IntrinsicOp::ordered_max) {
             T u = n.type, predicate = n.type;
-            u.scalar = S::u32; predicate.scalar = S::bool_;
+            u.scalar = S::u32;
+            predicate.scalar = S::bool_;
             const auto mask = constant(0x7fffffffu, u);
             const auto inf = constant(0x7f800000u, u), z = constant(0u, u);
             const auto a = value("OpBitcast", u, x);
@@ -202,10 +203,11 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             const auto bm = value("OpBitwiseAnd", u, b + ' ' + mask);
             const auto constant_guard = [&] {
                 const auto finite_or_inf = value("OpLogicalAnd", predicate,
-                    value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' +
-                    value("OpULessThanEqual", predicate, bm + ' ' + inf));
-                return value("OpLogicalAnd", predicate, finite_or_inf + ' ' +
-                    value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
+                                                 value("OpULessThanEqual", predicate, am + ' ' + inf) + ' ' +
+                                                     value("OpULessThanEqual", predicate, bm + ' ' + inf));
+                return value("OpLogicalAnd", predicate,
+                             finite_or_inf + ' ' +
+                                 value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
             };
             bool native_compare = false, nonnegative_operand = false;
             for (const auto &[key, name] : constants) {
@@ -229,33 +231,41 @@ std::string Generator::emit_expression(ir::NodeId id_) {
                 nonnegative_operand |= (key.second & 0x80000000u) == 0u;
             }
             if (native_compare) {
-                const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
-                                           predicate, y + ' ' + x);
+                const auto compare =
+                    value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
+                          predicate, y + ' ' + x);
                 const auto selected = value("OpLogicalAnd", predicate, constant_guard() + ' ' + compare);
                 return value("OpBitcast", n.type, value("OpSelect", u, selected + ' ' + b + ' ' + a));
             }
             // Signed bit ordering reverses for two negative values. Use a
             // single guarded predicate to select the original operand bits.
             uses_math = true;
-            T signed_type = u; signed_type.scalar = S::i32;
+            T signed_type = u;
+            signed_type.scalar = S::i32;
             const auto ai = value("OpBitcast", signed_type, a), bi = value("OpBitcast", signed_type, b);
             if (nonnegative_operand) {
-                const auto selected = value("OpBitcast", u, value("OpExtInst", signed_type,
-                    std::string{"%glsl "} + (n.intrinsic == ir::IntrinsicOp::ordered_min ? "SMin " : "SMax ") + ai + ' ' + bi));
+                const auto selected =
+                    value("OpBitcast", u,
+                          value("OpExtInst", signed_type,
+                                std::string{"%glsl "} +
+                                    (n.intrinsic == ir::IntrinsicOp::ordered_min ? "SMin " : "SMax ") + ai + ' ' + bi));
                 return value("OpBitcast", n.type, value("OpSelect", u, constant_guard() + ' ' + selected + ' ' + a));
             }
-            const auto nan = value("OpLogicalOr", predicate,
-                value("OpIsNan", predicate, x) + ' ' + value("OpIsNan", predicate, y));
-            const auto nonzero = value("OpINotEqual", predicate,
-                value("OpBitwiseAnd", u, value("OpBitwiseOr", u, a + ' ' + b) + ' ' + mask) + ' ' + z);
-            const auto ordered = value("OpLogicalAnd", predicate,
-                value("OpLogicalNot", predicate, nan) + ' ' + nonzero);
-            const auto negative = value("OpSLessThan", predicate,
-                value("OpBitwiseAnd", signed_type, ai + ' ' + bi) + ' ' + constant(0u, signed_type));
+            const auto nan =
+                value("OpLogicalOr", predicate, value("OpIsNan", predicate, x) + ' ' + value("OpIsNan", predicate, y));
+            const auto nonzero =
+                value("OpINotEqual", predicate,
+                      value("OpBitwiseAnd", u, value("OpBitwiseOr", u, a + ' ' + b) + ' ' + mask) + ' ' + z);
+            const auto ordered =
+                value("OpLogicalAnd", predicate, value("OpLogicalNot", predicate, nan) + ' ' + nonzero);
+            const auto negative =
+                value("OpSLessThan", predicate,
+                      value("OpBitwiseAnd", signed_type, ai + ' ' + bi) + ' ' + constant(0u, signed_type));
             const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpSLessThan" : "OpSGreaterThan",
                                        predicate, bi + ' ' + ai);
-            const auto choose_b = value("OpLogicalAnd", predicate, ordered + ' ' +
-                value("OpLogicalNotEqual", predicate, compare + ' ' + negative));
+            const auto choose_b =
+                value("OpLogicalAnd", predicate,
+                      ordered + ' ' + value("OpLogicalNotEqual", predicate, compare + ' ' + negative));
             return value("OpBitcast", n.type, value("OpSelect", u, choose_b + ' ' + b + ' ' + a));
         }
         uses_math = true;
@@ -305,6 +315,9 @@ std::string Generator::emit_expression(ir::NodeId id_) {
         return "%local" + std::to_string(n.index);
     case N::dispatch_size:
         return word("%metadata", constant(n.index));
+    case N::aggregate_extract:
+    case N::aggregate_insert:
+        throw std::runtime_error{"aggregate operation was not legalized"};
     case N::buffer_size:
         return word("%metadata", constant(4 + n.index));
     case N::buffer_read: {

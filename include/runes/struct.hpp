@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -28,6 +30,8 @@ template <typename T>
 concept RegisteredStruct = requires { struct_traits<T>::members; };
 
 namespace detail {
+template <typename T> struct tuple_data : std::false_type {};
+template <typename... T> struct tuple_data<std::tuple<T...>> : std::true_type {};
 template <typename T> struct fixed_array : std::false_type {};
 template <typename T, std::size_t N> struct fixed_array<std::array<T, N>> : std::true_type {
     using element_type = T;
@@ -46,6 +50,10 @@ template <typename T> consteval bool data_type() {
         return true;
     } else if constexpr (fixed_array<T>::value) {
         return fixed_array<T>::size > 0 && data_type<typename fixed_array<T>::element_type>();
+    } else if constexpr (tuple_data<T>::value) {
+        return []<typename... U>(std::type_identity<std::tuple<U...>>) {
+            return (data_type<U>() && ...);
+        }(std::type_identity<T>{});
     } else if constexpr (RegisteredStruct<T>) {
         return std::is_standard_layout_v<T> && std::is_trivially_copyable_v<T> && !std::is_union_v<T> &&
                std::tuple_size_v<decltype(struct_traits<T>::members)> > 0 &&
@@ -61,6 +69,22 @@ template <typename T>
 concept DataType = detail::data_type<T>();
 template <typename T>
 concept AggregateType = DataType<T> && !DslPrimitive<T>;
+
+// One semantic traversal for registered records, tuples and fixed arrays.
+// Callers see references to fields, never the host object's padding bytes.
+template <typename T, typename F>
+    requires AggregateType<std::remove_cvref_t<T>>
+constexpr void for_each_field(T &&value, F &&visit) {
+    using U = std::remove_cvref_t<T>;
+    std::size_t index = 0;
+    if constexpr (RegisteredStruct<U>) {
+        std::apply([&](auto... member) { (visit(index++, value.*member.pointer), ...); }, struct_traits<U>::members);
+    } else if constexpr (detail::tuple_data<U>::value) {
+        std::apply([&](auto &...field) { (visit(index++, field), ...); }, value);
+    } else {
+        for (auto &field : value) visit(index++, field);
+    }
+}
 
 template <RegisteredStruct T, typename F> constexpr void for_each_member(F &&f) {
     std::apply([&](const auto &...member) { (f(member), ...); }, struct_traits<T>::members);
@@ -122,7 +146,13 @@ template <DataType T> [[nodiscard]] consteval const DataLayout &data_layout();
 
 namespace detail {
 [[nodiscard]] constexpr std::size_t aligned_size(std::size_t size, std::size_t alignment) {
+    if (size > std::numeric_limits<std::size_t>::max() - (alignment - 1)) throw "Runes data layout alignment overflow";
     return (size + alignment - 1) / alignment * alignment;
+}
+[[nodiscard]] constexpr std::size_t repeated_size(std::size_t size, std::size_t count) {
+    if (count > std::numeric_limits<std::uint32_t>::max() / size)
+        throw "Runes data layout exceeds the 32-bit byte-offset limit";
+    return size * count;
 }
 
 template <DataType T> struct DataLayoutStorage {
@@ -138,29 +168,47 @@ template <DataType T> struct DataLayoutStorage {
                 offset += type.size;
             });
             return result;
+        } else if constexpr (tuple_data<T>::value) {
+            std::array<FieldLayout, std::tuple_size_v<T>> result{};
+            std::size_t offset = 0;
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                const auto append = [&](std::size_t i, const DataLayout &type) {
+                    offset = aligned_size(offset, type.alignment);
+                    result[i] = {{}, &type, offset};
+                    offset += type.size;
+                };
+                (append(I, data_layout<std::tuple_element_t<I, T>>()), ...);
+            }(std::make_index_sequence<std::tuple_size_v<T>>{});
+            return result;
         } else {
             return std::array<FieldLayout, 0>{};
         }
     }();
 
     static constexpr DataLayout value = [] {
-        if constexpr (RegisteredStruct<T>) {
-            std::size_t size = 0, alignment = 1, scalars = 0;
+        if constexpr (RegisteredStruct<T> || tuple_data<T>::value) {
+            std::size_t size = 0, alignment = 4, scalars = 0;
             for (const auto &field : fields) {
                 if (field.type->alignment > alignment) alignment = field.type->alignment;
                 size = field.offset + field.type->size;
                 scalars += field.type->scalar_count;
             }
+            constexpr std::string_view name = [] {
+                if constexpr (RegisteredStruct<T>)
+                    return struct_traits<T>::name;
+                else
+                    return std::string_view{"runes::Tuple"};
+            }();
             return DataLayout{.kind = DataKind::structure,
-                              .size = aligned_size(size, alignment),
+                              .size = size == 0 ? 4 : aligned_size(size, alignment),
                               .alignment = alignment,
                               .scalar_count = scalars,
-                              .name = struct_traits<T>::name,
+                              .name = name,
                               .fields = fields};
         } else if constexpr (fixed_array<T>::value) {
             const auto &element = data_layout<typename fixed_array<T>::element_type>();
             return DataLayout{.kind = DataKind::array,
-                              .size = element.size * fixed_array<T>::size,
+                              .size = repeated_size(element.size, fixed_array<T>::size),
                               .alignment = element.alignment,
                               .scalar_count = element.scalar_count * fixed_array<T>::size,
                               .element = &element,
@@ -188,6 +236,8 @@ template <DataType T> struct DataLayoutStorage {
             return DataLayout{.kind = kind, .size = 4, .alignment = 4, .scalar_count = 1};
         }
     }();
+    static_assert(value.size <= std::numeric_limits<std::uint32_t>::max(),
+                  "Runes data layout exceeds the 32-bit byte-offset limit");
 };
 } // namespace detail
 
@@ -197,20 +247,22 @@ template <DataType T> [[nodiscard]] consteval const DataLayout &data_layout() {
 
 // Structural comparison also checks field names and array extents, so unrelated
 // records with coincidentally equal sizes cannot satisfy a binding contract.
-[[nodiscard]] constexpr bool same_layout(const DataLayout &a, const DataLayout &b) {
-    if (&a == &b) return true;
-    if (a.kind != b.kind || a.size != b.size || a.alignment != b.alignment || a.scalar_count != b.scalar_count ||
-        a.lanes != b.lanes || a.columns != b.columns || a.name != b.name || a.extent != b.extent ||
-        a.fields.size() != b.fields.size())
-        return false;
-    if (a.kind == DataKind::array) return same_layout(*a.element, *b.element);
+[[nodiscard]] constexpr std::strong_ordering compare_layout(const DataLayout &a, const DataLayout &b) {
+    if (&a == &b) return std::strong_ordering::equal;
+    const auto key = [](const DataLayout &v) {
+        return std::tuple{v.kind,    v.size, v.alignment, v.scalar_count, v.lanes,
+                          v.columns, v.name, v.extent,    v.fields.size()};
+    };
+    if (auto order = key(a) <=> key(b); order != 0) return order;
+    if (a.kind == DataKind::array) return compare_layout(*a.element, *b.element);
     for (std::size_t i = 0; i < a.fields.size(); ++i) {
-        if (a.fields[i].name != b.fields[i].name || a.fields[i].offset != b.fields[i].offset ||
-            !same_layout(*a.fields[i].type, *b.fields[i].type))
-            return false;
+        if (auto order = a.fields[i].name <=> b.fields[i].name; order != 0) return order;
+        if (auto order = a.fields[i].offset <=> b.fields[i].offset; order != 0) return order;
+        if (auto order = compare_layout(*a.fields[i].type, *b.fields[i].type); order != 0) return order;
     }
-    return true;
+    return std::strong_ordering::equal;
 }
+[[nodiscard]] constexpr bool same_layout(const DataLayout &a, const DataLayout &b) { return compare_layout(a, b) == 0; }
 
 } // namespace runes
 

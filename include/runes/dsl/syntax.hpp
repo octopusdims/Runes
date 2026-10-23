@@ -10,7 +10,6 @@
 #include <runes/dsl/dispatch.hpp>
 #include <runes/math.hpp>
 #include <runes/dsl/operators.hpp>
-#include <runes/dsl/buffer.hpp>
 #include <runes/dsl/texture.hpp>
 #include <runes/compute/shared.hpp>
 #include <runes/dsl/stmt.hpp>
@@ -54,6 +53,7 @@ using dsl::UInt3;
 using dsl::UInt4;
 using dsl::Uniform;
 using dsl::def;
+using dsl::field;
 using dsl::load;
 using dsl::store;
 using dsl::cast;

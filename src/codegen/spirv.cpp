@@ -1,3 +1,4 @@
+#include <runes/ir/aggregate.hpp>
 #include "spirv_generator.hpp"
 #include <spirv-tools/libspirv.hpp>
 
@@ -5,6 +6,8 @@ namespace runes::codegen {
 
 std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function, const SpirvOptions &options) {
     if (auto valid = ir::validate(function); !valid) return std::unexpected(valid.error());
+    if (ir::has_aggregate_values(function))
+        return compile_spirv(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
     SpirvArtifact artifact;
     try {
         artifact = spirv::Generator{function, options}.generate();

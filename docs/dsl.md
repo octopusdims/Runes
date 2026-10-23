@@ -52,46 +52,36 @@ resource bindings separately from its executable IR.
 
 ## Named records
 
-Include `runes/dsl/record.hpp`, or use the main DSL header. Define ordinary C++
-data and register its members once at global namespace scope. Qualify a type
-that belongs to another namespace. Members can be DSL primitive scalars, vectors,
-matrices, or previously registered records; registration supports 1 to 32 fields.
-The names `load`, `store`, `fields_tuple`, `value_type`, `Value`, `Var`, and the
-`runes_record_` prefix are reserved for the generated interface.
+Include `<runes/struct.hpp>` for Runtime-free data descriptions and the DSL
+header for recording. Register ordinary C++ data once with `RUNES_STRUCT`.
+Named `Value<T>` fields are immutable snapshots; named `Var<T>` fields are
+mutable positions with explicit `load()` and `store()`. Nested records and
+fixed arrays use the same mechanism. Default construction preserves host
+member defaults, while whole construction accepts a host object or one value
+per registered field.
 
 ```cpp
 struct EvaluationData { runes::float3 f{}; float pdf{}; };
-RUNES_RECORD(EvaluationData, f, pdf);
+RUNES_STRUCT(EvaluationData, f, pdf);
 
 Callable<EvaluationData(EvaluationData, float)> scale =
     [](Value<EvaluationData> value, Float weight) {
         return Value<EvaluationData>{value.f * weight, value.pdf};
     };
 Kernel1D kernel = [scale](BufferWrite<float> output) {
-    Var<EvaluationData> result{EvaluationData{}};
-    const auto snapshot = result.load();
-    result.store(scale(snapshot, def(0.5f)));
+    Var<EvaluationData> result;
+    result.store(scale(result.load(), def(0.5f)));
     output.write(0u, result.pdf.load());
 };
 ```
 
-`Value<Record>` has immutable named value fields. `Var<Record>` has named
-positions; `load()` snapshots every field, including nested records, before
-returning. A whole `store()` accepts a value, host data, or another position.
-Position input is completely snapshotted before any destination field is written,
-so exchanging fields through a value does not observe intermediate writes.
-Individual mutable fields use the same explicit `load()`/`store()` boundary as
-primitive positions. Value and position constructors can initialize a leading
-member sequence in registration order; omitted members use the host record
-defaults, including nested records. A fully supplied sequence also supports
-records without a default constructor.
-
-Callables accept and return records by value, and `dispatch` can return a record
-with the same default rules as primitive values. Anonymous `Struct` and named
-records share recursive flattening, including nested records. `Ray` and `Hit`
-use named records; use their fields instead of positional `get<N>()` bridges.
-These are local values and call arguments. Registration does not provide a
-structured device-buffer ABI, and `Buffer<Record>` remains unsupported.
+Whole assignment reads all source fields before writing the destination.
+Callable mutable arguments use explicit `Var<T>&`; by-value arguments and
+returns, `return_`, anonymous `Struct<T...>`, Ray/Hit and `dispatch` share the
+aggregate ABI. Unknown dispatch tags always execute the fallback.
+`field<&T::member>(value)` accesses names that overlap a handle operation.
+See [registered structures](structs.md) for the complete value contract and
+this checkpoint's resource-storage boundary.
 
 Immutable local definitions are explicit in IR and in semantic/cache identity.
 Each declaration fixes its snapshot at that execution point; a declaration in a

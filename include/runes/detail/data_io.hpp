@@ -14,15 +14,10 @@ namespace runes::detail {
 template <DataType T> inline constexpr std::size_t storage_stride = DslPrimitive<T> ? sizeof(T) : data_layout<T>().size;
 
 template <DataType T, typename F> void visit_data_words(const T &value, std::size_t offset, F &&visit) {
-    if constexpr (RegisteredStruct<T>) {
-        std::size_t index = 0;
-        for_each_member<T>([&](auto member) {
-            visit_data_words(value.*member.pointer, offset + data_layout<T>().fields[index++].offset, visit);
+    if constexpr (AggregateType<T>) {
+        for_each_field(value, [&](std::size_t index, const auto &field) {
+            visit_data_words(field, offset + data_layout<T>().member_offset(index), visit);
         });
-    } else if constexpr (fixed_array<T>::value) {
-        using E = typename fixed_array<T>::element_type;
-        for (std::size_t i = 0; i < fixed_array<T>::size; ++i)
-            visit_data_words(value[i], offset + i * data_layout<E>().size, visit);
     } else if constexpr (is_vec_v<T>) {
         for (std::size_t i = 0; i < is_vec<T>::size; ++i) visit_data_words(value[i], offset + i * 4, visit);
     } else if constexpr (is_float_matrix_v<T>) {
@@ -36,16 +31,11 @@ template <DataType T, typename F> void visit_data_words(const T &value, std::siz
 }
 
 template <DataType T> void unpack_data(T &value, std::span<const std::byte> bytes) {
-    if constexpr (RegisteredStruct<T>) {
-        std::size_t index = 0;
-        for_each_member<T>([&](auto member) {
-            const auto &field = data_layout<T>().fields[index++];
-            unpack_data(value.*member.pointer, bytes.subspan(field.offset, field.type->size));
+    if constexpr (AggregateType<T>) {
+        for_each_field(value, [&](std::size_t index, auto &field) {
+            const auto &layout = data_layout<T>();
+            unpack_data(field, bytes.subspan(layout.member_offset(index), layout.member_type(index).size));
         });
-    } else if constexpr (fixed_array<T>::value) {
-        using E = typename fixed_array<T>::element_type;
-        for (std::size_t i = 0; i < fixed_array<T>::size; ++i)
-            unpack_data(value[i], bytes.subspan(i * data_layout<E>().size, data_layout<E>().size));
     } else if constexpr (is_vec_v<T>) {
         for (std::size_t i = 0; i < is_vec<T>::size; ++i) unpack_data(value[i], bytes.subspan(i * 4, 4));
     } else if constexpr (is_float_matrix_v<T>) {
@@ -99,7 +89,7 @@ template <DataType T> void unpack_storage(std::span<const std::byte> bytes, std:
 
 template <DataType T> [[nodiscard]] std::vector<std::uint32_t> semantic_words(std::span<const T> values) {
     std::vector<std::uint32_t> result;
-    if (values.size() > result.max_size() / data_layout<T>().scalar_count)
+    if (data_layout<T>().scalar_count && values.size() > result.max_size() / data_layout<T>().scalar_count)
         throw std::length_error{"semantic data size exceeds the storage limit"};
     result.reserve(values.size() * data_layout<T>().scalar_count);
     for (const auto &value : values)

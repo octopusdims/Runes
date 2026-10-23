@@ -83,9 +83,10 @@ function(runes_add_dsl_suite suite)
     endif()
 endfunction()
 runes_add_dsl_suite(dsl_value)
+runes_add_dsl_suite(struct_value)
+runes_add_dsl_suite(struct_contract)
 runes_add_dsl_suite(private_array)
 runes_add_dsl_suite(dispatch)
-runes_add_dsl_suite(record)
 runes_add_dsl_suite(tile)
 runes_add_dsl_suite(math)
 if(TARGET Runes::Algorithms)
@@ -396,6 +397,12 @@ function(runes_add_compile_fail_test name source expected)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_compile_fail.cmake)
 endfunction()
 
+runes_add_compile_fail_test(runes.compile_fail.struct_pointer
+    compile_fail/struct_pointer.cpp "RUNES_STRUCT requires")
+runes_add_compile_fail_test(runes.compile_fail.struct_resource
+    compile_fail/struct_resource.cpp "RUNES_STRUCT requires")
+runes_add_compile_fail_test(runes.compile_fail.struct_cast
+    compile_fail/struct_cast.cpp "no matching function")
 runes_add_compile_fail_test(
     runes.compile_fail.write_only_read
     compile_fail/write_only_read.cpp
@@ -417,7 +424,7 @@ runes_add_compile_fail_test(runes.compile_fail.callable_reference_rvalue
 runes_add_compile_fail_test(runes.compile_fail.callable_reference_return
     compile_fail/callable_reference_return.cpp "Callable cannot return a device reference")
 runes_add_compile_fail_test(runes.compile_fail.callable_const_reference
-    compile_fail/callable_const_reference.cpp "Callable references require mutable primitive T& signatures")
+    compile_fail/callable_const_reference.cpp "Callable references require mutable data T& signatures")
 foreach(argument IN ITEMS float bool enum signed_dsl)
     runes_add_compile_fail_test(runes.compile_fail.resource_argument_${argument}
         compile_fail/resource_argument_${argument}.cpp "ResourceIndexArgument")

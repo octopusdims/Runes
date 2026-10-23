@@ -14,10 +14,33 @@ template <typename ByteSink> void encode_semantics(const Function &f, ByteSink &
             value >>= 8u;
         }
     };
+    const auto string = [&](std::string_view value) {
+        integer(static_cast<std::uint64_t>(value.size()));
+        for (const auto c : value) byte(static_cast<std::uint8_t>(c));
+    };
+    const auto layout = [&](auto &&self, const DataLayout &value) -> void {
+        byte(static_cast<std::uint8_t>(value.kind));
+        integer(static_cast<std::uint64_t>(value.size));
+        integer(static_cast<std::uint64_t>(value.alignment));
+        integer(static_cast<std::uint64_t>(value.scalar_count));
+        byte(value.lanes);
+        byte(value.columns);
+        string(value.name);
+        integer(static_cast<std::uint64_t>(value.extent));
+        if (value.kind == DataKind::array) self(self, *value.element);
+        integer(static_cast<std::uint64_t>(value.fields.size()));
+        for (const auto &field : value.fields) {
+            string(field.name);
+            integer(static_cast<std::uint64_t>(field.offset));
+            self(self, *field.type);
+        }
+    };
     const auto type = [&](Type value) {
         byte(static_cast<std::uint8_t>(value.scalar));
         byte(value.lanes);
         byte(value.columns);
+        byte(value.is_aggregate());
+        if (value.aggregate) layout(layout, *value.aggregate);
     };
     integer(static_cast<std::uint64_t>(f.name.size()));
     for (const auto c : f.name) {

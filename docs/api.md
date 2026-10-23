@@ -60,7 +60,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | --- | --- | --- |
 | `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, move-only `Var<T>`, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
-| `runes/dsl/record.hpp` | `RUNES_RECORD`, named `Value<Record>/Var<Record>`, `DslRecord` | [Named local records](dsl.md#named-records) |
+| `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |

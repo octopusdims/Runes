@@ -7,39 +7,58 @@
 #include <runes/dsl/value.hpp>
 
 namespace runes::dsl {
-template <typename T> class Var;
+template <DataType T> class Var;
 namespace detail {
-template <DslPrimitive T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &, ir::NodeId) noexcept;
+template <DataType T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &, ir::NodeId);
+template <DataType T> struct variable_fields {
+    FunctionBuilder &builder;
+    ir::NodeId node;
+    template <auto Member> auto get() const {
+        using Field = std::remove_cvref_t<decltype(std::declval<T>().*Member)>;
+        return adopt_var<Field>(builder, builder.field(node, member_index<T, Member>()));
+    }
+};
+template <DataType T> ir::NodeId default_variable(FunctionBuilder &b, const SourceLocation &where) {
+    if constexpr (AggregateType<T>)
+        return b.local(ir::type_of<T>(), value_literal_node(b, T{}, where), where);
+    else
+        return b.local(ir::type_of<T>(), std::nullopt, where);
 }
+template <DataType T, typename U> ir::NodeId initialized_variable(U &&initial, const SourceLocation &where) {
+    auto value = as_value<T>(std::forward<U>(initial));
+    return value.builder().local(ir::type_of<T>(), value.node(), where);
+}
+} // namespace detail
 // Move-only position handle. Host moves record no IR; values use load/store.
-template <DslPrimitive T> class Var<T> {
+template <DataType T> class Var : public detail::named_fields<T, Var> {
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
     std::weak_ptr<const ir::Function> _context;
-    Var(detail::FunctionBuilder &b, ir::NodeId node) noexcept : _builder{&b}, _node{node}, _context{b.function_ptr()} {}
-    template <DslPrimitive U> friend Var<U> detail::adopt_var(detail::FunctionBuilder &, ir::NodeId) noexcept;
+    Var(detail::FunctionBuilder &b, ir::NodeId node)
+        : detail::named_fields<T, Var>{detail::variable_fields<T>{b, node}}, _builder{&b}, _node{node},
+          _context{b.function_ptr()} {}
+    template <DataType U> friend Var<U> detail::adopt_var(detail::FunctionBuilder &, ir::NodeId);
 
   public:
     using value_type = T;
-    explicit Var(const std::source_location &where = std::source_location::current()) {
-        _builder = &detail::FunctionBuilder::current();
-        _context = _builder->function_ptr();
-        _node = _builder->local(ir::type_of<T>(), std::nullopt, SourceLocation::current(where));
-    }
+    explicit Var(const std::source_location &where = std::source_location::current())
+        : Var{detail::FunctionBuilder::current(),
+              detail::default_variable<T>(detail::FunctionBuilder::current(), SourceLocation::current(where))} {}
     Var(const Var &) = delete;
     Var &operator=(const Var &) = delete;
     Var(Var &&v) noexcept
-        : _builder{std::exchange(v._builder, nullptr)}, _node{std::exchange(v._node, ir::invalid_node)},
+        : detail::named_fields<T, Var>{static_cast<detail::named_fields<T, Var> &&>(v)},
+          _builder{std::exchange(v._builder, nullptr)}, _node{std::exchange(v._node, ir::invalid_node)},
           _context{std::move(v._context)} {}
     Var &operator=(Var &&) = delete;
     template <typename U>
-        requires(detail::is_value_v<U> || (!detail::is_dsl_value_v<U> && std::convertible_to<U, T>))
-    Var(U &&initial, const std::source_location &where = std::source_location::current()) {
-        auto value = detail::as_value<T>(std::forward<U>(initial));
-        _builder = &value.builder();
-        _context = _builder->function_ptr();
-        _node = _builder->local(ir::type_of<T>(), value.node(), SourceLocation::current(where));
-    }
+        requires(detail::field_initializable<T, U>())
+    Var(U &&initial, const std::source_location &where = std::source_location::current())
+        : Var{detail::FunctionBuilder::current(),
+              detail::initialized_variable<T>(std::forward<U>(initial), SourceLocation::current(where))} {}
+    template <typename... U>
+        requires(detail::aggregate_initializable<T, U...>())
+    explicit Var(U &&...fields) : Var{Value<T>{std::forward<U>(fields)...}} {}
     [[nodiscard]] detail::FunctionBuilder &builder() const {
         auto *current = detail::FunctionBuilder::try_current();
         const auto context = _context.lock();
@@ -59,19 +78,31 @@ template <DslPrimitive T> class Var<T> {
         return detail::materialize<T>(builder(), _node, SourceLocation::current(where));
     }
     template <typename U>
-        requires(detail::is_value_v<U> || (!detail::is_dsl_value_v<U> && std::convertible_to<U, T>))
+        requires(detail::field_initializable<T, U>())
     void store(U &&v, const std::source_location &where = std::source_location::current()) {
         auto value = detail::as_value<T>(std::forward<U>(v));
         auto &b = builder();
         b.assign(_node, value.node(), SourceLocation::current(where));
     }
+    [[nodiscard]] auto operator[](std::size_t index) const
+        requires(runes::detail::fixed_array<T>::value)
+    {
+        using Element = typename runes::detail::fixed_array<T>::element_type;
+        auto &b = builder();
+        return detail::adopt_var<Element>(b, b.field(_node, index));
+    }
 };
-namespace detail {
-template <DslPrimitive T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &b, ir::NodeId node) noexcept {
-    return Var<T>{b, node};
+
+template <auto Member, RegisteredStruct T> [[nodiscard]] auto field(const Var<T> &value) {
+    using Field = std::remove_cvref_t<decltype(std::declval<T>().*Member)>;
+    auto &builder = value.builder();
+    return detail::adopt_var<Field>(builder, builder.field(value.node(), member_index<T, Member>()));
 }
-template <DslPrimitive T> struct is_var<Var<T>> : std::true_type {};
-template <DslPrimitive T> struct dsl_value_type<Var<T>> {
+
+namespace detail {
+template <DataType T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &b, ir::NodeId node) { return Var<T>{b, node}; }
+template <DataType T> struct is_var<Var<T>> : std::true_type {};
+template <DataType T> struct dsl_value_type<Var<T>> {
     using type = T;
 };
 template <typename L, typename R, bool LeftIsValue = is_value_v<L>> struct binary_value;
@@ -84,6 +115,7 @@ template <typename L, typename R> struct binary_value<L, R, false> {
 template <typename L, typename R> using binary_value_t = typename binary_value<L, R>::type;
 template <typename L, typename R>
 concept BinaryOperands = (is_value_v<L> || is_value_v<R>) && requires { typename binary_value_t<L, R>; } &&
+                         DslPrimitive<binary_value_t<L, R>> &&
                          (is_value_v<L> || (!is_dsl_value_v<L> && std::convertible_to<L, binary_value_t<L, R>>)) &&
                          (is_value_v<R> || (!is_dsl_value_v<R> && std::convertible_to<R, binary_value_t<L, R>>));
 template <typename L, typename R>
@@ -114,11 +146,11 @@ Var(U) -> Var<std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std:
 template <typename U>
     requires detail::is_value_v<U>
 Var(U) -> Var<detail::dsl_value_type_t<U>>;
-template <DslPrimitive T>
+template <DataType T>
 [[nodiscard]] Value<T> load(const Var<T> &v, const std::source_location &where = std::source_location::current()) {
     return v.load(where);
 }
-template <DslPrimitive T, typename U>
+template <DataType T, typename U>
 void store(Var<T> &v, U &&value, const std::source_location &where = std::source_location::current()) {
     v.store(std::forward<U>(value), where);
 }
@@ -129,8 +161,7 @@ template <typename U>
         return std::remove_cvref_t<U>{std::forward<U>(v)};
     } else {
         using T = std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std::int32_t, std::remove_cvref_t<U>>;
-        if constexpr (DslRecord<T>) return Value<T>{std::forward<U>(v)};
-        else return detail::literal_value<T>(static_cast<T>(std::forward<U>(v)));
+        return detail::literal_value<T>(std::forward<U>(v));
     }
 }
 using Bool = Value<bool>;

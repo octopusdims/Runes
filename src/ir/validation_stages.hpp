@@ -2,6 +2,7 @@
 
 #include <runes/ir.hpp>
 #include <span>
+#include <limits>
 
 namespace runes::ir {
 struct RecordedFunction;
@@ -9,14 +10,32 @@ struct RecordedFunction;
 
 namespace runes::ir::validation {
 
+[[nodiscard]] bool valid_layout(const DataLayout &layout, unsigned depth = 0) noexcept;
+
 [[nodiscard]] constexpr bool valid_value_type(Type type) noexcept {
-    if (type.is_void() || type.lanes == 0u || type.lanes > 4u || type.columns == 0u || type.columns > 4u) {
+    if (type.is_aggregate()) {
+        return type.scalar == ScalarKind::void_ && type.lanes == 1 && type.columns == 1 &&
+               type.aggregate->is_aggregate() && type.aggregate->size > 0 &&
+               type.aggregate->size <= std::numeric_limits<std::uint32_t>::max() && valid_layout(*type.aggregate);
+    }
+    if (type.is_void() || type.scalar > ScalarKind::f32 || type.lanes == 0u || type.lanes > 4u || type.columns == 0u ||
+        type.columns > 4u) {
         return false;
     }
     if (type.columns == 1u) {
         return true;
     }
     return type.scalar == ScalarKind::f32 && type.lanes == type.columns && type.lanes >= 2u;
+}
+
+[[nodiscard]] inline bool local_reference(const Function &f, NodeId id) {
+    for (std::size_t depth = 0; id < f.nodes.size() && depth < f.nodes.size(); ++depth) {
+        const auto &node = f.node(id);
+        if (node.kind == NodeKind::local) return !node.immutable;
+        if (node.kind != NodeKind::aggregate_extract) return false;
+        id = node.operands[0];
+    }
+    return false;
 }
 
 [[nodiscard]] constexpr bool is_scalar(Type type, ScalarKind scalar) noexcept {

@@ -14,7 +14,8 @@ namespace runes::ir::validation {
         const auto &parameter = f.parameters[i];
         const auto opaque =
             parameter.kind == ParameterKind::sampler || parameter.kind == ParameterKind::acceleration_structure;
-        if ((opaque && !parameter.element_type.is_void()) || (!opaque && !valid_value_type(parameter.element_type))) {
+        if ((opaque && !parameter.element_type.is_void()) ||
+            (!opaque && (parameter.element_type.is_aggregate() || !valid_value_type(parameter.element_type)))) {
             return std::unexpected(
                 Error{.code = ErrorCode::type_mismatch, .message = "resource parameter has an invalid element type"});
         }
@@ -42,13 +43,15 @@ namespace runes::ir::validation {
         }
     }
     for (const auto &allocation : f.private_allocations) {
-        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
+        if (allocation.count == 0u || allocation.element_type.is_aggregate() ||
+            !valid_value_type(allocation.element_type)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                          .message = "private arrays require a type and positive size"});
         }
     }
     for (const auto &allocation : f.shared_allocations) {
-        if (allocation.count == 0u || !valid_value_type(allocation.element_type)) {
+        if (allocation.count == 0u || allocation.element_type.is_aggregate() ||
+            !valid_value_type(allocation.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_program, .message = "shared arrays require a type and positive size"});
         }

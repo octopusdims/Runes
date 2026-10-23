@@ -37,6 +37,8 @@ endfunction()
 
 add_library(runes_core
     src/ir/ir.cpp
+    src/ir/type.cpp
+    src/ir/aggregate.cpp
     src/ir/validation.cpp
     src/ir/validation_resources.cpp src/ir/validation_types.cpp
     src/ir/validation_control_flow.cpp src/ir/validation_uniformity.cpp
@@ -47,6 +49,9 @@ add_library(runes_core
     src/dsl/builder.cpp)
 add_library(Runes::Core ALIAS runes_core)
 target_compile_features(runes_core PUBLIC cxx_std_23)
+if(MSVC)
+    target_compile_options(runes_core PUBLIC /Zc:preprocessor)
+endif()
 target_include_directories(runes_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

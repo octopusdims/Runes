@@ -14,14 +14,20 @@
 using namespace runes;
 namespace {
 void check(bool condition, const char *message) {
-    if (!condition) { throw std::runtime_error{message}; }
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
 }
-template<typename T> T require(std::expected<T, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
     return std::move(*value);
 }
 void require(std::expected<void, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
 }
 std::size_t count_occurrences(std::string_view source, std::string_view needle) {
     std::size_t count = 0, position = 0;
@@ -31,8 +37,10 @@ std::size_t count_occurrences(std::string_view source, std::string_view needle) 
     }
     return count;
 }
-template<typename M> concept TraceMask = requires(AccelRef accel, Ray ray, M mask) {
-    accel.trace_closest(ray, mask); accel.occluded(ray, mask);
+template <typename M>
+concept TraceMask = requires(AccelRef accel, Ray ray, M mask) {
+    accel.trace_closest(ray, mask);
+    accel.occluded(ray, mask);
 };
 enum class Mask : unsigned { all = 255 };
 static_assert(TraceMask<unsigned> && TraceMask<UInt> && !TraceMask<float> && !TraceMask<Bool> && !TraceMask<Mask>);
@@ -49,22 +57,27 @@ void contracts() {
     check(!kernel.build_error(), "ray trace recording failed");
     const auto &f = kernel.ir_function();
     const auto trace = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &node) {
-        return node.kind == ir::NodeKind::trace_closest;
-    })->id;
+                           return node.kind == ir::NodeKind::trace_closest;
+                       })->id;
     const auto projection = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &node) {
-        return node.kind == ir::NodeKind::trace_result;
-    })->id;
+                                return node.kind == ir::NodeKind::trace_result;
+                            })->id;
     const auto any = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &node) {
-        return node.kind == ir::NodeKind::trace_occluded;
-    })->id;
+                         return node.kind == ir::NodeKind::trace_occluded;
+                     })->id;
     const auto &statements = f.block(f.entry_block).statements;
-    const auto anchor = std::find_if(statements.begin(), statements.end(), [&](const auto &statement) {
-        return statement.kind == ir::StatementKind::expression && statement.operands[0] == trace;
-    }) - statements.begin();
-    check(!f.node(trace).location.file.empty() && !f.node(projection).location.file.empty(), "trace has no source location");
+    const auto anchor =
+        std::find_if(statements.begin(), statements.end(),
+                     [&](const auto &statement) {
+                         return statement.kind == ir::StatementKind::expression && statement.operands[0] == trace;
+                     }) -
+        statements.begin();
+    check(!f.node(trace).location.file.empty() && !f.node(projection).location.file.empty(),
+          "trace has no source location");
     check(ir::dump(f).find("accel<void,read>") != std::string::npos &&
-          ir::dump(f).find("trace_closest") != std::string::npos &&
-          ir::dump(f).find("[field=distance]") != std::string::npos, "ray IR dump is incomplete");
+              ir::dump(f).find("trace_closest") != std::string::npos &&
+              ir::dump(f).find("[field=distance]") != std::string::npos,
+          "ray IR dump is incomplete");
     auto different = f;
     for (auto &node : different.nodes) {
         if (node.kind == ir::NodeKind::trace_result &&
@@ -104,17 +117,19 @@ void contracts() {
     check(!ir::validate(invalid), "trace field accepted a wrong result type");
     invalid = f;
     const auto cyclic_origin = static_cast<ir::NodeId>(invalid.nodes.size());
-    invalid.nodes.push_back(ir::Node{.id = cyclic_origin, .kind = ir::NodeKind::construct,
-        .type = ir::type_of<float4>(), .operands = {projection, projection, projection, projection},
-        .immediate = {4u}});
+    invalid.nodes.push_back(ir::Node{.id = cyclic_origin,
+                                     .kind = ir::NodeKind::construct,
+                                     .type = ir::type_of<float4>(),
+                                     .operands = {projection, projection, projection, projection},
+                                     .immediate = {4u}});
     invalid.node(trace).operands[0] = cyclic_origin;
     check(!ir::validate(invalid), "cyclic trace result graph accepted");
     invalid = f;
     invalid.block(f.entry_block).statements.erase(invalid.block(f.entry_block).statements.begin() + anchor);
     check(!ir::validate(invalid), "trace result used without an execution anchor");
     invalid = f;
-    invalid.block(f.entry_block).statements.insert(invalid.block(f.entry_block).statements.begin() + anchor,
-                                                 statements[anchor]);
+    invalid.block(f.entry_block)
+        .statements.insert(invalid.block(f.entry_block).statements.begin() + anchor, statements[anchor]);
     check(!ir::validate(invalid), "trace accepted multiple execution anchors");
     invalid = f;
     std::swap(invalid.block(f.entry_block).statements[0], invalid.block(f.entry_block).statements[anchor]);
@@ -122,8 +137,8 @@ void contracts() {
     auto recorded = kernel.recorded_ir();
     auto recorded_body = std::make_shared<ir::Function>(*recorded.body);
     auto &recorded_statements = recorded_body->block(recorded_body->entry_block).statements;
-    const auto recorded_anchor = std::find_if(recorded_statements.begin(), recorded_statements.end(),
-        [&](const auto &statement) {
+    const auto recorded_anchor =
+        std::find_if(recorded_statements.begin(), recorded_statements.end(), [&](const auto &statement) {
             return statement.kind == ir::StatementKind::expression &&
                    recorded_body->node(statement.operands[0]).kind == ir::NodeKind::trace_closest;
         });
@@ -132,58 +147,70 @@ void contracts() {
     check(!ir::validate_recorded(recorded), "recorded graph accepted an unanchored trace");
     const auto msl = require(codegen::compile_msl(f));
     check(msl.bindings.parameters[0].kind == ir::ParameterKind::acceleration_structure &&
-          msl.bindings.parameters[0].slot == 0u && msl.bindings.parameters[1].slot == 1u &&
-          msl.bindings.metadata_buffer_slot == 2u, "MSL acceleration structure buffer binding is incorrect");
+              msl.bindings.parameters[0].slot == 0u && msl.bindings.parameters[1].slot == 1u &&
+              msl.bindings.metadata_buffer_slot == 2u,
+          "MSL acceleration structure buffer binding is incorrect");
     check(msl.source.find("instance_acceleration_structure arg0 [[buffer(0)]]") != std::string::npos &&
-          msl.source.find("intersection_query<instancing, triangle_data>") != std::string::npos &&
-          msl.source.find("get_committed_instance_id()") != std::string::npos &&
-          msl.source.find("get_committed_triangle_barycentric_coord()") != std::string::npos,
+              msl.source.find("intersection_query<instancing, triangle_data>") != std::string::npos &&
+              msl.source.find("get_committed_instance_id()") != std::string::npos &&
+              msl.source.find("get_committed_triangle_barycentric_coord()") != std::string::npos,
           "MSL trace lowering is incomplete");
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&
-          count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
+              count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
           "MSL trace result projection executes a second query");
     check(msl.source.find("mask & 0xffu") != std::string::npos &&
-          msl.source.find("accept_any_intersection(false)") != std::string::npos &&
-          msl.source.find("accept_any_intersection(true)") != std::string::npos,
+              msl.source.find("accept_any_intersection(false)") != std::string::npos &&
+              msl.source.find("accept_any_intersection(true)") != std::string::npos,
           "MSL ray mask or first-hit policy is missing");
     const auto result_name = "runes_trace" + std::to_string(trace);
     const auto result_declaration = msl.source.find("RunesTraceResult " + result_name + ";");
     const auto result_assignment = msl.source.find(result_name + " = runes_trace_closest(");
     check(result_declaration != std::string::npos && result_declaration < result_assignment &&
-          msl.source.find("void runes_expr") == std::string::npos,
+              msl.source.find("void runes_expr") == std::string::npos,
           "MSL ray results are not valid hoisted numeric snapshots");
     auto cpu = interpreter::create_device();
     const auto compiled = cpu.compile(kernel);
-    check(!compiled && compiled.error().code == ErrorCode::unsupported && compiled.error().node_id == trace,
+    // Preparation compacts nodes independently of the generic inspection IR.
+    // The diagnostic must identify the same source trace, not reuse its old ID.
+    check(!compiled && compiled.error().code == ErrorCode::unsupported &&
+              compiled.error().node_id != ir::invalid_node &&
+              compiled.error().location.file == f.node(trace).location.file &&
+              compiled.error().location.line == f.node(trace).location.line &&
+              compiled.error().location.column == f.node(trace).location.column,
           "interpreter silently accepted hardware ray tracing");
 #ifdef RUNES_TEST_SPIRV
     const auto spv = require(codegen::compile_spirv(f));
     check(spv.parameters[0].kind == codegen::SpirvResourceKind::acceleration_structure,
           "SPIR-V acceleration structure descriptor missing");
     check(spv.assembly.find("OpCapability RayQueryKHR") != std::string::npos &&
-          spv.assembly.find("OpRayQueryGetIntersectionInstanceIdKHR") != std::string::npos &&
-          spv.assembly.find("OpRayQueryGetIntersectionBarycentricsKHR") != std::string::npos,
+              spv.assembly.find("OpRayQueryGetIntersectionInstanceIdKHR") != std::string::npos &&
+              spv.assembly.find("OpRayQueryGetIntersectionBarycentricsKHR") != std::string::npos,
           "SPIR-V trace lowering is incomplete");
     std::size_t count = 0, pos = 0;
-    while ((pos = spv.assembly.find("OpRayQueryInitializeKHR", pos)) != std::string::npos) { ++count; ++pos; }
+    while ((pos = spv.assembly.find("OpRayQueryInitializeKHR", pos)) != std::string::npos) {
+        ++count;
+        ++pos;
+    }
     check(count == 2, "trace result projection executes a second query");
 #endif
     // Unreferenced nodes retain the global type/resource contract, while
     // unreachable statements deliberately need not have validated operands.
     auto unreferenced = f;
-    for (auto &block : unreferenced.blocks) { block.statements.clear(); }
+    for (auto &block : unreferenced.blocks) {
+        block.statements.clear();
+    }
     require(ir::validate(unreferenced));
     const auto unused_msl = require(codegen::compile_msl(unreferenced));
     check(unused_msl.source.find("intersection_query") == std::string::npos &&
-          unused_msl.source.find("RunesTraceResult") == std::string::npos,
+              unused_msl.source.find("RunesTraceResult") == std::string::npos,
           "unreferenced trace introduced MSL traversal or result storage");
 #ifdef RUNES_TEST_SPIRV
     const auto unused_spv = require(codegen::compile_spirv(unreferenced));
     check(unused_spv.assembly.find("OpRayQueryInitializeKHR") == std::string::npos,
           "unreferenced trace executed without a statement anchor");
 #endif
-    unreferenced.parameters[0] = ir::Parameter{.kind = ir::ParameterKind::buffer,
-        .element_type = ir::type_of<float>(), .access = ir::Access::read};
+    unreferenced.parameters[0] = ir::Parameter{
+        .kind = ir::ParameterKind::buffer, .element_type = ir::type_of<float>(), .access = ir::Access::read};
     check(!ir::validate(unreferenced) && !codegen::compile_msl(unreferenced),
           "unreferenced trace accepted a missing acceleration structure resource");
 #ifdef RUNES_TEST_SPIRV
@@ -195,11 +222,11 @@ void contracts() {
     unreachable.blocks.push_back(ir::Block{
         .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
         .statements = {ir::Statement{.kind = ir::StatementKind::expression,
-            .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
+                                     .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
     require(ir::validate(unreachable));
     const auto unreachable_msl = require(codegen::compile_msl(unreachable));
     check(unreachable_msl.source.find("metal_raytracing") == std::string::npos &&
-          unreachable_msl.source.find("RunesTraceResult") == std::string::npos,
+              unreachable_msl.source.find("RunesTraceResult") == std::string::npos,
           "unreachable statement introduced MSL ray query storage or capabilities");
 #ifdef RUNES_TEST_SPIRV
     const auto unreachable_spv = require(codegen::compile_spirv(unreachable));
@@ -229,14 +256,15 @@ void callables_and_scopes() {
         });
         out.write(3u, saved.t);
     };
-    if (kernel.build_error()) { throw std::runtime_error{kernel.build_error()->describe()}; }
+    if (kernel.build_error()) {
+        throw std::runtime_error{kernel.build_error()->describe()};
+    }
     require(ir::validate(kernel.ir_function()));
     const auto msl = require(codegen::compile_msl(kernel.ir_function()));
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 2u,
           "MSL Callable expansion repeated a closest query for a result projection");
     const auto loop = msl.source.find("    for (");
-    check(loop != std::string::npos &&
-          msl.source.rfind("    RunesTraceResult runes_trace") < loop,
+    check(loop != std::string::npos && msl.source.rfind("    RunesTraceResult runes_trace") < loop,
           "MSL loop query result declaration was not hoisted");
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(kernel.ir_function()));
@@ -260,7 +288,7 @@ void capture_contracts() {
     state->owner = device.implementation();
     state->device_id = device.id();
     const detail::ResourceBinding binding{.kind = ir::ParameterKind::acceleration_structure,
-                                           .acceleration_structure = state};
+                                          .acceleration_structure = state};
     const detail::CapturedAccel accel{binding};
     Callable<Hit(Ray)> closest = [accel](Ray value) { return accel->trace_closest(value); };
     check(!closest.build_error(), "acceleration capture in Callable failed");
@@ -270,7 +298,7 @@ void capture_contracts() {
     };
     check(!kernel.build_error() && kernel.captures().size() == 1u, "acceleration capture did not deduplicate");
     check(kernel.captures()[0].parameter_index == 1u &&
-          kernel.ir_function().parameters[1].kind == ir::ParameterKind::acceleration_structure,
+              kernel.ir_function().parameters[1].kind == ir::ParameterKind::acceleration_structure,
           "captured acceleration parameter remapping failed");
     const auto msl = require(codegen::compile_msl(kernel.ir_function()));
     check(msl.source.find("instance_acceleration_structure arg1 [[buffer(1)]]") != std::string::npos,
@@ -298,14 +326,15 @@ void argument_buffer_acceleration() {
     auto function = kernel.ir_function();
     for (unsigned i = 2u; i < 32u; ++i) {
         function.parameters.push_back({.name = "arg" + std::to_string(i),
-            .kind = ir::ParameterKind::uniform, .element_type = ir::type_of<float>()});
+                                       .kind = ir::ParameterKind::uniform,
+                                       .element_type = ir::type_of<float>()});
     }
     const auto msl = require(codegen::compile_msl(function));
     check(msl.bindings.uses_argument_buffer && msl.bindings.metadata_buffer_slot == 1u &&
-          msl.source.find("instance_acceleration_structure arg0 [[id(0)]]") != std::string::npos,
+              msl.source.find("instance_acceleration_structure arg0 [[id(0)]]") != std::string::npos,
           "high-resource ray kernel did not place its acceleration structure in the argument buffer");
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&
-          count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
+              count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
           "argument-buffer lowering duplicated or omitted a ray query");
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(function));
@@ -314,6 +343,14 @@ void argument_buffer_acceleration() {
 } // namespace
 
 int main() {
-    try { contracts(); callables_and_scopes(); capture_contracts(); argument_buffer_acceleration(); return 0; }
-    catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+    try {
+        contracts();
+        callables_and_scopes();
+        capture_contracts();
+        argument_buffer_acceleration();
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

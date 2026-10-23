@@ -1,5 +1,5 @@
 #include "backend_device.hpp"
-#include <runes/dsl/record.hpp>
+#include <runes/struct.hpp>
 #include <array>
 #include <bit>
 #include <iostream>
@@ -9,31 +9,56 @@
 using namespace runes;
 using namespace runes::dsl;
 
-struct PairData { float x{}, y{}; };
-RUNES_RECORD(PairData, x, y);
-struct EvaluationData { float3 f{}; float pdf{}; };
-RUNES_RECORD(EvaluationData, f, pdf);
-struct EventData { EvaluationData evaluation; float2x2 frame{}; unsigned seed{}; };
-RUNES_RECORD(EventData, evaluation, frame, seed);
-struct SingleData { float value{3.f}; };
-RUNES_RECORD(SingleData, value);
-struct IndexData { unsigned indices{}; float from_value{}; unsigned Fields{}; };
-RUNES_RECORD(IndexData, indices, from_value, Fields);
+struct PairData {
+    float x{}, y{};
+};
+RUNES_STRUCT(PairData, x, y);
+struct EvaluationData {
+    float3 f{};
+    float pdf{};
+};
+RUNES_STRUCT(EvaluationData, f, pdf);
+struct EventData {
+    EvaluationData evaluation;
+    float2x2 frame{};
+    unsigned seed{};
+};
+RUNES_STRUCT(EventData, evaluation, frame, seed);
+struct SingleData {
+    float value{3.f};
+};
+RUNES_STRUCT(SingleData, value);
+struct IndexData {
+    unsigned indices{};
+    float from_value{};
+    unsigned Fields{};
+};
+RUNES_STRUCT(IndexData, indices, from_value, Fields);
 
-struct DefaultData { float first{2.f}; PairData pair{7.f, 11.f}; unsigned tail{13u}; };
-RUNES_RECORD(DefaultData, first, pair, tail);
-struct RequiredData { float x; unsigned tag; RequiredData() = delete; };
-RUNES_RECORD(RequiredData, x, tag);
+struct DefaultData {
+    float first{2.f};
+    PairData pair{7.f, 11.f};
+    unsigned tail{13u};
+};
+RUNES_STRUCT(DefaultData, first, pair, tail);
+struct RequiredData {
+    float x;
+    unsigned tag;
+    RequiredData() = delete;
+};
+RUNES_STRUCT(RequiredData, x, tag);
 
-struct WideData { unsigned f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31; };
-RUNES_RECORD(WideData, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31);
-static_assert(std::tuple_size_v<decltype(runes::dsl::detail::record_traits<WideData>::members)> == 32);
-static_assert(runes::dsl::detail::record_traits<WideData>::names[0] == "f0");
-static_assert(runes::dsl::detail::record_traits<WideData>::names[31] == "f31");
+struct WideData {
+    unsigned f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22,
+        f23, f24, f25, f26, f27, f28, f29, f30, f31;
+};
+RUNES_STRUCT(WideData, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20,
+             f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31);
+static_assert(std::tuple_size_v<decltype(runes::struct_traits<WideData>::members)> == 32);
+static_assert(std::get<0>(runes::struct_traits<WideData>::members).name == "f0");
+static_assert(std::get<31>(runes::struct_traits<WideData>::members).name == "f31");
 static_assert(std::same_as<decltype(std::declval<Value<WideData>>().f31), Value<unsigned>>);
 
-template <typename T> concept BufferElement = requires { typename Buffer<T>; };
-static_assert(!BufferElement<PairData>);
 static_assert(std::is_copy_constructible_v<Value<PairData>> && !std::is_copy_assignable_v<Value<PairData>>);
 static_assert(std::is_move_constructible_v<Var<EventData>> && !std::is_copy_constructible_v<Var<EventData>>);
 
@@ -52,14 +77,14 @@ void contracts() {
     Callable<EventData(EventData)> identity = [](Value<EventData> value) { return value; };
     check(!identity.build_error(), "nested record callable failed recording");
     const auto &graph = identity.recorded_ir();
-    check(graph.formals.size() == 4 && graph.return_types ==
-              std::vector<ir::Type>{ir::type_of<float3>(), ir::type_of<float>(), ir::type_of<float2x2>(),
-                                    ir::type_of<unsigned>()},
+    check(graph.formals.size() == 1 && graph.formals[0].type == ir::type_of<EventData>() &&
+              graph.return_types == std::vector<ir::Type>{ir::type_of<EventData>()},
           "record layout lost a nested field, vector or matrix");
     Callable<Struct<EventData, float>(EventData)> anonymous = [](Value<EventData> value) {
         return make_struct(value, value.evaluation.pdf);
     };
-    check(!anonymous.build_error() && anonymous.recorded_ir().return_types.size() == 5,
+    check(!anonymous.build_error() && anonymous.recorded_ir().return_types ==
+                                          std::vector<ir::Type>{ir::type_of<std::tuple<EventData, float>>()},
           "anonymous and named records do not share their flattened layout");
     std::optional<Value<PairData>> escaped;
     Kernel1D owner = [&] { escaped.emplace(1.f, 2.f); };
@@ -84,8 +109,8 @@ void definition_identity() {
     };
     check(!kernel.build_error(), "definition fixture did not record");
     auto function = kernel.ir_function();
-    const auto found = std::find_if(function.nodes.begin(), function.nodes.end(),
-                                    [](const auto &node) { return node.immutable; });
+    const auto found =
+        std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) { return node.immutable; });
     check(found != function.nodes.end() && found->kind == ir::NodeKind::local,
           "Value snapshot lost its explicit definition identity");
     const auto identity = ir::stable_hash(function);
@@ -98,27 +123,29 @@ void definition_identity() {
           "definition identity was omitted from semantic or cache identity");
     const auto prepared = require(ir::prepare_function(std::make_shared<const ir::Function>(function)));
     check(std::any_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
-                       [](const auto &node) { return node.immutable; }),
+                      [](const auto &node) { return node.immutable; }),
           "copy or compaction erased a live definition identity");
     auto forged = function;
     forged.blocks[forged.entry_block].statements.push_back(
         {.kind = ir::StatementKind::assign_local, .operands = {found->id, found->id}});
     check(!ir::validate(forged), "raw IR assigned an immutable definition");
     auto uninitialized = function;
-    for (auto &block : uninitialized.blocks) for (auto &statement : block.statements)
-        if (statement.kind == ir::StatementKind::declare_local && statement.operands[0] == found->id)
-            statement.operands[1] = ir::invalid_node;
+    for (auto &block : uninitialized.blocks)
+        for (auto &statement : block.statements)
+            if (statement.kind == ir::StatementKind::declare_local && statement.operands[0] == found->id)
+                statement.operands[1] = ir::invalid_node;
     check(!ir::validate(uninitialized), "raw IR left an immutable definition uninitialized");
     auto expression_marker = function;
     const auto expression = std::find_if(expression_marker.nodes.begin(), expression_marker.nodes.end(),
-        [](const auto &node) { return node.kind != ir::NodeKind::local; });
+                                         [](const auto &node) { return node.kind != ir::NodeKind::local; });
     check(expression != expression_marker.nodes.end(), "definition fixture has no expression");
     expression->immutable = true;
     check(!ir::validate(expression_marker), "raw IR put definition identity on an expression");
     Kernel1D loop = [] { for_(2u, [](UInt) {}); };
     auto loop_ir = loop.ir_function();
-    for (auto &block : loop_ir.blocks) for (auto &statement : block.statements)
-        if (statement.kind == ir::StatementKind::for_) loop_ir.node(statement.operands[0]).immutable = true;
+    for (auto &block : loop_ir.blocks)
+        for (auto &statement : block.statements)
+            if (statement.kind == ir::StatementKind::for_) loop_ir.node(statement.operands[0]).immutable = true;
     check(!ir::validate(loop_ir), "raw IR used a definition as mutable induction storage");
 
     Kernel1D assigned = [] {
@@ -188,17 +215,19 @@ void calls_and_dispatch(Device &device) {
         const auto lane = dispatch_id().x;
         Var<unsigned> calls{0u};
         const auto input = Value<PairData>{cast<float>(lane) - 1.f, 7.f};
-        const auto result = dispatch(lane, [&] { return swap(input, calls); },
-                                     dispatch_case(1u, [&] { return swap(Value<PairData>{2.f, 5.f}, calls); }));
+        const auto result = dispatch(
+            lane, [&] { return swap(input, calls); },
+            dispatch_case(1u, [&] { return swap(Value<PairData>{2.f, 5.f}, calls); }));
         const std::array<unsigned, 0> tags{};
         const DispatchCandidates empty{tags};
-        const auto fallback = dispatch(lane, empty, [] { return Value<PairData>{11.f, 17.f}; },
-                                       dispatch_case(1u, [] { return Value<PairData>{0.f, 0.f}; }));
-        const auto event = nested(Value<EventData>{Value<EvaluationData>{make_float3(1.f, 2.f, 3.f), 4.f},
-                                                   def(float2x2{}), 9u});
+        const auto fallback = dispatch(
+            lane, empty, [] { return Value<PairData>{11.f, 17.f}; },
+            dispatch_case(1u, [] { return Value<PairData>{0.f, 0.f}; }));
+        const auto event =
+            nested(Value<EventData>{Value<EvaluationData>{make_float3(1.f, 2.f, 3.f), 4.f}, def(float2x2{}), 9u});
         out.write(lane * 2u, make_float4(result.x, result.y, cast<float>(calls.load()), fallback.y));
         out.write(lane * 2u + 1u, make_float4(event.evaluation.pdf, cast<float>(event.seed),
-                                             extract<2>(event.evaluation.f), extract<0>(extract<0>(event.frame))));
+                                              extract<2>(event.evaluation.f), extract<0>(extract<0>(event.frame))));
     };
     for (const bool optimize : {false, true}) {
         auto out = device.create_buffer<float4>(6);
@@ -216,8 +245,8 @@ void calls_and_dispatch(Device &device) {
 }
 void field_initialization(Device &device) {
     Kernel1D kernel = [](BufferWrite<float4> out) {
-        const Value<DefaultData> value{5.f};
-        Var<DefaultData> position{17.f, Value<PairData>{19.f, 23.f}};
+        const Value<DefaultData> value{DefaultData{5.f}};
+        Var<DefaultData> position{DefaultData{17.f, PairData{19.f, 23.f}}};
         Var<PairData> pair{29.f, 31.f};
         Var<SingleData> single{37.f};
         const Value<RequiredData> required{41.f, 43u};
@@ -232,18 +261,16 @@ void field_initialization(Device &device) {
     require(commands.dispatch(shader(output), 1u, 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
-    check(actual == std::vector<float4>{{5.f, 7.f, 11.f, 13.f}, {17.f, 19.f, 23.f, 13.f},
-                                       {29.f, 31.f, 37.f, 41.f}},
+    check(actual == std::vector<float4>{{5.f, 7.f, 11.f, 13.f}, {17.f, 19.f, 23.f, 13.f}, {29.f, 31.f, 37.f, 41.f}},
           "field initialization lost supplied values, host defaults or nested members");
 }
 void value_bits(Device &device) {
-    const std::array<unsigned, 10> words{0u, 0x80000000u, 1u, 0x80000001u, 0x7f800000u,
-                                        0xff800000u, 0x7fc12345u, 0xffc23456u, 0x3f333333u, 0xbecccccdu};
+    const std::array<unsigned, 10> words{0u,          0x80000000u, 1u,          0x80000001u, 0x7f800000u,
+                                         0xff800000u, 0x7fc12345u, 0xffc23456u, 0x3f333333u, 0xbecccccdu};
     auto input = require(device.create_buffer<unsigned>(words));
     Kernel1D kernel = [](BufferRead<unsigned> input, BufferWrite<uint2> out) {
         const auto i = dispatch_id().x;
-        Var<PairData> value{Value<PairData>{bitcast<float>(input.read(i)),
-                                           bitcast<float>(input.read((i + 1u) % 10u))}};
+        Var<PairData> value{Value<PairData>{bitcast<float>(input.read(i)), bitcast<float>(input.read((i + 1u) % 10u))}};
         const auto saved = value.load();
         value.store(Value<PairData>{saved.y, saved.x});
         out.write(i, make_uint2(bitcast<unsigned>(value.x.load()), bitcast<unsigned>(value.y.load())));

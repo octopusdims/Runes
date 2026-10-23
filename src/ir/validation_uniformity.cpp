@@ -1,5 +1,6 @@
 #include "validation_stages.hpp"
 #include "uniformity.hpp"
+#include <runes/ir/aggregate.hpp>
 #include <runes/ir/recorded_function.hpp>
 
 #include <bit>
@@ -352,13 +353,26 @@ class UniformityValidator {
     }
 };
 
-std::expected<void, Error> validate_uniformity(const Function &f) { return UniformityValidator{f}.run(); }
+std::expected<void, Error> validate_uniformity(const Function &f) {
+    if (!has_aggregate_values(f)) return UniformityValidator{f}.run();
+    // Type/scope validation has already completed. Reuse the common field
+    // lowering so uniformity and reference aliases are tracked per leaf,
+    // including a uniform field next to a lane-dependent field.
+    const auto source = std::shared_ptr<const Function>{&f, [](const Function *) {}};
+    return UniformityValidator{*lower_aggregates(source)}.run();
+}
 std::expected<void, Error> validate_uniformity(const RecordedFunction &f) {
     SynchronizationMap synchronization;
     // Renderer megakernels without synchronization need no uniformity state or
     // traversal of each call context. Inspect each recorded function only once.
     if (!recorded_synchronization(f, synchronization)) return {};
-    return UniformityValidator{f, synchronization}.run();
+    const auto source = std::shared_ptr<const RecordedFunction>{&f, [](const RecordedFunction *) {}};
+    const auto lowered = lower_aggregates(source);
+    if (lowered != source) {
+        synchronization.clear();
+        recorded_synchronization(*lowered, synchronization);
+    }
+    return UniformityValidator{*lowered, synchronization}.run();
 }
 
 } // namespace runes::ir::validation

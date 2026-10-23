@@ -20,7 +20,7 @@ RUNES_STRUCT(example::Particle, position, mass, active, weights);
 
 Registration retains member names, member pointers, order and host defaults.
 Supported members are Runes primitives, registered structures, `std::array`,
-and fixed C arrays. Records must be nonempty, standard-layout, trivially
+fixed C arrays and data tuples. Registered records must be nonempty, standard-layout, trivially
 copyable data. Pointers, references, resource handles, unions and zero-length
 arrays are not device data. MSVC consumers use `/Zc:preprocessor`.
 
@@ -38,6 +38,48 @@ The layout never depends on `offsetof`, RTTI, a device, or uninitialized host
 bytes. Registration generates reusable named member views, so the DSL can use
 the same field list without renderer-specific adapters.
 
-This is the data-description foundation. DSL and runtime integration are
-tracked separately; registration alone does not yet enable `Buffer<T>` or
-`Value<T>` for a registered record.
+`Value<T>` exposes immutable named fields. `Var<T>` exposes named state fields
+and uses explicit `load()`/`store()` operations. Default initialization honors
+the C++ defaults; whole initialization accepts a host `T` or one DSL value per
+field. Fixed-array elements can be addressed by a checked host index.
+
+```cpp
+runes::Var<example::Particle> state;
+const auto saved = state.load();
+state.mass.store(saved.mass * 2.0f);
+state.weights[1].store(0.5f);
+state.store(saved); // restores a complete immutable snapshot
+```
+
+If a member name overlaps a handle operation or type alias (`node`, `builder`,
+`get`, `load`, `store`, `value_type`), use `field<&T::member>(value)` for the
+same immutable value or mutable field view. This spelling also works for any
+ordinary registered member and checks the same recording lifetime as dot access.
+
+`Callable<T(T)>`, `Callable<void(T&)>`, `return_` and finite `dispatch` use the
+same types. Mutable Callable arguments are explicit `Var<T>&` parameters,
+including named fields of other variables. Whole assignment reads all source
+fields before writing any target field, including overlapping references.
+Copies of Values and moves of Vars record no instructions; fields retain their
+recording context and cannot outlive or cross that context.
+
+Anonymous `Struct<T...>` is a `Value<std::tuple<T...>>`; `get<I>()` selects a
+field through the shared aggregate mechanism. Ray and Hit are named Values of
+the Runtime-free `raytracing::RayData` and `raytracing::HitData` records.
+Neither tuples nor ray values have a separate Callable encoding.
+
+Migration from the former local-record API uses `RUNES_STRUCT` in place of
+`RUNES_RECORD` and `<runes/struct.hpp>` in place of `<runes/dsl/record.hpp>`.
+Use `destination.store(source.load())` for a whole copy from mutable state.
+A DSL field list supplies every member; use a host aggregate such as
+`Value<T>{T{first}}` to retain C++ defaults for omitted members. RayData and
+HitData now live in `runes::raytracing` and require no Runtime dependency.
+
+Source IR retains record types and field operations. Shared legalization
+expands values, mutable local state and call signatures before ordinary
+optimization or backend generation. Resource descriptors retain their full
+type and canonical layout. Layouts and field selections participate in
+structural hashes rather than using host pointer identities.
+
+Runtime aggregate resource integration is a separate stage; this checkpoint
+does not yet enable aggregate `Buffer<T>`, device uniforms or private arrays.

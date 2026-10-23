@@ -9,6 +9,47 @@
 
 namespace runes::ir::validation {
 
+bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
+    constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
+    if (depth > 256 || layout.size == 0 || layout.size > limit || layout.alignment == 0 || layout.alignment > 16 ||
+        (layout.alignment & (layout.alignment - 1)) != 0)
+        return false;
+    if (!layout.is_aggregate()) {
+        if (layout.kind > DataKind::f32 || !layout.name.empty() || !layout.fields.empty() || layout.element ||
+            layout.extent || layout.lanes < 1 || layout.lanes > 4 || layout.columns < 1 || layout.columns > 4)
+            return false;
+        if (layout.columns > 1 && (layout.kind != DataKind::f32 || layout.columns != layout.lanes)) return false;
+        const auto stride = std::size_t(layout.lanes == 3 ? 4 : layout.lanes) * 4;
+        return layout.size == stride * layout.columns && layout.alignment == (layout.columns > 1 ? 16 : stride) &&
+               layout.scalar_count == std::size_t(layout.lanes) * layout.columns;
+    }
+    if (layout.lanes != 1 || layout.columns != 1) return false;
+    if (layout.kind == DataKind::array) {
+        if (!layout.element || !layout.extent || !layout.fields.empty() || !layout.name.empty() ||
+            !valid_layout(*layout.element, depth + 1) || layout.extent > limit / layout.element->size)
+            return false;
+        return layout.size == layout.element->size * layout.extent && layout.alignment == layout.element->alignment &&
+               layout.scalar_count == layout.element->scalar_count * layout.extent;
+    }
+    if (layout.element || layout.extent || layout.name.empty() ||
+        (layout.fields.empty() && layout.name != "runes::Tuple"))
+        return false;
+    std::size_t size = 0, alignment = 4, components = 0;
+    for (const auto &field : layout.fields) {
+        if (!field.type || !valid_layout(*field.type, depth + 1)) return false;
+        const auto &type = *field.type;
+        alignment = std::max(alignment, type.alignment);
+        if (size > limit - (type.alignment - 1)) return false;
+        size = (size + type.alignment - 1) / type.alignment * type.alignment;
+        if (field.offset != size || type.size > limit - size) return false;
+        size += type.size;
+        components += type.scalar_count;
+    }
+    if (size > limit - (alignment - 1)) return false;
+    size = size ? (size + alignment - 1) / alignment * alignment : 4;
+    return layout.size == size && layout.alignment == alignment && layout.scalar_count == components;
+}
+
 [[nodiscard]] std::expected<void, Error> validate_node_types(const Function &f, const Node &node) {
     const auto fail = [&](std::string message) -> std::expected<void, Error> {
         return std::unexpected(Error{.code = ErrorCode::type_mismatch,
@@ -62,6 +103,7 @@ namespace runes::ir::validation {
     case NodeKind::unary:
     case NodeKind::cast:
     case NodeKind::extract:
+    case NodeKind::aggregate_extract:
     case NodeKind::buffer_read:
     case NodeKind::texture_read:
     case NodeKind::private_read:
@@ -69,6 +111,7 @@ namespace runes::ir::validation {
         required_operands = 1u;
         break;
     case NodeKind::binary:
+    case NodeKind::aggregate_insert:
     case NodeKind::texture_sample_level:
     case NodeKind::atomic_fetch_add:
         required_operands = 2u;
@@ -97,14 +140,35 @@ namespace runes::ir::validation {
         return node.index < f.parameters.size() ? &f.parameters[node.index] : nullptr;
     };
 
+    if (node.type.is_aggregate() && node.kind != NodeKind::constant && node.kind != NodeKind::local &&
+        node.kind != NodeKind::aggregate_extract && node.kind != NodeKind::aggregate_insert)
+        return fail("operation does not accept an aggregate result");
     switch (node.kind) {
     case NodeKind::constant:
+        if (node.type.is_aggregate()) {
+            for (auto word : node.immediate)
+                if (word != 0) return fail("aggregate constants must be zero initialized");
+            break;
+        }
         if (node.type.storage_scalar_count() > node.immediate.size() || node.type.is_matrix()) {
             return fail("constants must fit the scalar/vector immediate representation");
         }
         break;
     case NodeKind::local:
         break;
+    case NodeKind::aggregate_extract:
+    case NodeKind::aggregate_insert: {
+        const auto aggregate = type_of_operand(0);
+        if (!aggregate.is_aggregate() || node.index >= aggregate.aggregate->member_count())
+            return fail("aggregate field index is invalid");
+        const auto field = type_from_layout(aggregate.aggregate->member_type(node.index));
+        if (node.kind == NodeKind::aggregate_extract ? node.type != field
+                                                     : node.type != aggregate || type_of_operand(1) != field)
+            return fail("aggregate field type does not match its declaration");
+        for (std::size_t i = required_operands; i < node.operands.size(); ++i)
+            if (node.operands[i] != invalid_node) return fail("aggregate field operation has unexpected operands");
+        break;
+    }
     case NodeKind::unary: {
         const auto operand = type_of_operand(0u);
         if (operand != node.type) {
@@ -203,15 +267,16 @@ namespace runes::ir::validation {
     }
     case NodeKind::bitcast: {
         const auto source = type_of_operand(0u);
-        if (source.is_bool() || node.type.is_bool() || source.is_matrix() || node.type.is_matrix() ||
-            source.lanes != node.type.lanes) {
+        if (source.is_aggregate() || source.is_bool() || node.type.is_bool() || source.is_matrix() ||
+            node.type.is_matrix() || source.lanes != node.type.lanes) {
             return fail("bitcasts preserve shape and require f32/i32/u32 scalar or vector types");
         }
         break;
     }
     case NodeKind::cast: {
         const auto source = type_of_operand(0u);
-        if (source.lanes != node.type.lanes || source.columns != node.type.columns || source.is_matrix()) {
+        if (source.is_aggregate() || source.lanes != node.type.lanes || source.columns != node.type.columns ||
+            source.is_matrix()) {
             return fail("casts preserve shape and do not accept matrices in v0.1");
         }
         break;
@@ -425,10 +490,11 @@ namespace runes::ir::validation {
                         statement.operands[1]);
         }
         if (f.node(statement.operands[0]).immutable && statement.operands[1] == invalid_node)
-            return fail(ErrorCode::invalid_program, "immutable definition requires an initializer", statement.operands[0]);
+            return fail(ErrorCode::invalid_program, "immutable definition requires an initializer",
+                        statement.operands[0]);
         break;
     case StatementKind::assign_local:
-        if (f.node(statement.operands[0]).kind != NodeKind::local || operand_type(0u) != operand_type(1u)) {
+        if (!local_reference(f, statement.operands[0]) || operand_type(0u) != operand_type(1u)) {
             return fail(ErrorCode::type_mismatch, "local assignment types do not match", statement.operands[1]);
         }
         if (f.node(statement.operands[0]).immutable)

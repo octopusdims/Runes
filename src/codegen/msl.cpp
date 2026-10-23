@@ -1,3 +1,4 @@
+#include <runes/ir/aggregate.hpp>
 #include <runes/codegen/msl.hpp>
 #include "msl_expression.hpp"
 #include "msl_ray.hpp"
@@ -15,7 +16,7 @@ namespace {
 using detail::msl_type;
 
 class Generator {
-private:
+  private:
     const ir::Function &_function;
     const BindingLayout &_layout;
     std::ostringstream _out;
@@ -48,8 +49,7 @@ private:
             }
             add(std::move(value));
         }
-        if (outline.metadata)
-            add(declarations ? "constant RunesParams &runes_params" : "runes_params");
+        if (outline.metadata) add(declarations ? "constant RunesParams &runes_params" : "runes_params");
         for (const auto index : outline.private_arrays) {
             const auto &a = _function.private_allocations[index];
             std::string value = "private" + std::to_string(index);
@@ -73,57 +73,60 @@ private:
             Generator helper{_function, _layout, _options};
             helper._only_statement = outline.statement;
             helper.emit_block(_function.entry_block, 1u);
-            if (helper._error) { _error = std::move(helper._error); return {}; }
-            result += "__attribute__((noinline)) void runes_loop_" + std::to_string(outline.index) +
-                      "(" + loop_arguments(outline, true) + ") {\n";
+            if (helper._error) {
+                _error = std::move(helper._error);
+                return {};
+            }
+            result += "__attribute__((noinline)) void runes_loop_" + std::to_string(outline.index) + "(" +
+                      loop_arguments(outline, true) + ") {\n";
             result += helper._locals.declarations(1u) + helper._expressions.declarations(1u);
             result += helper._out.str() + "}\n\n";
         }
         return result;
     }
 
-
-
-
     void indent(std::size_t depth) {
-        for (std::size_t i = 0; i < depth; ++i) { _out << "    "; }
+        for (std::size_t i = 0; i < depth; ++i) {
+            _out << "    ";
+        }
     }
 
     void source_comment(const SourceLocation &location, std::size_t depth) {
-        if (location.file.empty()) { return; }
+        if (location.file.empty()) {
+            return;
+        }
         indent(depth);
         _out << "// " << location.file << ':' << location.line << '\n';
     }
 
-    [[nodiscard]] std::string expression(ir::NodeId id) {
-        return _expressions.expression(id);
-    }
+    [[nodiscard]] std::string expression(ir::NodeId id) { return _expressions.expression(id); }
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
         _locals.add(node.id);
         const bool float_atomic = node.type.scalar == ir::ScalarKind::f32;
         _uses_float_atomic_add |= float_atomic;
-        const auto atomic_type = float_atomic ? "atomic_float" :
-            node.type.scalar == ir::ScalarKind::i32 ? "atomic_int" : "atomic_uint";
+        const auto atomic_type = float_atomic                              ? "atomic_float"
+                                 : node.type.scalar == ir::ScalarKind::i32 ? "atomic_int"
+                                                                           : "atomic_uint";
         indent(depth);
-        _out << "v" << node.id << " = atomic_fetch_add_explicit((device "
-             << atomic_type << " *)(arg" << node.index << " + "
-             << expression(node.operands[0]) << "), "
-             << expression(node.operands[1]) << ", memory_order_relaxed);\n";
+        _out << "v" << node.id << " = atomic_fetch_add_explicit((device " << atomic_type << " *)(arg" << node.index
+             << " + " << expression(node.operands[0]) << "), " << expression(node.operands[1])
+             << ", memory_order_relaxed);\n";
     }
 
     void emit_trace(const ir::Node &node, std::size_t depth) {
         const auto closest = node.kind == ir::NodeKind::trace_closest;
-        if (closest) { _closest_traces.push_back(node.id); }
-        else {
+        if (closest) {
+            _closest_traces.push_back(node.id);
+        } else {
             _uses_occluded = true;
             _locals.add(node.id);
         }
         indent(depth);
         _out << (closest ? "runes_trace" : "v") << node.id << " = "
-             << (closest ? "runes_trace_closest" : "runes_trace_occluded")
-             << "(arg" << node.index << ", " << expression(node.operands[0]) << ", "
-             << expression(node.operands[1]) << ", " << expression(node.operands[2]) << ");\n";
+             << (closest ? "runes_trace_closest" : "runes_trace_occluded") << "(arg" << node.index << ", "
+             << expression(node.operands[0]) << ", " << expression(node.operands[1]) << ", "
+             << expression(node.operands[2]) << ");\n";
     }
 
     [[nodiscard]] std::string trace_declarations() const {
@@ -136,27 +139,37 @@ private:
 
     void emit_tile_dot(const ir::Statement &statement, std::size_t depth) {
         const auto &layout = _matrices.layouts.at(statement.index);
-        if (!layout) { emit_block(statement.body, depth); return; }
+        if (!layout) {
+            emit_block(statement.body, depth);
+            return;
+        }
         const auto &dot = _function.tile_dots[statement.index];
-        const auto line = [&](const std::string &text) { indent(depth + 1); _out << text << '\n'; };
-        indent(depth); _out << "{ // native FP16 tile dot, FP32 accumulator\n";
+        const auto line = [&](const std::string &text) {
+            indent(depth + 1);
+            _out << text << '\n';
+        };
+        indent(depth);
+        _out << "{ // native FP16 tile dot, FP32 accumulator\n";
         const auto number = [](auto value) { return std::to_string(value) + "u"; };
         const auto pn = number(layout->n), pk = number(layout->k);
         const auto m = number(dot.m), n = number(dot.n), k = number(dot.k), group = number(dot.group_size);
         const auto a = "shared" + std::to_string(dot.shared_a);
         const auto b = "shared" + std::to_string(dot.shared_b);
-        line("for (uint i = runes_thread_id.x; i < " + number(layout->m*layout->k) + "; i += " + group + ") {");
+        line("for (uint i = runes_thread_id.x; i < " + number(layout->m * layout->k) + "; i += " + group + ") {");
         line("    uint row = i / " + pk + ", col = i % " + pk + ";");
-        line("    runes_tile_a[i] = (row < " + m + " && col < " + k + ") ? half(" + a + "[row * " + k + " + col]) : half(0);");
+        line("    runes_tile_a[i] = (row < " + m + " && col < " + k + ") ? half(" + a + "[row * " + k +
+             " + col]) : half(0);");
         line("}");
-        line("for (uint i = runes_thread_id.x; i < " + number(layout->k*layout->n) + "; i += " + group + ") {");
+        line("for (uint i = runes_thread_id.x; i < " + number(layout->k * layout->n) + "; i += " + group + ") {");
         line("    uint row = i / " + pn + ", col = i % " + pn + ";");
-        line("    runes_tile_b[i] = (row < " + k + " && col < " + n + ") ? half(" + b + "[row * " + n + " + col]) : half(0);");
+        line("    runes_tile_b[i] = (row < " + k + " && col < " + n + ") ? half(" + b + "[row * " + n +
+             " + col]) : half(0);");
         line("}");
         line("threadgroup_barrier(mem_flags::mem_threadgroup);");
-        line("for (uint tile = runes_simdgroup_id; tile < " + number((layout->m/8)*(layout->n/8)) +
-             "; tile += " + number(dot.group_size/32) + ") {");
-        line("    uint row = (tile / " + number(layout->n/8) + ") * 8u, col = (tile % " + number(layout->n/8) + ") * 8u;");
+        line("for (uint tile = runes_simdgroup_id; tile < " + number((layout->m / 8) * (layout->n / 8)) +
+             "; tile += " + number(dot.group_size / 32) + ") {");
+        line("    uint row = (tile / " + number(layout->n / 8) + ") * 8u, col = (tile % " + number(layout->n / 8) +
+             ") * 8u;");
         line("    auto acc = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);");
         line("    for (uint k = 0; k < " + pk + "; k += 8u) {");
         line("        simdgroup_half8x8 av, bv;");
@@ -167,13 +180,14 @@ private:
         line("    simdgroup_store(acc, runes_tile_output + row * " + pn + " + col, " + pn + ");");
         line("}");
         line("threadgroup_barrier(mem_flags::mem_threadgroup);");
-        line("for (uint i = runes_thread_id.x; i < " + number(dot.m*dot.n) + "; i += " + group + ") {");
-        line("    private" + std::to_string(dot.private_output) + "[i / " + group +
-             "] = runes_tile_output[(i / " + n + ") * " + pn + " + i % " + n + "];");
+        line("for (uint i = runes_thread_id.x; i < " + number(dot.m * dot.n) + "; i += " + group + ") {");
+        line("    private" + std::to_string(dot.private_output) + "[i / " + group + "] = runes_tile_output[(i / " + n +
+             ") * " + pn + " + i % " + n + "];");
         line("}");
         // Scratch is shared by successive dots, including dots inside loops.
         line("threadgroup_barrier(mem_flags::mem_threadgroup);");
-        indent(depth); _out << "}\n";
+        indent(depth);
+        _out << "}\n";
     }
 
     void emit_block(ir::BlockId id, std::size_t depth) {
@@ -183,7 +197,7 @@ private:
             source_comment(statement.location, depth);
             if (!_only_statement && id == _function.entry_block) {
                 const auto found = std::find_if(_outlines.begin(), _outlines.end(),
-                    [&](const auto &outline) { return outline.statement == &statement; });
+                                                [&](const auto &outline) { return outline.statement == &statement; });
                 if (found != _outlines.end()) {
                     indent(depth);
                     _out << "runes_loop_" << found->index << '(' << loop_arguments(*found, false) << ");\n";
@@ -191,237 +205,244 @@ private:
                 }
             }
             switch (statement.kind) {
-                case ir::StatementKind::declare_local:
-                    _locals.add(statement.operands[0]);
-                    indent(depth);
-                    _out << "v" << statement.operands[0] << " = ";
-                    if (statement.operands[1] != ir::invalid_node) {
-                        _out << expression(statement.operands[1]);
-                    } else {
-                        _out << msl_type(_function.node(statement.operands[0]).type) << "{}";
-                    }
-                    _out << ";\n";
-                    break;
-                case ir::StatementKind::assign_local:
-                    indent(depth);
-                    _out << "v" << statement.operands[0] << " = "
-                         << expression(statement.operands[1]) << ";\n";
-                    break;
-                case ir::StatementKind::buffer_write:
-                    indent(depth);
-                    _out << "arg" << statement.index << '['
-                         << expression(statement.operands[0]) << "] = "
-                         << expression(statement.operands[1]) << ";\n";
-                    break;
-                case ir::StatementKind::texture_write:
-                    indent(depth);
-                    _out << "arg" << statement.index << ".write("
-                         << expression(statement.operands[1]) << ", "
-                         << expression(statement.operands[0]) << ");\n";
-                    // Make this thread's writes visible to its later reads,
-                    // including reads through another binding of this texture.
-                    if (_function.parameters[statement.index].access == ir::Access::read_write) {
-                        indent(depth);
-                        _out << "arg" << statement.index << ".fence();\n";
-                    }
-                    break;
-                case ir::StatementKind::private_write:
-                    indent(depth);
-                    _out << "private" << statement.index << '['
-                         << expression(statement.operands[0]) << "] = "
-                         << expression(statement.operands[1]) << ";\n";
-                    break;
-                case ir::StatementKind::shared_write: {
-                    auto type = _function.shared_allocations[statement.index].element_type;
-                    const bool boolean = type.is_bool();
-                    if (boolean) type.scalar = ir::ScalarKind::u32;
-                    indent(depth);
-                    _out << "shared" << statement.index << '['
-                         << expression(statement.operands[0]) << "] = ";
-                    if (boolean) _out << msl_type(type) << '(';
+            case ir::StatementKind::declare_local:
+                _locals.add(statement.operands[0]);
+                indent(depth);
+                _out << "v" << statement.operands[0] << " = ";
+                if (statement.operands[1] != ir::invalid_node) {
                     _out << expression(statement.operands[1]);
-                    if (boolean) _out << ')';
-                    _out << ";\n";
-                    break;
+                } else {
+                    _out << msl_type(_function.node(statement.operands[0]).type) << "{}";
                 }
-                case ir::StatementKind::set_position:
-                case ir::StatementKind::set_varying:
-                case ir::StatementKind::set_color:
-                    _error = Error{.code = ErrorCode::unsupported,
-                                   .message = "graphics statement reached the compute MSL generator",
-                                   .location = statement.location};
-                    break;
-                case ir::StatementKind::if_:
+                _out << ";\n";
+                break;
+            case ir::StatementKind::assign_local:
+                indent(depth);
+                _out << "v" << statement.operands[0] << " = " << expression(statement.operands[1]) << ";\n";
+                break;
+            case ir::StatementKind::buffer_write:
+                indent(depth);
+                _out << "arg" << statement.index << '[' << expression(statement.operands[0])
+                     << "] = " << expression(statement.operands[1]) << ";\n";
+                break;
+            case ir::StatementKind::texture_write:
+                indent(depth);
+                _out << "arg" << statement.index << ".write(" << expression(statement.operands[1]) << ", "
+                     << expression(statement.operands[0]) << ");\n";
+                // Make this thread's writes visible to its later reads,
+                // including reads through another binding of this texture.
+                if (_function.parameters[statement.index].access == ir::Access::read_write) {
                     indent(depth);
-                    _out << "if (" << expression(statement.operands[0]) << ") {\n";
-                    emit_block(statement.body, depth + 1u);
+                    _out << "arg" << statement.index << ".fence();\n";
+                }
+                break;
+            case ir::StatementKind::private_write:
+                indent(depth);
+                _out << "private" << statement.index << '[' << expression(statement.operands[0])
+                     << "] = " << expression(statement.operands[1]) << ";\n";
+                break;
+            case ir::StatementKind::shared_write: {
+                auto type = _function.shared_allocations[statement.index].element_type;
+                const bool boolean = type.is_bool();
+                if (boolean) type.scalar = ir::ScalarKind::u32;
+                indent(depth);
+                _out << "shared" << statement.index << '[' << expression(statement.operands[0]) << "] = ";
+                if (boolean) _out << msl_type(type) << '(';
+                _out << expression(statement.operands[1]);
+                if (boolean) _out << ')';
+                _out << ";\n";
+                break;
+            }
+            case ir::StatementKind::set_position:
+            case ir::StatementKind::set_varying:
+            case ir::StatementKind::set_color:
+                _error = Error{.code = ErrorCode::unsupported,
+                               .message = "graphics statement reached the compute MSL generator",
+                               .location = statement.location};
+                break;
+            case ir::StatementKind::if_:
+                indent(depth);
+                _out << "if (" << expression(statement.operands[0]) << ") {\n";
+                emit_block(statement.body, depth + 1u);
+                indent(depth);
+                _out << '}';
+                if (statement.else_body != ir::invalid_block) {
+                    _out << " else {\n";
+                    emit_block(statement.else_body, depth + 1u);
                     indent(depth);
                     _out << '}';
-                    if (statement.else_body != ir::invalid_block) {
-                        _out << " else {\n";
-                        emit_block(statement.else_body, depth + 1u);
-                        indent(depth);
-                        _out << '}';
-                    }
-                    _out << '\n';
-                    break;
-                case ir::StatementKind::for_:
-                    _locals.add(statement.operands[0]);
-                    indent(depth);
-                    _out << "for (v" << statement.operands[0] << " = "
-                         << expression(statement.operands[1]) << "; v"
-                         << statement.operands[0] << " < "
-                         << expression(statement.operands[2]) << "; v"
-                         << statement.operands[0] << " += "
-                         << expression(statement.operands[3]) << ") {\n";
-                    emit_block(statement.body, depth + 1u);
-                    indent(depth);
-                    _out << "}\n";
-                    break;
-                case ir::StatementKind::while_:
-                    indent(depth);
-                    _out << "while (" << expression(statement.operands[0]) << ") {\n";
-                    emit_block(statement.body, depth + 1u);
-                    indent(depth);
-                    _out << "}\n";
-                    break;
-                case ir::StatementKind::loop:
-                    indent(depth);
-                    _out << "while (true) {\n";
-                    emit_block(statement.body, depth + 1u);
-                    indent(depth);
-                    _out << "}\n";
-                    break;
-                case ir::StatementKind::break_:
-                    indent(depth); _out << "break;\n"; break;
-                case ir::StatementKind::continue_:
-                    indent(depth); _out << "continue;\n"; break;
-                case ir::StatementKind::return_:
-                    indent(depth);
-                    _out << "return";
-                    if (statement.operands[0] != ir::invalid_node) {
-                        _out << ' ' << expression(statement.operands[0]);
-                    }
-                    _out << ";\n";
-                    break;
-                case ir::StatementKind::barrier:
-                    indent(depth);
-                    _out << "threadgroup_barrier(mem_flags::mem_threadgroup);\n";
-                    break;
-                case ir::StatementKind::tile_dot:
-                    emit_tile_dot(statement, depth);
-                    break;
-                case ir::StatementKind::expression: {
-                    const auto &node = _function.node(statement.operands[0]);
-                    if (node.kind == ir::NodeKind::trace_closest ||
-                        node.kind == ir::NodeKind::trace_occluded) {
-                        emit_trace(node, depth);
-                    } else if (node.kind == ir::NodeKind::subgroup_sum) {
-                        _locals.add(node.id);
-                        indent(depth);
-                        _out << "v" << node.id << " = simd_sum(" << expression(node.operands[0]) << ");\n";
-                    } else if (node.kind == ir::NodeKind::atomic_fetch_add) {
-                        emit_atomic(node, depth);
-                    } else {
-                        indent(depth);
-                        _out << "(void)(" << expression(statement.operands[0]) << ");\n";
-                    }
-                    break;
                 }
+                _out << '\n';
+                break;
+            case ir::StatementKind::for_:
+                _locals.add(statement.operands[0]);
+                indent(depth);
+                _out << "for (v" << statement.operands[0] << " = " << expression(statement.operands[1]) << "; v"
+                     << statement.operands[0] << " < " << expression(statement.operands[2]) << "; v"
+                     << statement.operands[0] << " += " << expression(statement.operands[3]) << ") {\n";
+                emit_block(statement.body, depth + 1u);
+                indent(depth);
+                _out << "}\n";
+                break;
+            case ir::StatementKind::while_:
+                indent(depth);
+                _out << "while (" << expression(statement.operands[0]) << ") {\n";
+                emit_block(statement.body, depth + 1u);
+                indent(depth);
+                _out << "}\n";
+                break;
+            case ir::StatementKind::loop:
+                indent(depth);
+                _out << "while (true) {\n";
+                emit_block(statement.body, depth + 1u);
+                indent(depth);
+                _out << "}\n";
+                break;
+            case ir::StatementKind::break_:
+                indent(depth);
+                _out << "break;\n";
+                break;
+            case ir::StatementKind::continue_:
+                indent(depth);
+                _out << "continue;\n";
+                break;
+            case ir::StatementKind::return_:
+                indent(depth);
+                _out << "return";
+                if (statement.operands[0] != ir::invalid_node) {
+                    _out << ' ' << expression(statement.operands[0]);
+                }
+                _out << ";\n";
+                break;
+            case ir::StatementKind::barrier:
+                indent(depth);
+                _out << "threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+                break;
+            case ir::StatementKind::tile_dot:
+                emit_tile_dot(statement, depth);
+                break;
+            case ir::StatementKind::expression: {
+                const auto &node = _function.node(statement.operands[0]);
+                if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
+                    emit_trace(node, depth);
+                } else if (node.kind == ir::NodeKind::subgroup_sum) {
+                    _locals.add(node.id);
+                    indent(depth);
+                    _out << "v" << node.id << " = simd_sum(" << expression(node.operands[0]) << ");\n";
+                } else if (node.kind == ir::NodeKind::atomic_fetch_add) {
+                    emit_atomic(node, depth);
+                } else {
+                    indent(depth);
+                    _out << "(void)(" << expression(statement.operands[0]) << ");\n";
+                }
+                break;
+            }
             }
         }
     }
 
-public:
+  public:
     [[nodiscard]] bool uses_float_atomic_add() const noexcept { return _uses_float_atomic_add; }
     [[nodiscard]] bool uses_tile_matmul() const noexcept { return _matrices.used(); }
 
     Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options)
         : _function{function}, _layout{layout}, _expressions{function, _error},
           _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
-              options.native_tile_matmul ? options.threadgroup_size : 0, options.max_shared_bytes)}, _options{options} {}
+                                                options.native_tile_matmul ? options.threadgroup_size : 0,
+                                                options.max_shared_bytes)},
+          _options{options} {}
 
     [[nodiscard]] std::expected<std::string, Error> run() {
         _outlines = detail::msl_loop_outlines(_function);
         const auto count = std::max<std::size_t>(1u, _function.parameters.size());
         _out << "struct RunesParams {\n"
                 "    uint3 dispatch_size;\n"
-                "    uint buffer_sizes[" << count << "];\n"
+                "    uint buffer_sizes["
+             << count
+             << "];\n"
                 "};\n\n";
         const auto indirect = _layout.uses_argument_buffer;
-        if (indirect) { _out << "struct RunesArguments {\n"; }
-        else { _out << "kernel void " << _function.name << "(\n"; }
+        if (indirect) {
+            _out << "struct RunesArguments {\n";
+        } else {
+            _out << "kernel void " << _function.name << "(\n";
+        }
         const auto attribute = [&](std::size_t i, std::string_view table) {
-            _out << " [[" << (indirect ? "id" : table) << '(' << _layout.parameters[i].slot
-                 << ")]]" << (indirect ? ";\n" : ",\n");
+            _out << " [[" << (indirect ? "id" : table) << '(' << _layout.parameters[i].slot << ")]]"
+                 << (indirect ? ";\n" : ",\n");
         };
         for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
             const auto &parameter = _function.parameters[i];
             switch (parameter.kind) {
-                case ir::ParameterKind::buffer:
-                    _out << "    device ";
-                    if (parameter.access == ir::Access::read) { _out << "const "; }
-                    _out << msl_type(parameter.element_type) << " *arg" << i;
-                    attribute(i, "buffer");
+            case ir::ParameterKind::buffer:
+                _out << "    device ";
+                if (parameter.access == ir::Access::read) {
+                    _out << "const ";
+                }
+                _out << msl_type(parameter.element_type) << " *arg" << i;
+                attribute(i, "buffer");
+                break;
+            case ir::ParameterKind::uniform:
+                _out << "    constant " << msl_type(parameter.element_type) << (indirect ? " *arg" : " &arg") << i;
+                attribute(i, "buffer");
+                break;
+            case ir::ParameterKind::texture: {
+                _out << "    texture2d<float, access::";
+                const auto sampled =
+                    std::any_of(_function.nodes.begin(), _function.nodes.end(), [i](const ir::Node &node) {
+                        return node.kind == ir::NodeKind::texture_sample_level && node.index == i;
+                    });
+                switch (parameter.access) {
+                case ir::Access::read:
+                    _out << (sampled ? "sample" : "read");
                     break;
-                case ir::ParameterKind::uniform:
-                    _out << "    constant " << msl_type(parameter.element_type)
-                         << (indirect ? " *arg" : " &arg") << i;
-                    attribute(i, "buffer");
+                case ir::Access::write:
+                    _out << "write";
                     break;
-                case ir::ParameterKind::texture: {
-                    _out << "    texture2d<float, access::";
-                    const auto sampled = std::any_of(
-                        _function.nodes.begin(), _function.nodes.end(),
-                        [i](const ir::Node &node) {
-                            return node.kind == ir::NodeKind::texture_sample_level &&
-                                   node.index == i;
-                        });
-                    switch (parameter.access) {
-                        case ir::Access::read: _out << (sampled ? "sample" : "read"); break;
-                        case ir::Access::write: _out << "write"; break;
-                        case ir::Access::read_write: _out << "read_write"; break;
-                    }
-                    _out << "> arg" << i;
-                    attribute(i, "texture");
+                case ir::Access::read_write:
+                    _out << "read_write";
                     break;
                 }
-                case ir::ParameterKind::sampler:
-                    _out << "    sampler arg" << i;
-                    attribute(i, "sampler");
-                    break;
-                case ir::ParameterKind::acceleration_structure:
-                    _out << "    instance_acceleration_structure arg" << i;
-                    attribute(i, "buffer");
-                    break;
+                _out << "> arg" << i;
+                attribute(i, "texture");
+                break;
+            }
+            case ir::ParameterKind::sampler:
+                _out << "    sampler arg" << i;
+                attribute(i, "sampler");
+                break;
+            case ir::ParameterKind::acceleration_structure:
+                _out << "    instance_acceleration_structure arg" << i;
+                attribute(i, "buffer");
+                break;
             }
         }
         if (indirect) {
-            _out << "};\n\nkernel void " << _function.name << "(\n"
+            _out << "};\n\nkernel void " << _function.name
+                 << "(\n"
                     "    constant RunesArguments &runes_args [[buffer(0)]],\n";
         }
-        _out << "    constant RunesParams &runes_params [[buffer("
-             << _layout.metadata_buffer_slot << ")]],\n"
+        _out << "    constant RunesParams &runes_params [[buffer(" << _layout.metadata_buffer_slot
+             << ")]],\n"
                 "    uint3 runes_dispatch_id [[thread_position_in_grid]],\n"
                 "    uint3 runes_thread_id [[thread_position_in_threadgroup]],\n"
                 "    uint3 runes_threadgroup_id [[threadgroup_position_in_grid]],\n"
                 "    uint3 runes_threadgroup_size [[threads_per_threadgroup]]";
-        if (_matrices.used())
-            _out << ",\n    uint runes_simdgroup_id [[simdgroup_index_in_threadgroup]]";
+        if (_matrices.used()) _out << ",\n    uint runes_simdgroup_id [[simdgroup_index_in_threadgroup]]";
         for (const auto kind : {ir::NodeKind::subgroup_size, ir::NodeKind::subgroup_lane_id}) {
             if (std::any_of(_function.nodes.begin(), _function.nodes.end(),
                             [&](const auto &node) { return node.kind == kind; }))
                 _out << (kind == ir::NodeKind::subgroup_size
-                    ? ",\n    uint runes_subgroup_size [[threads_per_simdgroup]]"
-                    : ",\n    uint runes_subgroup_lane_id [[thread_index_in_simdgroup]]");
+                             ? ",\n    uint runes_subgroup_size [[threads_per_simdgroup]]"
+                             : ",\n    uint runes_subgroup_lane_id [[thread_index_in_simdgroup]]");
         }
         _out << ") {\n";
         if (indirect) {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];
                 if (parameter.kind == ir::ParameterKind::uniform) {
-                    _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i
-                         << " = *runes_args.arg" << i << ";\n";
+                    _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " = *runes_args.arg"
+                         << i << ";\n";
                 } else {
                     _out << "    auto arg" << i << " = runes_args.arg" << i << ";\n";
                 }
@@ -435,24 +456,29 @@ public:
             // loses mask writes on the tested Apple Metal compiler.
             auto storage = allocation.element_type;
             if (storage.is_bool()) storage.scalar = ir::ScalarKind::u32;
-            _out << "threadgroup " << msl_type(storage)
-                 << " shared" << i << '[' << allocation.count << "];\n";
+            _out << "threadgroup " << msl_type(storage) << " shared" << i << '[' << allocation.count << "];\n";
         }
         if (_matrices.used()) {
-            _out << "    threadgroup half runes_tile_a[" << _matrices.a << "];\n"
-                    "    threadgroup half runes_tile_b[" << _matrices.b << "];\n"
-                    "    threadgroup float runes_tile_output[" << _matrices.output << "];\n";
+            _out << "    threadgroup half runes_tile_a[" << _matrices.a
+                 << "];\n"
+                    "    threadgroup half runes_tile_b["
+                 << _matrices.b
+                 << "];\n"
+                    "    threadgroup float runes_tile_output["
+                 << _matrices.output << "];\n";
         }
         auto prefix = _out.str();
         _out.str({});
         _out.clear();
         emit_block(_function.entry_block, 1u);
         _out << "}\n";
-        if (_error) { return std::unexpected(*_error); }
+        if (_error) {
+            return std::unexpected(*_error);
+        }
         std::string prelude = "#include <metal_stdlib>\nusing namespace metal;\n";
         if (_matrices.used()) prelude += "#include <metal_simdgroup_matrix>\n";
-        const auto uses_acceleration_structure = std::any_of(
-            _function.parameters.begin(), _function.parameters.end(), [](const auto &parameter) {
+        const auto uses_acceleration_structure =
+            std::any_of(_function.parameters.begin(), _function.parameters.end(), [](const auto &parameter) {
                 return parameter.kind == ir::ParameterKind::acceleration_structure;
             });
         if (uses_acceleration_structure) {
@@ -463,15 +489,16 @@ public:
             prelude += detail::msl_ray_result_type;
             prelude += detail::msl_trace_closest_helper;
         }
-        if (_uses_occluded) { prelude += detail::msl_trace_occluded_helper; }
+        if (_uses_occluded) {
+            prelude += detail::msl_trace_occluded_helper;
+        }
         const auto helpers = loop_helpers();
         if (_error) return std::unexpected(*_error);
         if (!helpers.empty()) {
             const auto entry = prefix.find("kernel void ");
             prefix.insert(entry, helpers);
         }
-        return prelude + prefix + _locals.declarations(1u) + trace_declarations() +
-               _expressions.declarations(1u) +
+        return prelude + prefix + _locals.declarations(1u) + trace_declarations() + _expressions.declarations(1u) +
                detail::msl_private_initialization(_function, 1u) + _out.str();
     }
 };
@@ -482,30 +509,29 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
     return msl_binding_layout(function, false);
 }
 
-std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &function,
-                                                    bool force_argument_buffer) {
+std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &function, bool force_argument_buffer) {
     if (force_argument_buffer && function.entry != ir::EntryKind::compute) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
-            .message = "MSL argument-buffer specialization requires a compute entry"});
+                                     .message = "MSL argument-buffer specialization requires a compute entry"});
     }
     BindingLayout layout;
     std::uint32_t buffer = function.entry == ir::EntryKind::vertex ? 1u : 0u;
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
     for (const auto &parameter : function.parameters) {
-        if (parameter.kind == ir::ParameterKind::acceleration_structure &&
-            function.entry != ir::EntryKind::compute) {
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                .message = "acceleration structures require a compute entry in the MSL backend"});
+        if (parameter.kind == ir::ParameterKind::acceleration_structure && function.entry != ir::EntryKind::compute) {
+            return std::unexpected(
+                Error{.code = ErrorCode::unsupported,
+                      .message = "acceleration structures require a compute entry in the MSL backend"});
         }
-        auto &slot = parameter.kind == ir::ParameterKind::texture ? texture
-                   : parameter.kind == ir::ParameterKind::sampler ? sampler : buffer;
+        auto &slot = parameter.kind == ir::ParameterKind::texture   ? texture
+                     : parameter.kind == ir::ParameterKind::sampler ? sampler
+                                                                    : buffer;
         layout.parameters.push_back({parameter.kind, slot++});
     }
     layout.metadata_buffer_slot = function.entry == ir::EntryKind::compute ? buffer : 30;
-    if (force_argument_buffer || buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) ||
-        texture > 31u || sampler > 16u ||
-        (function.entry != ir::EntryKind::compute && function.parameters.size() > 32u)) {
+    if (force_argument_buffer || buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) || texture > 31u ||
+        sampler > 16u || (function.entry != ir::EntryKind::compute && function.parameters.size() > 32u)) {
         if (function.entry == ir::EntryKind::compute) {
             layout.uses_argument_buffer = true;
             layout.metadata_buffer_slot = 1;
@@ -514,15 +540,13 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
             }
             return layout;
         }
-        return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                     .message = "shader resource count exceeds Metal binding limits"});
+        return std::unexpected(
+            Error{.code = ErrorCode::unsupported, .message = "shader resource count exceeds Metal binding limits"});
     }
     return layout;
 }
 
-std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) {
-    return compile_msl(function, {});
-}
+std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) { return compile_msl(function, {}); }
 
 std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslOptions options) {
     if (function.entry != ir::EntryKind::compute) {
@@ -532,18 +556,19 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
     if (auto result = ir::validate(function); !result) {
         return std::unexpected(result.error());
     }
+    if (ir::has_aggregate_values(function))
+        return compile_msl(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
     for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
-        if (function.parameters[parameter].kind != ir::ParameterKind::texture) { continue; }
+        if (function.parameters[parameter].kind != ir::ParameterKind::texture) {
+            continue;
+        }
         bool sampled = false;
         bool directly_read = false;
         for (const auto &node : function.nodes) {
-            sampled |= node.kind == ir::NodeKind::texture_sample_level &&
-                       node.index == parameter;
-            directly_read |= node.kind == ir::NodeKind::texture_read &&
-                             node.index == parameter;
+            sampled |= node.kind == ir::NodeKind::texture_sample_level && node.index == parameter;
+            directly_read |= node.kind == ir::NodeKind::texture_read && node.index == parameter;
         }
-        if (sampled && (directly_read ||
-                        function.parameters[parameter].access != ir::Access::read)) {
+        if (sampled && (directly_read || function.parameters[parameter].access != ir::Access::read)) {
             return std::unexpected(Error{
                 .code = ErrorCode::unsupported,
                 .message = "a v0.1 texture parameter cannot mix sampling with read/write access",
@@ -551,17 +576,23 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
         }
     }
     auto layout = msl_binding_layout(function, options.force_argument_buffer);
-    if (!layout) { return std::unexpected(layout.error()); }
+    if (!layout) {
+        return std::unexpected(layout.error());
+    }
     auto generator = Generator{function, *layout, options};
     auto source = generator.run();
-    if (!source) { return std::unexpected(source.error()); }
+    if (!source) {
+        return std::unexpected(source.error());
+    }
     return MslArtifact{std::move(*source), std::move(*layout), generator.uses_float_atomic_add(),
                        generator.uses_tile_matmul()};
 }
 
 std::expected<std::string, Error> generate_msl(const ir::Function &function) {
     auto artifact = compile_msl(function);
-    if (!artifact) { return std::unexpected(artifact.error()); }
+    if (!artifact) {
+        return std::unexpected(artifact.error());
+    }
     return std::move(artifact->source);
 }
 

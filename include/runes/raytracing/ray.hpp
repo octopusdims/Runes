@@ -1,16 +1,8 @@
 #pragma once
 
-#include <runes/dsl/record.hpp>
+#include <runes/raytracing/types.hpp>
+#include <runes/dsl/value.hpp>
 
 namespace runes::dsl {
-struct RayData {
-    float3 origin{};
-    float3 direction{};
-    float t_min{};
-    float t_max{};
-};
-} // namespace runes::dsl
-RUNES_RECORD(runes::dsl::RayData, origin, direction, t_min, t_max);
-namespace runes::dsl {
-using Ray = Value<RayData>;
+using Ray = Value<raytracing::RayData>;
 } // namespace runes::dsl
