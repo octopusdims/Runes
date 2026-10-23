@@ -9,12 +9,13 @@
 #include <utility>
 
 #include <runes/dsl/detail/resource_argument.hpp>
+#include <runes/dsl/storage_ref.hpp>
 
 namespace runes::dsl {
 
 // The extent is chosen on the host while recording, never allocated dynamically
 // on the device. All backends consume the same fixed-count private allocation.
-template <DslPrimitive T> class PrivateArray {
+template <DataType T> class PrivateArray {
   private:
     detail::FunctionBuilder *_builder;
     std::uint32_t _allocation;
@@ -47,26 +48,29 @@ template <DslPrimitive T> class PrivateArray {
     [[nodiscard]] std::uint32_t size() const noexcept { return _count; }
 
     template <detail::ResourceIndexArgument I>
-    [[nodiscard]] Value<T> read(I &&index, const std::source_location &where = std::source_location::current()) const {
-        const auto location = SourceLocation::current(where);
+    [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
         auto &owner = builder();
-        auto offset = detail::resource_index(std::forward<I>(index), location);
-        return detail::materialize<T>(owner, owner.private_read(_allocation, offset.node(), ir::type_of<T>(), location),
-                                      location);
+        auto value = detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
+        using View = detail::StorageAccess<detail::StorageKind::private_array, ir::Access::read_write>;
+        return StorageRef<T, View>{View{owner, _allocation, value.node()}};
+    }
+    template <detail::ResourceIndexArgument I> [[nodiscard]] auto operator[](I &&index) const {
+        return at(std::forward<I>(index));
+    }
+
+    template <detail::ResourceIndexArgument I>
+    [[nodiscard]] Value<T> read(I &&index, const std::source_location &where = std::source_location::current()) const {
+        return at(std::forward<I>(index), where).load(where);
     }
 
     template <detail::ResourceIndexArgument I, typename V>
         requires(detail::is_value_v<V> || std::convertible_to<V, T>)
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
-        const auto location = SourceLocation::current(where);
-        auto &owner = builder();
-        auto offset = detail::resource_index(std::forward<I>(index), location);
-        auto expression = detail::as_value<T>(std::forward<V>(value));
-        owner.private_write(_allocation, offset.node(), expression.node(), location);
+        at(std::forward<I>(index), where).store(std::forward<V>(value), where);
     }
 };
 
-template <DslPrimitive T, std::size_t N> class Array : public PrivateArray<T> {
+template <DataType T, std::size_t N> class Array : public PrivateArray<T> {
     static_assert(N > 0u && N <= std::numeric_limits<std::uint32_t>::max(),
                   "Runes array count must be in [1, UINT32_MAX]");
 

@@ -168,6 +168,19 @@ void definition_identity() {
     check(snapshot != graph.body->nodes.end(), "reference fixture has no immutable definition");
     graph.calls.front().arguments.front().node = snapshot->id;
     check(!ir::validate_recorded(graph), "raw calls passed a definition as a mutable reference");
+
+    Callable<void(unsigned &)> unused_reference = [](Var<unsigned> &) {};
+    Kernel1D unused = [unused_reference] {
+        Var<unsigned> value{0u};
+        unused_reference(value);
+    };
+    auto unused_graph = unused.recorded_ir();
+    auto callee = std::make_shared<ir::RecordedFunction>(*unused_graph.calls.front().callee);
+    auto body = std::make_shared<ir::Function>(*callee->body);
+    body->node(callee->formals.front().node).immutable = true;
+    callee->body = body;
+    unused_graph.calls.front().callee = callee;
+    check(!ir::validate_recorded(unused_graph), "unused mutable reference formal accepted definition identity");
 }
 void snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<float4> out) {

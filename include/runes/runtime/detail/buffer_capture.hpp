@@ -12,7 +12,7 @@ template <typename T, ir::Access Access>
     return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
 }
 
-template <DslPrimitive T>
+template <DataType T>
 [[nodiscard]] dsl::Uniform<T> capture_uniform(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, ir::ParameterKind::uniform, ir::type_of<T>(), ir::Access::read, std::move(location));
@@ -21,12 +21,57 @@ template <DslPrimitive T>
 
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
+template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class CapturedStorageAccess {
+    ResourceBinding _binding;
+    std::weak_ptr<const ir::Function> _context;
+    ir::NodeId _index;
+
+    template <ir::Access Mode> auto access(SourceLocation location) const {
+        auto &builder = dsl::detail::FunctionBuilder::current();
+        const auto context = _context.lock();
+        if (!context || context.get() != builder.function_ptr().get())
+            throw dsl::detail::BuildFailure{
+                Error{.code = ErrorCode::invalid_program,
+                      .message = "captured storage reference belongs to a different or expired recording context"}};
+        constexpr auto kind =
+            Kind == dsl::detail::StorageKind::uniform ? ir::ParameterKind::uniform : ir::ParameterKind::buffer;
+        const auto parameter = capture_parameter(_binding, kind, ir::type_of<Root>(), Mode, std::move(location));
+        return dsl::detail::StorageAccess<Kind, Mode>{builder, parameter, _index};
+    }
+
+  public:
+    static constexpr bool readable = true;
+    static constexpr bool writable = Writable;
+    CapturedStorageAccess(ResourceBinding binding, ir::NodeId index = ir::invalid_node)
+        : _binding{std::move(binding)}, _context{dsl::detail::FunctionBuilder::current().function_ptr()},
+          _index{index} {}
+    template <DataType T> auto read(std::uint32_t offset, SourceLocation location) const {
+        return access<ir::Access::read>(location).template read<T>(offset, std::move(location));
+    }
+    template <DataType T>
+    void write(std::uint32_t offset, const dsl::Value<T> &value, SourceLocation location) const
+        requires(Writable)
+    {
+        access<ir::Access::write>(location).template write<T>(offset, value, std::move(location));
+    }
+};
+
 template <typename T, bool Writable = true> class CapturedBuffer {
     ResourceBinding _binding;
 
   public:
     explicit CapturedBuffer(ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedBuffer *operator->() const noexcept { return this; }
+
+    template <dsl::detail::ResourceIndexArgument I>
+    [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
+        auto value = dsl::detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
+        using View = CapturedStorageAccess<T, dsl::detail::StorageKind::buffer, Writable>;
+        return dsl::StorageRef<T, View>{View{_binding, value.node()}};
+    }
+    template <dsl::detail::ResourceIndexArgument I> [[nodiscard]] auto operator[](I &&index) const {
+        return at(std::forward<I>(index));
+    }
 
     template <dsl::detail::ResourceIndexArgument I>
     [[nodiscard]] auto read(I &&index, const std::source_location &where = std::source_location::current()) const {
@@ -53,12 +98,16 @@ template <typename T, bool Writable = true> class CapturedBuffer {
     }
 };
 
-template <DslPrimitive T> class CapturedUniform {
+template <DataType T> class CapturedUniform {
     ResourceBinding _binding;
 
   public:
     explicit CapturedUniform(ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedUniform *operator->() const noexcept { return this; }
+    [[nodiscard]] auto ref() const {
+        using View = CapturedStorageAccess<T, dsl::detail::StorageKind::uniform, false>;
+        return dsl::StorageRef<T, View>{View{_binding}};
+    }
     [[nodiscard]] auto value(const std::source_location &where = std::source_location::current()) const {
         return capture_uniform<T>(_binding, SourceLocation::current(where)).value(where);
     }

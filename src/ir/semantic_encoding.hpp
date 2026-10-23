@@ -111,6 +111,7 @@ template <typename ByteSink> void encode_semantics(const Function &f, ByteSink &
             integer(statement.body);
             integer(statement.else_body);
             integer(statement.index);
+            integer(statement.byte_offset);
         }
     }
 }

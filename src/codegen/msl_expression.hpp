@@ -9,6 +9,9 @@
 namespace runes::codegen::detail {
 
 [[nodiscard]] std::string msl_type(ir::Type type);
+[[nodiscard]] std::string msl_storage_type(ir::Type type);
+[[nodiscard]] std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter,
+                                                const std::string &index, ir::Type type, std::uint32_t offset);
 [[nodiscard]] std::string msl_private_declarations(const ir::Function &function, std::size_t depth);
 [[nodiscard]] std::string msl_private_initialization(const ir::Function &function, std::size_t depth);
 
@@ -20,9 +23,8 @@ class MslLocals {
     const ir::Function &_function;
     std::vector<bool> _used;
 
-public:
-    explicit MslLocals(const ir::Function &function)
-        : _function{function}, _used(function.nodes.size()) {}
+  public:
+    explicit MslLocals(const ir::Function &function) : _function{function}, _used(function.nodes.size()) {}
     void add(ir::NodeId id) { _used[id] = true; }
     [[nodiscard]] std::string declarations(std::size_t depth) const;
 };
@@ -34,18 +36,27 @@ class MslExpressions {
     const ir::Function &_function;
     std::optional<Error> &_error;
     std::function<std::string(const ir::Node &)> _stage_input;
+    bool _fast_math;
     std::unordered_map<ir::NodeId, std::string> _values;
-    std::vector<std::pair<ir::Type, std::string>> _temporaries;
+    struct Temporary {
+        ir::Type type;
+        std::string name;
+        bool materialized;
+    };
+    std::vector<Temporary> _temporaries;
     std::ostringstream _clauses;
 
     std::string constant(const ir::Node &node);
     std::string emit_node(ir::NodeId id);
     std::string reference(ir::NodeId id);
+    std::string temporary(ir::Type type, std::string expression, bool materialized = false);
+    std::string strict_float_compare(ir::BinaryOp op, ir::Type type, std::string x, std::string y,
+                                     bool zero_left = false, bool zero_right = false);
 
-public:
+  public:
     MslExpressions(const ir::Function &function, std::optional<Error> &error,
-                   std::function<std::string(const ir::Node &)> stage_input = {})
-        : _function{function}, _error{error}, _stage_input{std::move(stage_input)} {}
+                   std::function<std::string(const ir::Node &)> stage_input = {}, bool fast_math = false)
+        : _function{function}, _error{error}, _stage_input{std::move(stage_input)}, _fast_math{fast_math} {}
     [[nodiscard]] std::string expression(ir::NodeId id);
     [[nodiscard]] std::string declarations(std::size_t depth) const;
 };

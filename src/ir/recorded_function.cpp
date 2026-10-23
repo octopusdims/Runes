@@ -3,6 +3,7 @@
 #include <runes/ir/collective.hpp>
 #include "validation_detail.hpp"
 #include "validation_stages.hpp"
+#include "integer_folding.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -445,6 +446,261 @@ class Inliner {
     std::size_t statement_count{0};
     PreparationDiagnostics diagnostics;
     EntryPreparationOptions options;
+    // Only literal values are tracked. A saved Value remains a value, never a
+    // deferred expression that can observe a later write to its source Var.
+    using IntegerDomain = std::array<std::vector<std::uint32_t>, 4>;
+    struct Fact {
+        std::optional<Node> literal;
+        IntegerDomain integers;
+        bool known() const {
+            return literal.has_value() ||
+                   std::any_of(integers.begin(), integers.end(), [](const auto &lane) { return !lane.empty(); });
+        }
+    };
+    using Facts = std::unordered_map<NodeId, Fact>;
+    Facts facts;
+    std::vector<std::pair<NodeId, Fact>> fact_history;
+    unsigned fact_scope_depth{};
+    Fact current_fact(NodeId id) const {
+        const auto found = facts.find(id);
+        return found == facts.end() ? Fact{} : found->second;
+    }
+    void remember(NodeId id, Fact value) {
+        const auto previous = facts.find(id);
+        if (!value.known() && previous == facts.end()) return;
+        if (fact_scope_depth) fact_history.emplace_back(id, previous == facts.end() ? Fact{} : previous->second);
+        if (value.known())
+            facts.insert_or_assign(id, std::move(value));
+        else
+            facts.erase(id);
+    }
+    Facts rollback_facts(std::size_t checkpoint) {
+        Facts changes;
+        while (fact_history.size() > checkpoint) {
+            auto [id, previous] = std::move(fact_history.back());
+            fact_history.pop_back();
+            // The first visit while walking backwards is this arm's final
+            // value. Then restore the entry facts for the sibling arm.
+            if (!changes.contains(id)) changes.emplace(id, current_fact(id));
+            if (previous.known())
+                facts.insert_or_assign(id, std::move(previous));
+            else
+                facts.erase(id);
+        }
+        return changes;
+    }
+    void join_facts(const Facts &yes, const Facts &no) {
+        std::unordered_set<NodeId> changed;
+        for (const auto &[id, value] : yes) changed.insert(id);
+        for (const auto &[id, value] : no) changed.insert(id);
+        for (const auto id : changed) {
+            const auto incoming = current_fact(id);
+            const auto y = yes.find(id), n = no.find(id);
+            const auto &a = y == yes.end() ? incoming : y->second;
+            const auto &b = n == no.end() ? incoming : n->second;
+            Fact merged;
+            if (a.literal && b.literal && a.literal->type == b.literal->type &&
+                a.literal->immediate == b.literal->immediate)
+                merged.literal = a.literal;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                if (a.integers[lane].empty() || b.integers[lane].empty()) continue;
+                auto &values = merged.integers[lane];
+                values = a.integers[lane];
+                for (const auto word : b.integers[lane])
+                    if (std::find(values.begin(), values.end(), word) == values.end()) values.push_back(word);
+                if (values.size() > 64) values.clear();
+            }
+            remember(id, std::move(merged));
+        }
+    }
+    IntegerDomain integer_domain(NodeId id, unsigned depth = 0, bool anchored = false) const {
+        if (!options.specialize_calls || id == invalid_node || depth > 128) return {};
+        const auto &n = output->node(id);
+        if (n.type.is_matrix() || (!n.type.is_integer() && !n.type.is_bool())) return {};
+        IntegerDomain result;
+        if (n.kind == NodeKind::constant) {
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) result[lane] = {n.immediate[lane]};
+        } else if (n.kind == NodeKind::local) {
+            if (auto found = facts.find(id); found != facts.end()) return found->second.integers;
+        } else if (n.kind == NodeKind::extract) {
+            result[0] = integer_domain(n.operands[0], depth + 1, anchored)[n.index];
+        } else if (n.kind == NodeKind::construct) {
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane)
+                result[lane] = integer_domain(n.operands[lane], depth + 1, anchored)[0];
+        } else if (n.kind == NodeKind::unary || n.kind == NodeKind::cast || n.kind == NodeKind::bitcast) {
+            result = integer_domain(n.operands[0], depth + 1, anchored);
+            const auto input = output->node(n.operands[0]).type;
+            for (auto &lane : result) {
+                for (auto &word : lane) {
+                    if (n.kind == NodeKind::unary)
+                        word = n.unary == UnaryOp::negate ? 0u - word : n.unary == UnaryOp::bit_not ? ~word : word == 0;
+                    else if (n.kind == NodeKind::cast && (input.is_bool() || n.type.is_bool()))
+                        word = word != 0;
+                }
+                std::sort(lane.begin(), lane.end());
+                lane.erase(std::unique(lane.begin(), lane.end()), lane.end());
+            }
+        } else if (n.kind == NodeKind::binary) {
+            const auto a = integer_domain(n.operands[0], depth + 1, anchored);
+            const auto b = integer_domain(n.operands[1], depth + 1, anchored);
+            const auto input = output->node(n.operands[0]).type.scalar;
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
+                if (a[lane].empty() || b[lane].empty() || a[lane].size() * b[lane].size() > 256) continue;
+                bool complete = true;
+                auto &values = result[lane];
+                for (auto x : a[lane]) {
+                    for (auto y : b[lane]) {
+                        const auto word = detail::integer_binary_word(n.binary, input, x, y);
+                        if (!word) {
+                            complete = false;
+                            break;
+                        }
+                        if (std::find(values.begin(), values.end(), *word) == values.end()) values.push_back(*word);
+                        if (values.size() > 64) {
+                            complete = false;
+                            break;
+                        }
+                    }
+                    if (!complete) break;
+                }
+                if (!complete) values.clear();
+            }
+        } else if (anchored && n.kind == NodeKind::buffer_read) {
+            const auto table = std::find_if(options.immutable_buffers.begin(), options.immutable_buffers.end(),
+                                            [&](const auto &facts) { return facts.parameter_index == n.index; });
+            if (table == options.immutable_buffers.end() || output->parameters[n.index].access != Access::read ||
+                table->type != output->parameters[n.index].element_type || !table->count ||
+                !table->type.scalar_count() || table->words.size() / table->type.scalar_count() != table->count ||
+                table->words.size() % table->type.scalar_count() != 0)
+                return {};
+            const auto index = literal(n.operands[0], depth + 1);
+            const auto first = index ? std::size_t(index->immediate[0]) : 0;
+            if (first >= table->count) return {};
+            const auto end = index ? first + 1 : table->count;
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
+                auto &values = result[lane];
+                for (auto row = first; row < end; ++row) {
+                    const auto word = table->words[row * table->type.scalar_count() + n.immediate[1] + lane];
+                    if (std::find(values.begin(), values.end(), word) == values.end()) values.push_back(word);
+                    if (values.size() > 64) {
+                        values.clear();
+                        break;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+    std::optional<Node> literal(NodeId id, unsigned depth = 0, bool anchored = false,
+                                const IntegerDomain *computed_integers = nullptr) const {
+        if (!options.specialize_calls || id == invalid_node || depth > 128) return {};
+        const auto &n = output->node(id);
+        const auto subnormal = [](std::uint32_t word) {
+            return (word & 0x7f800000u) == 0 && (word & 0x007fffffu) != 0;
+        };
+        if (n.kind == NodeKind::constant) {
+            // Keep the recorded constant, without using a host-preserved
+            // denormal to select a branch on a flush-to-zero device.
+            if (n.type.scalar == ScalarKind::f32)
+                for (unsigned lane = 0; lane < n.type.lanes; ++lane)
+                    if (subnormal(n.immediate[lane])) return {};
+            return n;
+        }
+        if (n.kind == NodeKind::local) {
+            auto found = facts.find(id);
+            return found == facts.end() ? std::optional<Node>{} : found->second.literal;
+        }
+        if (n.type.is_matrix()) return {};
+        if (anchored && n.kind == NodeKind::buffer_read) {
+            const auto table = std::find_if(options.immutable_buffers.begin(), options.immutable_buffers.end(),
+                                            [&](const auto &facts) { return facts.parameter_index == n.index; });
+            if (table == options.immutable_buffers.end() || output->parameters[n.index].access != Access::read ||
+                table->type != output->parameters[n.index].element_type || !table->count ||
+                !table->type.scalar_count() || table->words.size() / table->type.scalar_count() != table->count ||
+                table->words.size() % table->type.scalar_count() != 0)
+                return {};
+            auto index = literal(n.operands[0], depth + 1);
+            const auto first = index ? std::size_t(index->immediate[0]) : 0;
+            if (first >= table->count) return {};
+            const auto end = index ? first + 1 : table->count;
+            Node value{.kind = NodeKind::constant, .type = n.type};
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
+                const auto word = table->words[first * table->type.scalar_count() + n.immediate[1] + lane];
+                if (n.type.scalar == ScalarKind::f32 && subnormal(word)) return {};
+                for (auto row = first + 1; row < end; ++row)
+                    if (table->words[row * table->type.scalar_count() + n.immediate[1] + lane] != word) return {};
+                value.immediate[lane] = word;
+            }
+            return value;
+        }
+        // A single-valued integer column or computed domain can reject a call
+        // before cloning its body. The original read/operation remains anchored.
+        if (n.type.is_integer() || n.type.is_bool()) {
+            const auto inferred = computed_integers ? IntegerDomain{} : integer_domain(id, depth + 1, anchored);
+            const auto &values = computed_integers ? *computed_integers : inferred;
+            Node result{.kind = NodeKind::constant, .type = n.type};
+            bool complete = true;
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
+                if (values[lane].size() != 1) {
+                    complete = false;
+                    break;
+                }
+                result.immediate[lane] = values[lane][0];
+            }
+            if (complete) return result;
+        }
+        auto a = literal(n.operands[0], depth + 1, anchored);
+        if (!a) return {};
+        Node value{.kind = NodeKind::constant, .type = n.type};
+        if (n.kind == NodeKind::extract && !a->type.is_matrix()) {
+            value.immediate[0] = a->immediate[n.index];
+            return value;
+        }
+        if (n.kind == NodeKind::unary && n.unary == UnaryOp::logical_not) {
+            for (unsigned lane = 0; lane < n.type.lanes; ++lane) value.immediate[lane] = !a->immediate[lane];
+            return value;
+        }
+        if (n.kind != NodeKind::binary || !n.type.is_bool()) return {};
+        auto b = literal(n.operands[1], depth + 1, anchored);
+        if (!b) return {};
+        for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
+            auto compare = [&](auto x, auto y) -> std::optional<bool> {
+                switch (n.binary) {
+                case BinaryOp::equal:
+                    return x == y;
+                case BinaryOp::not_equal:
+                    return x != y;
+                case BinaryOp::less:
+                    return x < y;
+                case BinaryOp::less_equal:
+                    return x <= y;
+                case BinaryOp::greater:
+                    return x > y;
+                case BinaryOp::greater_equal:
+                    return x >= y;
+                case BinaryOp::logical_and:
+                    return bool(x) && bool(y);
+                case BinaryOp::logical_or:
+                    return bool(x) || bool(y);
+                default:
+                    return {};
+                }
+            };
+            std::optional<bool> result;
+            const auto x = a->immediate[lane], y = b->immediate[lane];
+            if (a->type.scalar == ScalarKind::f32)
+                result = compare(std::bit_cast<float>(x), std::bit_cast<float>(y));
+            else if (a->type.scalar == ScalarKind::i32)
+                result = compare(std::bit_cast<std::int32_t>(x), std::bit_cast<std::int32_t>(y));
+            else if (a->type.is_bool())
+                result = compare(bool(x), bool(y));
+            else
+                result = compare(x, y);
+            if (!result) return {};
+            value.immediate[lane] = *result;
+        }
+        return value;
+    }
     struct ExpansionFrame {
         const RecordedFunction *source;
         SourceLocation site;
@@ -477,7 +733,23 @@ class Inliner {
         std::vector<NodeId> nodes;
         std::vector<std::uint32_t> parameters;
         std::uint32_t private_base, shared_base, tile_dot_base;
+        std::unordered_map<const Statement *, const DispatchCaseSite *> dispatch_cases;
     };
+    void loop_writes(const Frame &frame, BlockId id, std::unordered_set<NodeId> &writes) const {
+        if (id == invalid_block) return;
+        const auto &statements = frame.source.body->block(id).statements;
+        for (std::size_t i = 0; i < statements.size(); ++i) {
+            const auto &statement = statements[i];
+            if (statement.kind == StatementKind::declare_local || statement.kind == StatementKind::assign_local ||
+                statement.kind == StatementKind::for_)
+                writes.insert(frame.nodes.at(statement.operands[0]));
+            if (const auto *call = call_at(frame.source, id, i))
+                for (const auto &argument : call->arguments)
+                    if (argument.mode == PassingMode::reference) writes.insert(frame.nodes.at(argument.node));
+            loop_writes(frame, statement.body, writes);
+            loop_writes(frame, statement.else_body, writes);
+        }
+    }
     NodeId node(Node value) {
         if (output->nodes.size() >= 1'000'000) {
             expansion_limit("Callable expansion exceeded one million nodes", value.location);
@@ -497,6 +769,13 @@ class Inliner {
             expansion_limit("Callable expansion exceeded one million statements", s.location);
         }
         if (!chain.empty()) ++diagnostics.expansion_sources[chain.back().contribution].statements;
+        if (options.specialize_calls &&
+            (s.kind == StatementKind::declare_local || s.kind == StatementKind::assign_local)) {
+            // The initializer is still emitted, including any trapping read.
+            auto integers = integer_domain(s.operands[1], 0, true);
+            auto known = literal(s.operands[1], 0, true, &integers);
+            remember(s.operands[0], {std::move(known), std::move(integers)});
+        }
         output->block(b).statements.push_back(std::move(s));
     }
     NodeId constant(Type type, std::uint32_t word = 0) {
@@ -563,6 +842,8 @@ class Inliner {
                 static_cast<std::uint32_t>(output->private_allocations.size()),
                 static_cast<std::uint32_t>(output->shared_allocations.size()),
                 static_cast<std::uint32_t>(output->tile_dots.size())};
+        for (const auto &candidate : source.dispatch_cases)
+            f.dispatch_cases.emplace(&body.block(candidate.block).statements[candidate.statement], &candidate);
         if (!caller) {
             if (options.capture_layout.empty()) {
                 output->parameters = body.parameters;
@@ -740,6 +1021,57 @@ class Inliner {
             if (statement.kind == StatementKind::tile_dot) {
                 statement.index += f.tile_dot_base;
             }
+            if (options.specialize_calls && statement.kind == StatementKind::if_) {
+                std::optional<Node> condition;
+                if (const auto found = f.dispatch_cases.find(&statements[i]); found != f.dispatch_cases.end()) {
+                    const auto &candidate = *found->second;
+                    const auto domain = integer_domain(mapped(f, candidate.selector));
+                    if (!domain[0].empty()) {
+                        const bool matches =
+                            std::find(domain[0].begin(), domain[0].end(), candidate.tag) != domain[0].end();
+                        if (!matches || domain[0].size() == 1)
+                            condition = Node{.kind = NodeKind::constant,
+                                             .type = type_of<bool>(),
+                                             .immediate = {std::uint32_t(matches)}};
+                    }
+                }
+                if (!condition) condition = literal(statement.operands[0]);
+                if (condition && condition->type.lanes == 1) {
+                    const auto selected = condition->immediate[0] ? statements[i].body : statements[i].else_body;
+                    const bool returns =
+                        selected != invalid_block && emit_range(f, selected, 0, destination, done, results, depth);
+                    any_return |= returns;
+                    // A known branch containing a return still needs the same
+                    // done guard as an ordinary conditional return.
+                    if (returns && done != invalid_node && i + 1 < statements.size()) {
+                        auto tail = block();
+                        auto condition_node = node(Node{.kind = NodeKind::unary,
+                                                        .type = type_of<bool>(),
+                                                        .operands = {done, invalid_node, invalid_node, invalid_node},
+                                                        .unary = UnaryOp::logical_not});
+                        emit(destination,
+                             Statement{.kind = StatementKind::if_,
+                                       .operands = {condition_node, invalid_node, invalid_node, invalid_node},
+                                       .body = tail});
+                        emit_range(f, source_block, i + 1, tail, done, results, depth);
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            const bool loop = statement.kind == StatementKind::for_ || statement.kind == StatementKind::while_ ||
+                              statement.kind == StatementKind::loop;
+            // Only backedge definitions invalidate an incoming fact. Other
+            // values (including immutable snapshots) survive an unrelated loop.
+            std::unordered_set<NodeId> writes;
+            if (loop) {
+                loop_writes(f, statements[i].body, writes);
+                if (statement.kind == StatementKind::for_) writes.insert(statement.operands[0]);
+                for (auto id : writes) remember(id, {});
+            }
+            const bool conditional = statement.kind == StatementKind::if_;
+            const auto checkpoint = fact_history.size();
+            if (conditional) ++fact_scope_depth;
             bool returns = false;
             if (statement.body != invalid_block) {
                 auto source = statement.body;
@@ -755,11 +1087,19 @@ class Inliner {
                                                    .body = exit});
                 }
             }
+            const auto after_body = conditional ? rollback_facts(checkpoint) : Facts{};
             if (statement.else_body != invalid_block) {
                 auto source = statement.else_body;
                 statement.else_body = block();
                 returns |= emit_range(f, source, 0, statement.else_body, done, results, depth);
             }
+            if (conditional) {
+                const auto after_else = rollback_facts(checkpoint);
+                --fact_scope_depth;
+                join_facts(after_body, after_else);
+            }
+            if (loop)
+                for (auto id : writes) remember(id, {});
             emit(destination, std::move(statement));
             any_return |= returns;
             if (returns && done != invalid_node && i + 1 < statements.size()) {

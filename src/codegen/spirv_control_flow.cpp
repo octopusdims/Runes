@@ -258,7 +258,8 @@ void Generator::statement(const ir::Statement &s) {
         auto index =
             value("OpIMul", u32,
                   expression(s.operands[0]) + ' ' + constant(static_cast<std::uint32_t>(t.storage_scalar_count())));
-        storage_write(t, args[s.index], index, expression(s.operands[1]));
+        storage_write(f.node(s.operands[1]).type, args[s.index], add(index, s.byte_offset / 4),
+                      expression(s.operands[1]));
         break;
     }
     case K::texture_write: {

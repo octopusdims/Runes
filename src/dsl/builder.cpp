@@ -309,25 +309,37 @@ ir::NodeId FunctionBuilder::buffer_size(std::uint32_t parameter, SourceLocation 
 }
 
 ir::NodeId FunctionBuilder::buffer_read(std::uint32_t parameter, ir::NodeId index, ir::Type type,
-                                        SourceLocation location) {
+                                        SourceLocation location, std::uint32_t byte_offset) {
+    const auto root = function().parameters.at(parameter).element_type;
+    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
     return append_node(ir::Node{.kind = ir::NodeKind::buffer_read,
                                 .type = type,
                                 .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                .immediate = {byte_offset, static_cast<std::uint32_t>(component),
+                                              std::uint32_t(root.is_aggregate() && !type.is_aggregate()), 0},
                                 .index = parameter,
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location) {
-    return append_node(ir::Node{
-        .kind = ir::NodeKind::uniform_read, .type = type, .index = parameter, .location = std::move(location)});
+ir::NodeId FunctionBuilder::uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location,
+                                         std::uint32_t byte_offset) {
+    const auto root = function().parameters.at(parameter).element_type;
+    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
+    return append_node(ir::Node{.kind = ir::NodeKind::uniform_read,
+                                .type = type,
+                                .immediate = {byte_offset, static_cast<std::uint32_t>(component),
+                                              std::uint32_t(root.is_aggregate() && !type.is_aggregate()), 0},
+                                .index = parameter,
+                                .location = std::move(location)});
 }
 
-void FunctionBuilder::buffer_write(std::uint32_t parameter, ir::NodeId index, ir::NodeId value,
-                                   SourceLocation location) {
+void FunctionBuilder::buffer_write(std::uint32_t parameter, ir::NodeId index, ir::NodeId value, SourceLocation location,
+                                   std::uint32_t byte_offset) {
     append_statement(ir::Statement{
         .kind = ir::StatementKind::buffer_write,
         .operands = {index, value, ir::invalid_node, ir::invalid_node},
         .index = parameter,
+        .byte_offset = byte_offset,
         .location = std::move(location),
     });
 }
@@ -398,20 +410,25 @@ std::uint32_t FunctionBuilder::add_private(ir::Type type, std::uint32_t count, s
 }
 
 ir::NodeId FunctionBuilder::private_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
-                                         SourceLocation location) {
+                                         SourceLocation location, std::uint32_t byte_offset) {
+    const auto root = function().private_allocations.at(allocation).element_type;
+    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
     return append_node(ir::Node{.kind = ir::NodeKind::private_read,
                                 .type = type,
                                 .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                .immediate = {byte_offset, static_cast<std::uint32_t>(component),
+                                              std::uint32_t(root.is_aggregate() && !type.is_aggregate()), 0},
                                 .index = allocation,
                                 .location = std::move(location)});
 }
 
 void FunctionBuilder::private_write(std::uint32_t allocation, ir::NodeId index, ir::NodeId value,
-                                    SourceLocation location) {
+                                    SourceLocation location, std::uint32_t byte_offset) {
     append_statement(ir::Statement{
         .kind = ir::StatementKind::private_write,
         .operands = {index, value, ir::invalid_node, ir::invalid_node},
         .index = allocation,
+        .byte_offset = byte_offset,
         .location = std::move(location),
     });
 }

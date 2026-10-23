@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/runtime/detail/capture.hpp>
+#include <runes/detail/data_io.hpp>
 #include <cstddef>
 #include <cstring>
 #include <expected>
@@ -15,7 +16,9 @@
 
 namespace runes {
 
-template <DslPrimitive T> class UniformValue {
+template <DataType T> class UniformValue {
+    static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
+
   private:
     std::shared_ptr<detail::BufferState> _state;
     explicit UniformValue(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
@@ -37,7 +40,8 @@ template <DslPrimitive T> class UniformValue {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot update an empty uniform"});
         }
-        return detail::upload_buffer(_state, std::as_bytes(std::span{&value, 1}));
+        const auto bytes = detail::pack_storage(std::span{&value, 1});
+        return detail::upload_buffer(_state, bytes);
     }
 
     [[nodiscard]] std::expected<T, Error>
@@ -48,11 +52,11 @@ template <DslPrimitive T> class UniformValue {
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot read an empty uniform"});
         }
         T value{};
-        auto bytes = detail::download_buffer(_state, 0, sizeof(T));
+        auto bytes = detail::download_buffer(_state, 0, detail::storage_stride<T>);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
-        std::memcpy(&value, bytes->data(), sizeof(T));
+        detail::unpack_storage<T>(*bytes, std::span{&value, 1});
         return value;
     }
 

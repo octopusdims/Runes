@@ -16,7 +16,7 @@ std::string Generator::result(const std::string &op, const std::string &tid, con
 std::string Generator::value(const std::string &op, T t, const std::string &operands) {
     auto n = result(op, type(t), operands);
     if (!options.fast_math && t.scalar == S::f32 &&
-        (op == "OpFAdd" || op == "OpFSub" || op == "OpFMul" || op.starts_with("OpMatrixTimes")))
+        (op == "OpFAdd" || op == "OpFSub" || op == "OpFMul" || op == "OpFDiv" || op.starts_with("OpMatrixTimes")))
         annotations << "OpDecorate " << n << " NoContraction\n";
     return n;
 }
@@ -29,6 +29,8 @@ std::string Generator::load(T t, const std::string &p) { return value("OpLoad", 
 
 std::string Generator::cast(T from, T to, const std::string &v) {
     if (from == to) return v;
+    if (to.is_bool() && from.scalar == S::f32 && !options.fast_math)
+        return strict_float_compare(ir::BinaryOp::not_equal, from, v, constant(0u, from));
     if (to.is_bool())
         return value(from.scalar == S::f32 ? "OpFUnordNotEqual" : "OpINotEqual", to, v + ' ' + zero(type(from)));
     if (from.is_bool())
@@ -44,6 +46,95 @@ std::string Generator::cast(T from, T to, const std::string &v) {
 
 std::string Generator::add(const std::string &a, std::uint32_t b) {
     return b ? value("OpIAdd", u32, a + ' ' + constant(b)) : a;
+}
+
+std::string Generator::strict_float_compare(ir::BinaryOp op, T t, const std::string &x, const std::string &y) {
+    using B = ir::BinaryOp;
+    T u = t, predicate = t;
+    u.scalar = S::u32;
+    predicate.scalar = S::bool_;
+    // Floating comparisons may flush subnormal operands even when ordinary
+    // arithmetic preserves them. Bit ordering makes the strict DSL predicate
+    // independent of native denormal modes and expression sharing.
+    for (const auto &[key, name] : constants) {
+        if (key.first != t || (name != x && name != y)) continue;
+        const auto magnitude = key.second & 0x7fffffffu;
+        if (t.is_scalar() && magnitude >= 0x00800000u && magnitude <= 0x7f800000u) {
+            // A subnormal input and either signed zero have the same ordering
+            // against this bound, even when native comparisons flush inputs.
+            const char *native = nullptr;
+            switch (op) {
+            case B::equal:
+                native = "OpFOrdEqual";
+                break;
+            case B::not_equal:
+                native = "OpFUnordNotEqual";
+                break;
+            case B::less:
+                native = "OpFOrdLessThan";
+                break;
+            case B::less_equal:
+                native = "OpFOrdLessThanEqual";
+                break;
+            case B::greater:
+                native = "OpFOrdGreaterThan";
+                break;
+            case B::greater_equal:
+                native = "OpFOrdGreaterThanEqual";
+                break;
+            default:
+                break;
+            }
+            if (native) return value(native, predicate, x + ' ' + y);
+        }
+        if (magnitude != 0u) continue;
+        auto operation = op;
+        if (name == x) {
+            if (op == B::less)
+                operation = B::greater;
+            else if (op == B::less_equal)
+                operation = B::greater_equal;
+            else if (op == B::greater)
+                operation = B::less;
+            else if (op == B::greater_equal)
+                operation = B::less_equal;
+        }
+        const auto bits = value("OpBitcast", u, name == x ? y : x);
+        const auto absolute = value("OpBitwiseAnd", u, bits + ' ' + constant(0x7fffffffu, u));
+        const auto is_zero = [&] { return value("OpIEqual", predicate, absolute + ' ' + constant(0u, u)); };
+        if (operation == B::equal) return is_zero();
+        if (operation == B::not_equal) return value("OpINotEqual", predicate, absolute + ' ' + constant(0u, u));
+        const bool negative = operation == B::less || operation == B::less_equal;
+        const auto shifted = value("OpISub", u, bits + ' ' + constant(negative ? 0x80000001u : 1u, u));
+        const auto strict = value("OpULessThan", predicate, shifted + ' ' + constant(0x7f800000u, u));
+        if (operation == B::less || operation == B::greater) return strict;
+        return value("OpLogicalOr", predicate, strict + ' ' + is_zero());
+    }
+    const auto a = value("OpBitcast", u, x), b = value("OpBitcast", u, y);
+    const auto mask = constant(0x7fffffffu, u), infinity = constant(0x7f800000u, u);
+    const auto am = value("OpBitwiseAnd", u, a + ' ' + mask), bm = value("OpBitwiseAnd", u, b + ' ' + mask);
+    const auto ordered = value("OpLogicalAnd", predicate,
+                               value("OpULessThanEqual", predicate, am + ' ' + infinity) + ' ' +
+                                   value("OpULessThanEqual", predicate, bm + ' ' + infinity));
+    const auto both_zero = value("OpIEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + constant(0u, u));
+    const auto equal = value("OpLogicalOr", predicate, value("OpIEqual", predicate, a + ' ' + b) + ' ' + both_zero);
+    if (op == B::equal || op == B::not_equal) {
+        const auto result = value("OpLogicalAnd", predicate, ordered + ' ' + equal);
+        return op == B::equal ? result : value("OpLogicalNot", predicate, result);
+    }
+    const auto ordered_key = [&](const std::string &bits) {
+        const auto negative = value("OpUGreaterThanEqual", predicate, bits + ' ' + constant(0x80000000u, u));
+        const auto flip =
+            value("OpSelect", u, negative + ' ' + constant(0xffffffffu, u) + ' ' + constant(0x80000000u, u));
+        return value("OpBitwiseXor", u, bits + ' ' + flip);
+    };
+    auto left = ordered_key(a), right = ordered_key(b);
+    if (op == B::greater || op == B::greater_equal) std::swap(left, right);
+    const auto less = value("OpULessThan", predicate, left + ' ' + right);
+    const auto result = op == B::less || op == B::greater
+                            ? value("OpLogicalAnd", predicate, less + ' ' + value("OpLogicalNot", predicate, both_zero))
+                            : value("OpLogicalOr", predicate, less + ' ' + equal);
+    return value("OpLogicalAnd", predicate, ordered + ' ' + result);
 }
 
 std::string Generator::binary(ir::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
@@ -64,6 +155,7 @@ std::string Generator::binary(ir::BinaryOp op, T a, T b, T out, std::string x, s
         return value("OpCompositeConstruct", out, parts);
     }
     const bool fp = a.scalar == S::f32, signed_ = a.scalar == S::i32;
+    if (fp && !options.fast_math && op >= B::equal && op <= B::greater_equal) return strict_float_compare(op, a, x, y);
     std::string instruction;
     switch (op) {
     case B::shift_left:
@@ -144,7 +236,7 @@ std::string Generator::accurate_acos(T t, const std::string &x) {
     const auto asin = add(reduced, mul(mul(reduced, squared), polynomial));
     const auto positive =
         value("OpSelect", t, complement + ' ' + mul(fp(2.f), asin) + ' ' + sub(fp(1.57079632679489661923f), asin));
-    const auto negative = value("OpFOrdLessThan", condition, x + ' ' + fp(0.f));
+    const auto negative = strict_float_compare(ir::BinaryOp::less, t, x, fp(0.f));
     return value("OpSelect", t, negative + ' ' + sub(fp(3.14159265358979323846f), positive) + ' ' + positive);
 }
 
@@ -277,6 +369,27 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             operands += ' ' + expression(n.operands[i]);
         }
         auto result = value("OpExtInst", n.type, operands);
+        if (!options.fast_math && (n.intrinsic == ir::IntrinsicOp::exp || n.intrinsic == ir::IntrinsicOp::exp2)) {
+            // Float-controls preservation applies to core arithmetic, not
+            // GLSL extended instructions. Observe exceptional input bits so
+            // exp(0 * overflow) cannot turn into exp(0) after specialization.
+            T bits_type = n.type, predicate = n.type;
+            bits_type.scalar = S::u32;
+            predicate.scalar = S::bool_;
+            const auto bits = value("OpBitcast", bits_type, x);
+            const auto magnitude = value("OpBitwiseAnd", bits_type, bits + ' ' + constant(0x7fffffffu, bits_type));
+            const auto infinity = constant(0x7f800000u, bits_type);
+            const auto nan = value("OpUGreaterThan", predicate, magnitude + ' ' + infinity);
+            const auto exceptional = value("OpUGreaterThanEqual", predicate, magnitude + ' ' + infinity);
+            const auto negative =
+                value("OpUGreaterThanEqual", predicate, bits + ' ' + constant(0x80000000u, bits_type));
+            const auto infinite_result =
+                value("OpSelect", bits_type, negative + ' ' + constant(0u, bits_type) + ' ' + infinity);
+            const auto quiet_nan = value("OpBitwiseOr", bits_type, bits + ' ' + constant(0x00400000u, bits_type));
+            const auto special_result = value("OpSelect", bits_type, nan + ' ' + quiet_nan + ' ' + infinite_result);
+            result = value("OpSelect", n.type,
+                           exceptional + ' ' + value("OpBitcast", n.type, special_result) + ' ' + result);
+        }
         // Explicit FMA keeps its single-operation semantics even with fast math.
         if (n.intrinsic == ir::IntrinsicOp::fma) annotations << "OpDecorate " << result << " NoContraction\n";
         return result;
@@ -323,12 +436,13 @@ std::string Generator::emit_expression(ir::NodeId id_) {
     case N::buffer_read: {
         if (float_atomic_buffers.at(n.index))
             return load(f32, float_pointer(args.at(n.index), expression(n.operands[0])));
-        auto offset = value(
-            "OpIMul", u32, expression(n.operands[0]) + ' ' + constant(static_cast<std::uint32_t>(n.type.size_bytes())));
-        return storage_read(n.type, args.at(n.index), offset);
+        auto offset = value("OpIMul", u32,
+                            expression(n.operands[0]) + ' ' +
+                                constant(static_cast<std::uint32_t>(f.parameters[n.index].element_type.size_bytes())));
+        return storage_read(n.type, args.at(n.index), add(offset, n.immediate[0]), false, n.immediate[2] != 0);
     }
     case N::uniform_read:
-        return storage_read(n.type, args.at(n.index), constant(0));
+        return storage_read(n.type, args.at(n.index), constant(n.immediate[0]), false, n.immediate[2] != 0);
     case N::private_read:
     case N::shared_read:
         return load(n.type, array_pointer(n.kind == N::shared_read, n.index, expression(n.operands[0])));

@@ -10,7 +10,11 @@
 namespace runes::codegen {
 
 enum class SpirvResourceKind : std::uint8_t {
-    storage_buffer, sampled_image, storage_image, sampler, acceleration_structure
+    storage_buffer,
+    sampled_image,
+    storage_image,
+    sampler,
+    acceleration_structure
 };
 struct SpirvBinding {
     std::uint32_t binding{0};
@@ -59,6 +63,8 @@ struct SpirvArtifact {
     // StorageBuffer FP32 atomic add requires the corresponding device feature.
     bool uses_float_atomic_add{false};
     bool uses_tile_matmul{false};
+    // Requires device support for FP32 signed zero/Inf/NaN preservation.
+    bool uses_strict_float32{false};
 };
 
 [[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,

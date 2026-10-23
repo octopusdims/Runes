@@ -15,15 +15,16 @@ void Generator::classify_locals() {
     float_atomic_buffers.resize(f.parameters.size());
     std::vector<bool> written(count), initialized(count);
     const auto reachable = ir::structurally_reachable_blocks(f);
-    for (const auto &b : f.blocks) if (b.id < reachable.size() && reachable[b.id])
-        for (const auto &s : b.statements) {
-            if (s.kind == ir::StatementKind::declare_local) {
-                initialized[s.operands[0]] = s.operands[1] != ir::invalid_node;
-            } else if (s.kind == ir::StatementKind::assign_local || s.kind == ir::StatementKind::for_) {
-                // for_ writes its induction local without assign_local statements.
-                written[s.operands[0]] = true;
+    for (const auto &b : f.blocks)
+        if (b.id < reachable.size() && reachable[b.id])
+            for (const auto &s : b.statements) {
+                if (s.kind == ir::StatementKind::declare_local) {
+                    initialized[s.operands[0]] = s.operands[1] != ir::invalid_node;
+                } else if (s.kind == ir::StatementKind::assign_local || s.kind == ir::StatementKind::for_) {
+                    // for_ writes its induction local without assign_local statements.
+                    written[s.operands[0]] = true;
+                }
             }
-        }
     auto &metrics = artifact.local_storage;
     metrics.supported = true;
     metrics.enabled = options.immutable_locals;
@@ -266,6 +267,10 @@ SpirvArtifact Generator::generate() {
     body << "OpFunctionEnd\n";
     std::ostringstream module;
     module << "OpCapability Shader\nOpCapability ImageQuery\n";
+    artifact.uses_strict_float32 =
+        !options.fast_math &&
+        std::any_of(f.nodes.begin(), f.nodes.end(), [](const auto &node) { return node.type.scalar == S::f32; });
+    if (artifact.uses_strict_float32) module << "OpCapability SignedZeroInfNanPreserve\n";
     if (ir::has_subgroup_nodes(f) || matrices.used()) module << "OpCapability GroupNonUniform\n";
     if (matrices.used())
         module << "OpCapability Float16\nOpCapability VulkanMemoryModel\n"
@@ -276,6 +281,7 @@ SpirvArtifact Generator::generate() {
         module << "OpCapability RayQueryKHR\nOpExtension \"SPV_KHR_ray_query\"\n";
     }
     if (artifact.uses_float_atomic_add) module << "OpExtension \"SPV_EXT_shader_atomic_float_add\"\n";
+    if (artifact.uses_strict_float32) module << "OpExtension \"SPV_KHR_float_controls\"\n";
     if (uses_math) {
         module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n";
     }
@@ -289,6 +295,7 @@ SpirvArtifact Generator::generate() {
     module << '\n';
     if (f.entry == ir::EntryKind::compute) module << "OpExecutionModeId %main LocalSizeId %local0 %local1 %local2\n";
     if (f.entry == ir::EntryKind::fragment) module << "OpExecutionMode %main OriginUpperLeft\n";
+    if (artifact.uses_strict_float32) module << "OpExecutionMode %main SignedZeroInfNanPreserve 32\n";
     module << annotations.str() << declarations.str() << body.str();
     artifact.assembly = module.str();
     return std::move(artifact);

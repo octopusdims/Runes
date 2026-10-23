@@ -88,9 +88,11 @@ class FunctionBuilder {
     [[nodiscard]] ir::NodeId stage_input(std::uint32_t location, ir::Type type, SourceLocation source_location);
     [[nodiscard]] ir::NodeId buffer_size(std::uint32_t parameter, SourceLocation location);
     [[nodiscard]] ir::NodeId buffer_read(std::uint32_t parameter, ir::NodeId index, ir::Type type,
-                                         SourceLocation location);
-    [[nodiscard]] ir::NodeId uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location);
-    void buffer_write(std::uint32_t parameter, ir::NodeId index, ir::NodeId value, SourceLocation location);
+                                         SourceLocation location, std::uint32_t byte_offset = 0);
+    [[nodiscard]] ir::NodeId uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location,
+                                          std::uint32_t byte_offset = 0);
+    void buffer_write(std::uint32_t parameter, ir::NodeId index, ir::NodeId value, SourceLocation location,
+                      std::uint32_t byte_offset = 0);
     [[nodiscard]] ir::NodeId atomic_fetch_add(std::uint32_t parameter, ir::NodeId index, ir::NodeId value,
                                               ir::Type type, SourceLocation location);
     [[nodiscard]] ir::NodeId texture_size(std::uint32_t parameter, std::uint32_t component, SourceLocation location);
@@ -102,8 +104,9 @@ class FunctionBuilder {
     void texture_write(std::uint32_t parameter, ir::NodeId coordinate, ir::NodeId value, SourceLocation location);
     [[nodiscard]] std::uint32_t add_private(ir::Type type, std::uint32_t count, std::string name);
     [[nodiscard]] ir::NodeId private_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
-                                          SourceLocation location);
-    void private_write(std::uint32_t allocation, ir::NodeId index, ir::NodeId value, SourceLocation location);
+                                          SourceLocation location, std::uint32_t byte_offset = 0);
+    void private_write(std::uint32_t allocation, ir::NodeId index, ir::NodeId value, SourceLocation location,
+                       std::uint32_t byte_offset = 0);
     void set_position(ir::NodeId value, SourceLocation location);
     void set_varying(std::uint32_t location, ir::NodeId value, SourceLocation source_location);
     void set_color(std::uint32_t attachment, ir::NodeId value, SourceLocation source_location);

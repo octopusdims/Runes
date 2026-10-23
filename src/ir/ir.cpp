@@ -244,6 +244,15 @@ std::string dump(const Function &f) {
         if (node.kind == NodeKind::construct) {
             out << " [count=" << node.immediate[0] << ']';
         }
+        if (node.kind == NodeKind::aggregate_extract || node.kind == NodeKind::aggregate_insert) {
+            out << " [field=" << node.index;
+            if (node.operands[0] < f.nodes.size()) {
+                const auto type = f.node(node.operands[0]).type;
+                if (type.is_aggregate() && node.index < type.aggregate->fields.size())
+                    out << ':' << type.aggregate->fields[node.index].name;
+            }
+            out << ']';
+        }
         if (node.kind == NodeKind::trace_result) {
             constexpr std::array names{"distance", "instance_id", "primitive_id", "barycentric"};
             out << " [field=" << (node.index < names.size() ? names[node.index] : "unknown") << ']';
@@ -263,6 +272,11 @@ std::string dump(const Function &f) {
         }
         if (node.kind == NodeKind::private_read) {
             out << " [private=" << node.index << ']';
+        }
+        if ((node.kind == NodeKind::buffer_read || node.kind == NodeKind::uniform_read ||
+             node.kind == NodeKind::private_read) &&
+            (node.immediate[0] || node.immediate[2])) {
+            out << " [byte_offset=" << node.immediate[0] << ", component=" << node.immediate[1] << ']';
         }
         if (node.kind == NodeKind::shared_read) {
             out << " [shared=" << node.index << ']';
@@ -295,6 +309,10 @@ std::string dump(const Function &f) {
             }
             if (stmt.kind == StatementKind::private_write) {
                 out << " [private=" << stmt.index << ']';
+            }
+            if ((stmt.kind == StatementKind::buffer_write || stmt.kind == StatementKind::private_write) &&
+                stmt.byte_offset != 0) {
+                out << " [byte_offset=" << stmt.byte_offset << ']';
             }
             if (stmt.kind == StatementKind::shared_write) {
                 out << " [shared=" << stmt.index << ']';

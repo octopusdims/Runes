@@ -21,7 +21,7 @@ template <typename T> struct is_runtime_buffer : std::false_type {};
 
 template <typename Parameter, typename Argument> struct binding_compatible : std::false_type {};
 
-template <DslPrimitive T> struct is_runtime_buffer<Buffer<T>> : std::true_type {
+template <DataType T> struct is_runtime_buffer<Buffer<T>> : std::true_type {
     using element_type = T;
 };
 

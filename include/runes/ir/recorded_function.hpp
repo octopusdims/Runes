@@ -60,7 +60,7 @@ struct ReturnSite {
 
 // Finite candidate identity survives recording independently of numeric table
 // facts. The ordinary if/default shape remains available to all frontends;
-// validation checks this descriptor against the recorded conditional.
+// finalization consumes this descriptor before expanding a candidate's calls.
 struct DispatchCaseSite {
     BlockId block{invalid_block};
     std::size_t statement{};
@@ -72,7 +72,8 @@ struct RecordedFunction {
     std::shared_ptr<const Function> body;
     bool callable{false};
     std::vector<FormalParameter> formals;
-    // Empty is void; multiple leaves represent a frontend Struct value.
+    // Empty is void. Source signatures retain aggregate types; shared lowering
+    // expands each aggregate into primitive return leaves before inlining.
     std::vector<Type> return_types;
     std::vector<CallSite> calls;
     std::vector<ReturnSite> returns;
@@ -88,9 +89,11 @@ struct PreparedEntry {
 };
 
 struct EntryPreparationOptions {
+    bool specialize_calls{false};
     // Compilation can retain the original expanded signature even when a
     // constant branch removes a transitive capture's only call site.
     std::span<const CapturedResource> capture_layout{};
+    std::span<const ImmutableBufferFacts> immutable_buffers{};
 };
 
 [[nodiscard]] std::expected<void, Error> validate_recorded(const RecordedFunction &function);

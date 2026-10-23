@@ -3,6 +3,7 @@
 #include <runes/runtime/compute_features.hpp>
 #include "../ir/uniformity.hpp"
 #include <chrono>
+#include <vector>
 
 namespace runes::detail {
 
@@ -19,6 +20,7 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "compute compilation requires a compute entry"});
     }
+    std::optional<ir::PreparationDiagnostics> expansion;
     const auto group = options.initial_threadgroup;
     const auto limits = capabilities();
     if (!group.x || !group.y || !group.z || group.x > limits.max_threadgroup_size_x ||
@@ -27,15 +29,75 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "initial threadgroup dimensions exceed device limits"});
     }
-    std::optional<ir::PreparationDiagnostics> expansion;
+    std::vector<ir::ImmutableBufferFacts> immutable_buffers;
+    std::vector<ImmutableSpecializationBinding> immutable_bindings;
+    std::size_t remaining = options.immutable_fact_bytes;
+    std::size_t skipped_facts{};
+    options.preparation_identity = 0xcbf29ce484222325ull;
+    const auto mix = [&](std::uint64_t value) {
+        for (unsigned byte = 0; byte < 8; ++byte) {
+            options.preparation_identity ^= (value >> (byte * 8)) & 255u;
+            options.preparation_identity *= 0x100000001b3ull;
+        }
+    };
+    mix(8); // Shared preparation policy version: typed aggregate fields.
+    mix(options.immutable_fact_bytes);
+    mix(options.max_specializations_per_region);
+    mix(options.max_added_nodes);
+    mix(options.max_added_statements);
+    mix(options.max_growth_percent);
+    for (const auto &capture : captures) {
+        if (capture.descriptor.kind != ir::ParameterKind::buffer) continue;
+        const auto buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
+        if (!buffer || !buffer->is_immutable()) continue;
+        if (capture.parameter_index >= function->parameters.size() || capture.device_id != device_id() ||
+            buffer->device_id != device_id() ||
+            function->parameters[capture.parameter_index].access != ir::Access::read ||
+            function->parameters[capture.parameter_index].element_type != buffer->type)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "immutable capture does not match a read-only parameter"});
+        if (!buffer->has_immutable_contents()) continue;
+        const auto words = buffer->immutable_words();
+        // Facts are an optional optimization input, bounded independently of
+        // immutable storage size. Native runtime reads remain the fallback.
+        if (words.size_bytes() > remaining) {
+            ++skipped_facts;
+            continue;
+        }
+        mix(capture.parameter_index);
+        mix(static_cast<unsigned>(buffer->type.scalar));
+        mix(buffer->type.lanes);
+        mix(buffer->type.columns);
+        mix(buffer->count);
+        for (const auto word : words) mix(word);
+        immutable_buffers.push_back(
+            {capture.parameter_index, buffer->type, buffer->count, {words.begin(), words.end()}});
+        if (options.optimize_ir)
+            immutable_bindings.push_back(
+                {capture.parameter_index, buffer->type, buffer->count, buffer->element_size, buffer});
+        remaining -= words.size_bytes();
+    }
     if (recorded) {
-        auto entry = ir::finalize_entry(recorded, {.capture_layout = captures});
+        auto entry = ir::finalize_entry(recorded, {.specialize_calls = options.optimize_ir,
+                                                   .capture_layout = captures,
+                                                   .immutable_buffers = immutable_buffers});
         if (!entry) return std::unexpected(entry.error());
         function = std::move(entry->function);
         expansion = std::move(entry->diagnostics);
     }
-    auto prepared = ir::prepare_function(std::move(function), {.enabled = options.optimize_ir});
+    auto prepared = ir::prepare_function(std::move(function),
+                                         {.enabled = options.optimize_ir,
+                                          .immutable_buffers = immutable_buffers,
+                                          .immutable_fact_bytes = options.immutable_fact_bytes,
+                                          .max_specializations_per_region = options.max_specializations_per_region,
+                                          .max_added_nodes = options.max_added_nodes,
+                                          .max_added_statements = options.max_added_statements,
+                                          .max_growth_percent = options.max_growth_percent});
     if (!prepared) return std::unexpected(prepared.error());
+    prepared->diagnostics.optimizations.budget_fallbacks += skipped_facts;
+    if (skipped_facts)
+        prepared->diagnostics.optimizations.fallbacks.push_back(
+            {"immutable capture exceeds remaining fact budget", skipped_facts});
     if (expansion) {
         prepared->diagnostics.recorded = expansion->recorded;
         prepared->diagnostics.expanded = expansion->expanded;
@@ -77,7 +139,16 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
     const auto begin = std::chrono::steady_clock::now();
     const bool full_groups = ir::detail::requires_full_threadgroups(*prepared->function);
     auto result = compile_captured_impl(std::move(prepared->function), options, captures);
-    if (result) (*result)->requires_full_threadgroups.store(full_groups, std::memory_order_relaxed);
+    if (result) {
+        if (!immutable_bindings.empty()) {
+            auto bindings =
+                std::make_shared<const std::vector<ImmutableSpecializationBinding>>(std::move(immutable_bindings));
+            std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> empty;
+            std::atomic_compare_exchange_strong_explicit(&(*result)->immutable_bindings, &empty, std::move(bindings),
+                                                         std::memory_order_acq_rel, std::memory_order_acquire);
+        }
+        (*result)->requires_full_threadgroups.store(full_groups, std::memory_order_relaxed);
+    }
     if (options.diagnostics)
         options.diagnostics->backend_lowering_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();

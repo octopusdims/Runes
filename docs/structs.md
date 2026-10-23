@@ -81,5 +81,75 @@ optimization or backend generation. Resource descriptors retain their full
 type and canonical layout. Layouts and field selections participate in
 structural hashes rather than using host pointer identities.
 
-Runtime aggregate resource integration is a separate stage; this checkpoint
-does not yet enable aggregate `Buffer<T>`, device uniforms or private arrays.
+`Buffer<T>`, `ImmutableBuffer<T>`, `Uniform<T>` and `PrivateArray<T>` accept
+registered records and fixed arrays. Use `std::array` for a Runtime resource's
+root array type; fixed C arrays remain supported as record members. Empty tuples
+are valid call values but are rejected in resource layouts, including nested
+fields, so an empty projection cannot erase a storage bounds check.
+Runtime uploads and downloads convert between host members and
+the canonical device layout. Immutable facts contain semantic components only;
+`ImmutableBufferPolicy::opaque` keeps contents out of specialization and cache
+identity. Complete types and layouts still participate in binding validation
+and structural cache identity.
+
+```cpp
+auto particles = device.create_buffer<example::Particle>(count);
+auto settings = device.create_uniform(example::Particle{});
+Kernel1D step = [particles, settings] {
+    const auto i = dispatch_id().x;
+    auto particle = particles->at(i);
+    particle.mass.store(particle.mass.load() + settings->ref().mass.load());
+    const auto saved = particle.load();
+    PrivateArray<example::Particle> scratch{2};
+    scratch[i % 2u].store(saved);
+    particle.store(scratch[i % 2u].load());
+};
+```
+
+Explicit resource arguments use `BufferRead<T>`, `BufferWrite<T>` or
+`BufferReadWrite<T>` with `records[i].field.load()` / `.store(value)`;
+`Uniform<T>::ref()` provides a read-only field view. A field write touches only
+that field and does not acquire read access. Copying a storage view copies its
+location; `load()` produces an immutable snapshot. Storage views retain their
+recording context and cannot be reused after recording ends. Private arrays
+are zero-initialized device storage; use `store(T{})` when host member defaults
+are desired.
+
+Storage array fields use checked host indices, just like `Value<T>` and `Var<T>`
+array fields. The record index (`records[index]` or `scratch[index]`) may be a
+device `UInt`. Member-pointer access also resolves storage field names such as
+`field<&T::load>(records[index])`. Mutable references to Callables remain local
+`Var<T>&` references; load a record into local state and store its result when a
+call needs to update a resource.
+
+Declare content immutability once, at publication:
+
+```cpp
+auto materials = device.create_immutable_buffer<Material>(host_materials);
+auto large_table = device.create_immutable_buffer<Record>(host_records,
+    ImmutableBufferPolicy::opaque);
+```
+
+These creation calls return `std::expected`; handle upload errors before using
+the resources. A read-only shader argument (`BufferRead<T>`) is an access mode
+and does not promise that the allocation will remain unchanged. A published
+immutable buffer cannot be updated. `opaque` changes specialization policy, not
+ownership or read access. Local resource declarations can use `auto`; resource
+holders can spell `ImmutableBuffer<T>` where the lifetime/update contract matters.
+
+Shared preparation associates each semantic field with its source row and type.
+It retains the existing fact-byte, integer-domain and code-growth budgets;
+exceeding a budget keeps runtime reads and the generic/default branch. Matrix
+fields retain runtime evaluation under the existing conservative matrix fact
+policy. `CompileOptions` controls `immutable_fact_bytes`,
+`max_specializations_per_region`, `max_added_nodes`, `max_added_statements` and
+`max_growth_percent`; setting `optimize_ir` to false disables shared
+specialization. Strict floating-point exposure rules and anchored effects remain
+in force. Full record types, field offsets and policy participate in cache
+identity. Equal semantic contents can reuse cached code across separate immutable
+allocations; changed contents invalidate specialization, and dispatch validates
+any specialized binding. Host and device padding never contribute content facts.
+
+Interpreter, CPU and Vulkan execute the same canonical storage layout. Metal
+source generation is checked separately; native Metal execution has not yet
+been verified for these aggregate contracts.

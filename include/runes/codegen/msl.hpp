@@ -23,11 +23,12 @@ struct MslOptions {
     bool native_tile_matmul{false};
     std::uint32_t threadgroup_size{1};
     std::size_t max_shared_bytes{32768};
+    // Strict predicates use IEEE bit ordering independently of GPU denormal modes.
+    bool fast_math{false};
 };
 
 [[nodiscard]] std::expected<MslArtifact, Error> compile_msl(const ir::Function &function);
-[[nodiscard]] std::expected<MslArtifact, Error> compile_msl(const ir::Function &function,
-                                                         MslOptions options);
+[[nodiscard]] std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslOptions options);
 
 [[nodiscard]] std::expected<std::string, Error> generate_msl(const ir::Function &function);
 

@@ -1,4 +1,5 @@
 #include <runes/graphics.hpp>
+#include <runes/ir/aggregate.hpp>
 #include "../codegen/msl_expression.hpp"
 
 #include <cmath>
@@ -12,6 +13,7 @@ namespace detail {
 namespace {
 
 using codegen::detail::msl_type;
+using codegen::detail::msl_storage_type;
 
 void visit_statements(const ir::Function &function, ir::BlockId block,
                       const std::function<void(const ir::Statement &)> &visitor) {
@@ -113,11 +115,16 @@ class StageGenerator {
                 indent(depth);
                 _out << "v" << statement.operands[0] << " = " << expression(statement.operands[1]) << ";\n";
                 break;
-            case ir::StatementKind::buffer_write:
+            case ir::StatementKind::buffer_write: {
                 indent(depth);
-                _out << "arg" << statement.index << '[' << expression(statement.operands[0])
-                     << "] = " << expression(statement.operands[1]) << ";\n";
+                const auto type = _function.node(statement.operands[1]).type;
+                auto value = expression(statement.operands[1]);
+                if (type.is_bool()) value = msl_type({ir::ScalarKind::u32, type.lanes}) + '(' + value + ')';
+                _out << codegen::detail::msl_storage_reference(
+                            _function, statement.index, expression(statement.operands[0]), type, statement.byte_offset)
+                     << " = " << value << ";\n";
                 break;
+            }
             case ir::StatementKind::texture_write:
                 indent(depth);
                 _out << "arg" << statement.index << ".write(" << expression(statement.operands[1]) << ", "
@@ -220,11 +227,12 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
             if (parameter.access == ir::Access::read) {
                 out << "const ";
             }
-            out << msl_type(parameter.element_type) << " *arg" << i << " [[buffer(" << bindings.parameters[i].slot
-                << ")]],\n";
+            out << msl_storage_type(parameter.element_type) << " *arg" << i << " [[buffer("
+                << bindings.parameters[i].slot << ")]],\n";
             break;
         case ir::ParameterKind::uniform:
-            out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " [[buffer("
+            out << "    constant " << msl_storage_type(parameter.element_type)
+                << (parameter.element_type.is_aggregate() ? " *arg" : " &arg") << i << " [[buffer("
                 << bindings.parameters[i].slot << ")]],\n";
             break;
         case ir::ParameterKind::texture: {
@@ -314,6 +322,11 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
                                                                const VertexLayout &layout) {
     if (auto valid = validate_graphics_pipeline(vertex, fragment, layout); !valid)
         return std::unexpected(valid.error());
+    if (ir::has_aggregate_values(vertex) || ir::has_aggregate_values(fragment)) {
+        const auto lowered_vertex = ir::lower_aggregates(std::make_shared<const ir::Function>(vertex));
+        const auto lowered_fragment = ir::lower_aggregates(std::make_shared<const ir::Function>(fragment));
+        return compile_graphics_msl(*lowered_vertex, *lowered_fragment, layout);
+    }
     auto vertex_bindings = codegen::msl_binding_layout(vertex);
     auto fragment_bindings = codegen::msl_binding_layout(fragment);
     if (!vertex_bindings) {

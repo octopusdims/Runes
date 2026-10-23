@@ -1,3 +1,4 @@
+#include "metal_compile_options.hpp"
 #include "metal_compiler.hpp"
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
@@ -28,8 +29,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
                 Error{.code = ErrorCode::unsupported,
                       .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
-        const auto key = std::pair{ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math),
-                                   force_argument_buffer};
+        const auto key = std::pair{
+            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math, options.preparation_identity),
+            force_argument_buffer};
         if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
             std::scoped_lock lock{_cache_mutex};
@@ -56,7 +58,8 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             *function, {.force_argument_buffer = force_argument_buffer,
                         .native_tile_matmul = native_tile_matmul,
                         .threadgroup_size = options.initial_threadgroup.x,
-                        .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength)});
+                        .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength),
+                        .fast_math = options.fast_math});
         if (!artifact) {
             return std::unexpected(artifact.error());
         }
@@ -97,17 +100,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             if (@available(macOS 13.0, *)) compile_options.languageVersion = MTLLanguageVersion3_0;
         }
 #endif
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
-        if (@available(macOS 15.0, *)) {
-            compile_options.mathMode = options.fast_math ? MTLMathModeFast : MTLMathModeSafe;
-        } else
-#endif
-        {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            compile_options.fastMathEnabled = options.fast_math;
-#pragma clang diagnostic pop
-        }
+        configure_math_options(compile_options, options.fast_math);
         id<MTLLibrary> library = [device newLibraryWithSource:source_string
                                                       options:compile_options
                                                         error:&library_error];
@@ -142,7 +135,8 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         // SIMD width is a pipeline property. A native dot is only selected
         // after the emitted pipeline confirms the width used by its layout.
         if (artifact->uses_tile_matmul && state.threadExecutionWidth != 32) {
-            auto portable = codegen::compile_msl(*function, {.force_argument_buffer = force_argument_buffer});
+            auto portable = codegen::compile_msl(
+                *function, {.force_argument_buffer = force_argument_buffer, .fast_math = options.fast_math});
             if (!portable) return std::unexpected(portable.error());
             source_string = [NSString stringWithUTF8String:portable->source.c_str()];
             library = [device newLibraryWithSource:source_string options:compile_options error:&library_error];

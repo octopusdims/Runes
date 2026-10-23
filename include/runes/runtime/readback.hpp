@@ -1,12 +1,12 @@
 #pragma once
 
-#include <cstring>
+#include <runes/detail/data_io.hpp>
 #include <runes/runtime/rhi/completion.hpp>
 #include <runes/math/types.hpp>
 
 namespace runes {
 
-template <DslPrimitive T> class Readback {
+template <DataType T> class Readback {
     std::shared_ptr<detail::ReadbackState> _state;
     explicit Readback(std::shared_ptr<detail::ReadbackState> state) : _state{std::move(state)} {}
     friend class CommandEncoder;
@@ -26,10 +26,8 @@ template <DslPrimitive T> class Readback {
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
-        std::vector<T> values(bytes->size() / sizeof(T));
-        if (!bytes->empty()) {
-            std::memcpy(values.data(), bytes->data(), bytes->size());
-        }
+        std::vector<T> values(bytes->size() / detail::storage_stride<T>);
+        detail::unpack_storage<T>(*bytes, values);
         return values;
     }
 };

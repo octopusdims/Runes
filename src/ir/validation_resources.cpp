@@ -9,16 +9,28 @@
 
 namespace runes::ir::validation {
 
+namespace {
+bool storage_has_fields(Type type) {
+    if (!type.scalar_count()) return false;
+    if (type.is_aggregate())
+        for (std::size_t i = 0; i < type.aggregate->member_count(); ++i)
+            if (!storage_has_fields(type_from_layout(type.aggregate->member_type(i)))) return false;
+    return true;
+}
+} // namespace
+
 [[nodiscard]] std::expected<void, Error> validate_resource_metadata(const Function &f) {
     for (std::size_t i = 0; i < f.parameters.size(); ++i) {
         const auto &parameter = f.parameters[i];
         const auto opaque =
             parameter.kind == ParameterKind::sampler || parameter.kind == ParameterKind::acceleration_structure;
-        if ((opaque && !parameter.element_type.is_void()) ||
-            (!opaque && (parameter.element_type.is_aggregate() || !valid_value_type(parameter.element_type)))) {
+        if ((opaque && !parameter.element_type.is_void()) || (!opaque && !valid_value_type(parameter.element_type))) {
             return std::unexpected(
                 Error{.code = ErrorCode::type_mismatch, .message = "resource parameter has an invalid element type"});
         }
+        if (!opaque && !storage_has_fields(parameter.element_type))
+            return std::unexpected(
+                Error{.code = ErrorCode::unsupported, .message = "device storage cannot contain empty tuple fields"});
         if (opaque && parameter.access != Access::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = parameter.kind == ParameterKind::sampler
@@ -43,15 +55,18 @@ namespace runes::ir::validation {
         }
     }
     for (const auto &allocation : f.private_allocations) {
-        if (allocation.count == 0u || allocation.element_type.is_aggregate() ||
-            !valid_value_type(allocation.element_type)) {
+        if (allocation.count == 0u || !valid_value_type(allocation.element_type) ||
+            !storage_has_fields(allocation.element_type)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                          .message = "private arrays require a type and positive size"});
         }
     }
     for (const auto &allocation : f.shared_allocations) {
-        if (allocation.count == 0u || allocation.element_type.is_aggregate() ||
-            !valid_value_type(allocation.element_type)) {
+        if (allocation.element_type.is_aggregate())
+            return std::unexpected(
+                Error{.code = ErrorCode::unsupported, .message = "shared arrays require primitive elements"});
+        if (allocation.count == 0u || !valid_value_type(allocation.element_type) ||
+            !storage_has_fields(allocation.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_program, .message = "shared arrays require a type and positive size"});
         }

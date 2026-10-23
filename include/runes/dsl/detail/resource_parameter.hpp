@@ -21,7 +21,7 @@ template <typename T> struct is_texture_arg : std::false_type {};
 template <typename T, ir::Access A> struct is_texture_arg<TextureArg<T, A>> : std::true_type {};
 
 template <typename T> struct is_uniform_arg : std::false_type {};
-template <DslPrimitive T> struct is_uniform_arg<Uniform<T>> : std::true_type {};
+template <DataType T> struct is_uniform_arg<Uniform<T>> : std::true_type {};
 
 template <typename Arg> [[nodiscard]] Arg make_placeholder(FunctionBuilder &builder, std::uint32_t index) {
     using A = std::remove_cvref_t<Arg>;

@@ -49,7 +49,9 @@ struct Lowering {
     bool simd{};
     unsigned width{1};
     llvm::Value *lane_ids{}, *active_mask{}, *alive_mask{};
-    struct VectorLoop { llvm::Value *live, *running; };
+    struct VectorLoop {
+        llvm::Value *live, *running;
+    };
     std::vector<VectorLoop> vector_loops;
     std::vector<llvm::MDNode *> alias_scopes, noalias_scopes;
     std::vector<unsigned> resource_scopes;
@@ -73,24 +75,14 @@ struct Lowering {
         simd = width > 1;
         for (const auto &buffer : frozen) {
             const auto type = source.parameters.at(buffer.binding).element_type;
-            auto normalized = buffer.bytes;
-            // Host vector/matrix padding is not shader data. Canonicalize only
-            // the emitted constants; dispatch still guards the original bytes.
-            // Otherwise identical captures get different cache keys between
-            // processes when their padding contains allocator debris.
-            for (std::size_t i = 0; i < buffer.count; ++i) {
-                for (unsigned col = 0; col < type.columns; ++col)
-                    for (unsigned row = type.lanes; row < type.column_stride(); ++row) {
-                        const auto offset = (col * type.column_stride() + row) * sizeof(std::uint32_t);
-                        if (offset + sizeof(std::uint32_t) <= buffer.stride)
-                            std::fill_n(normalized.data() + i * buffer.stride + offset, sizeof(std::uint32_t),
-                                        std::byte{});
-                    }
-                const auto used =
-                    std::min<std::size_t>(type.storage_scalar_count() * sizeof(std::uint32_t), buffer.stride);
-                std::fill(normalized.begin() + i * buffer.stride + used, normalized.begin() + (i + 1) * buffer.stride,
-                          std::byte{});
-            }
+            std::vector<std::byte> normalized(buffer.bytes.size(), std::byte{});
+            // Only semantic components enter constants; all record and vector
+            // padding is deterministic even when host padding was unspecified.
+            for (std::size_t i = 0; i < buffer.count; ++i)
+                for (std::size_t component = 0; component < type.scalar_count(); ++component) {
+                    const auto offset = i * buffer.stride + ir::component_layout(type, component).offset;
+                    std::memcpy(normalized.data() + offset, buffer.bytes.data() + offset, sizeof(std::uint32_t));
+                }
             const llvm::ArrayRef<std::uint8_t> bytes{reinterpret_cast<const std::uint8_t *>(normalized.data()),
                                                      normalized.size()};
             auto *value = llvm::ConstantDataArray::get(context, bytes);
@@ -101,19 +93,18 @@ struct Lowering {
             frozen_buffers.at(buffer.binding) = &buffer;
             frozen_globals.at(buffer.binding) = global;
             auto &words = frozen_words.at(buffer.binding);
-            for (unsigned col = 0; col < type.columns; ++col)
-                for (unsigned row = 0; row < type.lanes; ++row) {
-                    const auto offset = (col * type.column_stride() + row) * sizeof(std::uint32_t);
-                    std::uint32_t value;
-                    std::memcpy(&value, buffer.bytes.data() + offset, sizeof(value));
-                    bool constant = true;
-                    for (std::size_t i = 1; i < buffer.count && constant; ++i) {
-                        std::uint32_t next;
-                        std::memcpy(&next, buffer.bytes.data() + i * buffer.stride + offset, sizeof(next));
-                        constant = next == value;
-                    }
-                    words.push_back(constant ? std::optional{value} : std::nullopt);
+            for (std::size_t component = 0; component < type.scalar_count(); ++component) {
+                const auto offset = ir::component_layout(type, component).offset;
+                std::uint32_t value;
+                std::memcpy(&value, buffer.bytes.data() + offset, sizeof(value));
+                bool constant = true;
+                for (std::size_t i = 1; i < buffer.count && constant; ++i) {
+                    std::uint32_t next;
+                    std::memcpy(&next, buffer.bytes.data() + i * buffer.stride + offset, sizeof(next));
+                    constant = next == value;
                 }
+                words.push_back(constant ? std::optional{value} : std::nullopt);
+            }
         }
         llvm::MDBuilder metadata(context);
         auto *domain = metadata.createAnonymousAliasScopeDomain("runes.cpu.storage");
@@ -167,8 +158,7 @@ struct Lowering {
         }
     }
     llvm::Type *scalar(Kind kind) {
-        llvm::Type *type = kind == Kind::f32 ? b.getFloatTy() :
-                           kind == Kind::bool_ ? b.getInt1Ty() : b.getInt32Ty();
+        llvm::Type *type = kind == Kind::f32 ? b.getFloatTy() : kind == Kind::bool_ ? b.getInt1Ty() : b.getInt32Ty();
         return simd ? llvm::FixedVectorType::get(type, width) : type;
     }
     llvm::Value *splat(llvm::Value *v) { return simd ? b.CreateVectorSplat(width, v) : v; }
@@ -220,7 +210,7 @@ struct Lowering {
         return memory(
             b.CreateLoad(b.getInt64Ty(), b.CreateGEP(b.getInt64Ty(), pointer_field(member), b.getInt64(index))), 0);
     }
-    llvm::Value *buffer(unsigned binding, llvm::Value *index, bool checked = true) {
+    llvm::Value *buffer(unsigned binding, llvm::Value *index, bool checked = true, std::uint32_t offset = 0) {
         llvm::Type *wide_type = b.getInt64Ty();
         if (simd) wide_type = llvm::FixedVectorType::get(wide_type, width);
         auto *wide = b.CreateZExt(index, wide_type);
@@ -231,7 +221,8 @@ struct Lowering {
             base = memory(b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding))), 0);
         }
         auto *stride = binding_word(offsetof(Invocation, strides), binding);
-        return b.CreateGEP(b.getInt8Ty(), base, b.CreateMul(wide, splat(stride)));
+        return b.CreateGEP(b.getInt8Ty(), base,
+                           b.CreateAdd(b.CreateMul(wide, splat(stride)), splat(b.getInt64(offset))));
     }
     llvm::Value *array(bool shared, unsigned allocation, llvm::Value *index) {
         const auto &a = (shared ? source.shared_allocations : source.private_allocations).at(allocation);
@@ -248,10 +239,11 @@ struct Lowering {
             auto *width = splat(binding_word(offsetof(Invocation, counts), binding));
             auto *height = splat(binding_word(offsetof(Invocation, strides), binding));
             guard(b.CreateAnd(b.CreateICmpULT(x, width), b.CreateICmpULT(y, height)));
-            auto *base = b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(),
-                pointer_field(offsetof(Invocation, buffers)), b.getInt64(binding)));
+            auto *base =
+                b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), pointer_field(offsetof(Invocation, buffers)),
+                                                       b.getInt64(binding)));
             return b.CreateGEP(b.getFloatTy(), base,
-                b.CreateMul(b.CreateAdd(b.CreateMul(y, width), x), splat(b.getInt64(4))));
+                               b.CreateMul(b.CreateAdd(b.CreateMul(y, width), x), splat(b.getInt64(4))));
         }
         auto *x = b.CreateZExt(xy[0], b.getInt64Ty()), *y = b.CreateZExt(xy[1], b.getInt64Ty());
         auto *width = binding_word(offsetof(Invocation, counts), binding);
@@ -271,10 +263,11 @@ struct Lowering {
                     auto *element = host_bool ? b.getInt8Ty() : b.getInt32Ty();
                     auto *ptrs = b.CreateGEP(element, address, b.getInt64(offset));
                     auto *type_v = llvm::FixedVectorType::get(element, width);
-                    auto *v = memory(b.CreateMaskedGather(type_v, ptrs, llvm::Align(host_bool ? 1 : 4),
-                        mask(), llvm::Constant::getNullValue(type_v)), scope);
-                    result.push_back(host_bool ? b.CreateICmpNE(v, llvm::Constant::getNullValue(type_v)) :
-                                                from_word(v, type.scalar));
+                    auto *v = memory(b.CreateMaskedGather(type_v, ptrs, llvm::Align(host_bool ? 1 : 4), mask(),
+                                                          llvm::Constant::getNullValue(type_v)),
+                                     scope);
+                    result.push_back(host_bool ? b.CreateICmpNE(v, llvm::Constant::getNullValue(type_v))
+                                               : from_word(v, type.scalar));
                 }
             return result;
         }
@@ -298,7 +291,8 @@ struct Lowering {
                 for (unsigned row = 0; row < type.lanes; ++row) {
                     auto offset = col * (padded ? type.column_stride() : type.lanes) + row;
                     memory(b.CreateMaskedScatter(to_word(values[col * type.lanes + row]),
-                        word(address, b.getInt64(offset)), llvm::Align(4), mask()), scope);
+                                                 word(address, b.getInt64(offset)), llvm::Align(4), mask()),
+                           scope);
                 }
             return;
         }
@@ -456,7 +450,8 @@ struct Lowering {
                     out = input == Kind::f32 ? b.CreateFCmpUNE(v, llvm::ConstantFP::get(scalar(Kind::f32), 0))
                                              : b.CreateICmpNE(v, llvm::ConstantInt::get(v->getType(), 0));
                 } else if (n.type.scalar == Kind::f32 && input != Kind::f32)
-                    out = input == Kind::i32 ? b.CreateSIToFP(v, scalar(Kind::f32)) : b.CreateUIToFP(v, scalar(Kind::f32));
+                    out = input == Kind::i32 ? b.CreateSIToFP(v, scalar(Kind::f32))
+                                             : b.CreateUIToFP(v, scalar(Kind::f32));
                 else if (input == Kind::bool_)
                     out = b.CreateZExt(v, scalar(Kind::u32));
                 else if (input == Kind::f32 && n.type.scalar != Kind::f32) {
@@ -488,8 +483,8 @@ struct Lowering {
                                                           : 12;
             if (simd && (base == 0 || base == 6)) {
                 const auto component = (base == 0 ? 0u : 3u) + n.index;
-                result.push_back(b.CreateAlignedLoad(scalar(Kind::u32),
-                    word(lane_ids, b.getInt32(width * component)), llvm::Align(4)));
+                result.push_back(b.CreateAlignedLoad(scalar(Kind::u32), word(lane_ids, b.getInt32(width * component)),
+                                                     llvm::Align(4)));
             } else
                 result.push_back(splat(field(offsetof(Invocation, ids) + 4 * (base + n.index), b.getInt32Ty())));
             break;
@@ -498,17 +493,17 @@ struct Lowering {
             result.push_back(splat(b.CreateTrunc(binding_word(offsetof(Invocation, counts), n.index), b.getInt32Ty())));
             break;
         case N::buffer_read:
-            result = load_words(buffer(n.index, expression(n.operands[0])[0]), n.type, true, false,
-                                resource_scopes.at(n.index));
+            result = load_words(buffer(n.index, expression(n.operands[0])[0], true, n.immediate[0]), n.type, true,
+                                false, resource_scopes.at(n.index));
             // A field shared by every element is constant for any valid index.
             // Keep the bounds guard, including when all fields fold away.
-            for (std::size_t i = 0; i < frozen_words.at(n.index).size(); ++i)
-                if (const auto value = frozen_words[n.index][i])
+            for (std::size_t i = 0; i < result.size() && n.immediate[1] + i < frozen_words.at(n.index).size(); ++i)
+                if (const auto value = frozen_words[n.index][n.immediate[1] + i])
                     result[i] = from_word(integer(*value), n.type.scalar);
             break;
         case N::uniform_read:
-            result =
-                load_words(buffer(n.index, integer(0)), n.type, true, n.type.is_bool(), resource_scopes.at(n.index));
+            result = load_words(buffer(n.index, integer(0), true, n.immediate[0]), n.type, true,
+                                n.type.is_bool() && !n.immediate[2], resource_scopes.at(n.index));
             break;
         case N::texture_size:
             result.push_back(splat(b.CreateTrunc(
@@ -573,8 +568,8 @@ struct Lowering {
                         llvm::IRBuilderBase::FastMathFlagGuard guard(b);
                         b.clearFastMathFlags();
                         auto *choose_b = n.intrinsic == ir::IntrinsicOp::ordered_min
-                            ? b.CreateFCmpOLT(args[1][lane], args[0][lane])
-                            : b.CreateFCmpOGT(args[1][lane], args[0][lane]);
+                                             ? b.CreateFCmpOLT(args[1][lane], args[0][lane])
+                                             : b.CreateFCmpOGT(args[1][lane], args[0][lane]);
                         bits = b.CreateSelect(choose_b, other, a);
                     }
                     result.push_back(b.CreateBitCast(bits, scalar(Kind::f32)));
@@ -625,7 +620,7 @@ struct Lowering {
             auto *type = scalar(Kind::f32);
             std::vector<llvm::Type *> vector_types(arguments.size(), type);
             helper = llvm::Function::Create(llvm::FunctionType::get(type, vector_types, false),
-                                           llvm::GlobalValue::InternalLinkage, helper_name, module);
+                                            llvm::GlobalValue::InternalLinkage, helper_name, module);
             helper->setCallingConv(llvm::CallingConv::Fast);
             helper->setMemoryEffects(llvm::MemoryEffects::none());
             helper->addFnAttr(llvm::Attribute::NoUnwind);
@@ -684,24 +679,32 @@ struct Lowering {
             slot = entry_alloca(scalar(Kind::f32));
             b.CreateStore(llvm::Constant::getNullValue(scalar(Kind::f32)), slot);
         }
-        auto callee = module.getOrInsertFunction("runes_cpu_sample_level", llvm::FunctionType::get(b.getVoidTy(),
-            {b.getPtrTy(), b.getInt32Ty(), b.getInt32Ty(), b.getFloatTy(), b.getFloatTy(), b.getFloatTy(), b.getPtrTy()}, false));
-        for (unsigned lane = 0; lane < width; ++lane) vector_lane(lane, [&] {
-            b.CreateCall(callee, {invocation, b.getInt32(n.index), b.getInt32(n.immediate[0]),
-                b.CreateExtractElement(uv[0], lane), b.CreateExtractElement(uv[1], lane),
-                b.CreateExtractElement(lod, lane), output});
-            // Return immediately on helper failure without overwriting its status.
-            auto *valid = llvm::BasicBlock::Create(context, "sample.valid", function);
-            auto *invalid = llvm::BasicBlock::Create(context, "sample.invalid", function);
-            b.CreateCondBr(b.CreateICmpEQ(b.CreateLoad(b.getInt32Ty(), pointer_field(offsetof(Invocation, status))),
-                b.getInt32(0)), valid, invalid);
-            b.SetInsertPoint(invalid);
-            b.CreateRetVoid();
-            b.SetInsertPoint(valid);
-            for (unsigned c = 0; c < 4; ++c)
-                b.CreateStore(b.CreateInsertElement(b.CreateLoad(scalar(Kind::f32), slots[c]),
-                    b.CreateLoad(b.getFloatTy(), word(output, b.getInt32(c))), lane), slots[c]);
-        });
+        auto callee = module.getOrInsertFunction(
+            "runes_cpu_sample_level",
+            llvm::FunctionType::get(b.getVoidTy(),
+                                    {b.getPtrTy(), b.getInt32Ty(), b.getInt32Ty(), b.getFloatTy(), b.getFloatTy(),
+                                     b.getFloatTy(), b.getPtrTy()},
+                                    false));
+        for (unsigned lane = 0; lane < width; ++lane)
+            vector_lane(lane, [&] {
+                b.CreateCall(callee, {invocation, b.getInt32(n.index), b.getInt32(n.immediate[0]),
+                                      b.CreateExtractElement(uv[0], lane), b.CreateExtractElement(uv[1], lane),
+                                      b.CreateExtractElement(lod, lane), output});
+                // Return immediately on helper failure without overwriting its status.
+                auto *valid = llvm::BasicBlock::Create(context, "sample.valid", function);
+                auto *invalid = llvm::BasicBlock::Create(context, "sample.invalid", function);
+                b.CreateCondBr(b.CreateICmpEQ(b.CreateLoad(b.getInt32Ty(), pointer_field(offsetof(Invocation, status))),
+                                              b.getInt32(0)),
+                               valid, invalid);
+                b.SetInsertPoint(invalid);
+                b.CreateRetVoid();
+                b.SetInsertPoint(valid);
+                for (unsigned c = 0; c < 4; ++c)
+                    b.CreateStore(b.CreateInsertElement(b.CreateLoad(scalar(Kind::f32), slots[c]),
+                                                        b.CreateLoad(b.getFloatTy(), word(output, b.getInt32(c))),
+                                                        lane),
+                                  slots[c]);
+            });
         Values result;
         for (auto *slot : slots) result.push_back(b.CreateLoad(scalar(Kind::f32), slot));
         return result;
@@ -718,8 +721,12 @@ struct Lowering {
                 b.CreateStore(direction[i], word(rays, b.getInt32((i + 4) * width)));
             }
             b.CreateStore(visibility, masks);
-            auto helper = module.getOrInsertFunction("runes_cpu_trace_simd", llvm::FunctionType::get(b.getVoidTy(),
-                {b.getPtrTy(), b.getInt32Ty(), b.getPtrTy(), b.getPtrTy(), b.getInt32Ty(), b.getInt32Ty(), b.getInt32Ty(), b.getPtrTy()}, false));
+            auto helper = module.getOrInsertFunction(
+                "runes_cpu_trace_simd",
+                llvm::FunctionType::get(b.getVoidTy(),
+                                        {b.getPtrTy(), b.getInt32Ty(), b.getPtrTy(), b.getPtrTy(), b.getInt32Ty(),
+                                         b.getInt32Ty(), b.getInt32Ty(), b.getPtrTy()},
+                                        false));
             auto *query = llvm::cast<llvm::Function>(helper.getCallee());
             query->setMemoryEffects(llvm::MemoryEffects::argMemOnly());
             query->addParamAttr(0, llvm::Attribute::ReadOnly);
@@ -728,7 +735,7 @@ struct Lowering {
             query->addParamAttr(7, llvm::Attribute::WriteOnly);
             query->addParamAttr(7, llvm::Attribute::NoAlias);
             b.CreateCall(helper, {invocation, b.getInt32(n.index), rays, masks, mask_bits(),
-                b.getInt32(n.kind == ir::NodeKind::trace_occluded), b.getInt32(width), output});
+                                  b.getInt32(n.kind == ir::NodeKind::trace_occluded), b.getInt32(width), output});
             Values result;
             for (unsigned i = 0; i < 6; ++i)
                 result.push_back(b.CreateLoad(scalar(Kind::u32), word(output, b.getInt32(width * i))));
@@ -748,11 +755,14 @@ struct Lowering {
             assign(s.operands[0], values, false);
             break;
         }
-        case S::assign_local: assign(s.operands[0], expression(s.operands[1])); break;
+        case S::assign_local:
+            assign(s.operands[0], expression(s.operands[1]));
+            break;
         case S::buffer_write:
         case S::texture_write: {
             auto index = expression(s.operands[0]), value = expression(s.operands[1]);
-            auto *address = s.kind == S::buffer_write ? buffer(s.index, index[0]) : texture(s.index, index);
+            auto *address =
+                s.kind == S::buffer_write ? buffer(s.index, index[0], true, s.byte_offset) : texture(s.index, index);
             store_words(address, source.node(s.operands[1]).type, value, s.kind == S::buffer_write,
                         resource_scopes.at(s.index));
             break;
@@ -791,21 +801,23 @@ struct Lowering {
             b.CreateBr(head);
             b.SetInsertPoint(head);
             memo.clear();
-            b.CreateStore(b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), live),
-                b.CreateLoad(scalar(Kind::bool_), alive_mask)), active_mask);
+            b.CreateStore(
+                b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), live), b.CreateLoad(scalar(Kind::bool_), alive_mask)),
+                active_mask);
             llvm::Value *condition = mask();
-            if (counter) condition = b.CreateSelect(condition,
-                b.CreateICmpULT(b.CreateLoad(scalar(Kind::u32), counter), last),
-                llvm::Constant::getNullValue(scalar(Kind::bool_)));
-            else if (s.kind == S::while_) condition = b.CreateSelect(condition, expression(s.operands[0])[0],
-                llvm::Constant::getNullValue(scalar(Kind::bool_)));
+            if (counter)
+                condition = b.CreateSelect(condition, b.CreateICmpULT(b.CreateLoad(scalar(Kind::u32), counter), last),
+                                           llvm::Constant::getNullValue(scalar(Kind::bool_)));
+            else if (s.kind == S::while_)
+                condition = b.CreateSelect(condition, expression(s.operands[0])[0],
+                                           llvm::Constant::getNullValue(scalar(Kind::bool_)));
             b.CreateStore(condition, active_mask);
             b.CreateStore(condition, live);
             b.CreateStore(condition, running);
             b.CreateCondBr(b.CreateOrReduce(condition), body, end);
             b.SetInsertPoint(body);
-            auto *ticks = b.CreateAdd(b.CreateLoad(scalar(Kind::u32), iterations),
-                b.CreateZExt(mask(), scalar(Kind::u32)));
+            auto *ticks =
+                b.CreateAdd(b.CreateLoad(scalar(Kind::u32), iterations), b.CreateZExt(mask(), scalar(Kind::u32)));
             b.CreateStore(ticks, iterations);
             guard(b.CreateICmpULE(ticks, integer(1000000)), 3);
             if (counter) assign(s.operands[0], {b.CreateLoad(scalar(Kind::u32), counter)}, false);
@@ -822,7 +834,8 @@ struct Lowering {
         case S::continue_: {
             auto *inactive = b.CreateNot(mask());
             const auto &loop = vector_loops.back();
-            if (s.kind == S::break_) b.CreateStore(b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), loop.live), inactive), loop.live);
+            if (s.kind == S::break_)
+                b.CreateStore(b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), loop.live), inactive), loop.live);
             b.CreateStore(b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), loop.running), inactive), loop.running);
             b.CreateStore(llvm::Constant::getNullValue(scalar(Kind::bool_)), active_mask);
             break;
@@ -833,23 +846,32 @@ struct Lowering {
             break;
         case S::expression: {
             const auto &n = source.node(s.operands[0]);
-            if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) vector_trace(n);
+            if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded)
+                vector_trace(n);
             else if (n.kind == ir::NodeKind::atomic_fetch_add) {
                 auto *address = buffer(n.index, expression(n.operands[0])[0]);
                 auto *increment = expression(n.operands[1])[0];
                 auto *slot = locals.at(n.id).front();
-                for (unsigned lane = 0; lane < width; ++lane) vector_lane(lane, [&] {
-                    auto *value = memory(b.CreateAtomicRMW(n.type.scalar == Kind::f32 ?
-                        llvm::AtomicRMWInst::FAdd : llvm::AtomicRMWInst::Add,
-                        b.CreateExtractElement(address, lane), b.CreateExtractElement(increment, lane),
-                        llvm::MaybeAlign(4), llvm::AtomicOrdering::Monotonic), resource_scopes.at(n.index));
-                    b.CreateStore(b.CreateInsertElement(b.CreateLoad(scalar(n.type.scalar), slot), value, lane), slot);
-                });
-            } else (void) expression(n.id);
+                for (unsigned lane = 0; lane < width; ++lane)
+                    vector_lane(lane, [&] {
+                        auto *value = memory(b.CreateAtomicRMW(n.type.scalar == Kind::f32 ? llvm::AtomicRMWInst::FAdd
+                                                                                          : llvm::AtomicRMWInst::Add,
+                                                               b.CreateExtractElement(address, lane),
+                                                               b.CreateExtractElement(increment, lane),
+                                                               llvm::MaybeAlign(4), llvm::AtomicOrdering::Monotonic),
+                                             resource_scopes.at(n.index));
+                        b.CreateStore(b.CreateInsertElement(b.CreateLoad(scalar(n.type.scalar), slot), value, lane),
+                                      slot);
+                    });
+            } else
+                (void)expression(n.id);
             break;
         }
-        case S::tile_dot: block(s.body); break;
-        default: throw std::runtime_error("unsupported statement in CPU SIMD lowering");
+        case S::tile_dot:
+            block(s.body);
+            break;
+        default:
+            throw std::runtime_error("unsupported statement in CPU SIMD lowering");
         }
     }
 
@@ -866,7 +888,10 @@ struct Lowering {
     }
     void statement(const ir::Statement &s) {
         memo.clear();
-        if (simd) { vector_statement(s); return; }
+        if (simd) {
+            vector_statement(s);
+            return;
+        }
         using S = ir::StatementKind;
         switch (s.kind) {
         case S::declare_local: {
@@ -890,8 +915,8 @@ struct Lowering {
         case S::shared_write: {
             auto index = expression(s.operands[0])[0];
             auto value = expression(s.operands[1]);
-            auto *address =
-                s.kind == S::buffer_write ? buffer(s.index, index) : array(s.kind == S::shared_write, s.index, index);
+            auto *address = s.kind == S::buffer_write ? buffer(s.index, index, true, s.byte_offset)
+                                                      : array(s.kind == S::shared_write, s.index, index);
             store_words(address, source.node(s.operands[1]).type, value, s.kind == S::buffer_write,
                         s.kind == S::buffer_write ? resource_scopes.at(s.index) : 1u);
             break;
@@ -1038,11 +1063,12 @@ struct Lowering {
         }
     }
     void segment(unsigned number, std::size_t begin, std::size_t end) {
-        function =
-            llvm::Function::Create(llvm::FunctionType::get(b.getVoidTy(), simd ?
-                std::vector<llvm::Type *>{b.getPtrTy(), b.getPtrTy(), b.getInt32Ty()} :
-                std::vector<llvm::Type *>{b.getPtrTy()}, false),
-                                   llvm::GlobalValue::ExternalLinkage, entry_prefix + std::to_string(number), module);
+        function = llvm::Function::Create(
+            llvm::FunctionType::get(b.getVoidTy(),
+                                    simd ? std::vector<llvm::Type *>{b.getPtrTy(), b.getPtrTy(), b.getInt32Ty()}
+                                         : std::vector<llvm::Type *>{b.getPtrTy()},
+                                    false),
+            llvm::GlobalValue::ExternalLinkage, entry_prefix + std::to_string(number), module);
         invocation = function->getArg(0);
         auto *entry = llvm::BasicBlock::Create(context, "entry", function);
         b.SetInsertPoint(entry);
@@ -1079,9 +1105,12 @@ struct Lowering {
                     address = b.CreateAlloca(stored_effect(node.kind) && node.kind != ir::NodeKind::atomic_fetch_add
                                                  ? scalar(Kind::u32)
                                                  : scalar(node.type.scalar));
-                if (simd) b.CreateStore(llvm::Constant::getNullValue(
-                    stored_effect(node.kind) && node.kind != ir::NodeKind::atomic_fetch_add ?
-                    scalar(Kind::u32) : scalar(node.type.scalar)), address);
+                if (simd)
+                    b.CreateStore(llvm::Constant::getNullValue(stored_effect(node.kind) &&
+                                                                       node.kind != ir::NodeKind::atomic_fetch_add
+                                                                   ? scalar(Kind::u32)
+                                                                   : scalar(node.type.scalar)),
+                                  address);
                 locals[node.id].push_back(address);
             }
         }
@@ -1134,7 +1163,6 @@ struct Lowering {
                     !instruction.getMetadata(llvm::LLVMContext::MD_alias_scope))
                     memory(&instruction, 1);
     }
-
 };
 
 } // namespace

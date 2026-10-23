@@ -1,5 +1,5 @@
-#include <runes/ir/aggregate.hpp>
 #include <runes/codegen/msl.hpp>
+#include <runes/ir/aggregate.hpp>
 #include "msl_expression.hpp"
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"
@@ -14,6 +14,7 @@ namespace runes::codegen {
 namespace {
 
 using detail::msl_type;
+using detail::msl_storage_type;
 
 class Generator {
   private:
@@ -42,10 +43,11 @@ class Generator {
             std::string value = "arg" + std::to_string(index);
             if (declarations) {
                 if (p.kind == ir::ParameterKind::uniform)
-                    value = "constant " + msl_type(p.element_type) + " &" + value;
+                    value = "constant " + msl_storage_type(p.element_type) +
+                            (p.element_type.is_aggregate() ? " *" : " &") + value;
                 else
                     value = std::string{"device "} + (p.access == ir::Access::read ? "const " : "") +
-                            msl_type(p.element_type) + " *" + value;
+                            msl_storage_type(p.element_type) + " *" + value;
             }
             add(std::move(value));
         }
@@ -220,11 +222,16 @@ class Generator {
                 indent(depth);
                 _out << "v" << statement.operands[0] << " = " << expression(statement.operands[1]) << ";\n";
                 break;
-            case ir::StatementKind::buffer_write:
+            case ir::StatementKind::buffer_write: {
                 indent(depth);
-                _out << "arg" << statement.index << '[' << expression(statement.operands[0])
-                     << "] = " << expression(statement.operands[1]) << ";\n";
+                const auto type = _function.node(statement.operands[1]).type;
+                auto value = expression(statement.operands[1]);
+                if (type.is_bool()) value = msl_type({ir::ScalarKind::u32, type.lanes}) + '(' + value + ')';
+                _out << detail::msl_storage_reference(_function, statement.index, expression(statement.operands[0]),
+                                                      type, statement.byte_offset)
+                     << " = " << value << ";\n";
                 break;
+            }
             case ir::StatementKind::texture_write:
                 indent(depth);
                 _out << "arg" << statement.index << ".write(" << expression(statement.operands[1]) << ", "
@@ -346,7 +353,7 @@ class Generator {
     [[nodiscard]] bool uses_tile_matmul() const noexcept { return _matrices.used(); }
 
     Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options)
-        : _function{function}, _layout{layout}, _expressions{function, _error},
+        : _function{function}, _layout{layout}, _expressions{function, _error, {}, options.fast_math},
           _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
                                                 options.native_tile_matmul ? options.threadgroup_size : 0,
                                                 options.max_shared_bytes)},
@@ -379,11 +386,12 @@ class Generator {
                 if (parameter.access == ir::Access::read) {
                     _out << "const ";
                 }
-                _out << msl_type(parameter.element_type) << " *arg" << i;
+                _out << msl_storage_type(parameter.element_type) << " *arg" << i;
                 attribute(i, "buffer");
                 break;
             case ir::ParameterKind::uniform:
-                _out << "    constant " << msl_type(parameter.element_type) << (indirect ? " *arg" : " &arg") << i;
+                _out << "    constant " << msl_storage_type(parameter.element_type)
+                     << (indirect || parameter.element_type.is_aggregate() ? " *arg" : " &arg") << i;
                 attribute(i, "buffer");
                 break;
             case ir::ParameterKind::texture: {
@@ -440,7 +448,7 @@ class Generator {
         if (indirect) {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];
-                if (parameter.kind == ir::ParameterKind::uniform) {
+                if (parameter.kind == ir::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
                     _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " = *runes_args.arg"
                          << i << ";\n";
                 } else {

@@ -116,6 +116,100 @@ void storage(const Device &device) {
     check(host_read.build_error().has_value(), "host read allowed during recording");
 }
 
+void captures_and_cache(const Device &device) {
+    auto make = [&](float value) {
+        const std::array initial{value};
+        return require(device.create_immutable_buffer<float>(initial));
+    };
+    const auto a = make(7.f), b = make(11.f);
+    auto output = device.create_buffer<float>(1);
+    auto record = [](ImmutableBuffer<float> input) {
+        return Kernel1D{[input](BufferWrite<float> result) { result.write(0u, input->read(0u) + 2.f); }};
+    };
+    auto ka = record(a), kb = record(b);
+    check(ka.captures().size() == 1 && ka.captures()[0].descriptor.access == ir::Access::read,
+          "immutable capture is not read-only");
+    ir::CompilationDiagnostics first, repeated, changed, policy;
+    auto pa = require(device.compile(ka, {.diagnostics = &first}));
+    auto repeat = require(device.compile(ka, {.diagnostics = &repeated}));
+    auto pb = require(device.compile(kb, {.diagnostics = &changed}));
+    auto different_policy = require(device.compile(ka, {.max_growth_percent = 49, .diagnostics = &policy}));
+    if (repeated.backend_cache_lookup)
+        check(repeated.backend_cache_hit, "identical immutable compilation missed cache");
+    if (changed.backend_cache_lookup) check(!changed.backend_cache_hit, "different immutable content reused cache");
+    if (policy.backend_cache_lookup) check(!policy.backend_cache_hit, "different optimization policy reused cache");
+    if (device.implementation()->kind() == rd::BackendKind::cpu) {
+        check(first.cpu_object_cache_hit == false && repeated.cpu_object_cache_hit == true &&
+                  changed.cpu_object_cache_hit == false && policy.cpu_object_cache_hit == false,
+              "CPU immutable object-cache content/policy identity is incorrect");
+    }
+    // Equal prepared IR must still use distinct preparation-policy keys.
+    ir::CompilationDiagnostics region_policy, repeated_region_policy;
+    auto one_body = require(device.compile(ka, {.max_specializations_per_region = 1, .diagnostics = &region_policy}));
+    auto repeat_one_body =
+        require(device.compile(ka, {.max_specializations_per_region = 1, .diagnostics = &repeated_region_policy}));
+    check(ir::preparation_cache_hash(*pa.prepared_ir(), true, false) ==
+              ir::preparation_cache_hash(*one_body.prepared_ir(), true, false),
+          "policy-key fixture unexpectedly changed prepared IR");
+    if (region_policy.backend_cache_lookup)
+        check(!region_policy.backend_cache_hit && repeated_region_policy.backend_cache_hit,
+              "per-region policy change/repetition used the wrong backend cache entry");
+    if (device.implementation()->kind() == rd::BackendKind::cpu)
+        check(region_policy.cpu_object_cache_hit == false && repeated_region_policy.cpu_object_cache_hit == true,
+              "CPU object cache ignored the per-region specialization policy");
+    run(device, one_body(output));
+    check(require(output.read(0)) == 9.f, "per-region policy changed output");
+    run(device, repeat_one_body(output));
+    check(require(output.read(0)) == 9.f, "repeated per-region policy changed output");
+    run(device, pa(output));
+    check(require(output.read(0)) == 9.f, "first capture value incorrect");
+    run(device, pb(output));
+    check(require(output.read(0)) == 13.f, "cache reused another immutable capture");
+    run(device, repeat(output));
+    check(require(output.read(0)) == 9.f, "repeated capture value incorrect");
+    run(device, different_policy(output));
+    check(require(output.read(0)) == 9.f, "policy fallback changed output");
+    run(device, require(device.compile(ka, {.optimize_ir = false}))(output));
+    check(require(output.read(0)) == 9.f, "optimization-disabled output changed");
+    run(device, require(device.compile(ka, {.immutable_fact_bytes = 0}))(output));
+    check(require(output.read(0)) == 9.f, "fact budget fallback changed output");
+    const auto &function = ka.ir_function();
+    check(ir::preparation_cache_hash(function, true, false, 1) != ir::preparation_cache_hash(function, true, false, 2),
+          "cache ignored preparation context");
+
+    Kernel1D formal = [](BufferRead<float> source, BufferWrite<float> target) { target.write(0u, source.read(0u)); };
+    run(device, require(device.compile(formal))(b, output));
+    check(require(output.read(0)) == 11.f, "immutable formal binding failed");
+    Callable<float(BufferRead<float>)> read = [](BufferRead<float> data) { return data.read(0u); };
+    Kernel1D callable = [a, read](BufferWrite<float> target) { target.write(0u, read(a)); };
+    run(device, require(device.compile(callable))(output));
+    check(require(output.read(0)) == 7.f, "immutable Callable conversion failed");
+    auto retained = [&] { return require(device.compile(record(make(17.f)))); }();
+    run(device, retained(output));
+    check(require(output.read(0)) == 19.f, "immutable capture did not retain lifetime");
+
+    const std::array initial{3.f};
+    auto dynamic = require(device.create_buffer<float>(initial));
+    Kernel1D live = [dynamic](BufferWrite<float> target) { target.write(0u, dynamic->read(0u)); };
+    auto pipeline = require(device.compile(live));
+    require(dynamic.write(0, 5.f));
+    run(device, pipeline(output));
+    check(require(output.read(0)) == 5.f, "ordinary buffer was incorrectly frozen");
+
+    if (device.implementation()->kind() == rd::BackendKind::interpreter) {
+        Kernel1D bounds = [a](BufferWrite<float> result) {
+            const auto index = dispatch_id().x;
+            result.write(index, a->read(index));
+        };
+        auto destination = device.create_buffer<float>(2);
+        CommandEncoder encoder;
+        require(encoder.dispatch(require(device.compile(bounds))(destination), 2u, 1u));
+        const auto completed = require(device.submit(std::move(encoder))).wait();
+        check(!completed && completed.error().code == ErrorCode::out_of_bounds,
+              "immutable specialization removed the bounds/effect anchor");
+    }
+}
+
 void storage_policy(const Device &device) {
     // Deterministic ownership checks, not a sampled process-memory benchmark.
     const std::vector<unsigned> words(1u << 20, 0x12345678u);
@@ -136,19 +230,85 @@ void storage_policy(const Device &device) {
     const std::array small_words{0x80000000u, 0x7fc12345u};
     const auto opaque = require(device.create_immutable_buffer<unsigned>(small_words, ImmutableBufferPolicy::opaque));
     check(opaque.state()->is_immutable() && !opaque.state()->has_immutable_contents() &&
-              opaque.state()->immutable_words().empty(), "explicit opaque policy retained facts");
+              opaque.state()->immutable_words().empty(),
+          "explicit opaque policy retained facts");
     auto output = device.create_buffer<uint4>(1);
     Kernel1D kernel = [large, opaque](BufferWrite<uint4> out) {
-        out.write(0u, make_uint4(large->read(0u), large->read((1u << 20) - 1u),
-                                 opaque->read(0u), opaque->read(1u)));
+        out.write(0u, make_uint4(large->read(0u), large->read((1u << 20) - 1u), opaque->read(0u), opaque->read(1u)));
     };
     for (const bool optimized : {false, true}) {
-        const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized}));
+        ir::CompilationDiagnostics diagnostics;
+        const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized, .diagnostics = &diagnostics}));
         run(device, pipeline(output));
         check(require(output.read(0)) == uint4{words.front(), words.back(), small_words[0], small_words[1]},
               "opaque reads changed payload bits");
+        check(diagnostics.preparation.optimizations.fact_bytes == 0,
+              "opaque capture supplied partial or invalid table facts");
     }
     rejected(rd::upload_buffer(opaque.state(), std::as_bytes(std::span{small_words})));
+    const auto record = [](ImmutableBuffer<unsigned> input) {
+        return Kernel1D{
+            [input](BufferWrite<uint4> out) { out.write(0u, make_uint4(input->read(0u), input->read(1u), 3u, 5u)); }};
+    };
+    const std::array other_words{11u, 19u};
+    const auto other = require(device.create_immutable_buffer<unsigned>(other_words, ImmutableBufferPolicy::opaque));
+    ir::CompilationDiagnostics first_diagnostics, next_diagnostics;
+    const auto first = require(device.compile(record(opaque), {.diagnostics = &first_diagnostics}));
+    const auto next = require(device.compile(record(other), {.diagnostics = &next_diagnostics}));
+    run(device, first(output));
+    check(require(output.read(0)) == uint4{small_words[0], small_words[1], 3u, 5u},
+          "opaque first capture changed bits");
+    run(device, next(output));
+    check(require(output.read(0)) == uint4{other_words[0], other_words[1], 3u, 5u},
+          "opaque cache reused stale contents");
+    if (next_diagnostics.cpu_object_cache_hit.has_value())
+        check(*next_diagnostics.cpu_object_cache_hit, "CPU retained opaque values in its native object cache key");
+    std::cout << "immutable policy: 4194304 payload bytes, 0 retained fact bytes\n";
+}
+
+void specialization_bindings(const Device &device) {
+    const std::array original_words{7.f}, changed_words{11.f};
+    auto original = require(device.create_immutable_buffer<float>(original_words));
+    auto equivalent = require(device.create_immutable_buffer<float>(original_words));
+    auto changed = require(device.create_immutable_buffer<float>(changed_words));
+    auto mutable_copy = require(device.create_buffer<float>(original_words));
+    auto output = device.create_buffer<float>(1);
+    auto record = [](ImmutableBuffer<float> input) {
+        return Kernel1D{[input](BufferWrite<float> target) { target.write(0u, input->read(0u) + 2.f); }};
+    };
+    auto kernel = record(original);
+    auto function = std::make_shared<ir::Function>(kernel.ir_function());
+    auto pipeline = require(device.implementation()->compile(function, {}, kernel.captures()));
+    auto same_kernel = record(equivalent);
+    auto same_pipeline = require(device.implementation()->compile(
+        std::make_shared<ir::Function>(same_kernel.ir_function()), {}, same_kernel.captures()));
+    const auto stream = require(device.implementation()->default_stream());
+    auto dispatch = [&](const std::shared_ptr<rd::PipelineImpl> &selected, rd::ResourceBinding input,
+                        bool direct = false) {
+        rd::CommandList commands;
+        std::vector bindings{output.binding(), std::move(input)};
+        commands.commands.push_back(
+            rd::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
+        return direct ? stream->enqueue(std::move(commands))
+                      : rd::submit_commands(device.implementation(), stream, std::move(commands));
+    };
+    for (const auto &selected : {pipeline, same_pipeline}) {
+        for (const auto &input : {original, equivalent}) {
+            require(require(dispatch(selected, input.binding()))->wait());
+            check(require(output.read(0)) == 9.f, "equal immutable content failed specialization binding");
+        }
+        rejected(dispatch(selected, changed.binding()));
+        rejected(dispatch(selected, mutable_copy.binding()));
+        rejected(dispatch(selected, changed.binding(), true));
+        rejected(dispatch(selected, mutable_copy.binding(), true));
+    }
+    // Without shared facts, ordinary low-level rebinding remains supported.
+    auto generic = require(device.implementation()->compile(function, {.optimize_ir = false}, kernel.captures()));
+    require(require(dispatch(generic, changed.binding()))->wait());
+    check(require(output.read(0)) == 13.f, "generic pipeline acquired an immutable specialization restriction");
+    require(mutable_copy.write(0u, 19.f));
+    require(require(dispatch(generic, mutable_copy.binding()))->wait());
+    check(require(output.read(0)) == 21.f, "ordinary mutable binding was frozen by specialization validation");
 }
 
 class WriteExtension final : public rd::ExtensionCommand {
@@ -225,36 +385,279 @@ void write_guards(const Device &device) {
     };
     check(forged_capture.build_error().has_value(), "forged writable immutable capture accepted");
 }
-void capture_lifetime(const Device &device) {
-    auto output = device.create_buffer<float>(1);
-    auto pipeline = [&] {
-        const std::array data{17.f};
-        const auto input = require(device.create_immutable_buffer<float>(data));
-        Kernel1D kernel = [input](BufferWrite<float> out) { out.write(0u, input->read(0u) + 2.f); };
-        return require(device.compile(kernel));
-    }();
-    run(device, pipeline(output));
-    check(require(output.read(0)) == 19.f, "immutable capture did not retain its lifetime");
-    const std::array data{11.f};
-    const auto input = require(device.create_immutable_buffer<float>(data));
-    Kernel1D formal = [](BufferRead<float> in, BufferWrite<float> out) { out.write(0u, in.read(0u)); };
-    run(device, require(device.compile(formal))(input, output));
-    check(require(output.read(0)) == 11.f, "immutable formal binding failed");
-    Callable<float(BufferRead<float>)> read = [](BufferRead<float> in) { return in.read(0u); };
-    Kernel1D callable = [input, read](BufferWrite<float> out) { out.write(0u, read(input)); };
-    run(device, require(device.compile(callable))(output));
-    check(require(output.read(0)) == 11.f, "immutable callable binding failed");
+void floating_specialization(const Device &device) {
+    const std::array input{
+        float4{0.f, -0.f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}};
+    const auto immutable = require(device.create_immutable_buffer<float4>(input));
+    const std::array path_input{std::numeric_limits<float>::max()};
+    const auto path = require(device.create_buffer<float>(path_input));
+    Kernel1D kernel = [&](BufferWrite<float4> output) {
+        const auto exponent = runes::scale(immutable->read(0u), -(path->read(0u) * 2.f));
+        output.write(0u, runes::exp(exponent));
+        output.write(1u, runes::exp2(exponent));
+    };
+    for (const bool optimize : {false, true}) {
+        auto output = device.create_buffer<float4>(2);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        run(device, pipeline(output));
+        const auto values = require(output.download());
+        for (const auto &value : values) {
+            check(std::isnan(value[0]) && std::isnan(value[1]), "zero times overflow lost its NaN in an exponential");
+            check(std::bit_cast<std::uint32_t>(value[2]) == 0u && value[3] == std::numeric_limits<float>::infinity(),
+                  "exponential infinity special values changed");
+        }
+    }
+#ifdef RUNES_TEST_VULKAN
+    const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
+    check(strict.uses_strict_float32 && strict.assembly.find("SignedZeroInfNanPreserve 32") != std::string::npos &&
+              strict.assembly.find("RoundingModeRTE") == std::string::npos,
+          "strict floating SPIR-V must preserve exceptions without imposing a new rounding mode");
+    const auto fast = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
+    check(!fast.uses_strict_float32 && fast.assembly.find("SignedZeroInfNanPreserve") == std::string::npos,
+          "fast floating SPIR-V unexpectedly requires strict modes");
+    Kernel1D integers = [](BufferWrite<std::uint32_t> output) { output.write(0u, 7u); };
+    check(!require(codegen::compile_spirv(integers.ir_function())).uses_strict_float32,
+          "integer SPIR-V unnecessarily requires floating controls");
+#endif
 }
+
+void subnormal_specialization(const Device &device) {
+    const std::array input{float4{std::numeric_limits<float>::denorm_min(), -std::numeric_limits<float>::denorm_min(),
+                                  std::numeric_limits<float>::min(), 1.f}};
+    const auto immutable = require(device.create_immutable_buffer<float4>(input));
+    Kernel1D kernel = [&](BufferWrite<uint4> output) {
+        const auto value = immutable->read(0u);
+        output.write(0u, bitcast<uint4>(runes::scale(value, 1e30f)));
+        output.write(1u, bitcast<uint4>(runes::scale(value, 0x1p100f)));
+        const auto intermediate = extract<2>(value) * .5f;
+        Var<float> positive{0.f}, zero{0.f};
+        if_(extract<0>(value) > 0.f, [&] { positive.store(1.f); });
+        if_(extract<0>(value) == 0.f, [&] { zero.store(1.f); });
+        output.write(2u, bitcast<uint4>(make_float4(intermediate * 0x1p100f, positive.load(), zero.load(), 0.f)));
+    };
+    std::array<std::vector<uint4>, 2> results;
+    for (unsigned optimize = 0; optimize != 2; ++optimize) {
+        auto output = device.create_buffer<uint4>(3);
+        const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize != 0}));
+        run(device, pipeline(output));
+        results[optimize] = require(output.download());
+    }
+    for (unsigned row = 0; row != 3; ++row)
+        for (unsigned lane = 0; lane != 4; ++lane)
+            check(results[0][row][lane] == results[1][row][lane],
+                  "specialization changed backend subnormal arithmetic or comparisons");
+}
+
+bool comparison_reference(std::uint32_t a, std::uint32_t b, unsigned operation) {
+    const auto am = a & 0x7fffffffu, bm = b & 0x7fffffffu;
+    const bool ordered = am <= 0x7f800000u && bm <= 0x7f800000u;
+    const bool equal = a == b || (am == 0 && bm == 0);
+    const auto key = [](std::uint32_t value) { return value ^ (value & 0x80000000u ? 0xffffffffu : 0x80000000u); };
+    const bool less = key(a) < key(b) && !equal;
+    const bool greater = key(a) > key(b) && !equal;
+    switch (operation) {
+    case 0:
+        return ordered && equal;
+    case 1:
+        return !(ordered && equal);
+    case 2:
+        return ordered && less;
+    case 3:
+        return ordered && (less || equal);
+    case 4:
+        return ordered && greater;
+    case 5:
+        return ordered && (greater || equal);
+    default:
+        return am != 0;
+    }
+}
+
+void floating_comparisons(const Device &device) {
+    constexpr std::array<std::uint32_t, 20> patterns{0u,          0x80000000u, 1u,          0x80000001u, 0x007fffffu,
+                                                     0x807fffffu, 0x00800000u, 0x80800000u, 0x3f000000u, 0xbf000000u,
+                                                     0x3f800000u, 0xbf800000u, 0x7f7fffffu, 0xff7fffffu, 0x7f800000u,
+                                                     0xff800000u, 0x7fc12345u, 0xffc12345u, 0x7f800001u, 0xff800001u};
+    std::vector<float4> left, right;
+    for (const auto a : patterns)
+        for (std::size_t first = 0; first != patterns.size(); first += 4) {
+            float4 x{}, y{};
+            for (unsigned lane = 0; lane != 4; ++lane) {
+                x[lane] = std::bit_cast<float>(a);
+                y[lane] = std::bit_cast<float>(patterns[first + lane]);
+            }
+            left.push_back(x);
+            right.push_back(y);
+        }
+    const auto input_a = require(device.create_buffer<float4>(left));
+    const auto input_b = require(device.create_buffer<float4>(right));
+    for (unsigned operation = 0; operation != 7; ++operation) {
+        Kernel1D kernel = [&](BufferWrite<uint4> output) {
+            const auto index = dispatch_id().x;
+            const auto a = input_a->read(index), b = input_b->read(index);
+            const auto compare = [&](Float x, Float y) {
+                const auto predicate = [&] {
+                    switch (operation) {
+                    case 0:
+                        return x == y;
+                    case 1:
+                        return x != y;
+                    case 2:
+                        return x < y;
+                    case 3:
+                        return x <= y;
+                    case 4:
+                        return x > y;
+                    case 5:
+                        return x >= y;
+                    default:
+                        return cast<bool>(x);
+                    }
+                }();
+                return cast<std::uint32_t>(predicate);
+            };
+            if (operation == 6)
+                output.write(index * 4u, cast<uint4>(cast<bool4>(a)));
+            else
+                output.write(index * 4u,
+                             make_uint4(compare(extract<0>(a), extract<0>(b)), compare(extract<1>(a), extract<1>(b)),
+                                        compare(extract<2>(a), extract<2>(b)), compare(extract<3>(a), extract<3>(b))));
+            output.write(index * 4u + 1u,
+                         make_uint4(compare(extract<0>(a), extract<0>(b)), compare(extract<1>(a), extract<1>(b)),
+                                    compare(extract<2>(a), extract<2>(b)), compare(extract<3>(a), extract<3>(b))));
+            output.write(index * 4u + 2u,
+                         make_uint4(compare(extract<0>(a), Float{0.f}), compare(extract<1>(a), Float{0.f}),
+                                    compare(extract<2>(a), Float{0.f}), compare(extract<3>(a), Float{0.f})));
+            output.write(index * 4u + 3u,
+                         make_uint4(compare(Float{0.f}, extract<0>(a)), compare(Float{0.f}, extract<1>(a)),
+                                    compare(Float{0.f}, extract<2>(a)), compare(Float{0.f}, extract<3>(a))));
+        };
+        for (const bool optimize : {false, true}) {
+            const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+            auto output = device.create_buffer<uint4>(left.size() * 4u);
+            CommandEncoder commands;
+            require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(left.size()), 1u));
+            require(require(device.submit(std::move(commands))).wait());
+            const auto values = require(output.download());
+            for (std::size_t row = 0; row != left.size(); ++row)
+                for (unsigned lane = 0; lane != 4; ++lane) {
+                    const auto a = std::bit_cast<std::uint32_t>(left[row][lane]);
+                    const auto b = std::bit_cast<std::uint32_t>(right[row][lane]);
+                    check(values[row * 4u][lane] == comparison_reference(a, b, operation) &&
+                              values[row * 4u + 1u][lane] == comparison_reference(a, b, operation) &&
+                              values[row * 4u + 2u][lane] == comparison_reference(a, 0u, operation) &&
+                              values[row * 4u + 3u][lane] == comparison_reference(0u, a, operation),
+                          "strict floating comparison changed IEEE ordering, zero equivalence or NaN handling");
+                }
+        }
+    }
+}
+
+void constant_bound_comparisons(const Device &device) {
+    constexpr std::array<std::uint32_t, 20> patterns{0u,          0x80000000u, 1u,          0x80000001u, 0x007fffffu,
+                                                     0x807fffffu, 0x00800000u, 0x80800000u, 0x3f000000u, 0xbf000000u,
+                                                     0x3f800000u, 0xbf800000u, 0x7f7fffffu, 0xff7fffffu, 0x7f800000u,
+                                                     0xff800000u, 0x7fc12345u, 0xffc12345u, 0x7f800001u, 0xff800001u};
+    constexpr std::array<std::uint32_t, 22> bounds{
+        0x00800000u, 0x80800000u, 0x00800001u, 0x80800001u, 0x3f000000u, 0xbf000000u, 0x3f800000u, 0xbf800000u,
+        0x7f7fffffu, 0xff7fffffu, 0x7f800000u, 0xff800000u, 0u,          0x80000000u, 1u,          0x80000001u,
+        0x007fffffu, 0x807fffffu, 0x7fc12345u, 0xffc12345u, 0x7f800001u, 0xff800001u};
+    std::array<float, patterns.size()> inputs{};
+    for (std::size_t i = 0; i != patterns.size(); ++i) inputs[i] = std::bit_cast<float>(patterns[i]);
+    const auto input = require(device.create_buffer<float>(inputs));
+    constexpr unsigned stride = static_cast<unsigned>(bounds.size()) * 12u;
+    Kernel1D kernel = [&](BufferWrite<std::uint32_t> output) {
+        const auto index = dispatch_id().x;
+        const auto dynamic = input->read(index);
+        for (unsigned bound = 0; bound != bounds.size(); ++bound) {
+            const auto literal = Float{std::bit_cast<float>(bounds[bound])};
+            for (unsigned order = 0; order != 2; ++order) {
+                const auto x = order ? literal : dynamic, y = order ? dynamic : literal;
+                const auto base = index * stride + bound * 12u + order * 6u;
+                output.write(base, cast<std::uint32_t>(x == y));
+                output.write(base + 1u, cast<std::uint32_t>(x != y));
+                output.write(base + 2u, cast<std::uint32_t>(x < y));
+                output.write(base + 3u, cast<std::uint32_t>(x <= y));
+                output.write(base + 4u, cast<std::uint32_t>(x > y));
+                output.write(base + 5u, cast<std::uint32_t>(x >= y));
+            }
+        }
+    };
+    for (const bool optimize : {false, true}) {
+        const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        auto output = device.create_buffer<std::uint32_t>(patterns.size() * stride);
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(patterns.size()), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (unsigned row = 0; row != patterns.size(); ++row)
+            for (unsigned bound = 0; bound != bounds.size(); ++bound)
+                for (unsigned order = 0; order != 2; ++order)
+                    for (unsigned operation = 0; operation != 6; ++operation) {
+                        const auto a = order ? bounds[bound] : patterns[row];
+                        const auto b = order ? patterns[row] : bounds[bound];
+                        check(values[row * stride + bound * 12u + order * 6u + operation] ==
+                                  comparison_reference(a, b, operation),
+                              "literal-bound comparison changed IEEE ordering");
+                    }
+    }
+    for (const auto word : bounds) {
+        Kernel1D predicate = [word](BufferRead<float> values, BufferWrite<std::uint32_t> output) {
+            output.write(0u, cast<std::uint32_t>(values.read(0u) < Float{std::bit_cast<float>(word)}));
+        };
+        const auto magnitude = word & 0x7fffffffu;
+        const bool eligible = magnitude >= 0x00800000u && magnitude <= 0x7f800000u;
+        const auto msl = require(codegen::compile_msl(predicate.ir_function())).source;
+        check((msl.find("0x7fffffffu") == std::string::npos) == eligible,
+              "MSL literal-bound shortcut eligibility is incorrect");
+#ifdef RUNES_TEST_VULKAN
+        const auto spirv = require(codegen::compile_spirv(predicate.ir_function())).assembly;
+        check((spirv.find("OpFOrdLessThan ") != std::string::npos) == eligible,
+              "SPIR-V literal-bound shortcut eligibility is incorrect");
+#endif
+    }
+}
+
 } // namespace
+
 int main(int argc, char **argv) {
     try {
-        auto result = tests::create_device(argc > 1 ? argv[1] : "");
+        auto result = runes::tests::create_device(argc > 1 ? argv[1] : "");
+#ifdef RUNES_TEST_CPU
+        struct TemporaryCache {
+            std::filesystem::path path;
+            ~TemporaryCache() {
+                if (!path.empty()) {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(path, ignored);
+                }
+            }
+        } cache;
+        if (argc > 1 && std::string_view{argv[1]} == "--cpu") {
+            cache.path = std::filesystem::temp_directory_path() /
+                         ("runes-immutable-cache-" +
+                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            check(std::filesystem::create_directory(cache.path), "could not create isolated CPU cache");
+            result = cpu::create_device({.worker_threads = 4, .cache_directory = cache.path});
+        }
+#endif
         if (!result && result.error().code == ErrorCode::backend_unavailable) return 77;
-        const auto device = require(std::move(result));
+        auto device = require(std::move(result));
+        std::cout << "immutable storage\n" << std::flush;
         storage(device);
         storage_policy(device);
+        std::cout << "immutable captures and cache\n" << std::flush;
+        captures_and_cache(device);
+        std::cout << "immutable specialization bindings\n" << std::flush;
+        specialization_bindings(device);
+        std::cout << "immutable write guards\n" << std::flush;
         write_guards(device);
-        capture_lifetime(device);
+        std::cout << "immutable floating specialization\n" << std::flush;
+        floating_specialization(device);
+        subnormal_specialization(device);
+        floating_comparisons(device);
+        constant_bound_comparisons(device);
+        std::cout << "immutable buffer tests passed\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

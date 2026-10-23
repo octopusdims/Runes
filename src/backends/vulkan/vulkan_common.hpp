@@ -58,6 +58,7 @@ struct NativeDevice {
     VmaAllocator allocator{};
     VkDebugUtilsMessengerEXT messenger{};
     VkPhysicalDeviceProperties properties{};
+    VkPhysicalDeviceFloatControlsProperties float_controls{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES};
     std::vector<VkQueue> queues;
     std::vector<VkQueueFamilyProperties> families;
     std::uint32_t family{};

@@ -103,6 +103,27 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
 std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
     const auto writable = [](const std::shared_ptr<BufferState> &buffer) { return buffer && buffer->is_immutable(); };
     for (const auto &recorded : list.commands) {
+        if (const auto *dispatch = std::get_if<DispatchCommand>(&recorded); dispatch && dispatch->pipeline) {
+            if (const auto requirements =
+                    std::atomic_load_explicit(&dispatch->pipeline->immutable_bindings, std::memory_order_acquire)) {
+                for (const auto &required : *requirements) {
+                    if (required.parameter_index >= dispatch->bindings.size())
+                        return std::unexpected(invalid("immutable specialization binding is missing"));
+                    const auto &binding = dispatch->bindings[required.parameter_index];
+                    const auto &buffer = binding.buffer;
+                    if (binding.kind != ir::ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
+                        buffer->type != required.type || buffer->count != required.count ||
+                        buffer->element_size != required.element_size)
+                        return std::unexpected(invalid("dispatch binding does not satisfy immutable specialization"));
+                    if (buffer != required.buffer &&
+                        !std::equal(buffer->immutable_words().begin(), buffer->immutable_words().end(),
+                                    required.buffer->immutable_words().begin(),
+                                    required.buffer->immutable_words().end()))
+                        return std::unexpected(
+                            invalid("dispatch binding contents differ from immutable specialization"));
+                }
+            }
+        }
         const bool forbidden = std::visit(
             [&](const auto &command) {
                 using T = std::decay_t<decltype(command)>;

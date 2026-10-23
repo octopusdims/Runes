@@ -33,12 +33,13 @@ std::string Generator::word(const std::string &buffer, const std::string &index)
     return load(u32, word_pointer(buffer, index));
 }
 
-std::string Generator::storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned) {
+std::string Generator::storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned,
+                                    bool word_bool) {
     std::vector<std::string> components;
     for (unsigned c = 0; c < t.columns; ++c) {
         std::string column;
         for (unsigned l = 0; l < t.lanes; ++l) {
-            const auto offset = add(byte_offset, (c * t.column_stride() + l) * (t.is_bool() ? 1u : 4u));
+            const auto offset = add(byte_offset, (c * t.column_stride() + l) * (t.is_bool() && !word_bool ? 1u : 4u));
             auto index = value("OpShiftRightLogical", u32, offset + ' ' + constant(2));
             auto v = word(buffer, index);
             if (unaligned && !t.is_bool()) {
@@ -60,10 +61,12 @@ std::string Generator::storage_read(T t, const std::string &buffer, const std::s
                 v = value("OpPhi", u32, combined + ' ' + yes + ' ' + v + ' ' + no);
             }
             if (t.is_bool()) {
-                auto shift =
-                    value("OpIMul", u32, value("OpBitwiseAnd", u32, offset + ' ' + constant(3)) + ' ' + constant(8));
-                v = value("OpShiftRightLogical", u32, v + ' ' + shift);
-                v = value("OpBitwiseAnd", u32, v + ' ' + constant(255));
+                if (!word_bool) {
+                    auto shift = value("OpIMul", u32,
+                                       value("OpBitwiseAnd", u32, offset + ' ' + constant(3)) + ' ' + constant(8));
+                    v = value("OpShiftRightLogical", u32, v + ' ' + shift);
+                    v = value("OpBitwiseAnd", u32, v + ' ' + constant(255));
+                }
                 v = cast(u32, boolean, v);
             } else if (t.scalar != S::u32)
                 v = value("OpBitcast", {t.scalar}, v);
@@ -83,7 +86,10 @@ void Generator::storage_write(T t, const std::string &buffer, const std::string 
         auto col = t.is_matrix() ? extract({t.scalar, t.lanes}, v, c) : v;
         for (unsigned l = 0; l < t.lanes; ++l) {
             auto scalar = t.lanes == 1 ? col : extract({t.scalar}, col, l);
-            if (t.scalar != S::u32) scalar = value("OpBitcast", u32, scalar);
+            if (t.is_bool())
+                scalar = cast(boolean, u32, scalar);
+            else if (t.scalar != S::u32)
+                scalar = value("OpBitcast", u32, scalar);
             store(word_pointer(buffer, add(index, c * t.column_stride() + l)), scalar);
         }
     }

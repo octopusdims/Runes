@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/runtime/detail/capture.hpp>
+#include <runes/detail/data_io.hpp>
 #include <cstddef>
 #include <cstring>
 #include <expected>
@@ -21,7 +22,8 @@ struct InteropAccess;
 
 // Immutable storage is initialized at creation and cannot be converted to a
 // mutable Buffer or write-capable shader argument. Copies retain the storage.
-template <DslPrimitive T> class ImmutableBuffer {
+template <DataType T> class ImmutableBuffer {
+    static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
     static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
     std::shared_ptr<detail::BufferState> _state;
     explicit ImmutableBuffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
@@ -51,7 +53,7 @@ template <DslPrimitive T> class ImmutableBuffer {
         std::vector<T> result(_state->count);
         auto bytes = detail::download_buffer(_state, 0, _state->size_bytes());
         if (!bytes) return std::unexpected(bytes.error());
-        if (!bytes->empty()) std::memcpy(result.data(), bytes->data(), bytes->size());
+        detail::unpack_storage<T>(*bytes, result);
         return result;
     }
     [[nodiscard]] std::expected<T, Error>
@@ -60,15 +62,17 @@ template <DslPrimitive T> class ImmutableBuffer {
         if (!_state || index >= _state->count)
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "host immutable buffer read is out of bounds"});
-        auto bytes = detail::download_buffer(_state, index * sizeof(T), sizeof(T));
+        auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
         if (!bytes) return std::unexpected(bytes.error());
         T result{};
-        std::memcpy(&result, bytes->data(), sizeof(T));
+        detail::unpack_storage<T>(*bytes, std::span{&result, 1});
         return result;
     }
 };
 
-template <DslPrimitive T> class Buffer {
+template <DataType T> class Buffer {
+    static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
+
   private:
     static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
                   "bool buffer elements are deferred beyond Runes v0.1");
@@ -103,7 +107,8 @@ template <DslPrimitive T> class Buffer {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "buffer upload size does not match allocation"});
         }
-        return detail::upload_buffer(_state, std::as_bytes(values));
+        const auto bytes = detail::pack_storage(values);
+        return detail::upload_buffer(_state, bytes);
     }
 
     [[nodiscard]] std::expected<void, Error>
@@ -123,9 +128,7 @@ template <DslPrimitive T> class Buffer {
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
-        if (!bytes->empty()) {
-            std::memcpy(result.data(), bytes->data(), bytes->size());
-        }
+        detail::unpack_storage<T>(*bytes, result);
         return result;
     }
 
@@ -137,11 +140,11 @@ template <DslPrimitive T> class Buffer {
                 Error{.code = ErrorCode::out_of_bounds, .message = "host buffer read is out of bounds"});
         }
         T value{};
-        auto bytes = detail::download_buffer(_state, index * sizeof(T), sizeof(T));
+        auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
-        std::memcpy(&value, bytes->data(), sizeof(T));
+        detail::unpack_storage<T>(*bytes, std::span{&value, 1});
         return value;
     }
 
@@ -152,7 +155,8 @@ template <DslPrimitive T> class Buffer {
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "host buffer write is out of bounds"});
         }
-        return detail::upload_buffer(_state, std::as_bytes(std::span{&value, 1}), index * sizeof(T));
+        const auto bytes = detail::pack_storage(std::span{&value, 1});
+        return detail::upload_buffer(_state, bytes, index * detail::storage_stride<T>);
     }
 
     [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }

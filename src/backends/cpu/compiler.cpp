@@ -69,22 +69,21 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         detected->setCodeGenOptLevel(llvm::CodeGenOptLevel::Aggressive);
         if (!vector_width) {
             const auto features = detected->getFeatures().getString();
-            vector_width = features.find("+avx512f") != std::string::npos ? 16u :
-                           features.find("+avx2") != std::string::npos ? 8u :
-                           (features.find("+sse2") != std::string::npos ||
-                            features.find("+neon") != std::string::npos) ? 4u : 1u;
+            vector_width =
+                features.find("+avx512f") != std::string::npos                                                 ? 16u
+                : features.find("+avx2") != std::string::npos                                                  ? 8u
+                : (features.find("+sse2") != std::string::npos || features.find("+neon") != std::string::npos) ? 4u
+                                                                                                               : 1u;
         }
         if (vector_width != 1 && vector_width != 4 && vector_width != 8 && vector_width != 16)
             throw std::invalid_argument("CPU vector width must be 0, 1, 4, 8 or 16");
         bool has_barriers = false;
         for (const auto &block : source.blocks)
-            for (const auto &statement : block.statements)
-                has_barriers |= statement.kind == ir::StatementKind::barrier;
+            for (const auto &statement : block.statements) has_barriers |= statement.kind == ir::StatementKind::barrier;
         // Array-heavy kernels currently inflate masked SSA and spill traffic;
         // keep the established scalar path until that lowering is profitable.
-        const bool vectorized = vector_width > 1 && !has_barriers &&
-                                source.private_allocations.empty() && source.shared_allocations.empty() &&
-                                !ir::detail::requires_full_threadgroups(source);
+        const bool vectorized = vector_width > 1 && !has_barriers && source.private_allocations.empty() &&
+                                source.shared_allocations.empty() && !ir::detail::requires_full_threadgroups(source);
         if (options.diagnostics) {
             options.diagnostics->cpu_selected_vector_width = vector_width;
             options.diagnostics->cpu_effective_vector_width = vectorized ? vector_width : 1u;
@@ -149,8 +148,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         auto module = std::make_unique<llvm::Module>("runes-cpu", *context);
         module->setDataLayout(jit->getDataLayout());
         module->setTargetTriple(jit->getTargetTriple());
-        auto lowering = lower_function(source, *context, *module, options.fast_math, {},
-                                       "runes_cpu_entry_", vectorized ? vector_width : 1);
+        auto lowering = lower_function(source, *context, *module, options.fast_math, {}, "runes_cpu_entry_",
+                                       vectorized ? vector_width : 1);
         if (!frozen.empty()) {
             const auto specialized = lower_function(source, *context, *module, options.fast_math, frozen,
                                                     "runes_cpu_specialized_", vectorized ? vector_width : 1);
@@ -166,9 +165,11 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         }
         std::string fingerprint;
         llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi=9;opt=" << options.optimize_ir << ";O3;codegen=3;" << LLVM_VERSION_STRING << ';'
+        key << "runes-cpu-abi=11;opt=" << options.optimize_ir << ";O3;codegen=3;" << LLVM_VERSION_STRING << ';'
             << target_identity << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ','
             << options.initial_threadgroup.y << ',' << options.initial_threadgroup.z << ';';
+        key << ir::preparation_cache_hash(source, options.optimize_ir, options.fast_math, options.preparation_identity)
+            << ';';
         module->print(key, nullptr);
         module->setModuleIdentifier(digest(fingerprint));
         if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);
@@ -213,13 +214,17 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         for (unsigned i = 0; i < lowering.segment_count; ++i) {
             auto address = jit->lookup("runes_cpu_entry_" + std::to_string(i));
             if (!address) throw std::runtime_error(llvm_message(address.takeError()));
-            if (vectorized) result.vector_entry = address->toPtr<VectorEntry>();
-            else result.segments.push_back(address->toPtr<Entry>());
+            if (vectorized)
+                result.vector_entry = address->toPtr<VectorEntry>();
+            else
+                result.segments.push_back(address->toPtr<Entry>());
             if (!frozen.empty()) {
                 auto specialized = jit->lookup("runes_cpu_specialized_" + std::to_string(i));
                 if (!specialized) throw std::runtime_error(llvm_message(specialized.takeError()));
-                if (vectorized) result.specialized_vector_entry = specialized->toPtr<VectorEntry>();
-                else result.specialized_segments.push_back(specialized->toPtr<Entry>());
+                if (vectorized)
+                    result.specialized_vector_entry = specialized->toPtr<VectorEntry>();
+                else
+                    result.specialized_segments.push_back(specialized->toPtr<Entry>());
             }
         }
         if (options.diagnostics) options.diagnostics->native_codegen_and_link_ms = milliseconds(native_start);

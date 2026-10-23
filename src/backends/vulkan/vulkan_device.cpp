@@ -406,6 +406,11 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             return std::unexpected(error("no suitable Vulkan 1.3 device (timelineSemaphore, "
                                          "synchronization2, dynamicRendering, maintenance4)",
                                          ErrorCode::backend_unavailable));
+        // These Vulkan 1.2 core properties have no feature-enable bits. Strict
+        // SPIR-V modules validate them before creating a shader module.
+        VkPhysicalDeviceProperties2 float_properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        float_properties.pNext = &n->float_controls;
+        n->instance_api.vkGetPhysicalDeviceProperties2(n->physical, &float_properties);
         check(n->instance_api.vkEnumerateDeviceExtensionProperties(n->physical, nullptr, &count, nullptr),
               "enumerate device extensions");
         std::vector<VkExtensionProperties> available(count);

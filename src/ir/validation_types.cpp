@@ -141,7 +141,9 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
     };
 
     if (node.type.is_aggregate() && node.kind != NodeKind::constant && node.kind != NodeKind::local &&
-        node.kind != NodeKind::aggregate_extract && node.kind != NodeKind::aggregate_insert)
+        node.kind != NodeKind::aggregate_extract && node.kind != NodeKind::aggregate_insert &&
+        node.kind != NodeKind::buffer_read && node.kind != NodeKind::uniform_read &&
+        node.kind != NodeKind::private_read)
         return fail("operation does not accept an aggregate result");
     switch (node.kind) {
     case NodeKind::constant:
@@ -351,14 +353,18 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
         }
         break;
     case NodeKind::buffer_read:
-        if (parameter() != nullptr &&
-            (node.type != parameter()->element_type || !is_scalar(type_of_operand(0u), ScalarKind::u32))) {
+        if (parameter() != nullptr && (!storage_member(parameter()->element_type, node.type, node.immediate[0]) ||
+                                       !is_scalar(type_of_operand(0u), ScalarKind::u32))) {
             return fail("buffer read index or result type does not match its parameter");
         }
-        break;
+        [[fallthrough]];
     case NodeKind::uniform_read:
-        if (parameter() != nullptr && node.type != parameter()->element_type) {
-            return fail("uniform read type does not match its parameter");
+        if (parameter() != nullptr) {
+            const auto component = storage_component(parameter()->element_type, node.type, node.immediate[0]);
+            const bool field = parameter()->element_type.is_aggregate() && !node.type.is_aggregate();
+            if (!component || node.immediate[1] != *component || node.immediate[2] != std::uint32_t(field) ||
+                node.immediate[3] != 0)
+                return fail("storage read field metadata does not match its parameter");
         }
         break;
     case NodeKind::texture_size:
@@ -389,9 +395,13 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
         }
         break;
     case NodeKind::private_read:
-        if (node.index < f.private_allocations.size() && (node.type != f.private_allocations[node.index].element_type ||
-                                                          !is_scalar(type_of_operand(0u), ScalarKind::u32))) {
-            return fail("private array read has an invalid index or result type");
+        if (node.index < f.private_allocations.size()) {
+            const auto root = f.private_allocations[node.index].element_type;
+            const auto component = storage_component(root, node.type, node.immediate[0]);
+            const bool field = root.is_aggregate() && !node.type.is_aggregate();
+            if (!component || !is_scalar(type_of_operand(0u), ScalarKind::u32) || node.immediate[1] != *component ||
+                node.immediate[2] != std::uint32_t(field) || node.immediate[3] != 0)
+                return fail("private array read has an invalid index or field metadata");
         }
         break;
     case NodeKind::shared_read:
@@ -503,7 +513,7 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
     case StatementKind::buffer_write:
         if (statement.index < f.parameters.size() && f.parameters[statement.index].kind == ParameterKind::buffer &&
             (!is_scalar(operand_type(0u), ScalarKind::u32) ||
-             operand_type(1u) != f.parameters[statement.index].element_type)) {
+             !storage_member(f.parameters[statement.index].element_type, operand_type(1u), statement.byte_offset))) {
             return fail(ErrorCode::type_mismatch, "buffer write index or value type is invalid", statement.operands[1]);
         }
         break;
@@ -518,7 +528,8 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
     case StatementKind::private_write:
         if (statement.index < f.private_allocations.size() &&
             (!is_scalar(operand_type(0u), ScalarKind::u32) ||
-             operand_type(1u) != f.private_allocations[statement.index].element_type)) {
+             !storage_member(f.private_allocations[statement.index].element_type, operand_type(1u),
+                             statement.byte_offset))) {
             return fail(ErrorCode::type_mismatch, "private array write index or value type is invalid",
                         statement.operands[1]);
         }

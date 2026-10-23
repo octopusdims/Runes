@@ -59,6 +59,22 @@ std::string MslLocals::declarations(std::size_t depth) const {
     return name;
 }
 
+std::string msl_storage_type(ir::Type type) { return type.is_aggregate() ? "uchar" : msl_type(type); }
+
+std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter, const std::string &index,
+                                  ir::Type type, std::uint32_t offset) {
+    const auto &p = function.parameters.at(parameter);
+    const auto arg = "arg" + std::to_string(parameter);
+    const bool uniform = p.kind == ir::ParameterKind::uniform;
+    if (!p.element_type.is_aggregate()) return uniform ? arg : arg + '[' + index + ']';
+    const auto address = uniform ? arg + " + " + std::to_string(offset)
+                                 : arg + " + (" + index + ") * " + std::to_string(p.element_type.size_bytes()) + " + " +
+                                       std::to_string(offset);
+    const auto space = uniform ? "constant " : p.access == ir::Access::read ? "device const " : "device ";
+    if (type.is_bool()) type.scalar = ir::ScalarKind::u32;
+    return "(*reinterpret_cast<" + std::string{space} + msl_type(type) + " *>(" + address + "))";
+}
+
 std::string msl_private_declarations(const ir::Function &function, std::size_t depth) {
     std::ostringstream out;
     const std::string indent(depth * 4u, ' ');
@@ -139,6 +155,67 @@ namespace {
 
 } // namespace
 
+std::string MslExpressions::temporary(ir::Type type, std::string expression, bool materialized) {
+    auto name = "runes_expr" + std::to_string(_temporaries.size());
+    _temporaries.push_back({type, name, materialized});
+    _clauses << name << " = " << expression << ", ";
+    return name;
+}
+
+std::string MslExpressions::strict_float_compare(ir::BinaryOp op, ir::Type type, std::string x, std::string y,
+                                                 bool zero_left, bool zero_right) {
+    using B = ir::BinaryOp;
+    auto u = type, predicate = type;
+    u.scalar = ir::ScalarKind::u32;
+    predicate.scalar = ir::ScalarKind::bool_;
+    const auto bits = [&](const std::string &value) {
+        return temporary(u, "as_type<" + msl_type(u) + ">(" + value + ')');
+    };
+    // Native comparisons can flush inputs even under Metal's Safe/Precise
+    // policy. Observe their bits, including subnormals, signed zeros and NaNs.
+    if (zero_left || zero_right) {
+        if (zero_left) {
+            std::swap(x, y);
+            if (op == B::less)
+                op = B::greater;
+            else if (op == B::less_equal)
+                op = B::greater_equal;
+            else if (op == B::greater)
+                op = B::less;
+            else if (op == B::greater_equal)
+                op = B::less_equal;
+        }
+        const auto a = bits(x);
+        const auto magnitude = temporary(u, '(' + a + " & 0x7fffffffu)");
+        if (op == B::equal) return '(' + magnitude + " == 0u)";
+        if (op == B::not_equal) return '(' + magnitude + " != 0u)";
+        const auto offset = op == B::less || op == B::less_equal ? "0x80000001u" : "1u";
+        const auto strict = "((" + a + " - " + offset + ") < 0x7f800000u)";
+        if (op == B::less || op == B::greater) return strict;
+        return '(' + strict + " | (" + magnitude + " == 0u))";
+    }
+    const auto a = bits(x), b = bits(y);
+    const auto am = temporary(u, '(' + a + " & 0x7fffffffu)");
+    const auto bm = temporary(u, '(' + b + " & 0x7fffffffu)");
+    const auto ordered = temporary(predicate, '(' + am + " <= 0x7f800000u) & (" + bm + " <= 0x7f800000u)");
+    const auto both_zero = temporary(predicate, "((" + am + " | " + bm + ") == 0u)");
+    const auto equal = temporary(predicate, '(' + a + " == " + b + ") | " + both_zero);
+    if (op == B::equal || op == B::not_equal) {
+        const auto result = '(' + ordered + " & " + equal + ')';
+        return op == B::equal ? result : '!' + result;
+    }
+    const auto key = [&](const std::string &value) {
+        return temporary(u,
+                         "select((" + value + " ^ 0x80000000u), ~" + value + ", (" + value + " & 0x80000000u) != 0u)");
+    };
+    auto left = key(a), right = key(b);
+    if (op == B::greater || op == B::greater_equal) std::swap(left, right);
+    const auto less = '(' + left + " < " + right + ')';
+    const auto result =
+        op == B::less || op == B::greater ? '(' + less + " & !" + both_zero + ')' : '(' + less + " | " + equal + ')';
+    return '(' + ordered + " & " + result + ')';
+}
+
 std::string MslExpressions::constant(const ir::Node &node) {
     auto scalar = [&](std::uint32_t word) {
         std::ostringstream value;
@@ -198,13 +275,37 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         }
         return '(' + op + reference(node.operands[0]) + ')';
     }
-    case ir::NodeKind::binary:
+    case ir::NodeKind::binary: {
+        const auto &left = _function.node(node.operands[0]);
+        if (!_fast_math && left.type.scalar == ir::ScalarKind::f32 && node.type.is_bool()) {
+            const auto is_zero = [](const ir::Node &operand) {
+                if (operand.kind != ir::NodeKind::constant) return false;
+                for (unsigned lane = 0; lane != operand.type.lanes; ++lane)
+                    if ((operand.immediate[lane] & 0x7fffffffu) != 0u) return false;
+                return true;
+            };
+            auto x = reference(node.operands[0]);
+            auto y = reference(node.operands[1]);
+            const auto is_normal_bound = [](const ir::Node &operand) {
+                if (operand.kind != ir::NodeKind::constant || !operand.type.is_scalar()) return false;
+                const auto magnitude = operand.immediate[0] & 0x7fffffffu;
+                return magnitude >= 0x00800000u && magnitude <= 0x7f800000u;
+            };
+            // Flushing a subnormal dynamic input cannot change its relation to
+            // a nonzero normal or infinite bound. Strict native NaN handling
+            // remains required; zero/subnormal/NaN bounds keep the bit path.
+            if (is_normal_bound(left) || is_normal_bound(_function.node(node.operands[1])))
+                return '(' + x + ' ' + binary_symbol(node.binary) + ' ' + y + ')';
+            return strict_float_compare(node.binary, left.type, std::move(x), std::move(y), is_zero(left),
+                                        is_zero(_function.node(node.operands[1])));
+        }
         if (node.binary == ir::BinaryOp::shift_left || node.binary == ir::BinaryOp::shift_right) {
             return '(' + reference(node.operands[0]) + ' ' + binary_symbol(node.binary) + " (" +
                    reference(node.operands[1]) + " & 31u))";
         }
         return '(' + reference(node.operands[0]) + ' ' + binary_symbol(node.binary) + ' ' +
                reference(node.operands[1]) + ')';
+    }
     case ir::NodeKind::construct: {
         std::ostringstream value;
         value << msl_type(node.type) << '(';
@@ -259,9 +360,13 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::buffer_size:
         return "runes_params.buffer_sizes[" + std::to_string(node.index) + "]";
     case ir::NodeKind::buffer_read:
-        return "arg" + std::to_string(node.index) + '[' + reference(node.operands[0]) + ']';
-    case ir::NodeKind::uniform_read:
-        return "arg" + std::to_string(node.index);
+    case ir::NodeKind::uniform_read: {
+        auto result = msl_storage_reference(
+            _function, node.index, node.kind == ir::NodeKind::buffer_read ? reference(node.operands[0]) : std::string{},
+            node.type, node.immediate[0]);
+        if (node.type.is_bool() && node.immediate[2]) result = msl_type(node.type) + '(' + result + ')';
+        return result;
+    }
     case ir::NodeKind::texture_size:
         return "arg" + std::to_string(node.index) + (node.immediate[0] == 0u ? ".get_width()" : ".get_height()");
     case ir::NodeKind::texture_read:
@@ -279,6 +384,9 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::atomic_fetch_add:
         return "v" + std::to_string(node.id);
     case ir::NodeKind::cast:
+        if (!_fast_math && node.type.is_bool() && _function.node(node.operands[0]).type.scalar == ir::ScalarKind::f32)
+            return strict_float_compare(ir::BinaryOp::not_equal, _function.node(node.operands[0]).type,
+                                        reference(node.operands[0]), "0.0f", false, true);
         return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
     case ir::NodeKind::trace_closest:
         return "runes_trace" + std::to_string(node.id) + ".hit";
@@ -291,6 +399,34 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::bitcast:
         return "as_type<" + msl_type(node.type) + ">(" + reference(node.operands[0]) + ')';
     case ir::NodeKind::intrinsic: {
+        if (!_fast_math && (node.intrinsic == ir::IntrinsicOp::exp || node.intrinsic == ir::IntrinsicOp::exp2 ||
+                            node.intrinsic == ir::IntrinsicOp::atan2)) {
+            auto u = node.type;
+            u.scalar = ir::ScalarKind::u32;
+            const auto uint_type = msl_type(u), float_type = msl_type(node.type);
+            const auto first = reference(node.operands[0]);
+            const auto bits = temporary(u, "as_type<" + uint_type + ">(" + first + ')');
+            if (node.intrinsic == ir::IntrinsicOp::atan2) {
+                const auto second = reference(node.operands[1]);
+                const auto second_bits = temporary(u, "as_type<" + uint_type + ">(" + second + ')');
+                const auto native = temporary(node.type, "atan2(" + first + ", " + second + ')');
+                // The default library observed on Apple M4 maps atan2(0, 0) to
+                // NaN. Preserve finite accuracy, but construct the zero cases.
+                const auto zero_result = "(select(" + uint_type + "(0u), " + uint_type + "(0x40490fdbu), (" +
+                                         second_bits + " & 0x80000000u) != 0u) | (" + bits + " & 0x80000000u))";
+                return "as_type<" + float_type + ">(select(as_type<" + uint_type + ">(" + native + "), " + zero_result +
+                       ", ((" + bits + " | " + second_bits + ") & 0x7fffffffu) == 0u))";
+            }
+            const auto name = node.intrinsic == ir::IntrinsicOp::exp ? "exp" : "exp2";
+            const auto native = temporary(node.type, std::string{name} + '(' + first + ')');
+            const auto magnitude = temporary(u, '(' + bits + " & 0x7fffffffu)");
+            const auto infinity_result =
+                "select(" + uint_type + "(0u), " + uint_type + "(0x7f800000u), (" + bits + " & 0x80000000u) == 0u)";
+            const auto exceptional =
+                "select(" + infinity_result + ", (" + bits + " | 0x00400000u), " + magnitude + " > 0x7f800000u)";
+            return "as_type<" + float_type + ">(select(as_type<" + uint_type + ">(" + native + "), " + exceptional +
+                   ", " + magnitude + " >= 0x7f800000u))";
+        }
         if (node.intrinsic == ir::IntrinsicOp::abs || node.intrinsic == ir::IntrinsicOp::ordered_min ||
             node.intrinsic == ir::IntrinsicOp::ordered_max) {
             auto u = node.type;
@@ -372,10 +508,12 @@ std::string MslExpressions::reference(ir::NodeId id) {
     if (node.kind != ir::NodeKind::constant && node.kind != ir::NodeKind::local &&
         node.kind != ir::NodeKind::atomic_fetch_add && node.kind != ir::NodeKind::subgroup_sum &&
         node.kind != ir::NodeKind::trace_closest && node.kind != ir::NodeKind::trace_occluded) {
-        auto name = "runes_expr" + std::to_string(_temporaries.size());
-        _temporaries.emplace_back(node.type, name);
-        _clauses << name << " = " << value << ", ";
-        value = std::move(name);
+        // Apple Metal can miscompile dynamic private float reads across complex
+        // control flow, in both math modes. Materialize only this scalar load;
+        // the array, index, surrounding arithmetic and shared IR stay unchanged.
+        const bool materialized = node.kind == ir::NodeKind::private_read && node.type == ir::type_of<float>() &&
+                                  _function.node(node.operands[0]).kind != ir::NodeKind::constant;
+        value = temporary(node.type, std::move(value), materialized);
     }
     _values.emplace(id, value);
     return value;
@@ -395,8 +533,9 @@ std::string MslExpressions::expression(ir::NodeId id) {
 
 std::string MslExpressions::declarations(std::size_t depth) const {
     std::ostringstream out;
-    for (const auto &[type, name] : _temporaries) {
-        out << std::string(depth * 4, ' ') << msl_type(type) << ' ' << name << ";\n";
+    for (const auto &[type, name, materialized] : _temporaries) {
+        out << std::string(depth * 4, ' ') << (materialized ? "volatile " : "") << msl_type(type) << ' ' << name
+            << ";\n";
     }
     return out.str();
 }

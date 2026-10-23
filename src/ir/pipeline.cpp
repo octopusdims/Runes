@@ -1,6 +1,9 @@
 #include <runes/ir/aggregate.hpp>
 #include <runes/ir/pipeline.hpp>
 #include "reachable_blocks.hpp"
+#include "dataflow.hpp"
+#include "epoch_memo.hpp"
+#include "integer_folding.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -27,6 +30,7 @@ class Optimizer {
     std::vector<NodeId> initializers, aliases;
     std::vector<std::uint8_t> visited;
     std::vector<std::int8_t> pure_memo;
+    bool changed{};
     NodeId resolve(NodeId id) const {
         while (id != invalid_node && aliases[id] != id) {
             id = aliases[id];
@@ -42,72 +46,15 @@ class Optimizer {
         n.unary = UnaryOp::negate;
         n.binary = BinaryOp::add;
         n.intrinsic = IntrinsicOp::sqrt;
+        changed = true;
         ++stats.constants_folded;
     }
     bool fold_binary(const Node &n, const Node &a, const Node &b, std::array<std::uint32_t, 4> &out) const {
         if (!integer_or_bool(a.type)) return false;
         for (unsigned i = 0; i < n.type.lanes; ++i) {
-            const auto x = a.immediate[i], y = b.immediate[i];
-            const auto sx = std::bit_cast<std::int32_t>(x), sy = std::bit_cast<std::int32_t>(y);
-            const bool sign = a.type.scalar == ScalarKind::i32;
-            switch (n.binary) {
-            case BinaryOp::add:
-                out[i] = x + y;
-                break;
-            case BinaryOp::subtract:
-                out[i] = x - y;
-                break;
-            case BinaryOp::multiply:
-                out[i] = x * y;
-                break;
-            case BinaryOp::divide:
-            case BinaryOp::modulo:
-                if (!y || (sign && sx == std::numeric_limits<std::int32_t>::min() && sy == -1)) return false;
-                if (sign)
-                    out[i] = std::bit_cast<std::uint32_t>(n.binary == BinaryOp::divide ? sx / sy : sx % sy);
-                else
-                    out[i] = n.binary == BinaryOp::divide ? x / y : x % y;
-                break;
-            case BinaryOp::equal:
-                out[i] = a.type.is_bool() ? (x != 0) == (y != 0) : x == y;
-                break;
-            case BinaryOp::not_equal:
-                out[i] = a.type.is_bool() ? (x != 0) != (y != 0) : x != y;
-                break;
-            case BinaryOp::less:
-                out[i] = sign ? sx < sy : x < y;
-                break;
-            case BinaryOp::less_equal:
-                out[i] = sign ? sx <= sy : x <= y;
-                break;
-            case BinaryOp::greater:
-                out[i] = sign ? sx > sy : x > y;
-                break;
-            case BinaryOp::greater_equal:
-                out[i] = sign ? sx >= sy : x >= y;
-                break;
-            case BinaryOp::bit_and:
-                out[i] = x & y;
-                break;
-            case BinaryOp::bit_or:
-                out[i] = x | y;
-                break;
-            case BinaryOp::bit_xor:
-                out[i] = x ^ y;
-                break;
-            case BinaryOp::logical_and:
-                out[i] = (x != 0) && (y != 0);
-                break;
-            case BinaryOp::logical_or:
-                out[i] = (x != 0) || (y != 0);
-                break;
-            case BinaryOp::shift_left:
-                out[i] = x << (y & 31u);
-                break;
-            case BinaryOp::shift_right:
-                out[i] = x >> (y & 31u);
-                break;
-            }
+            const auto word = detail::integer_binary_word(n.binary, a.type.scalar, a.immediate[i], b.immediate[i]);
+            if (!word) return false;
+            out[i] = *word;
         }
         return true;
     }
@@ -120,11 +67,16 @@ class Optimizer {
             // immutable snapshot. Never substitute its read/arithmetic tree.
             if (value.kind == NodeKind::constant || (value.kind == NodeKind::local && !writes[source])) {
                 aliases[id] = source;
+                changed |= source != id;
                 ++stats.copies_propagated;
             }
             return;
         }
-        for (auto &operand : n.operands) operand = resolve(operand);
+        for (auto &operand : n.operands) {
+            const auto replacement = resolve(operand);
+            changed |= replacement != operand;
+            operand = replacement;
+        }
         if (!integer_or_bool(n.type)) return;
         std::array<std::uint32_t, 4> out{};
         auto constant = [&](unsigned i) {
@@ -245,7 +197,11 @@ class Optimizer {
             for (unsigned i = 0; i < s.operands.size(); ++i) {
                 const bool target = i == 0 && (s.kind == StatementKind::declare_local ||
                                                s.kind == StatementKind::assign_local || s.kind == StatementKind::for_);
-                if (!target) s.operands[i] = resolve(s.operands[i]);
+                if (!target) {
+                    const auto replacement = resolve(s.operands[i]);
+                    changed |= replacement != s.operands[i];
+                    s.operands[i] = replacement;
+                }
             }
             if (s.body != invalid_block) rewrite_block(s.body);
             if (s.else_body != invalid_block) rewrite_block(s.else_body);
@@ -270,13 +226,16 @@ class Optimizer {
                     result.insert(result.end(), values.begin(), values.end());
                 }
                 ++stats.branches_removed;
+                changed = true;
             } else if (f.entry == EntryKind::compute && s.kind == StatementKind::while_ &&
                        f.node(s.operands[0]).kind == NodeKind::constant && !f.node(s.operands[0]).immediate[0]) {
                 ++stats.branches_removed;
+                changed = true;
             } else
                 result.push_back(std::move(s));
             if (f.entry == EntryKind::compute && !result.empty() && terminates(result.back().kind)) break;
         }
+        changed |= result.size() != f.block(id).statements.size();
         f.block(id).statements = std::move(result);
     }
     void prune_dead_values() {
@@ -318,7 +277,10 @@ class Optimizer {
                                             const bool dead = s.kind == StatementKind::declare_local &&
                                                               !needed[s.operands[0]] && !writes[s.operands[0]] &&
                                                               pure(s.operands[1], pure_memo);
-                                            if (dead) ++stats.dead_statements_removed;
+                                            if (dead) {
+                                                ++stats.dead_statements_removed;
+                                                changed = true;
+                                            }
                                             return dead;
                                         }),
                          ss.end());
@@ -356,11 +318,17 @@ class Optimizer {
         if (f.entry != EntryKind::compute)
             for (const auto &n : f.nodes)
                 if (n.kind == NodeKind::stage_input) use_node(n.id);
+        const auto all_used = [](const auto &used) {
+            return std::all_of(used.begin(), used.end(), [](bool value) { return value; });
+        };
+        // Every old ID then maps to itself. Keep prior fold/prune changes and
+        // statistics, but avoid rebuilding these unchanged outer vectors.
+        if (all_used(used_nodes) && all_used(used_blocks) && all_used(used_dots) && all_used(used_private)) return;
         std::vector<NodeId> node_ids(f.nodes.size(), invalid_node);
         std::vector<BlockId> block_ids(f.blocks.size(), invalid_block);
-        // Keep every referenced allocation, including write-only storage and
-        // tile outputs. An unused declaration has no observable address and
-        // needs neither initialization nor a physical allocation.
+        // Private addresses cannot escape ordinary IR. Keep every
+        // reachable read, write and tile output; unused declarations need no
+        // initialization, physical allocation or later content analysis.
         std::vector<std::uint32_t> private_ids(f.private_allocations.size());
         decltype(f.private_allocations) private_allocations;
         for (std::size_t i = 0; i < f.private_allocations.size(); ++i)
@@ -405,9 +373,12 @@ class Optimizer {
                 if (s.else_body != invalid_block) s.else_body = block_ids[s.else_body];
             }
         }
-        stats.dead_nodes_removed = f.nodes.size() - nodes.size();
-        stats.dead_blocks_removed = f.blocks.size() - blocks.size();
+        stats.dead_nodes_removed += f.nodes.size() - nodes.size();
+        stats.dead_blocks_removed += f.blocks.size() - blocks.size();
+        changed |=
+            f.nodes.size() != nodes.size() || f.blocks.size() != blocks.size() || f.tile_dots.size() != dots.size();
         f.entry_block = block_ids[f.entry_block];
+        changed |= private_allocations.size() != f.private_allocations.size();
         f.private_allocations = std::move(private_allocations);
         f.nodes = std::move(nodes);
         f.blocks = std::move(blocks);
@@ -429,7 +400,7 @@ class Optimizer {
                     if (s.kind == StatementKind::declare_local) initializers[s.operands[0]] = s.operands[1];
                 }
     }
-    void run() {
+    bool run() {
         fold();
         for (auto init : initializers)
             if (init != invalid_node) {
@@ -439,6 +410,7 @@ class Optimizer {
         rewrite_block(f.entry_block);
         prune_dead_values();
         compact();
+        return changed;
     }
 };
 } // namespace
@@ -458,7 +430,7 @@ StageMetrics measure(const Function &f) {
     return result;
 }
 std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> f,
-                                                        OptimizationOptions options) {
+                                                        OptimizationOptions options) try {
     if (!f)
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "IR preparation requires a function"});
@@ -472,16 +444,83 @@ std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Fu
     if (options.enabled) {
         begin = Clock::now();
         auto optimized = std::make_shared<Function>(*f);
-        Optimizer{*optimized, result.diagnostics.optimizations}.run();
+        const auto initial_metrics = measure(*optimized);
+        const auto relative_budget = [&](std::size_t count) {
+            const auto percentage = static_cast<std::uint64_t>(options.max_growth_percent);
+            const auto limit = std::numeric_limits<std::size_t>::max();
+            const auto whole = count / 100;
+            const auto remainder = (count % 100) * percentage / 100;
+            if (percentage && whole > (limit - remainder) / percentage) return limit;
+            return static_cast<std::size_t>(whole * percentage + remainder);
+        };
+        const auto node_budget = std::min(options.max_added_nodes, relative_budget(initial_metrics.nodes));
+        const auto statement_budget =
+            std::min(options.max_added_statements, relative_budget(initial_metrics.statements));
+        auto run_pass = [&](const char *name, unsigned iteration, auto &&run) {
+            const auto prior = result.diagnostics.optimizations;
+            OptimizationPassDiagnostics pass{.name = name, .iteration = iteration, .before = measure(*optimized)};
+            const auto started = Clock::now();
+            const auto changed = run();
+            pass.elapsed_ms = milliseconds(started);
+            pass.after = measure(*optimized);
+            const auto &current = result.diagnostics.optimizations;
+            pass.constants_folded = current.constants_folded - prior.constants_folded;
+            pass.branches_removed = current.branches_removed - prior.branches_removed;
+            pass.dead_nodes_removed = current.dead_nodes_removed - prior.dead_nodes_removed;
+            pass.dead_statements_removed = current.dead_statements_removed - prior.dead_statements_removed;
+            pass.expressions_reused = current.expressions_reused - prior.expressions_reused;
+            pass.private_reads_forwarded = current.private_reads_forwarded - prior.private_reads_forwarded;
+            pass.immutable_reads_reused = current.immutable_reads_reused - prior.immutable_reads_reused;
+            result.diagnostics.optimization_passes.push_back(std::move(pass));
+            return changed;
+        };
+        // Prune branches and unused values using only the original literals
+        // before constructing flow environments. This does not expose new
+        // immutable floating-point facts, which still require the preflight.
+        run_pass("initial-constant-cfg-dce", 0,
+                 [&] { return Optimizer{*optimized, result.diagnostics.optimizations}.run(); });
+        // Recompute writes after branch pruning. Forward value propagation uses
+        // statement-time environments and never rewrites a saved memory read.
+        // Once inspection exhausts its budget, retain the conservative policy
+        // for this preparation instead of repeating work that supplied no proof.
+        bool retain_runtime_after_budget = false;
+        detail::SpecializationWorkBudget specialization_work;
+        for (unsigned iteration = 0; iteration < 4; ++iteration) {
+            auto iteration_options = options;
+            const auto &statistics = result.diagnostics.optimizations;
+            iteration_options.max_added_nodes =
+                node_budget - std::min(node_budget, statistics.specialization_nodes_added);
+            iteration_options.max_added_statements =
+                statement_budget - std::min(statement_budget, statistics.specialization_statements_added);
+            iteration_options.max_growth_percent = 100;
+            const auto flow_changed = run_pass("structured-dataflow", iteration, [&] {
+                detail::StructuredDataflow flow{*optimized, result.diagnostics.optimizations, iteration_options,
+                                                retain_runtime_after_budget, &specialization_work};
+                const auto changed = flow.run();
+                retain_runtime_after_budget |= flow.exposure_budget_exhausted();
+                return changed;
+            });
+            const auto cfg_changed = run_pass("constant-cfg-dce", iteration, [&] {
+                return Optimizer{*optimized, result.diagnostics.optimizations}.run();
+            });
+            if (!flow_changed && !cfg_changed) break;
+        }
         result.diagnostics.optimization_ms = milliseconds(begin);
         begin = Clock::now();
-        if (auto valid = validate(*optimized); !valid) return std::unexpected(valid.error());
+        if (auto valid = validate(*optimized); !valid) {
+            auto error = valid.error();
+            error.generated_source = dump(*optimized);
+            return std::unexpected(std::move(error));
+        }
         result.diagnostics.optimized_validation_ms = milliseconds(begin);
         result.function = std::move(optimized);
     } else
         result.function = std::move(f);
     result.diagnostics.optimized = measure(*result.function);
     return result;
+} catch (const detail::MemoEpochExhausted &) {
+    return std::unexpected(
+        Error{.code = ErrorCode::compilation_failed, .message = "shared preparation memo epoch limit exceeded"});
 }
 std::string dump_diagnostics(const PreparationDiagnostics &d) {
     std::ostringstream out;
@@ -496,25 +535,43 @@ std::string dump_diagnostics(const PreparationDiagnostics &d) {
     stage("expanded", d.expanded);
     stage("optimized", d.optimized);
     out << "milliseconds: record=" << d.recording_ms << " record_validate=" << d.record_validation_ms
-        << " expand=" << d.expansion_ms << " expanded_validate=" << d.expanded_validation_ms
-        << " optimize=" << d.optimization_ms << " optimized_validate=" << d.optimized_validation_ms << '\n';
+        << " expand=" << d.expansion_ms << " finalization_validate=" << d.finalization_validation_ms
+        << " expanded_validate=" << d.expanded_validation_ms << " optimize=" << d.optimization_ms
+        << " optimized_validate=" << d.optimized_validation_ms << '\n';
     out << "optimizations: copy_candidates=" << d.optimizations.copy_candidates
         << " copies=" << d.optimizations.copies_propagated << " constants=" << d.optimizations.constants_folded
         << " branches=" << d.optimizations.branches_removed
         << " dead_statements=" << d.optimizations.dead_statements_removed
         << " dead_nodes=" << d.optimizations.dead_nodes_removed
-        << " dead_blocks=" << d.optimizations.dead_blocks_removed << '\n';
+        << " dead_blocks=" << d.optimizations.dead_blocks_removed << " reused=" << d.optimizations.expressions_reused
+        << " table_components=" << d.optimizations.table_components_folded
+        << " value_classes=" << d.optimizations.value_classes_specialized
+        << " fact_bytes=" << d.optimizations.fact_bytes << " budget_fallbacks=" << d.optimizations.budget_fallbacks
+        << " dataflow_iterations=" << d.optimizations.dataflow_iterations
+        << " private_reads=" << d.optimizations.private_reads_forwarded
+        << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
+    for (const auto &pass : d.optimization_passes)
+        out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms
+            << " nodes=" << pass.before.nodes << "->" << pass.after.nodes << " statements=" << pass.before.statements
+            << "->" << pass.after.statements << " constants=" << pass.constants_folded
+            << " branches=" << pass.branches_removed << " dead_nodes=" << pass.dead_nodes_removed
+            << " dead_statements=" << pass.dead_statements_removed << " reused=" << pass.expressions_reused
+            << " private_forwarded=" << pass.private_reads_forwarded
+            << " immutable_reused=" << pass.immutable_reads_reused << '\n';
+    for (const auto &fallback : d.optimizations.fallbacks)
+        out << "fallback: " << fallback.reason << " count=" << fallback.count << '\n';
     for (const auto &s : d.expansion_sources)
         out << "source " << s.function << " hash=" << s.recorded_hash << " calls=" << s.invocations
             << " nodes=" << s.nodes << " statements=" << s.statements << " private=" << s.private_allocations << " at "
             << s.call_site.file << ':' << s.call_site.line << '\n';
     return out.str();
 }
-std::uint64_t preparation_cache_hash(const Function &f, bool optimize_ir, bool fast_math) {
+std::uint64_t preparation_cache_hash(const Function &f, bool optimize_ir, bool fast_math, std::uint64_t context) {
     auto hash = stable_hash(f);
     auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
     mix(optimize_ir);
     mix(fast_math);
+    mix(context);
     return hash;
 }
 } // namespace runes::ir

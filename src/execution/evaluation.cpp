@@ -231,22 +231,21 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         }
         Value result{.type = node.type};
         std::scoped_lock lock{*buffer.mutex};
-        std::memcpy(result.words.data(), buffer.storage.data() + *index * buffer.element_size,
-                    std::min(buffer.element_size, sizeof(result.words)));
+        std::memcpy(result.words.data(), buffer.storage.data() + *index * buffer.element_size + node.immediate[0],
+                    node.type.size_bytes());
         return result;
     }
     case ir::NodeKind::uniform_read: {
         auto &uniform = *context.bindings->at(node.index).buffer;
         Value result{.type = node.type};
         std::scoped_lock lock{*uniform.mutex};
-        if (node.type.is_bool()) {
+        if (node.type.is_bool() && !node.immediate[2]) {
             // Host/MSL bools occupy bytes; interpreter components occupy words.
             for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
                 result.words[lane] = uniform.storage[lane] != std::byte{0} ? 1u : 0u;
             }
         } else {
-            std::memcpy(result.words.data(), uniform.storage.data(),
-                        std::min(uniform.element_size, sizeof(result.words)));
+            std::memcpy(result.words.data(), uniform.storage.data() + node.immediate[0], node.type.size_bytes());
         }
         return result;
     }

@@ -160,6 +160,7 @@ struct Statement {
     BlockId body{invalid_block};
     BlockId else_body{invalid_block};
     std::uint32_t index{0};
+    std::uint32_t byte_offset{0};
     SourceLocation location{};
 };
 

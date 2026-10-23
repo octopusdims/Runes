@@ -8,8 +8,7 @@ void validate_pipeline_resources(const NativeDevice &native,
                                  std::initializer_list<const codegen::SpirvArtifact *> stages) {
     std::map<VkDescriptorType, std::size_t> counts;
     for (const auto *stage : stages) {
-        for (const auto &binding : stage->parameters)
-            ++counts[descriptor_type(binding.kind)];
+        for (const auto &binding : stage->parameters) ++counts[descriptor_type(binding.kind)];
         counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] += 1 + stage->vertices_binding.has_value();
     }
     const auto &limits = native.properties.limits;
@@ -18,11 +17,10 @@ void validate_pipeline_resources(const NativeDevice &native,
         counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] > limits.maxDescriptorSetStorageImages ||
         counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] > limits.maxDescriptorSetSampledImages ||
         counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxDescriptorSetSamplers)
-        throw Failure{
-            error("shader resources exceed Vulkan pipeline descriptor limits", ErrorCode::unsupported)};
+        throw Failure{error("shader resources exceed Vulkan pipeline descriptor limits", ErrorCode::unsupported)};
     const auto accel_count = counts[VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR];
-    if (accel_count && (!native.ray_tracing ||
-        accel_count > native.acceleration_limits.maxDescriptorSetAccelerationStructures))
+    if (accel_count &&
+        (!native.ray_tracing || accel_count > native.acceleration_limits.maxDescriptorSetAccelerationStructures))
         throw Failure{error("ray tracing resources are unavailable or exceed device limits", ErrorCode::unsupported)};
     for (const auto *stage : stages) {
         const auto count = std::count_if(stage->parameters.begin(), stage->parameters.end(), [](const auto &binding) {
@@ -35,17 +33,13 @@ void validate_pipeline_resources(const NativeDevice &native,
 } // namespace
 
 NativeRasterPipeline::~NativeRasterPipeline() {
-    if (pipeline_with_depth)
-        native->vk.vkDestroyPipeline(native->device, pipeline_with_depth, nullptr);
-    if (pipeline)
-        native->vk.vkDestroyPipeline(native->device, pipeline, nullptr);
-    if (layout)
-        native->vk.vkDestroyPipelineLayout(native->device, layout, nullptr);
+    if (pipeline_with_depth) native->vk.vkDestroyPipeline(native->device, pipeline_with_depth, nullptr);
+    if (pipeline) native->vk.vkDestroyPipeline(native->device, pipeline, nullptr);
+    if (layout) native->vk.vkDestroyPipelineLayout(native->device, layout, nullptr);
 }
 std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<NativeDevice> native,
                                                              codegen::SpirvArtifact vertex,
-                                                             codegen::SpirvArtifact fragment,
-                                                             RasterOptions options) {
+                                                             codegen::SpirvArtifact fragment, RasterOptions options) {
     validate_pipeline_resources(*native, {&vertex, &fragment});
     auto p = std::make_shared<NativeRasterPipeline>();
     p->native = std::move(native);
@@ -67,8 +61,7 @@ std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<Nat
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = p->fragment->module;
     VkPipelineVertexInputStateCreateInfo vertices{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo assembly{
-        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = viewport.scissorCount = 1;
@@ -100,8 +93,7 @@ std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<Nat
     VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachmentFormats = &options.color;
-    if (options.depth)
-        rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    if (options.depth) rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
     VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     create.pNext = &rendering;
     create.stageCount = 2;
@@ -115,8 +107,7 @@ std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<Nat
     create.pColorBlendState = &colors;
     create.pDynamicState = &dynamic;
     create.layout = p->layout;
-    check(p->native->vk.vkCreateGraphicsPipelines(p->native->device, VK_NULL_HANDLE, 1, &create, nullptr,
-                                                  &p->pipeline),
+    check(p->native->vk.vkCreateGraphicsPipelines(p->native->device, VK_NULL_HANDLE, 1, &create, nullptr, &p->pipeline),
           "create raster pipeline");
     if (options.allow_depth_attachment && !options.depth) {
         rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
@@ -143,13 +134,13 @@ VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind) {
     return VK_DESCRIPTOR_TYPE_MAX_ENUM;
 }
 ShaderModule::~ShaderModule() {
-    if (module)
-        native->vk.vkDestroyShaderModule(native->device, module, nullptr);
-    if (set_layout)
-        native->vk.vkDestroyDescriptorSetLayout(native->device, set_layout, nullptr);
+    if (module) native->vk.vkDestroyShaderModule(native->device, module, nullptr);
+    if (set_layout) native->vk.vkDestroyDescriptorSetLayout(native->device, set_layout, nullptr);
 }
-std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native,
-                                            codegen::SpirvArtifact artifact) {
+std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact) {
+    if (artifact.uses_strict_float32 && !native->float_controls.shaderSignedZeroInfNanPreserveFloat32)
+        throw Failure{
+            error("strict FP32 shaders require Vulkan signed-zero/Inf/NaN preservation", ErrorCode::unsupported)};
     auto m = std::make_shared<ShaderModule>();
     m->native = std::move(native);
     m->artifact = std::move(artifact);
@@ -160,23 +151,19 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     auto append = [&](std::uint32_t slot, VkDescriptorType type) {
         bindings.push_back({slot, type, 1, static_cast<VkShaderStageFlags>(stage), nullptr});
     };
-    for (auto &b : m->artifact.parameters)
-        append(b.binding, descriptor_type(b.kind));
+    for (auto &b : m->artifact.parameters) append(b.binding, descriptor_type(b.kind));
     append(m->artifact.metadata_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    if (m->artifact.vertices_binding)
-        append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    if (m->artifact.vertices_binding) append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     std::map<VkDescriptorType, unsigned> counts;
-    for (const auto &b : bindings)
-        ++counts[b.descriptorType];
+    for (const auto &b : bindings) ++counts[b.descriptorType];
     const auto &limits = m->native->properties.limits;
     for (const auto &b : m->artifact.parameters) {
-        const bool writable =
-            b.access != ir::Access::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
-                                             b.kind == codegen::SpirvResourceKind::storage_image);
+        const bool writable = b.access != ir::Access::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
+                                                               b.kind == codegen::SpirvResourceKind::storage_image);
         if (writable && ((m->artifact.entry == ir::EntryKind::vertex && !m->native->vertex_stores) ||
                          (m->artifact.entry == ir::EntryKind::fragment && !m->native->fragment_stores)))
-            throw Failure{error("device does not support storage writes in this graphics stage",
-                                ErrorCode::unsupported)};
+            throw Failure{
+                error("device does not support storage writes in this graphics stage", ErrorCode::unsupported)};
     }
     if (counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] > limits.maxPerStageDescriptorStorageBuffers ||
         counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] > limits.maxPerStageDescriptorStorageImages ||
@@ -185,8 +172,7 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
         bindings.size() - counts[VK_DESCRIPTOR_TYPE_SAMPLER] +
                 (m->artifact.entry == ir::EntryKind::fragment ? 1u : 0u) >
             limits.maxPerStageResources)
-        throw Failure{
-            error("shader resources exceed Vulkan per-stage descriptor limits", ErrorCode::unsupported)};
+        throw Failure{error("shader resources exceed Vulkan per-stage descriptor limits", ErrorCode::unsupported)};
     VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     set.bindingCount = static_cast<unsigned>(bindings.size());
     set.pBindings = bindings.data();
@@ -195,15 +181,12 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     VkShaderModuleCreateInfo create{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     create.codeSize = m->artifact.words.size() * 4;
     create.pCode = m->artifact.words.data();
-    check(m->native->vk.vkCreateShaderModule(m->native->device, &create, nullptr, &m->module),
-          "create shader module");
+    check(m->native->vk.vkCreateShaderModule(m->native->device, &create, nullptr, &m->module), "create shader module");
     return m;
 }
 VulkanPipeline::~VulkanPipeline() {
-    for (auto &[key, p] : variants)
-        shader->native->vk.vkDestroyPipeline(shader->native->device, p, nullptr);
-    if (layout)
-        shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
+    for (auto &[key, p] : variants) shader->native->vk.vkDestroyPipeline(shader->native->device, p, nullptr);
+    if (layout) shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
 }
 VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics) {
     std::scoped_lock lock{mutex};
@@ -231,15 +214,14 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiag
     }
     auto [entry, inserted] = variants.emplace(key, VK_NULL_HANDLE);
     if (diagnostics) diagnostics->specialization_cache_hit = false;
-    const auto native_begin = diagnostics ? std::chrono::steady_clock::now()
-                                          : std::chrono::steady_clock::time_point{};
-    auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1,
-                                                              &create, nullptr, &entry->second);
-    if (diagnostics) diagnostics->native_pipeline_creation_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - native_begin).count();
+    const auto native_begin = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1, &create,
+                                                              nullptr, &entry->second);
+    if (diagnostics)
+        diagnostics->native_pipeline_creation_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - native_begin).count();
     if (status != VK_SUCCESS) {
-        if (entry->second)
-            shader->native->vk.vkDestroyPipeline(shader->native->device, entry->second, nullptr);
+        if (entry->second) shader->native->vk.vkDestroyPipeline(shader->native->device, entry->second, nullptr);
         variants.erase(entry);
         check(status, "create compute pipeline");
     }
@@ -247,8 +229,9 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiag
 }
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
-    const auto key = std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math),
-                               options.spirv_immutable_locals};
+    const auto key =
+        std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, options.preparation_identity),
+                  options.spirv_immutable_locals};
     if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     std::scoped_lock lock{_cache_mutex};
     std::string diagnostic_source;
@@ -263,46 +246,57 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
                 p->specialize(options.initial_threadgroup, options.diagnostics);
                 return p;
             }
-        const auto codegen_begin = options.diagnostics ? std::chrono::steady_clock::now()
-                                                      : std::chrono::steady_clock::time_point{};
+        const auto codegen_begin =
+            options.diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
-            .immutable_locals = options.spirv_immutable_locals};
+                                              .immutable_locals = options.spirv_immutable_locals};
         if (!f->tile_dots.empty()) {
             auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
-            const auto features = queried ? std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried) : nullptr;
+            const auto features =
+                queried ? std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried) : nullptr;
             if (features) {
                 const auto &caps = features->features;
                 if (caps.cooperative_matrix.multiply_add.enabled && caps.cooperative_matrix.compute_stage &&
                     caps.cooperative_matrix.vulkan_memory_model.enabled && caps.precision.float16_arithmetic.enabled &&
-                    caps.subgroup.size_control.enabled && caps.subgroup.full_subgroups.enabled && caps.subgroup.default_size) {
-                    const auto mode = std::find_if(caps.cooperative_matrix.modes.begin(), caps.cooperative_matrix.modes.end(),
+                    caps.subgroup.size_control.enabled && caps.subgroup.full_subgroups.enabled &&
+                    caps.subgroup.default_size) {
+                    const auto mode = std::find_if(
+                        caps.cooperative_matrix.modes.begin(), caps.cooperative_matrix.modes.end(),
                         [](const auto &mode) {
                             return mode.a == MatrixComponent::float16 && mode.b == MatrixComponent::float16 &&
-                                mode.accumulator == MatrixComponent::float32 && mode.result == MatrixComponent::float32 &&
-                                mode.scope == MatrixScope::subgroup && !mode.saturating_accumulation && mode.m && mode.n && mode.k;
+                                   mode.accumulator == MatrixComponent::float32 &&
+                                   mode.result == MatrixComponent::float32 && mode.scope == MatrixScope::subgroup &&
+                                   !mode.saturating_accumulation && mode.m && mode.n && mode.k;
                         });
                     if (mode != caps.cooperative_matrix.modes.end()) {
-                        codegen_options.native_tile_matmul = codegen::SpirvOptions::TileMatmulMode{
-                            mode->m, mode->n, mode->k, caps.subgroup.default_size, options.initial_threadgroup.x,
-                            native->properties.limits.maxComputeSharedMemorySize};
+                        codegen_options.native_tile_matmul =
+                            codegen::SpirvOptions::TileMatmulMode{mode->m,
+                                                                  mode->n,
+                                                                  mode->k,
+                                                                  caps.subgroup.default_size,
+                                                                  options.initial_threadgroup.x,
+                                                                  native->properties.limits.maxComputeSharedMemorySize};
                     }
                 }
             }
         }
         auto a = codegen::compile_spirv(*f, codegen_options);
-        if (options.diagnostics) options.diagnostics->spirv_codegen_and_validation_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
+        if (options.diagnostics)
+            options.diagnostics->spirv_codegen_and_validation_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
         if (!a) return std::unexpected(a.error());
         if (a->uses_float_atomic_add) {
             auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
             if (!queried) return std::unexpected(queried.error());
             const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
-            if (!features) return std::unexpected(error("compute feature extension has an incompatible type",
-                                                       ErrorCode::invalid_program));
+            if (!features)
+                return std::unexpected(
+                    error("compute feature extension has an incompatible type", ErrorCode::invalid_program));
             const auto &feature = features->features.atomics.buffer_f32_add;
             if (!feature.known || !feature.supported || !feature.enabled || !feature.lowered)
-                return std::unexpected(error("Vulkan buffer FP32 atomic add requires supported optional compute features",
-                                             ErrorCode::unsupported));
+                return std::unexpected(
+                    error("Vulkan buffer FP32 atomic add requires supported optional compute features",
+                          ErrorCode::unsupported));
         }
         if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
         diagnostic_source = a->assembly;
@@ -319,8 +313,7 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         create.setLayoutCount = 1;
         create.pSetLayouts = &p->shader->set_layout;
-        check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout),
-              "create compute layout");
+        check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout), "create compute layout");
         p->specialize(options.initial_threadgroup, options.diagnostics);
         _cache[key] = p;
         return p;

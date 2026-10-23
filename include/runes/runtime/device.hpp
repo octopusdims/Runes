@@ -51,28 +51,28 @@ class Device {
     [[nodiscard]] std::expected<Swapchain, Error> create_swapchain(NativeSurface surface,
                                                                    SwapchainOptions options = {}) const;
 
-    template <DslPrimitive T>
+    template <DataType T>
     [[nodiscard]] Buffer<T> create_buffer(std::size_t count, BufferUsage usage = BufferUsage::ordinary) const {
         static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
                       "bool buffer elements are deferred beyond Runes v0.1");
         auto &impl = require_impl();
-        if (count > std::vector<std::byte>{}.max_size() / sizeof(T)) {
+        if (count > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>) {
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         }
-        auto state = impl.create_buffer({ir::type_of<T>(), sizeof(T), count, usage});
+        auto state = impl.create_buffer({ir::type_of<T>(), detail::storage_stride<T>, count, usage});
         return Buffer<T>{std::move(state)};
     }
 
     // No initialization submission or host wait. The caller must initialize
     // elements before reading them; ordinary create_buffer remains zero-filled.
-    template <DslPrimitive T>
+    template <DataType T>
     [[nodiscard]] Buffer<T> create_uninitialized_buffer(std::size_t count,
                                                         BufferUsage usage = BufferUsage::ordinary) const {
         static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
-        if (count > std::vector<std::byte>{}.max_size() / sizeof(T))
+        if (count > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>)
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         auto state = require_impl().create_buffer(
-            {ir::type_of<T>(), sizeof(T), count, usage, BufferInitialization::uninitialized});
+            {ir::type_of<T>(), detail::storage_stride<T>, count, usage, BufferInitialization::uninitialized});
         return Buffer<T>{std::move(state)};
     }
 
@@ -87,9 +87,11 @@ class Device {
         return Texture2D<T>{std::move(state)};
     }
 
-    template <DslPrimitive T> [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
-        auto state = require_impl().create_buffer({ir::type_of<T>(), sizeof(T), 1});
-        auto result = detail::upload_buffer(state, std::as_bytes(std::span{&value, 1}));
+    template <DataType T> [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
+        auto state = require_impl().create_buffer({ir::type_of<T>(), detail::storage_stride<T>, 1,
+                                                   BufferUsage::ordinary, BufferInitialization::uninitialized});
+        const auto bytes = detail::pack_storage(std::span{&value, 1});
+        auto result = detail::upload_buffer(state, bytes);
         if (!result) {
             throw std::runtime_error{result.error().describe()};
         }
@@ -106,7 +108,7 @@ class Device {
         return Sampler{std::move(state)};
     }
 
-    template <DslPrimitive T>
+    template <DataType T>
     [[nodiscard]] std::expected<Buffer<T>, Error> create_buffer(std::span<const T> initial,
                                                                 BufferUsage usage = BufferUsage::ordinary) const {
         auto buffer = create_buffer<T>(initial.size(), usage);
@@ -116,48 +118,22 @@ class Device {
         return buffer;
     }
 
-    template <DslPrimitive T>
+    template <DataType T>
     [[nodiscard]] std::expected<ImmutableBuffer<T>, Error>
     create_immutable_buffer(std::span<const T> initial,
                             ImmutableBufferPolicy policy = ImmutableBufferPolicy::bounded_facts) const {
         static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
         detail::reject_host_access_during_recording("buffer");
         constexpr auto type = ir::type_of<T>();
-        if (initial.size() > std::vector<std::byte>{}.max_size() / sizeof(T))
+        if (initial.size() > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>)
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
-        const bool retain = policy == ImmutableBufferPolicy::bounded_facts &&
-                            initial.size() <= immutable_buffer_fact_limit / (type.scalar_count() * sizeof(std::uint32_t));
-        std::vector<std::uint32_t> words;
-        if (retain) words.reserve(initial.size() * type.scalar_count());
-        // Packed semantic words already have the device layout. Only padded
-        // vectors/matrices need a second layout buffer with zero-filled padding.
-        constexpr bool packed = sizeof(T) == type.scalar_count() * sizeof(std::uint32_t);
-        std::vector<std::byte> storage;
-        if constexpr (!packed)
-            if (retain) storage.resize(initial.size_bytes(), std::byte{0});
-        for (std::size_t i = 0; retain && i < initial.size(); ++i) {
-            for (unsigned column = 0; column < type.columns; ++column) {
-                for (unsigned lane = 0; lane < type.lanes; ++lane) {
-                    const auto bits = [&] {
-                        if constexpr (is_float_matrix_v<T>)
-                            return std::bit_cast<std::uint32_t>(initial[i](lane, column));
-                        else if constexpr (is_vec_v<T>)
-                            return std::bit_cast<std::uint32_t>(initial[i][lane]);
-                        else
-                            return std::bit_cast<std::uint32_t>(initial[i]);
-                    }();
-                    words.push_back(bits);
-                    if constexpr (!packed) {
-                        const auto offset = i * sizeof(T) + (column * type.column_stride() + lane) * sizeof(bits);
-                        std::memcpy(storage.data() + offset, &bits, sizeof(bits));
-                    }
-                }
-            }
-        }
-        auto state = require_impl().create_buffer(
-            {type, sizeof(T), initial.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
-        const auto bytes = !retain ? std::as_bytes(initial)
-                           : packed ? std::as_bytes(std::span{words}) : std::span<const std::byte>{storage};
+        const bool retain =
+            policy == ImmutableBufferPolicy::bounded_facts && type.scalar_count() != 0 &&
+            initial.size() <= immutable_buffer_fact_limit / (type.scalar_count() * sizeof(std::uint32_t));
+        auto words = retain ? detail::semantic_words(initial) : std::vector<std::uint32_t>{};
+        const auto bytes = detail::pack_storage(initial);
+        auto state = require_impl().create_buffer({type, detail::storage_stride<T>, initial.size(),
+                                                   BufferUsage::ordinary, BufferInitialization::uninitialized});
         if (auto uploaded = detail::upload_buffer(state, bytes); !uploaded) return std::unexpected(uploaded.error());
         state->_immutable_words = std::move(words);
         state->_has_immutable_contents = retain;
@@ -190,11 +166,12 @@ class Device {
         if (!_impl)
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
-        if (auto validation =
-                detail::validate_captures(kernel.captures(), *kernel.compilation_signature(), kernel.parameter_count(), id());
+        if (auto validation = detail::validate_captures(kernel.captures(), *kernel.compilation_signature(),
+                                                        kernel.parameter_count(), id());
             !validation)
             return std::unexpected(validation.error());
-        auto compiled = _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
+        auto compiled =
+            _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
         if (!compiled) return std::unexpected(compiled.error());
         return RecordedPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
     }
@@ -210,12 +187,13 @@ class Device {
         if (kernel.build_error()) {
             return std::unexpected(*kernel.build_error());
         }
-        if (auto validation =
-                detail::validate_captures(kernel.captures(), *kernel.compilation_signature(), std::tuple_size_v<Tuple>, id());
+        if (auto validation = detail::validate_captures(kernel.captures(), *kernel.compilation_signature(),
+                                                        std::tuple_size_v<Tuple>, id());
             !validation) {
             return std::unexpected(validation.error());
         }
-        auto compiled = _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
+        auto compiled =
+            _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
         if (!compiled) {
             return std::unexpected(compiled.error());
         }

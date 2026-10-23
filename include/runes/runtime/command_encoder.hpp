@@ -61,7 +61,7 @@ class CommandEncoder {
         return dispatch(std::move(kernel), DispatchSize::one(count), ThreadgroupSize::one(group_size));
     }
 
-    template <DslPrimitive T, typename Source>
+    template <DataType T, typename Source>
         requires(std::same_as<Source, Buffer<T>> || std::same_as<Source, ImmutableBuffer<T>>)
     [[nodiscard]] std::expected<void, Error> copy(const Source &source, Buffer<T> &target, std::size_t count,
                                                   std::size_t source_offset = 0u, std::size_t target_offset = 0u) {
@@ -101,7 +101,7 @@ class CommandEncoder {
         return {};
     }
 
-    template <DslPrimitive T>
+    template <DataType T>
     [[nodiscard]] std::expected<void, Error> upload(Buffer<T> &target, std::span<const std::type_identity_t<T>> values,
                                                     std::size_t offset = 0) {
         if (_finished || !target.state()) {
@@ -112,24 +112,23 @@ class CommandEncoder {
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "buffer upload range is out of bounds"});
         }
-        auto bytes = std::as_bytes(values);
-        record(detail::BufferUploadCommand{target.state(), offset * sizeof(T), {bytes.begin(), bytes.end()}});
+        auto bytes = detail::pack_storage(values);
+        record(detail::BufferUploadCommand{target.state(), offset * detail::storage_stride<T>, std::move(bytes)});
         return {};
     }
 
-    template <DslPrimitive T>
-    [[nodiscard]] std::expected<void, Error> update(UniformValue<T> &uniform, const T &value) {
+    template <DataType T> [[nodiscard]] std::expected<void, Error> update(UniformValue<T> &uniform, const T &value) {
         auto state = uniform.binding().buffer;
         if (_finished || !state) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "uniform update requires an open encoder and valid resource"});
         }
-        auto bytes = std::as_bytes(std::span{&value, 1});
-        record(detail::BufferUploadCommand{std::move(state), 0, {bytes.begin(), bytes.end()}});
+        auto bytes = detail::pack_storage(std::span{&value, 1});
+        record(detail::BufferUploadCommand{std::move(state), 0, std::move(bytes)});
         return {};
     }
 
-    template <DslPrimitive T> [[nodiscard]] std::expected<Readback<T>, Error> download(const Buffer<T> &source) {
+    template <DataType T> [[nodiscard]] std::expected<Readback<T>, Error> download(const Buffer<T> &source) {
         if (_finished || !source.state()) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid buffer"});
@@ -140,8 +139,7 @@ class CommandEncoder {
         return Readback<T>{std::move(result)};
     }
 
-    template <DslPrimitive T>
-    [[nodiscard]] std::expected<Readback<T>, Error> download(const ImmutableBuffer<T> &source) {
+    template <DataType T> [[nodiscard]] std::expected<Readback<T>, Error> download(const ImmutableBuffer<T> &source) {
         if (_finished || !source.state())
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid immutable buffer"});
