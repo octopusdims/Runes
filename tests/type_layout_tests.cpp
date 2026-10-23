@@ -34,6 +34,9 @@ RUNES_STRUCT(fixture::Wide, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r
 RUNES_STRUCT(fixture::Different, label);
 RUNES_STRUCT(fixture::SameSize, index);
 
+static_assert(runes::data_layout<float>().fields.empty());
+static_assert(runes::data_layout<runes::float3>().size == 16);
+static_assert(runes::data_layout<std::tuple<bool, runes::float3>>().fields[1].offset == 16);
 static_assert(runes::data_layout<fixture::Flags>().size == 32);
 static_assert(runes::data_layout<fixture::Flags>().fields[1].offset == 16);
 static_assert(runes::data_layout<fixture::Particle>().fields[1].offset == 16);

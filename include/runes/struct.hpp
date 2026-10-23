@@ -156,7 +156,7 @@ namespace detail {
 }
 
 template <DataType T> struct DataLayoutStorage {
-    static constexpr auto fields = [] {
+    static consteval auto make_fields() {
         if constexpr (RegisteredStruct<T>) {
             constexpr auto count = std::tuple_size_v<decltype(struct_traits<T>::members)>;
             std::array<FieldLayout, count> result{};
@@ -183,7 +183,8 @@ template <DataType T> struct DataLayoutStorage {
         } else {
             return std::array<FieldLayout, 0>{};
         }
-    }();
+    }
+    static constexpr auto fields = make_fields();
 
     static constexpr DataLayout value = [] {
         if constexpr (RegisteredStruct<T> || tuple_data<T>::value) {
