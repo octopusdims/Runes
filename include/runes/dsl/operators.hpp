@@ -160,8 +160,15 @@ template <typename T>
     return detail::materialize<T>(builder, builder.unary(ir::UnaryOp::bit_not, value.node(), ir::type_of<T>()));
 }
 
+template <DslPrimitive T> [[nodiscard]] Value<T> operator-(const Var<T> &value) { return -value.load(); }
+template <typename T>
+    requires(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>)
+[[nodiscard]] Value<T> operator~(const Var<T> &value) {
+    return ~value.load();
+}
+
 template <DslPrimitive To, typename From>
-    requires(detail::is_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>>)
+    requires(detail::is_dsl_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>>)
 [[nodiscard]] Value<To> cast(From &&value, const std::source_location &where = std::source_location::current()) {
     using Source = detail::dsl_value_type_t<From>;
     constexpr auto source_type = ir::type_of<Source>();
@@ -177,7 +184,7 @@ template <DslPrimitive To, typename From>
 }
 
 template <DslPrimitive To, typename From>
-    requires detail::is_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>> &&
+    requires detail::is_dsl_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>> &&
              (!ir::type_of<To>().is_bool()) && (!ir::type_of<To>().is_matrix()) &&
              (!ir::type_of<detail::dsl_value_type_t<From>>().is_bool()) &&
              (!ir::type_of<detail::dsl_value_type_t<From>>().is_matrix()) &&
@@ -284,6 +291,12 @@ template <std::size_t Index, std::size_t N>
     auto &builder = matrix.builder();
     return detail::materialize<FloatVec<N>>(
         builder, builder.extract(matrix.node(), static_cast<std::uint32_t>(Index), ir::type_of<FloatVec<N>>()));
+}
+
+template <std::size_t Index, DslPrimitive T>
+    requires requires(const Value<T> &value) { extract<Index>(value); }
+[[nodiscard]] auto extract(const Var<T> &value) {
+    return extract<Index>(value.load());
 }
 
 } // namespace runes::dsl

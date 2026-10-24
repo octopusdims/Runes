@@ -121,8 +121,8 @@ template <typename Predicate> class WhileBuilder {
         builder.push_block(block);
         // Record the predicate once inside the loop: every device iteration,
         // including a continue, executes its statements before testing the result.
-        auto condition = std::invoke(_predicate);
-        static_assert(is_value_v<decltype(condition)> && std::same_as<dsl_value_type_t<decltype(condition)>, bool>,
+        decltype(auto) condition = std::invoke(_predicate);
+        static_assert(is_dsl_value_v<decltype(condition)> && std::same_as<dsl_value_type_t<decltype(condition)>, bool>,
                       "while_ predicate must return a scalar DSL boolean");
         (void)(IfBuilder{!condition, _location} % [&] { builder.break_(_location); });
         std::invoke(std::forward<Body>(body));
@@ -182,7 +182,7 @@ class ForBuilder {
 };
 
 template <typename T> [[nodiscard]] Value<std::uint32_t> as_u32(T &&value) {
-    if constexpr (is_value_v<T>) {
+    if constexpr (is_dsl_value_v<T>) {
         static_assert(std::same_as<dsl_value_type_t<T>, std::uint32_t>, "$for bounds must be UInt expressions");
         return as_value<std::uint32_t>(std::forward<T>(value));
     } else {
@@ -266,6 +266,10 @@ inline void return_at(const SourceLocation &location) {
 template <DataType T> inline void return_at(const SourceLocation &location, const Value<T> &value) {
     detail::FunctionBuilder::current().return_(value.node(), location);
 }
+
+template <DataType T> inline void return_at(const SourceLocation &location, const Var<T> &value) {
+    return_at(location, value.load());
+}
 template <DataType T> inline void return_at(const SourceLocation &location, const T &value) {
     return_at(location, detail::literal_value<T>(value));
 }
@@ -274,6 +278,11 @@ inline void return_(const std::source_location &where = std::source_location::cu
 }
 template <DataType T>
 inline void return_(const Value<T> &value, const std::source_location &where = std::source_location::current()) {
+    return_at(SourceLocation::current(where), value);
+}
+
+template <DataType T>
+inline void return_(const Var<T> &value, const std::source_location &where = std::source_location::current()) {
     return_at(SourceLocation::current(where), value);
 }
 template <DataType T>

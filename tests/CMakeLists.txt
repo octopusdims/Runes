@@ -106,6 +106,7 @@ endfunction()
 runes_add_dsl_suite(dsl_value)
 runes_add_dsl_suite(struct_value)
 runes_add_dsl_suite(struct_contract)
+runes_add_dsl_suite(variable)
 runes_add_dsl_suite(struct_storage)
 runes_add_dsl_suite(private_array)
 runes_add_dsl_suite(dispatch)
@@ -427,6 +428,11 @@ runes_add_compile_fail_test(runes.compile_fail.dispatch_negative_tag
     compile_fail/dispatch_negative_tag.cpp "dispatch tags must fit uint32_t")
 runes_add_compile_fail_test(runes.compile_fail.dispatch_wide_tag
     compile_fail/dispatch_wide_tag.cpp "dispatch tags must fit uint32_t")
+
+runes_add_compile_fail_test(runes.compile_fail.variable_copy
+    compile_fail/variable_copy.cpp "deleted")
+runes_add_compile_fail_test(runes.compile_fail.variable_logical
+    compile_fail/variable_logical.cpp "deleted")
 
 runes_add_compile_fail_test(runes.compile_fail.struct_pointer
     compile_fail/struct_pointer.cpp "RUNES_STRUCT requires")

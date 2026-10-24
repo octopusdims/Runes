@@ -6,6 +6,7 @@
 
 namespace runes::dsl {
 template <DataType T> class Value;
+template <DataType T> class Var;
 namespace detail {
 template <DataType T>
 [[nodiscard]] ir::NodeId value_literal_node(FunctionBuilder &b, const T &value, const SourceLocation &where) {
@@ -62,7 +63,7 @@ using aggregate_element_t = std::remove_cvref_t<decltype([] {
         return std::type_identity<typename runes::detail::fixed_array<T>::element_type>{};
 }())>::type;
 template <typename T, typename U> consteval bool field_initializable() {
-    if constexpr (is_value_v<U>)
+    if constexpr (is_dsl_value_v<U>)
         return std::same_as<T, dsl_value_type_t<U>>;
     else
         return HostValueFor<T, U>;
@@ -97,6 +98,8 @@ template <DataType T> class Value : public detail::named_fields<T, Value> {
         : Value{detail::FunctionBuilder::current(),
                 detail::value_literal_node(detail::FunctionBuilder::current(), literal,
                                            SourceLocation::current(where))} {}
+    Value(const Var<T> &position, const std::source_location &where = std::source_location::current())
+        : Value{position.load(where)} {}
     template <typename... U>
         requires(detail::aggregate_initializable<T, U...>())
     Value(U &&...fields)
@@ -136,6 +139,8 @@ template <DataType T> class Value : public detail::named_fields<T, Value> {
     }
 };
 
+template <DataType T> Value(const Var<T> &) -> Value<T>;
+
 // Member pointers provide an unambiguous spelling when a field shares a name
 // with a handle operation (for example node, builder, or get).
 template <auto Member, RegisteredStruct T> [[nodiscard]] auto field(const Value<T> &value) {
@@ -163,6 +168,7 @@ template <DataType T>
     return adopt_value<T>(b, b.definition(ir::type_of<T>(), node, std::move(location)));
 }
 template <DataType T> [[nodiscard]] Value<T> as_value(const Value<T> &v) { return v; }
+template <DataType T> [[nodiscard]] Value<T> as_value(const Var<T> &v) { return v.load(); }
 template <DataType T, typename U>
     requires HostValueFor<T, U>
 [[nodiscard]] Value<T> as_value(U &&v) {

@@ -28,108 +28,108 @@ using BufferProxy = BufferReadWrite<U32>;
 using PrivateArray = Array<U32, 3>;
 using SharedArray = ThreadgroupArray<U32, 3>;
 
-template<typename R, typename I>
+template <typename R, typename I>
 concept CanRead = requires(const R &resource, I &&index) { resource.read(std::forward<I>(index)); };
-template<typename R, typename I>
+template <typename R, typename I>
 concept CanWrite = requires(const R &resource, I &&index) { resource.write(std::forward<I>(index), U32{1}); };
-template<typename R, typename I>
-concept CanAtomic = requires(const R &resource, I &&index) { resource.atomic_fetch_add(std::forward<I>(index), U32{1}); };
-template<typename R, typename I>
+template <typename R, typename I>
+concept CanAtomic =
+    requires(const R &resource, I &&index) { resource.atomic_fetch_add(std::forward<I>(index), U32{1}); };
+template <typename R, typename I>
 concept CanArrowRead = requires(const R &resource, I &&index) { resource->read(std::forward<I>(index)); };
-template<typename R, typename I>
+template <typename R, typename I>
 concept CanArrowWrite = requires(const R &resource, I &&index) { resource->write(std::forward<I>(index), U32{1}); };
-template<typename R, typename I>
-concept CanArrowAtomic = requires(const R &resource, I &&index) { resource->atomic_fetch_add(std::forward<I>(index), U32{1}); };
+template <typename R, typename I>
+concept CanArrowAtomic =
+    requires(const R &resource, I &&index) { resource->atomic_fetch_add(std::forward<I>(index), U32{1}); };
 
-template<typename I>
-constexpr bool accepts_index = CanRead<BufferProxy, I> && CanWrite<BufferProxy, I> &&
-    CanAtomic<BufferProxy, I> && CanArrowRead<BufferProxy, I> &&
-    CanArrowWrite<BufferProxy, I> && CanArrowAtomic<BufferProxy, I> &&
-    CanRead<PrivateArray, I> && CanWrite<PrivateArray, I> &&
-    CanRead<SharedArray, I> && CanWrite<SharedArray, I> &&
-    CanArrowRead<Buffer<U32>, I> && CanArrowWrite<Buffer<U32>, I> &&
-    CanArrowAtomic<Buffer<U32>, I>;
-template<typename I>
-constexpr bool rejects_index = !CanRead<BufferProxy, I> && !CanWrite<BufferProxy, I> &&
-    !CanAtomic<BufferProxy, I> && !CanArrowRead<BufferProxy, I> &&
-    !CanArrowWrite<BufferProxy, I> && !CanArrowAtomic<BufferProxy, I> &&
-    !CanRead<PrivateArray, I> && !CanWrite<PrivateArray, I> &&
-    !CanRead<SharedArray, I> && !CanWrite<SharedArray, I> &&
-    !CanArrowRead<Buffer<U32>, I> && !CanArrowWrite<Buffer<U32>, I> &&
-    !CanArrowAtomic<Buffer<U32>, I>;
+template <typename I>
+constexpr bool accepts_index =
+    CanRead<BufferProxy, I> && CanWrite<BufferProxy, I> && CanAtomic<BufferProxy, I> && CanArrowRead<BufferProxy, I> &&
+    CanArrowWrite<BufferProxy, I> && CanArrowAtomic<BufferProxy, I> && CanRead<PrivateArray, I> &&
+    CanWrite<PrivateArray, I> && CanRead<SharedArray, I> && CanWrite<SharedArray, I> && CanArrowRead<Buffer<U32>, I> &&
+    CanArrowWrite<Buffer<U32>, I> && CanArrowAtomic<Buffer<U32>, I>;
+template <typename I>
+constexpr bool rejects_index =
+    !CanRead<BufferProxy, I> && !CanWrite<BufferProxy, I> && !CanAtomic<BufferProxy, I> &&
+    !CanArrowRead<BufferProxy, I> && !CanArrowWrite<BufferProxy, I> && !CanArrowAtomic<BufferProxy, I> &&
+    !CanRead<PrivateArray, I> && !CanWrite<PrivateArray, I> && !CanRead<SharedArray, I> && !CanWrite<SharedArray, I> &&
+    !CanArrowRead<Buffer<U32>, I> && !CanArrowWrite<Buffer<U32>, I> && !CanArrowAtomic<Buffer<U32>, I>;
 
 static_assert(accepts_index<char> && accepts_index<signed char> && accepts_index<unsigned char>);
 static_assert(accepts_index<short> && accepts_index<unsigned short> && accepts_index<int> &&
               accepts_index<unsigned int> && accepts_index<long> && accepts_index<unsigned long> &&
               accepts_index<long long> && accepts_index<unsigned long long>);
-static_assert(accepts_index<wchar_t> && accepts_index<char8_t> && accepts_index<char16_t> &&
-              accepts_index<char32_t> && accepts_index<std::size_t>);
-static_assert(accepts_index<UInt> && accepts_index<const UInt &> &&
-              accepts_index<Value<U32>> && accepts_index<const Value<U32> &>);
+static_assert(accepts_index<wchar_t> && accepts_index<char8_t> && accepts_index<char16_t> && accepts_index<char32_t> &&
+              accepts_index<std::size_t>);
+static_assert(accepts_index<UInt> && accepts_index<const UInt &> && accepts_index<Value<U32>> &&
+              accepts_index<const Value<U32> &>);
 enum class IndexEnum : U32 { zero };
-struct ConvertibleIndex { operator U32() const; };
-static_assert(rejects_index<bool> && rejects_index<float> && rejects_index<double> &&
-              rejects_index<IndexEnum> && rejects_index<ConvertibleIndex>);
-static_assert(rejects_index<Var<U32>> && rejects_index<const Var<U32> &>);
-static_assert(rejects_index<Int> && rejects_index<Value<std::int32_t>> &&
-              rejects_index<Float> && rejects_index<Bool> && rejects_index<UInt2>);
-static_assert(CanRead<ReadBuffer, int> && !CanWrite<ReadBuffer, int> &&
-              !CanAtomic<ReadBuffer, int>);
-static_assert(!CanRead<WriteBuffer, int> && CanWrite<WriteBuffer, int> &&
-              !CanAtomic<WriteBuffer, int>);
+struct ConvertibleIndex {
+    operator U32() const;
+};
+static_assert(rejects_index<bool> && rejects_index<float> && rejects_index<double> && rejects_index<IndexEnum> &&
+              rejects_index<ConvertibleIndex>);
+static_assert(accepts_index<Var<U32>> && accepts_index<const Var<U32> &>);
+static_assert(rejects_index<Var<float>> && rejects_index<Var<std::int32_t>> && rejects_index<Var<bool>>);
+static_assert(rejects_index<Int> && rejects_index<Value<std::int32_t>> && rejects_index<Float> && rejects_index<Bool> &&
+              rejects_index<UInt2>);
+static_assert(CanRead<ReadBuffer, int> && !CanWrite<ReadBuffer, int> && !CanAtomic<ReadBuffer, int>);
+static_assert(!CanRead<WriteBuffer, int> && CanWrite<WriteBuffer, int> && !CanAtomic<WriteBuffer, int>);
 static_assert(CanAtomic<BufferReadWrite<float>, int>);
 static_assert(CanArrowAtomic<BufferReadWrite<float>, int>);
 static_assert(!CanAtomic<BufferReadWrite<float2>, int>);
 
-template<typename R, typename C>
-concept CanTextureRead = requires(const R &resource, C &&coordinate) {
-    resource.read(std::forward<C>(coordinate));
-};
-template<typename R, typename C>
-concept CanTextureWrite = requires(const R &resource, C &&coordinate) {
-    resource.write(std::forward<C>(coordinate), float4{});
-};
-template<typename R, typename C>
+template <typename R, typename C>
+concept CanTextureRead = requires(const R &resource, C &&coordinate) { resource.read(std::forward<C>(coordinate)); };
+template <typename R, typename C>
+concept CanTextureWrite =
+    requires(const R &resource, C &&coordinate) { resource.write(std::forward<C>(coordinate), float4{}); };
+template <typename R, typename C>
 concept CanTextureSample = requires(const R &resource, const SamplerRef &sampler, C &&uv) {
     resource.sample_level(sampler, std::forward<C>(uv), 0.0f);
 };
-template<typename C>
-constexpr bool accepts_coordinate = CanTextureRead<TextureRead<float4>, C> &&
-    CanTextureWrite<TextureWrite<float4>, C> &&
+template <typename C>
+constexpr bool accepts_coordinate =
+    CanTextureRead<TextureRead<float4>, C> && CanTextureWrite<TextureWrite<float4>, C> &&
     requires(const Texture2D<float4> &texture, C &&coordinate) {
         texture->read(std::forward<C>(coordinate));
         texture->write(std::forward<C>(coordinate), float4{});
     };
-template<typename C>
+template <typename C>
 constexpr bool accepts_uv = CanTextureSample<TextureRead<float4>, C> &&
-    requires(const Texture2D<float4> &texture, const SamplerRef &sampler, C &&uv) {
-        texture->sample_level(sampler, std::forward<C>(uv), 0.0f);
-    };
-static_assert(accepts_coordinate<uint2> && accepts_coordinate<UInt2> &&
-              accepts_coordinate<const Value<uint2> &>);
+                            requires(const Texture2D<float4> &texture, const SamplerRef &sampler, C &&uv) {
+                                texture->sample_level(sampler, std::forward<C>(uv), 0.0f);
+                            };
+static_assert(accepts_coordinate<uint2> && accepts_coordinate<UInt2> && accepts_coordinate<const Value<uint2> &>);
 static_assert(accepts_uv<float2> && accepts_uv<Float2> && accepts_uv<const Value<float2> &>);
-static_assert(!accepts_coordinate<int2> && !accepts_coordinate<float2> &&
-              !accepts_coordinate<uint3> && !accepts_coordinate<UInt> &&
-              !accepts_coordinate<Value<int2>>);
-static_assert(!accepts_uv<uint2> && !accepts_uv<float3> && !accepts_uv<float> &&
-              !accepts_uv<Value<uint2>>);
-static_assert(!CanTextureRead<TextureWrite<float4>, uint2> &&
-              !CanTextureWrite<TextureRead<float4>, uint2> &&
+static_assert(!accepts_coordinate<int2> && !accepts_coordinate<float2> && !accepts_coordinate<uint3> &&
+              !accepts_coordinate<UInt> && !accepts_coordinate<Value<int2>>);
+static_assert(!accepts_uv<uint2> && !accepts_uv<float3> && !accepts_uv<float> && !accepts_uv<Value<uint2>>);
+static_assert(!CanTextureRead<TextureWrite<float4>, uint2> && !CanTextureWrite<TextureRead<float4>, uint2> &&
               !CanTextureSample<TextureWrite<float4>, float2>);
 
 void check(bool condition, const char *message) {
-    if (!condition) { throw std::runtime_error{message}; }
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
 }
-template<typename T> T require(std::expected<T, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
     return std::move(*value);
 }
 void require(std::expected<void, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
 }
-template<typename Kernel, typename... Resources>
+template <typename Kernel, typename... Resources>
 void dispatch(Device &device, const Kernel &kernel, Resources &&...resources) {
-    if (kernel.build_error()) { throw std::runtime_error{kernel.build_error()->describe()}; }
+    if (kernel.build_error()) {
+        throw std::runtime_error{kernel.build_error()->describe()};
+    }
     require(codegen::compile_msl(kernel.ir_function()));
 #ifdef RUNES_TEST_VULKAN
     require(codegen::compile_spirv(kernel.ir_function()));
@@ -141,47 +141,45 @@ void dispatch(Device &device, const Kernel &kernel, Resources &&...resources) {
 }
 void check_location(const Error &error, std::uint_least32_t line) {
     check(error.code == ErrorCode::invalid_binding, "invalid host index has the wrong error code");
-    check(error.location.line == line &&
-          error.location.file.find("resource_arguments_tests.cpp") != std::string::npos,
+    check(error.location.line == line && error.location.file.find("resource_arguments_tests.cpp") != std::string::npos,
           "invalid host index lost its public operation source location");
 }
 
-template<typename I>
-void host_index(I index, bool valid) {
+template <typename I> void host_index(I index, bool valid) {
     for (unsigned operation = 0; operation < 7; ++operation) {
         std::uint_least32_t line = 0;
         Kernel1D kernel = [&](BufferProxy buffer) {
             PrivateArray local;
             SharedArray shared;
             switch (operation) {
-                case 0:
-                    line = __LINE__ + 1;
-                    (void)buffer.read(index);
-                    break;
-                case 1:
-                    line = __LINE__ + 1;
-                    buffer->write(index, 1u);
-                    break;
-                case 2:
-                    line = __LINE__ + 1;
-                    (void)buffer.atomic_fetch_add(index, 1u);
-                    break;
-                case 3:
-                    line = __LINE__ + 1;
-                    (void)local.read(index);
-                    break;
-                case 4:
-                    line = __LINE__ + 1;
-                    local.write(index, 1u);
-                    break;
-                case 5:
-                    line = __LINE__ + 1;
-                    (void)shared.read(index);
-                    break;
-                case 6:
-                    line = __LINE__ + 1;
-                    shared.write(index, 1u);
-                    break;
+            case 0:
+                line = __LINE__ + 1;
+                (void)buffer.read(index);
+                break;
+            case 1:
+                line = __LINE__ + 1;
+                buffer->write(index, 1u);
+                break;
+            case 2:
+                line = __LINE__ + 1;
+                (void)buffer.atomic_fetch_add(index, 1u);
+                break;
+            case 3:
+                line = __LINE__ + 1;
+                (void)local.read(index);
+                break;
+            case 4:
+                line = __LINE__ + 1;
+                local.write(index, 1u);
+                break;
+            case 5:
+                line = __LINE__ + 1;
+                (void)shared.read(index);
+                break;
+            case 6:
+                line = __LINE__ + 1;
+                shared.write(index, 1u);
+                break;
             }
         };
         check(kernel.build_error().has_value() != valid, "host integral index acceptance changed");
@@ -192,14 +190,15 @@ void host_index(I index, bool valid) {
             bool found = false;
             for (const auto &node : ir.nodes) {
                 if (node.kind == ir::NodeKind::constant && node.type == ir::type_of<U32>() &&
-                    node.immediate[0] == static_cast<U32>(index)) { found = true; }
+                    node.immediate[0] == static_cast<U32>(index)) {
+                    found = true;
+                }
             }
             check(found, "accepted host index did not preserve its u32 literal value");
         }
     }
 }
-template<typename I>
-void host_type_bounds() {
+template <typename I> void host_type_bounds() {
     host_index(I{0}, true);
     host_index(std::numeric_limits<I>::lowest(), !std::is_signed_v<I>);
     constexpr auto maximum = std::numeric_limits<I>::max();
@@ -345,18 +344,18 @@ void captured_buffers(Device &device) {
         std::uint_least32_t line = 0;
         Kernel1D invalid = [&, memory] {
             switch (operation) {
-                case 0:
-                    line = __LINE__ + 1;
-                    (void)memory->read(-1);
-                    break;
-                case 1:
-                    line = __LINE__ + 1;
-                    memory->write(std::uint64_t{1} << 32, 1u);
-                    break;
-                case 2:
-                    line = __LINE__ + 1;
-                    (void)memory->atomic_fetch_add(-1ll, 1u);
-                    break;
+            case 0:
+                line = __LINE__ + 1;
+                (void)memory->read(-1);
+                break;
+            case 1:
+                line = __LINE__ + 1;
+                memory->write(std::uint64_t{1} << 32, 1u);
+                break;
+            case 2:
+                line = __LINE__ + 1;
+                (void)memory->atomic_fetch_add(-1ll, 1u);
+                break;
             }
         };
         check(invalid.build_error().has_value(), "captured host index bypassed range checking");
@@ -395,8 +394,8 @@ void textures(Device &device) {
     auto target = device.create_texture2d<float4>(2, 2);
     auto samples = device.create_buffer<float4>(3);
     auto sampler = device.create_sampler({});
-    const std::array<float4, 4> pixels{float4{1, 2, 3, 4}, float4{5, 6, 7, 8},
-                                      float4{9, 10, 11, 12}, float4{13, 14, 15, 16}};
+    const std::array<float4, 4> pixels{float4{1, 2, 3, 4}, float4{5, 6, 7, 8}, float4{9, 10, 11, 12},
+                                       float4{13, 14, 15, 16}};
     require(source.upload(std::span{pixels}));
     Kernel1D copy = [](TextureRead<float4> input, TextureWrite<float4> output) {
         UInt2 coordinate = uint2{1, 0};
@@ -446,18 +445,23 @@ void textures(Device &device) {
     for (bool dynamic : {false, true}) {
         Kernel1D invalid = [dynamic](TextureRead<float4> texture, SamplerRef sampler) {
             Var<float> level = 0.0f;
-            if (dynamic) { (void)texture.sample_level(sampler, float2{0, 0}, level.load()); }
-            else { (void)texture.sample_level(sampler, float2{0, 0}, 1.0f); }
+            if (dynamic) {
+                (void)texture.sample_level(sampler, float2{0, 0}, level.load());
+            } else {
+                (void)texture.sample_level(sampler, float2{0, 0}, 1.0f);
+            }
         };
         check(invalid.build_error() && invalid.build_error()->code == ErrorCode::unsupported,
               "texture UV overload weakened the constant-zero LOD requirement");
         Kernel1D captured_invalid = [source, sampler, dynamic] {
             Var<float> level = 0.0f;
-            if (dynamic) { (void)source->sample_level(sampler, float2{0, 0}, level.load()); }
-            else { (void)source->sample_level(sampler, float2{0, 0}, 1.0f); }
+            if (dynamic) {
+                (void)source->sample_level(sampler, float2{0, 0}, level.load());
+            } else {
+                (void)source->sample_level(sampler, float2{0, 0}, 1.0f);
+            }
         };
-        check(captured_invalid.build_error() &&
-              captured_invalid.build_error()->code == ErrorCode::unsupported,
+        check(captured_invalid.build_error() && captured_invalid.build_error()->code == ErrorCode::unsupported,
               "captured texture UV overload weakened the constant-zero LOD requirement");
     }
 }
@@ -482,13 +486,27 @@ void foreign_contexts() {
             PrivateArray local;
             SharedArray shared;
             switch (operation) {
-                case 0: (void)buffer.read(*foreign_index); break;
-                case 1: buffer->write(*foreign_index, 1u); break;
-                case 2: (void)buffer.atomic_fetch_add(*foreign_index, 1u); break;
-                case 3: (void)local.read(*foreign_index); break;
-                case 4: local.write(*foreign_index, 1u); break;
-                case 5: (void)shared.read(*foreign_index); break;
-                case 6: shared.write(*foreign_index, 1u); break;
+            case 0:
+                (void)buffer.read(*foreign_index);
+                break;
+            case 1:
+                buffer->write(*foreign_index, 1u);
+                break;
+            case 2:
+                (void)buffer.atomic_fetch_add(*foreign_index, 1u);
+                break;
+            case 3:
+                (void)local.read(*foreign_index);
+                break;
+            case 4:
+                local.write(*foreign_index, 1u);
+                break;
+            case 5:
+                (void)shared.read(*foreign_index);
+                break;
+            case 6:
+                shared.write(*foreign_index, 1u);
+                break;
             }
         };
         check(second.build_error() && second.build_error()->code == ErrorCode::invalid_program,
@@ -499,11 +517,19 @@ void foreign_contexts() {
             UInt index = 0u;
             UInt2 coordinate = uint2{0, 0};
             Float2 uv = float2{0, 0};
-            (void)index; (void)coordinate; (void)uv;
+            (void)index;
+            (void)coordinate;
+            (void)uv;
             switch (operation) {
-                case 0: (void)texture.read(*foreign_coordinate); break;
-                case 1: texture.write(*foreign_coordinate, float4{}); break;
-                case 2: (void)texture.sample_level(sampler, *foreign_uv, 0.0f); break;
+            case 0:
+                (void)texture.read(*foreign_coordinate);
+                break;
+            case 1:
+                texture.write(*foreign_coordinate, float4{});
+                break;
+            case 2:
+                (void)texture.sample_level(sampler, *foreign_uv, 0.0f);
+                break;
             }
         };
         check(second.build_error() && second.build_error()->code == ErrorCode::invalid_program,
@@ -533,15 +559,31 @@ void foreign_captured_contexts(Device &device) {
             UInt index = 0u;
             UInt2 coordinate = uint2{0, 0};
             Float2 uv = float2{0, 0};
-            (void)index; (void)coordinate; (void)uv;
+            (void)index;
+            (void)coordinate;
+            (void)uv;
             switch (operation) {
-                case 0: (void)buffer->read(*foreign_index); break;
-                case 1: buffer->write(*foreign_index, 1u); break;
-                case 2: (void)buffer->atomic_fetch_add(*foreign_index, 1u); break;
-                case 3: (void)texture->read(*foreign_coordinate); break;
-                case 4: texture->write(*foreign_coordinate, float4{}); break;
-                case 5: (void)texture->sample_level(sampler, *foreign_uv, 0.0f); break;
-                case 6: (void)texture->sample_level(*foreign_sampler, float2{0, 0}, 0.0f); break;
+            case 0:
+                (void)buffer->read(*foreign_index);
+                break;
+            case 1:
+                buffer->write(*foreign_index, 1u);
+                break;
+            case 2:
+                (void)buffer->atomic_fetch_add(*foreign_index, 1u);
+                break;
+            case 3:
+                (void)texture->read(*foreign_coordinate);
+                break;
+            case 4:
+                texture->write(*foreign_coordinate, float4{});
+                break;
+            case 5:
+                (void)texture->sample_level(sampler, *foreign_uv, 0.0f);
+                break;
+            case 6:
+                (void)texture->sample_level(*foreign_sampler, float2{0, 0}, 0.0f);
+                break;
             }
         };
         check(second.build_error() && second.build_error()->code == ErrorCode::invalid_program,

@@ -55,7 +55,8 @@ resource bindings separately from its executable IR.
 Include `<runes/struct.hpp>` for Runtime-free data descriptions and the DSL
 header for recording. Register ordinary C++ data once with `RUNES_STRUCT`.
 Named `Value<T>` fields are immutable snapshots; named `Var<T>` fields are
-mutable positions with explicit `load()` and `store()`. Nested records and
+mutable positions with assignment and expression reads, as well as explicit
+`load()` and `store()`. Nested records and
 fixed arrays use the same mechanism. Default construction preserves host
 member defaults, while whole construction accepts a host object or a leading
 sequence of field values. Omitted record members keep their C++ defaults.
@@ -70,8 +71,8 @@ Callable<Evaluation(Evaluation, float)> scale =
     };
 Kernel1D kernel = [scale](BufferWrite<float> output) {
     Var<Evaluation> result;
-    result.store(scale(result.load(), def(0.5f)));
-    output.write(0u, result.pdf.load());
+    result = scale(result, def(0.5f));
+    output.write(0u, result.pdf);
 };
 ```
 
@@ -139,7 +140,7 @@ const auto value = dispatch<1u, 4u>(kind, registry, [] { return Float{0.f}; },
 | Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | Immutable `Value<T>`; aliases `Bool`, `Int`, `UInt`, `Float` |
 | Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | Immutable `Value<T>` and aliases such as `Bool2`, `Float4` |
 | Matrix | `float2x2`, `float3x3`, `float4x4` | Immutable `Value<T>` |
-| Mutable position | Any primitive or registered record | Move-only `Var<T>`, explicit `load()` / `store(value)` |
+| Mutable position | Any primitive or registered record | `Var<T>` with assignment, expression reads and explicit `load()` / `store(value)` |
 | Composite value | Registered records, fixed arrays and data tuples | `Struct<T...>` and `Value<Record>` containing immutable member snapshots |
 
 `Value<T>` is an immutable recording handle. Copying or moving it records no IR;
@@ -148,29 +149,38 @@ recorded execution point. A snapshot of a load, atomic result, texture sample, o
 ray result survives later writes and repeated reads do not repeat its effect.
 Literal values and builtins need no mutable device local.
 
-`Var<T>` owns a mutable device position. `load()` records an immutable snapshot
-of its current contents, and `store(value)` records an explicit device write.
-Neither implicit reading nor value assignment is supported. Copying and assignment of a Var are
-rejected; move construction transfers its handle without a device load or store and leaves
-the source unusable. To create an independent position, initialize a new Var
-from `old.load()`. A default Var starts at zero on each executed declaration.
-C++ destruction does not delimit device storage lifetime or release a private
-array; the structured IR declaration and backend lowering determine that scope.
+`Var<T>` owns a mutable device position. Assignment writes the device value;
+using a variable or its named field in a DSL expression reads an immutable
+snapshot at that point. These operations use the same recording and context
+checks as `load()` and `store(value)`, which remain available when explicit
+snapshot timing helps. Whole assignment reads every source field before writing
+any destination field, including self-assignment and aliased fields.
 
-`def(value)` returns an immutable Value; it records a literal for host input and
-copies an existing Value handle.
+A `Value<T>` can be initialized from a `Var<T>`; record initializers, arithmetic,
+math functions, resource arguments and by-value Callable arguments also accept
+variables. Mutable Callable parameters still require explicit `Var<T>&` lvalues.
+An early `return_(variable)` returns a value snapshot. Use an explicit `Value<T>`
+return type for a C++ helper that reads local mutable state.
+
+Ordinary C++ copying of a Var is still rejected: `auto saved = variable` does not
+mean snapshot. Write `Value saved{variable}`, a domain value alias, or
+`auto saved = def(variable)`. Initialize an independent Var from that snapshot.
+Move **construction** transfers the position handle without recording a device
+read/write and makes the source unusable. Move **assignment**, like all Var
+assignment, copies the device value and leaves both handles bound to their
+original positions. A default Var starts at zero (or registered member defaults)
+on each executed declaration.
 
 ```cpp
-Var<std::uint32_t> value = 1u;
-const UInt saved = value.load() + 2u; // Saves 3 on the device.
-Var<std::uint32_t> copied = value.load(); // Independent position, initially 1.
-value.store(9u);                        // saved remains 3; copied remains 1.
-copied.store(4u);                       // value remains 9.
-
-const UInt snapshot = value.load(); // Saves 9 now.
-const auto same_snapshot = snapshot; // No IR.
-value.store(12u);                    // Both snapshots remain 9.
-auto owner = std::move(value);       // Handle transfer, no device write.
+Var value = 1u;
+const Value before{value};         // Immutable snapshot, initially 1.
+Var copied{before};               // Independent mutable position.
+value = value + 2u;
+const auto expression = value * 3u;
+if_(value > 2u, [&] { copied = value; });
+// before remains 1; copied becomes 3; expression remains 9.
+auto owner = std::move(value);    // Construction transfers the handle.
+copied = std::move(owner);        // Assignment writes copied; owner stays valid.
 ```
 
 Arithmetic requires matching DSL operand types. Host literals are converted to

@@ -11,7 +11,7 @@ struct DslFma {
 } // namespace detail
 
 template <typename X>
-    requires detail::is_value_v<X> && is_float_matrix_v<detail::dsl_value_type_t<X>>
+    requires detail::is_dsl_value_v<X> && is_float_matrix_v<detail::dsl_value_type_t<X>>
 [[nodiscard]] auto determinant(X &&value) {
     using T = detail::dsl_value_type_t<X>;
     constexpr auto n = is_float_matrix<T>::size;
@@ -40,6 +40,10 @@ template <std::size_t N> [[nodiscard]] Value<FloatMatrix<N>> transpose(Value<Flo
     else
         return make_float4x4(column.template operator()<0>(), column.template operator()<1>(),
                              column.template operator()<2>(), column.template operator()<3>());
+}
+
+template <std::size_t N> [[nodiscard]] Value<FloatMatrix<N>> transpose(const Var<FloatMatrix<N>> &matrix) {
+    return transpose(matrix.load());
 }
 
 } // namespace runes::dsl

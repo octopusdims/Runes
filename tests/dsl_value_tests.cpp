@@ -11,21 +11,27 @@
 using namespace runes;
 namespace {
 void check(bool value, const char *message) {
-    if (!value) { throw std::runtime_error{message}; }
+    if (!value) {
+        throw std::runtime_error{message};
+    }
 }
-template<typename T> T require(std::expected<T, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
     return std::move(*value);
 }
 void require(std::expected<void, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
 }
 void recording_contracts() {
     static_assert(std::is_copy_constructible_v<Value<float>> && std::is_move_constructible_v<Value<float>>);
     static_assert(!std::is_copy_assignable_v<Value<float>> && !std::is_move_assignable_v<Value<float>>);
-    static_assert(!std::is_copy_constructible_v<Var<float>> && !std::is_copy_assignable_v<Var<float>>);
-    static_assert(std::is_nothrow_move_constructible_v<Var<float>> && !std::is_move_assignable_v<Var<float>>);
-    static_assert(!std::is_convertible_v<Var<float>, Float>);
+    static_assert(!std::is_copy_constructible_v<Var<float>> && std::is_copy_assignable_v<Var<float>>);
+    static_assert(std::is_nothrow_move_constructible_v<Var<float>> && std::is_move_assignable_v<Var<float>>);
+    static_assert(std::is_convertible_v<Var<float>, Float>);
     static_assert(!std::is_constructible_v<Float, dsl::detail::FunctionBuilder &, ir::NodeId>);
     static_assert(!std::is_constructible_v<Var<float>, dsl::detail::FunctionBuilder &, ir::NodeId>);
     Kernel1D kernel = [] {
@@ -38,11 +44,15 @@ void recording_contracts() {
         const auto moved_value = std::move(copied);
         Var<std::uint32_t> moved_storage = std::move(storage);
         check(builder.function().nodes.size() == nodes &&
-              builder.function().block(builder.current_block()).statements.size() == statements,
+                  builder.function().block(builder.current_block()).statements.size() == statements,
               "Value copy/move or Var move recorded IR");
         check(snapshot.node() == moved_value.node(), "Value copy/move lost the snapshot identity");
         bool moved_from_rejected = false;
-        try { (void)storage.load(); } catch (const std::exception &) { moved_from_rejected = true; }
+        try {
+            (void)storage.load();
+        } catch (const std::exception &) {
+            moved_from_rejected = true;
+        }
         check(moved_from_rejected, "moved Var retained a mutable alias");
         moved_storage.store(7u);
         Var<std::uint32_t> replacement = std::move(moved_storage);
@@ -53,8 +63,7 @@ void recording_contracts() {
 void values(Device &device) {
     static_assert(std::same_as<decltype(std::declval<UInt>() + 1u), UInt>);
     static_assert(!std::is_copy_assignable_v<Value<float>>);
-    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory,
-                          BufferWrite<std::uint32_t> out) {
+    Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory, BufferWrite<std::uint32_t> out) {
         Var<std::uint32_t> x = 1u;
         Var<std::uint32_t> y = x.load() + 1u;
         x.store(5u);
@@ -114,11 +123,17 @@ void values(Device &device) {
         auto component = dsl::extract<1>(vector.load());
         vector.store(float4{5, 6, 7, 8});
         out.write(def(14u), cast<std::uint32_t>(component));
-        auto modify = [](UInt input) { Var<std::uint32_t> value = input; value.store(value.load() + 3u); return value.load(); };
+        auto modify = [](UInt input) {
+            Var<std::uint32_t> value = input;
+            value.store(value.load() + 3u);
+            return value.load();
+        };
         auto modified = modify(a.load());
         out.write(def(15u), a.load() + modified);
     };
-    if (kernel.build_error()) { throw std::runtime_error{kernel.build_error()->describe()}; }
+    if (kernel.build_error()) {
+        throw std::runtime_error{kernel.build_error()->describe()};
+    }
     require(codegen::compile_msl(kernel.ir_function()));
 #ifdef RUNES_TEST_VULKAN
     require(codegen::compile_spirv(kernel.ir_function()));
@@ -129,31 +144,39 @@ void values(Device &device) {
     CommandEncoder commands;
     require(commands.dispatch(pipeline(memory, output), 1u, 1u));
     require(require(device.submit(std::move(commands))).wait());
-    check(require(output.download()) == std::vector<std::uint32_t>{
-        2, 3, 1, 4, 16, 9, 5, 5, 15, 10, 24, 15, 3, 5, 2, 21},
-        "DSL immutable snapshots, explicit stores, aggregate/read/atomic semantics changed");
+    check(require(output.download()) ==
+              std::vector<std::uint32_t>{2, 3, 1, 4, 16, 9, 5, 5, 15, 10, 24, 15, 3, 5, 2, 21},
+          "DSL immutable snapshots, explicit stores, aggregate/read/atomic semantics changed");
 }
 void recording_lifetime() {
     std::optional<Value<std::uint32_t>> escaped;
-    Kernel1D first = [&escaped] { UInt value = 3u; escaped.emplace(value); };
-    check(!first.build_error(), "first recording failed");
-    Kernel1D second = [&escaped](BufferWrite<std::uint32_t> out) {
-        out.write(def(0u), *escaped);
+    Kernel1D first = [&escaped] {
+        UInt value = 3u;
+        escaped.emplace(value);
     };
+    check(!first.build_error(), "first recording failed");
+    Kernel1D second = [&escaped](BufferWrite<std::uint32_t> out) { out.write(def(0u), *escaped); };
     check(second.build_error().has_value(), "cross-recording expression was accepted");
     bool rejected = false;
-    try { (void)escaped->node(); } catch (const std::exception &) { rejected = true; }
+    try {
+        (void)escaped->node();
+    } catch (const std::exception &) {
+        rejected = true;
+    }
     check(rejected, "expression was usable outside recording");
     std::optional<Array<std::uint32_t, 1>> private_array;
     std::optional<ThreadgroupArray<std::uint32_t, 1>> shared_array;
-    Kernel1D arrays = [&] { private_array.emplace(); shared_array.emplace(); };
+    Kernel1D arrays = [&] {
+        private_array.emplace();
+        shared_array.emplace();
+    };
     check(!arrays.build_error(), "array recording failed");
     Kernel1D escaped_private = [&] { (void)private_array->read(def(0u)); };
     Kernel1D escaped_shared = [&] { shared_array->write(def(0u), 1u); };
     check(escaped_private.build_error() && escaped_shared.build_error(),
           "array was usable in another recording context");
 }
-}
+} // namespace
 int main(int argc, char **argv) {
     try {
         auto device = tests::create_device(argc > 1 ? argv[1] : "");

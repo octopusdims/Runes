@@ -29,7 +29,8 @@ template <DataType T, typename U> ir::NodeId initialized_variable(U &&initial, c
     return value.builder().local(ir::type_of<T>(), value.node(), where);
 }
 } // namespace detail
-// Move-only position handle. Host moves record no IR; values use load/store.
+// Noncopyable position handle. Move construction transfers the handle;
+// assignment writes device state and reading it as a Value records a snapshot.
 template <DataType T> class Var : public detail::named_fields<T, Var> {
     detail::FunctionBuilder *_builder{nullptr};
     ir::NodeId _node{ir::invalid_node};
@@ -45,14 +46,23 @@ template <DataType T> class Var : public detail::named_fields<T, Var> {
         : Var{detail::FunctionBuilder::current(),
               detail::default_variable<T>(detail::FunctionBuilder::current(), SourceLocation::current(where))} {}
     Var(const Var &) = delete;
-    Var &operator=(const Var &) = delete;
+    Var &operator=(const Var &value) {
+        store(value);
+        return *this;
+    }
     Var(Var &&v) noexcept
         : detail::named_fields<T, Var>{static_cast<detail::named_fields<T, Var> &&>(v)},
           _builder{std::exchange(v._builder, nullptr)}, _node{std::exchange(v._node, ir::invalid_node)},
           _context{std::move(v._context)} {}
-    Var &operator=(Var &&) = delete;
+    Var &operator=(Var &&value) { return *this = static_cast<const Var &>(value); }
     template <typename U>
-        requires(detail::field_initializable<T, U>())
+        requires(detail::field_initializable<T, U>() && !std::same_as<std::remove_cvref_t<U>, Var>)
+    Var &operator=(U &&value) {
+        store(std::forward<U>(value));
+        return *this;
+    }
+    template <typename U>
+        requires(detail::field_initializable<T, U>() && !std::same_as<std::remove_cvref_t<U>, Var>)
     Var(U &&initial, const std::source_location &where = std::source_location::current())
         : Var{detail::FunctionBuilder::current(),
               detail::initialized_variable<T>(std::forward<U>(initial), SourceLocation::current(where))} {}
@@ -105,7 +115,7 @@ template <DataType T> struct is_var<Var<T>> : std::true_type {};
 template <DataType T> struct dsl_value_type<Var<T>> {
     using type = T;
 };
-template <typename L, typename R, bool LeftIsValue = is_value_v<L>> struct binary_value;
+template <typename L, typename R, bool LeftIsValue = is_dsl_value_v<L>> struct binary_value;
 template <typename L, typename R> struct binary_value<L, R, true> {
     using type = dsl_value_type_t<L>;
 };
@@ -114,15 +124,15 @@ template <typename L, typename R> struct binary_value<L, R, false> {
 };
 template <typename L, typename R> using binary_value_t = typename binary_value<L, R>::type;
 template <typename L, typename R>
-concept BinaryOperands = (is_value_v<L> || is_value_v<R>) && requires { typename binary_value_t<L, R>; } &&
-                         DslPrimitive<binary_value_t<L, R>> &&
-                         (is_value_v<L> || (!is_dsl_value_v<L> && std::convertible_to<L, binary_value_t<L, R>>)) &&
-                         (is_value_v<R> || (!is_dsl_value_v<R> && std::convertible_to<R, binary_value_t<L, R>>));
+concept BinaryOperands =
+    (is_dsl_value_v<L> || is_dsl_value_v<R>) && requires { typename binary_value_t<L, R>; } &&
+    DslPrimitive<binary_value_t<L, R>> && (is_dsl_value_v<L> || std::convertible_to<L, binary_value_t<L, R>>) &&
+    (is_dsl_value_v<R> || std::convertible_to<R, binary_value_t<L, R>>);
 template <typename L, typename R>
     requires BinaryOperands<L, R>
 [[nodiscard]] auto arithmetic(ir::BinaryOp op, L &&lhs, R &&rhs) {
     using T = binary_value_t<L, R>;
-    if constexpr (is_value_v<L> && is_value_v<R>)
+    if constexpr (is_dsl_value_v<L> && is_dsl_value_v<R>)
         static_assert(std::same_as<dsl_value_type_t<L>, dsl_value_type_t<R>>, "Runes operands must have the same type");
     auto l = as_value<T>(std::forward<L>(lhs));
     auto r = as_value<T>(std::forward<R>(rhs));
@@ -154,11 +164,11 @@ template <DataType T, typename U>
 void store(Var<T> &v, U &&value, const std::source_location &where = std::source_location::current()) {
     v.store(std::forward<U>(value), where);
 }
-template <typename U>
-    requires(detail::is_value_v<U> || !detail::is_dsl_value_v<U>)
-[[nodiscard]] auto def(U &&v) {
+template <typename U> [[nodiscard]] auto def(U &&v) {
     if constexpr (detail::is_value_v<U>) {
         return std::remove_cvref_t<U>{std::forward<U>(v)};
+    } else if constexpr (detail::is_var_v<U>) {
+        return v.load();
     } else {
         using T = std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std::int32_t, std::remove_cvref_t<U>>;
         return detail::literal_value<T>(std::forward<U>(v));
