@@ -278,6 +278,7 @@ The suite covers the following contracts:
 | --- | --- |
 | `runes.core`, `runes.regressions`, `runes.dollar_syntax` | Recording, interpreter semantics, numeric/layout regressions and optional syntax |
 | `runes.dsl_value`, `runes.dsl_control_flow`, backend variants | Value snapshots, independent variable copies, predicate execution and frozen loop bounds |
+| `runes.variable`, `runes.struct_value`, `runes.struct_contract`, `runes.struct_storage`, backend variants | Assignment and compound updates, named/nested records, calls, alias snapshots, canonical layout, transfers and immutable caches |
 | `runes.math`, `runes.bit`, backend variants | Scalar/vector math, bitcasts, masked shifts and exact IEEE float stepping |
 | `runes.ray_ir`, `runes.ray.metal`, `runes.ray.vulkan` | Query recording/lowering, shared ray scenes, hit snapshots, masks, IDs, barycentrics, clipping and resource lifetime |
 | `runes.ray.metal.build` | Native BLAS/TLAS construction, transforms, limits and input lifetime, checked with an independent native shader |

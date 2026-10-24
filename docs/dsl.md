@@ -81,8 +81,8 @@ Callable mutable arguments use explicit `Var<T>&`; by-value arguments and
 returns, `return_`, anonymous `Struct<T...>`, Ray/Hit and `dispatch` share the
 aggregate ABI. Unknown dispatch tags always execute the fallback.
 `field<&T::member>(value)` accesses names that overlap a handle operation.
-See [registered structures](structs.md) for the complete value contract and
-this checkpoint's resource-storage boundary.
+See [registered structures](structs.md) for the complete value, call and storage
+contracts.
 
 Immutable local definitions are explicit in IR and in semantic/cache identity.
 Each declaration fixes its snapshot at that execution point; a declaration in a
@@ -385,9 +385,12 @@ shared.write(0, shared.read(index));
 texture.read(uint2{0u, 0u});
 ```
 
-`size()` and `read()` return device value snapshots. Boolean buffer elements are
-unsupported, including boolean vectors. Uniforms support the primitive types,
-including booleans. The public texture format is RGBA32F with `float4` pixels.
+`size()` and `read()` return device value snapshots. Primitive boolean buffer
+elements are unsupported, including boolean vectors; bool fields inside
+registered records use 32-bit storage. Buffers and uniforms support registered
+records and fixed arrays with named field access and whole-value operations;
+see [structure storage](structs.md). Uniforms also retain primitive boolean
+support. The public texture format is RGBA32F with `float4` pixels.
 Texture `size()` returns x/y extent snapshots and z equal to one.
 
 `texture.sample_level(sampler, uv, lod)` takes normalized coordinates and a float
@@ -481,8 +484,8 @@ using namespace runes;
 
 Kernel1D sum_four = [](BufferRead<float> input, BufferWrite<float> output) {
     Var<float> sum = 0.0f;
-    for_(4u, [&](UInt j) { sum.store(sum.load() + input.read(j)); });
-    output.write(dispatch_id().x, sum.load());
+    for_(4u, [&](UInt j) { sum += input.read(j); });
+    output.write(dispatch_id().x, sum);
 };
 ```
 
@@ -491,9 +494,9 @@ its condition happen inside the device loop:
 
 ```cpp
 Var<std::uint32_t> index = 0u;
-while_([&] { return index.load() < 4u; }, [&] {
-    index.store(index.load() + 1u);
-    if_(index.load() == 2u, [&] { continue_(); });
+while_([&] { return index < 4u; }, [&] {
+    index += 1u;
+    if_(index == 2u, [&] { continue_(); });
 });
 ```
 
@@ -559,7 +562,7 @@ Callable<float(float)> nonnegative = [](Float value) {
     return value;
 };
 Callable<void(float&)> increment = [](Var<float> &value) {
-    value.store(value.load() + 1.0f);
+    value += 1.0f;
     return_();
 };
 ```
@@ -650,7 +653,7 @@ unsynchronized GPU program race-free.
 ## Current limits
 
 The language has no f16/f64/i64 types, aggregate comparisons, matrix division,
-bool buffers, buffer-stored structs, dynamic device allocation, general subgroup operations,
+primitive bool buffers, dynamic device allocation, general subgroup operations,
 bindless resources, procedural ray geometry, kernel-level automatic differentiation,
 device function pointers, or GPU coroutines. Texture sampling is limited to explicit constant
 LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).

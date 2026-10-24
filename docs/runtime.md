@@ -68,10 +68,10 @@ the same ordering requirements as explicitly bound resources. See
 
 | Device operation | Result | Contract |
 | --- | --- | --- |
-| `create_buffer<T>(count)` | `Buffer<T>` | Allocate primitive non-bool elements |
+| `create_buffer<T>(count)` | `Buffer<T>` | Allocate zero-filled primitive non-bool or aggregate storage |
 | `create_buffer<T>(span<const T>)` | `expected<Buffer<T>, Error>` | Allocate and synchronously upload initial elements |
-| `create_immutable_buffer<T>(span<const T>)` | `expected<ImmutableBuffer<T>, Error>` | Initialize and seal primitive non-bool storage |
-| `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive value |
+| `create_immutable_buffer<T>(span<const T>)` | `expected<ImmutableBuffer<T>, Error>` | Initialize and seal primitive non-bool or aggregate storage |
+| `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive or aggregate value |
 | `create_texture2d<float4>(width, height)` | `Texture2D<float4>` | Allocate RGBA32F pixels |
 | `create_sampler(SamplerDesc)` | `Sampler` | Nearest/linear filter; clamp-to-edge/repeat addressing |
 
@@ -79,6 +79,13 @@ Counts and offsets for public buffer operations are in elements. Bound buffer
 counts must fit the 32-bit DSL address space. Texture upload/download uses a
 flat row-major array with exactly `width * height` pixels. A nonempty texture
 extent is required for dispatch and presentation.
+
+Registered records and fixed arrays use Runes' canonical layout. Transfers
+convert semantic fields between host objects and device storage, including
+32-bit bool fields, nested records, matrix columns and padding. Count-based
+buffer allocation fills storage with zero; upload host objects such as `T{}`
+when nonzero C++ member defaults are desired. Full types and layouts are checked
+at binding and participate in cache identity. See [structure storage](structs.md).
 
 `SamplerDesc` defaults to nearest filtering and clamp-to-edge in both axes.
 Allocation APIs retain C++ exceptions: oversized checked buffer/texture

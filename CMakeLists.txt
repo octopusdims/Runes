@@ -312,7 +312,9 @@ install(FILES
     docs/build.md
     docs/api.md
     docs/dsl.md
+    docs/structs.md
     docs/autodiff.md
+    docs/algorithms.md
     docs/native-interop.md
     docs/runtime.md
     docs/graphics.md

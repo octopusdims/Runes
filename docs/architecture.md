@@ -74,8 +74,10 @@ Large implementation files share private declarations within their existing
 source directories and CMake components. These declarations are not installed
 under `include/runes` and do not introduce additional components.
 
-- `src/ir/ir.cpp` implements type formatting, diagnostics, dumps and structural
-  hashing. `validation.cpp` keeps the validation entry point and recorded-IR
+- `src/ir/type.cpp` implements type formatting and sizes; `ir.cpp` implements
+  diagnostics, dumps and structural hashing. `aggregate.cpp` lowers
+  registered structures and tuples before call expansion. `validation.cpp` keeps
+  the validation entry point and recorded-IR
   wrappers; `validation_resources.cpp`, `validation_types.cpp`,
   `validation_control_flow.cpp` and `validation_uniformity.cpp` implement the
   existing checks declared in `validation_stages.hpp`.
@@ -154,10 +156,14 @@ Resources + typed pipeline bindings -> CommandEncoder -> CommandList
 The active `FunctionBuilder` is thread-local. `BuilderScope` establishes and
 restores it while synchronous kernel/shader/callable construction runs. Resource
 parameters are recorded in deterministic left-to-right order. An immutable
-`Value<T>` identifies a snapshot; copies and moves record no IR. A move-only
-`Var<T>` owns a mutable position, read with `load()` and changed with `store()`.
-Value assignment and Var copy/assignment are rejected. Var move construction
-transfers ownership without a device instruction. Ordinary operations and
+`Value<T>` identifies a snapshot; copies and moves record no IR. A noncopyable
+`Var<T>` owns a mutable position, read with `load()` or in expressions, and
+changed with assignment or `store()`. Value assignment and Var copy construction
+are rejected. Var move construction transfers the handle without a device
+instruction; assignment, including move assignment, copies device values.
+Supported compound assignments use ordinary arithmetic followed by a store.
+Whole-record assignment snapshots every source field before any destination
+write. Ordinary operations and
 resource reads materialize immutable snapshot anchors using existing local IR;
 these anchors are never exposed as mutable Vars. C++ object destruction does not
 end device-storage lifetime; declaration scope remains an IR/backend contract.
@@ -178,8 +184,9 @@ code generation, and does not replace the graph used by compilation.
 IR. `RecordedKernel` follows the same rules, including retained capture ownership.
 Vertex and fragment construction retain their immediate `ir::finalize_entry`
 path. Finalization remaps locals/resources, lowers callable returns, and validates
-the resulting `ir::Function`. All backends consume call-free prepared entries;
-there is no native call ABI for `Callable` or storage ABI for DSL `Struct`.
+the resulting `ir::Function`. All backends consume call-free prepared entries.
+There is no native device call ABI for `Callable`. Registered records use the
+canonical storage layout described in [structure contracts](structs.md).
 
 A typed pipeline owns its compiled representation, shared const function, and
 captured resource bindings. Explicit parameters precede deduplicated captures;
@@ -220,7 +227,7 @@ The backend entry IR is defined in `include/runes/ir.hpp`:
 
 | Type | Representation |
 | --- | --- |
-| `Type` | Scalar kind (`void`, `bool`, `i32`, `u32`, `f32`), lanes and columns |
+| `Type` | Scalar kind (`void`, `bool`, `i32`, `u32`, `f32`), lanes/columns, or recursive structure/array layout |
 | `Parameter` | Name, logical resource kind, element type and access; vector position is the logical index |
 | `Node` | Stable node ID, kind, type, up to four operands/immediate words, operation/index metadata and source location |
 | `Statement` | Effect/control kind, operands, body/else block IDs, index and source location |
@@ -344,10 +351,14 @@ and `storage_scalar_count()` includes that padding.
 
 Bool uniforms use the host bool/vector representation; interpreter evaluation
 uses 32-bit component values internally and converts at the storage boundary.
-Bool buffers are unavailable. Backends must preserve the declared host buffer
-stride and uniform representation rather than copying an internal evaluation
-value into host memory. Buffer allocation uses `sizeof(T)` for element stride;
-backend authors must check both semantic `Type` and storage descriptors.
+Primitive bool buffers are unavailable. Registered records may contain bool
+fields, stored as 32-bit words. Primitive layouts remain unchanged; record and
+fixed-array offsets, alignment and strides come from Runes data descriptions,
+not `sizeof(T)` or host member offsets. Upload/download conversion visits
+semantic fields, and cache identity excludes host padding. Backends must check
+the complete semantic `Type` and storage descriptor. Shared aggregate lowering
+retains the canonical resource layout while lowering local values and state;
+see [structure contracts](structs.md) for field access and storage APIs.
 
 Compute metadata begins with a `uint3` dispatch extent followed by logical
 parameter buffer lengths. On Metal the dispatch vector consumes a padded

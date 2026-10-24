@@ -11,6 +11,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | Include | Exposes | Link target for implementation |
 | --- | --- | --- |
 | `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
+| `runes/struct.hpp` | `RUNES_STRUCT`, pure data descriptions and canonical layouts; [structure contracts](structs.md) | Header-only for descriptions; `Runes::Core` for DSL recording |
 | `runes/math/host.hpp` | Immediate vector/matrix math without recording or runtime dependencies; [contracts](dsl.md#standalone-host-math) | Header-only |
 | `runes/math.hpp` | Host math and mathematical DSL helpers | `Runes::Core` for recording |
 | `runes/algorithms/host.hpp` | Multi-input/output `algorithms::host_map` over spans | Header-only |
@@ -61,7 +62,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment and expression reads, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
-| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, constrained compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
@@ -70,7 +71,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/compute/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/compute/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
-| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, `Struct`, `make_struct`, member `get<I>` | [Callables and structs](dsl.md#callables-and-structs) |
+| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
 
 ## Runtime
 
@@ -112,7 +113,8 @@ All entries below live in `runes::graphics`.
 ## Ray tracing
 
 `runes/raytracing.hpp` is the module entry point. `ray.hpp` and `hit.hpp`
-contain registered `RayData/HitData` and named value aliases; `trace.hpp` contains
+contain registered `RayData`/`HitData` records and their DSL value aliases;
+their calls use the same structure passing rules as other records. `trace.hpp` contains
 `AccelRef` and ordered query operations. `mesh.hpp` owns triangle structures,
 `accel.hpp` owns instance structures, and `device.hpp` exposes the existing
 static factories. These files live under `runes/raytracing/`; native resources

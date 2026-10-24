@@ -12,6 +12,7 @@ contains a complete executable example.
 | [Build and integration](build.md) | Requirements, CMake options, exported components, installation, verification |
 | [API index](api.md) | Header entry points and major types and functions |
 | [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
+| [Registered structures](structs.md) | Named fields, value snapshots, mutable state, calls, canonical storage and immutable publication |
 | [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
 | [Explicit batch algorithms](algorithms.md) | AoS/SoA views, host spans, prepare/encode, aliasing, gather diagnostics and fixed-tree reductions |
 | [Native buffer interoperability](native-interop.md) | Optional exact-device buffer leases, native compute, ownership and two-way synchronization |
