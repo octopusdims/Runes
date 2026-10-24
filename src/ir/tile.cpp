@@ -75,8 +75,9 @@ void Lowering::share(ValueId id) {
     auto value = _values[id];
     if (value.storage->shared == ~0u)
         value.storage->shared = _builder.add_shared(value.type, size, "tile_shared" + std::to_string(id));
-    else
-        _builder.barrier(_location); // Finish earlier readers before reusing transfer scratch.
+    // Even the first lexical use can be revisited by a loop. Finish readers
+    // from the previous dynamic use before any lane overwrites the scratch.
+    _builder.barrier(_location);
     const auto shared = value.storage->shared;
     // Refill at the use site. A collective can run repeatedly inside a loop,
     // after writes through any reshape view of the same registers.

@@ -204,6 +204,38 @@ void reshape_storage(const Device &device) {
     check(require(output.download()) == std::vector<std::uint32_t>{1, 5, 20, 20, 10, 10, 10, 10, 14, 14, 28},
           "reshape collectives and elementwise reads disagree after storage assignment");
 }
+void first_collective_in_loop(const Device &device) {
+    auto function = std::make_shared<ir::Function>();
+    function->blocks.push_back({.id = 0});
+    function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+    Builder b{function};
+    tile::Lowering t{b, 4};
+    // Full-shape operands add no broadcast barriers that could hide a missing
+    // read/write barrier at the first lexical collective in this loop.
+    const auto mask = t.splat(b.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
+    const auto source = t.local(t.reshape(t.arange(0, 4), {2, 2}));
+    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    const auto body = b.create_block();
+    b.append_statement({.kind = ir::StatementKind::for_,
+                        .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
+    b.push_block(body);
+    const auto transposed = t.transpose(source);
+    t.store(t.reshape(t.arange(0, 4), {2, 2}), transposed, mask, [&](auto i, auto value) {
+        const auto offset = b.binary(ir::BinaryOp::multiply, counter, u32(b, 4), ir::type_of<std::uint32_t>());
+        b.buffer_write(0, b.binary(ir::BinaryOp::add, i, offset, ir::type_of<std::uint32_t>()), value, {});
+    }, 0);
+    t.assign(source, t.binary(ir::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
+    b.pop_block();
+    auto output = device.create_buffer<std::uint32_t>(8);
+    auto pipeline = require(device.compile(require(RecordedKernel::create(b.recorded_function())),
+                                           {.initial_threadgroup = {4, 1, 1}}));
+    std::array bindings{output.binding()};
+    CommandEncoder commands;
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()) == std::vector<std::uint32_t>{0, 2, 1, 3, 1, 3, 2, 4},
+          "loop iteration overwrote transfer scratch before the previous collective finished reading");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -215,6 +247,7 @@ int main(int argc, char **argv) {
         dynamic_signature(*device);
         tile_dot(*device);
         reshape_storage(*device);
+        first_collective_in_loop(*device);
         failed_event_dependency(*device);
         std::cout << "recorded signatures, tile lowering and event dependencies passed\n";
     } catch (const std::exception &error) {
