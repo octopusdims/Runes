@@ -723,7 +723,14 @@ void pipeline_resource_limits(Device device) {
     } catch (const vulkan::Failure &failure) {
         rejected = failure.error.message.find("pipeline descriptor limits") != std::string::npos;
     }
+    // Compute compilation adds diagnostics without replacing the classified error.
+    Kernel1D compute = [](BufferWrite<unsigned> out) { out.write(0u, 1u); };
+    limit = 0;
+    const auto compiled = device.compile(compute);
     limit = previous;
+    check(!compiled && compiled.error().code == ErrorCode::unsupported &&
+              !compiled.error().generated_source.empty(),
+          "compute descriptor limit failure lost classification or diagnostics");
     check(rejected, "combined graphics descriptor limit was not checked before pipeline creation");
     (void)vulkan::create_raster_pipeline(native, std::move(va), std::move(fa));
 }

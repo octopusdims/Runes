@@ -319,8 +319,7 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         return p;
     } catch (const Failure &e) {
         auto diagnostic = e.error;
-        diagnostic.code = ErrorCode::compilation_failed;
-        diagnostic.generated_source = std::move(diagnostic_source);
+        if (diagnostic.generated_source.empty()) diagnostic.generated_source = std::move(diagnostic_source);
         return std::unexpected(diagnostic);
     }
 }
