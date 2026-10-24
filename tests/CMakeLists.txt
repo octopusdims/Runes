@@ -423,6 +423,11 @@ function(runes_add_compile_fail_test name source expected)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_compile_fail.cmake)
 endfunction()
 
+runes_add_compile_fail_test(runes.compile_fail.dispatch_negative_tag
+    compile_fail/dispatch_negative_tag.cpp "dispatch tags must fit uint32_t")
+runes_add_compile_fail_test(runes.compile_fail.dispatch_wide_tag
+    compile_fail/dispatch_wide_tag.cpp "dispatch tags must fit uint32_t")
+
 runes_add_compile_fail_test(runes.compile_fail.struct_pointer
     compile_fail/struct_pointer.cpp "RUNES_STRUCT requires")
 runes_add_compile_fail_test(runes.compile_fail.struct_resource

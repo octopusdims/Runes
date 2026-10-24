@@ -56,10 +56,11 @@ void dispatch_branch(const UInt &tag, std::uint32_t candidate, Match &&match, Ot
     const auto body = builder.create_block(), fallback = builder.create_block();
     const auto key = builder.literal(ir::type_of<std::uint32_t>(), {candidate, 0, 0, 0});
     const auto condition = builder.binary(ir::BinaryOp::equal, tag.node(), key, ir::type_of<bool>());
-    builder.append_statement(ir::Statement{.kind = ir::StatementKind::if_,
-                                           .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                                           .body = body,
-                                           .else_body = fallback});
+    builder.append_statement(
+        ir::Statement{.kind = ir::StatementKind::if_,
+                      .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                      .body = body,
+                      .else_body = fallback});
     builder.recorded_function()->dispatch_cases.push_back({parent, statement, tag.node(), candidate});
     builder.push_block(body);
     std::invoke(std::forward<Match>(match));
@@ -135,6 +136,38 @@ auto dispatch(const UInt &tag, const DispatchCandidates &registry, Fallback &&fa
 template <typename Fallback, typename... Functions>
 auto dispatch(const UInt &tag, Fallback &&fallback, DispatchCase<Functions>... candidates) {
     return dispatch(tag, DispatchCandidates{}, std::forward<Fallback>(fallback), std::move(candidates)...);
+}
+
+namespace detail {
+template <auto Tag> consteval std::uint32_t dispatch_tag() {
+    static_assert(std::is_integral_v<decltype(Tag)> || std::is_enum_v<decltype(Tag)>,
+                  "dispatch tags must be integer or enum constants");
+    constexpr auto value = [] {
+        if constexpr (std::is_enum_v<decltype(Tag)>)
+            return std::to_underlying(Tag);
+        else
+            return Tag;
+    }();
+    if constexpr (std::is_signed_v<decltype(value)>) static_assert(value >= 0, "dispatch tags must fit uint32_t");
+    static_assert(static_cast<std::uint64_t>(value) <= std::uint32_t(-1), "dispatch tags must fit uint32_t");
+    return static_cast<std::uint32_t>(value);
+}
+} // namespace detail
+
+// Compile-time tags share one templated host callback. Each admitted tag records
+// match.operator()<Tag>() once; absent implementations are not recorded and
+// unmatched runtime tags still execute the required fallback.
+template <auto First, auto... Rest, typename Fallback, typename Match>
+auto dispatch(const UInt &tag, const DispatchCandidates &registry, Fallback &&fallback, Match &&match) {
+    return dispatch(tag, registry, std::forward<Fallback>(fallback),
+                    dispatch_case(detail::dispatch_tag<First>(), [&] { return match.template operator()<First>(); }),
+                    dispatch_case(detail::dispatch_tag<Rest>(), [&] { return match.template operator()<Rest>(); })...);
+}
+
+template <auto First, auto... Rest, typename Fallback, typename Match>
+auto dispatch(const UInt &tag, Fallback &&fallback, Match &&match) {
+    return dispatch<First, Rest...>(tag, DispatchCandidates{}, std::forward<Fallback>(fallback),
+                                    std::forward<Match>(match));
 }
 
 // A host-sized finite table keeps a single callable type (for example resource

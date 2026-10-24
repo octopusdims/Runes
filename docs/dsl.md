@@ -61,15 +61,15 @@ member defaults, while whole construction accepts a host object or a leading
 sequence of field values. Omitted record members keep their C++ defaults.
 
 ```cpp
-struct EvaluationData { runes::float3 f{}; float pdf{}; };
-RUNES_STRUCT(EvaluationData, f, pdf);
+struct Evaluation { runes::float3 f{}; float pdf{}; };
+RUNES_STRUCT(Evaluation, f, pdf);
 
-Callable<EvaluationData(EvaluationData, float)> scale =
-    [](Value<EvaluationData> value, Float weight) {
-        return Value<EvaluationData>{value.f * weight, value.pdf};
+Callable<Evaluation(Evaluation, float)> scale =
+    [](Value<Evaluation> value, Float weight) {
+        return Value<Evaluation>{value.f * weight, value.pdf};
     };
 Kernel1D kernel = [scale](BufferWrite<float> output) {
-    Var<EvaluationData> result;
+    Var<Evaluation> result;
     result.store(scale(result.load(), def(0.5f)));
     output.write(0u, result.pdf.load());
 };
@@ -124,13 +124,23 @@ const auto weight = dispatch(kind, [] { return def(0.f); },
     dispatch_case(4u, [&] { return coefficient + 1.f; }));
 ```
 
+When implementations differ by compile-time kind, one templated callback can
+replace repeated `dispatch_case` wrappers. Integer and enum tags must fit
+`uint32_t`; the same uniqueness, registry, side-effect and fallback contracts
+apply. This is shorthand for ordinary cases, with no new lowering or optimizer:
+
+```cpp
+const auto value = dispatch<1u, 4u>(kind, registry, [] { return Float{0.f}; },
+    [&]<auto Kind> { return algorithms<Kind>(coefficient); });
+```
+
 | Category | Host representation | Recording representation |
 | --- | --- | --- |
 | Scalar | `bool`, `std::int32_t`, `std::uint32_t`, `float` | Immutable `Value<T>`; aliases `Bool`, `Int`, `UInt`, `Float` |
 | Vector | `bool2/3/4`, `int2/3/4`, `uint2/3/4`, `float2/3/4` | Immutable `Value<T>` and aliases such as `Bool2`, `Float4` |
 | Matrix | `float2x2`, `float3x3`, `float4x4` | Immutable `Value<T>` |
 | Mutable position | Any primitive or registered record | Move-only `Var<T>`, explicit `load()` / `store(value)` |
-| Composite value | No buffer ABI representation | `Struct<T...>` and `Value<Record>` containing immutable member snapshots |
+| Composite value | Registered records, fixed arrays and data tuples | `Struct<T...>` and `Value<Record>` containing immutable member snapshots |
 
 `Value<T>` is an immutable recording handle. Copying or moving it records no IR;
 assignment is deleted. Arithmetic and resource reads return snapshots at their
@@ -506,7 +516,7 @@ Use native types in signatures, such as `float`, `uint3`, and `float4x4`, and
 their DSL wrappers in the definition. `Value<T>` signature spellings
 are also normalized to device values. `Callable square = [](Float x) { return
 x * x; };` deduces the signature; a generic lambda needs an explicit signature.
-Primitive and `Struct` parameters pass independent values. A mutable reference
+Primitive, registered-record and `Struct` parameters pass independent values. A mutable reference
 parameter, such as `Callable<void(float&)>`, requires a `Var<float>&` definition
 parameter and a mutable `Var<float>` lvalue argument, and updates that caller local.
 Resource parameters use proxies such as `BufferRead<float>` and preserve their
@@ -546,11 +556,11 @@ the caller's source location for expansion diagnostics. Ordinary `helper(argumen
 preserves the same value/effect behavior; its location is inside the library call
 operator because a variadic operator cannot capture a trailing default source location.
 
-`Struct<T...>` and `make_struct(values...)` group read-only member snapshots,
-accessed with `.get<I>()`. They are useful as callable arguments and results.
-Members expand in the frontend; `Struct` has no standalone IR aggregate-storage
-type and cannot be a buffer element or a uniform payload. Use `def(value.get<I>())`
-to create a mutable copy of a member.
+`Struct<T...>` is the anonymous `Value<std::tuple<T...>>` form, with fields
+accessed by `.get<I>()`. It shares aggregate IR, calls and lowering with named
+records. Resource payloads use the plain host `std::tuple<T...>` or registered
+record, never a DSL handle. Initialize `Var<T>` from `value.get<I>()` when a
+member needs mutable state.
 
 ## SIMT and memory
 
