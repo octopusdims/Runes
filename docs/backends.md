@@ -321,6 +321,15 @@ during SPIR-V emission and does not add a SPIRV-Tools optimizer dependency.
 disassembly. Validation errors retain the emitted instructions in
 `Error::generated_source`. `fast_math=false` preserves floating constant bits and
 disables contraction on emitted arithmetic; enabling it permits contraction.
+Bounded local-assignment selection also accepts scalar/vector negation in strict
+mode. It retains native negation and the device's existing subnormal behavior;
+it does not replace floating negation with integer sign-bit arithmetic.
+Resource accesses, effects, other floating arithmetic, matrix negation and
+fast-math negation retain their conditional control flow.
+
+Typed-constant lookup checks at most the two operand IDs through a reverse
+index. The ordered interner still controls declaration IDs and literal priority;
+comparison and ordered min/max selection rules remain unchanged.
 Static triangle and instance acceleration structures support compute ray queries
 when the device exposes the required features; see
 [ray-tracing contracts](runtime.md#native-ray-tracing).

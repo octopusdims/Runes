@@ -31,7 +31,8 @@ bool Generator::speculatable(ir::NodeId node, std::size_t &cost) const {
         if (++cost > selection_budget) return false;
         switch (n.kind) {
         case K::unary:
-            if (n.type.scalar == S::f32) return false;
+            if (n.type.scalar == S::f32 && (options.fast_math || n.type.is_matrix() || n.unary != ir::UnaryOp::negate))
+                return false;
             break;
         case K::binary:
             if (f.node(n.operands[0]).type.scalar == S::f32 || n.binary == ir::BinaryOp::divide ||
@@ -81,7 +82,7 @@ bool Generator::select_assignment(const ir::Statement &s, const std::string &con
     if (has_else && (!no || no->operands[0] != yes->operands[0])) return false;
 
     // Only branch-local snapshots and one local assignment move here.
-    // Resource reads/effects, integer division and FP arithmetic retain
+    // Resource reads/effects, integer division and other FP arithmetic retain
     // their control flow; both alternatives see the same incoming locals.
     auto incoming = [&](ir::BlockId block, const ir::Statement &assignment) {
         const auto &statements = f.block(block).statements;

@@ -70,7 +70,13 @@ std::string Generator::constant(std::uint32_t word, T t) {
             declarations << word;
     }
     declarations << '\n';
-    return constants[key] = n;
+    constants[key] = n;
+    constant_keys.emplace(n, key);
+    return n;
+}
+
+Generator::ConstantCandidates Generator::matching_constants(T t, const std::string &x, const std::string &y) const {
+    return constant_lookup::matching(constant_keys, t, x, y);
 }
 
 std::string Generator::array_type(const std::string &tid, std::uint32_t count) {

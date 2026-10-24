@@ -56,7 +56,7 @@ std::string Generator::strict_float_compare(ir::BinaryOp op, T t, const std::str
     // Floating comparisons may flush subnormal operands even when ordinary
     // arithmetic preserves them. Bit ordering makes the strict DSL predicate
     // independent of native denormal modes and expression sharing.
-    for (const auto &[key, name] : constants) {
+    for (const auto &[key, name] : matching_constants(t, x, y)) {
         if (key.first != t || (name != x && name != y)) continue;
         const auto magnitude = key.second & 0x7fffffffu;
         if (t.is_scalar() && magnitude >= 0x00800000u && magnitude <= 0x7f800000u) {
@@ -308,7 +308,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
                                  value("OpINotEqual", predicate, value("OpBitwiseOr", u, am + ' ' + bm) + ' ' + z));
             };
             bool native_compare = false, nonnegative_operand = false;
-            for (const auto &[key, name] : constants) {
+            for (const auto &[key, name] : matching_constants(n.type, x, y)) {
                 if (key.first != n.type || (name != x && name != y)) continue;
                 const auto magnitude = key.second & 0x7fffffffu;
                 if (magnitude == 0u) {

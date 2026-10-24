@@ -7,11 +7,39 @@
 #include <functional>
 #include <map>
 #include <sstream>
+#include <unordered_map>
+#include <utility>
 
 namespace runes::codegen::spirv {
 using T = ir::Type;
 using S = ir::ScalarKind;
 constexpr T u32{S::u32}, i32{S::i32}, f32{S::f32}, boolean{S::bool_};
+
+// Reverse lookup is separate from declaration interning: IDs and declaration order
+// remain owned by Generator. At most the two operand names can match.
+namespace constant_lookup {
+using Key = std::pair<T, std::uint32_t>;
+struct Matches {
+    std::array<std::pair<Key, std::string>, 2> entries{};
+    std::size_t count{};
+    auto begin() const { return entries.begin(); }
+    auto end() const { return entries.begin() + count; }
+};
+
+template <class Index> Matches matching(const Index &index, T type, const std::string &x, const std::string &y) {
+    Matches candidates;
+    const auto add = [&](const std::string &name) {
+        if (const auto it = index.find(name); it != index.end() && it->second.first == type)
+            candidates.entries[candidates.count++] = {it->second, name};
+    };
+    add(x);
+    if (y != x) add(y);
+    // Preserve the old forward map's first-match choice, not operand order.
+    if (candidates.count == 2 && candidates.entries[1].first < candidates.entries[0].first)
+        std::swap(candidates.entries[0], candidates.entries[1]);
+    return candidates;
+}
+} // namespace constant_lookup
 
 // A single generator owns all IDs, caches, resource reflection and output streams.
 class Generator {
@@ -21,7 +49,12 @@ class Generator {
     std::ostringstream declarations, annotations, body;
     std::map<T, std::string> types;
     std::map<std::string, std::string> pointers, nulls, arrays;
-    std::map<std::pair<T, std::uint32_t>, std::string> constants;
+    using ConstantKey = constant_lookup::Key;
+    using ConstantCandidates = constant_lookup::Matches;
+    std::map<ConstantKey, std::string> constants;
+    std::unordered_map<std::string, ConstantKey> constant_keys;
+    ConstantCandidates matching_constants(T t, const std::string &x, const std::string &y) const;
+
     std::vector<std::string> interfaces, args, image_types, locals, private_arrays, shared_arrays;
     std::map<ir::NodeId, std::string> ray_queries;
     std::map<ir::NodeId, std::array<std::string, 4>> ray_results;
