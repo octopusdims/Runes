@@ -90,8 +90,8 @@ class Device {
     template <DataType T> [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
         auto state = require_impl().create_buffer({ir::type_of<T>(), detail::storage_stride<T>, 1,
                                                    BufferUsage::ordinary, BufferInitialization::uninitialized});
-        const auto bytes = detail::pack_storage(std::span{&value, 1});
-        auto result = detail::upload_buffer(state, bytes);
+        auto bytes = detail::pack_storage(std::span{&value, 1});
+        auto result = detail::upload_buffer(state, std::move(bytes));
         if (!result) {
             throw std::runtime_error{result.error().describe()};
         }
@@ -132,10 +132,10 @@ class Device {
             policy == ImmutableBufferPolicy::bounded_facts && type.scalar_count() != 0 &&
             initial.size() <= immutable_buffer_fact_limit / (type.scalar_count() * sizeof(std::uint32_t));
         auto words = retain ? detail::semantic_words(initial) : std::vector<std::uint32_t>{};
-        const auto bytes = detail::pack_storage(initial);
+        auto bytes = detail::pack_storage(initial);
         auto state = require_impl().create_buffer({type, detail::storage_stride<T>, initial.size(),
                                                    BufferUsage::ordinary, BufferInitialization::uninitialized});
-        if (auto uploaded = detail::upload_buffer(state, bytes); !uploaded) return std::unexpected(uploaded.error());
+        if (auto uploaded = detail::upload_buffer(state, std::move(bytes)); !uploaded) return std::unexpected(uploaded.error());
         state->_immutable_words = std::move(words);
         state->_has_immutable_contents = retain;
         state->_immutable = true;

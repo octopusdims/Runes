@@ -113,6 +113,8 @@ struct ResourceBinding {
 // Synchronous convenience transfers are submitted to the owning device's default stream.
 [[nodiscard]] std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &, std::span<const std::byte>,
                                                        std::size_t offset = 0);
+[[nodiscard]] std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &, std::vector<std::byte>,
+                                                      std::size_t offset = 0);
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_ptr<BufferState> &,
                                                                            std::size_t offset, std::size_t size);
 [[nodiscard]] std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &,

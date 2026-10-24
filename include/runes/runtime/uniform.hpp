@@ -40,8 +40,8 @@ template <DataType T> class UniformValue {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot update an empty uniform"});
         }
-        const auto bytes = detail::pack_storage(std::span{&value, 1});
-        return detail::upload_buffer(_state, bytes);
+        auto bytes = detail::pack_storage(std::span{&value, 1});
+        return detail::upload_buffer(_state, std::move(bytes));
     }
 
     [[nodiscard]] std::expected<T, Error>

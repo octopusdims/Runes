@@ -386,7 +386,12 @@ std::expected<void, Error> transfer(const std::shared_ptr<ResourceState> &resour
 
 std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &state, std::span<const std::byte> data,
                                          std::size_t offset) {
-    return transfer(state, BufferUploadCommand{state, offset, {data.begin(), data.end()}});
+    return upload_buffer(state, std::vector<std::byte>{data.begin(), data.end()}, offset);
+}
+
+std::expected<void, Error> upload_buffer(const std::shared_ptr<BufferState> &state, std::vector<std::byte> data,
+                                         std::size_t offset) {
+    return transfer(state, BufferUploadCommand{state, offset, std::move(data)});
 }
 
 std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_ptr<BufferState> &state,

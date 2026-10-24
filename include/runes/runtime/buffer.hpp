@@ -107,8 +107,8 @@ template <DataType T> class Buffer {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "buffer upload size does not match allocation"});
         }
-        const auto bytes = detail::pack_storage(values);
-        return detail::upload_buffer(_state, bytes);
+        auto bytes = detail::pack_storage(values);
+        return detail::upload_buffer(_state, std::move(bytes));
     }
 
     [[nodiscard]] std::expected<void, Error>
@@ -155,8 +155,8 @@ template <DataType T> class Buffer {
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "host buffer write is out of bounds"});
         }
-        const auto bytes = detail::pack_storage(std::span{&value, 1});
-        return detail::upload_buffer(_state, bytes, index * detail::storage_stride<T>);
+        auto bytes = detail::pack_storage(std::span{&value, 1});
+        return detail::upload_buffer(_state, std::move(bytes), index * detail::storage_stride<T>);
     }
 
     [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
