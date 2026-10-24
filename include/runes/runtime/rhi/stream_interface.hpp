@@ -4,6 +4,7 @@
 #include <mutex>
 
 namespace runes::detail {
+class DeviceImpl;
 
 class StreamImpl {
   public:
@@ -17,7 +18,13 @@ class StreamImpl {
     [[nodiscard]] virtual std::expected<void, Error> validate_submission() const { return {}; }
     // Must commit in calling order (serialized by the implementation), without a host wait.
     // Initialize Completion::dependencies from commands.waits before starting execution.
-    [[nodiscard]] virtual std::expected<std::shared_ptr<Completion>, Error> enqueue(CommandList commands) = 0;
+    // Derive authoritative resource uses once, including for direct RHI calls.
+    // Runtime supplies the owner for full device/capability validation.
+    [[nodiscard]] std::expected<std::shared_ptr<Completion>, Error> enqueue(CommandList commands,
+                                                                          const DeviceImpl *owner = nullptr);
+
+  protected:
+    [[nodiscard]] virtual std::expected<std::shared_ptr<Completion>, Error> enqueue_prepared(CommandList commands) = 0;
 };
 
 } // namespace runes::detail

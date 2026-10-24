@@ -102,7 +102,8 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
 
 std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
     const auto writable = [](const std::shared_ptr<BufferState> &buffer) { return buffer && buffer->is_immutable(); };
-    for (const auto &recorded : list.commands) {
+    for (std::size_t command_index = 0; command_index < list.commands.size(); ++command_index) {
+        const auto &recorded = list.commands[command_index];
         if (const auto *dispatch = std::get_if<DispatchCommand>(&recorded); dispatch && dispatch->pipeline) {
             if (const auto requirements =
                     std::atomic_load_explicit(&dispatch->pipeline->immutable_bindings, std::memory_order_acquire)) {
@@ -139,7 +140,7 @@ std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
                     }
                 } else if constexpr (std::same_as<T, std::shared_ptr<ExtensionCommand>>) {
                     if (command)
-                        for (const auto &use : command->resource_usages())
+                        for (const auto &use : list.usages.at(command_index))
                             if (use.access != ir::Access::read &&
                                 writable(std::dynamic_pointer_cast<BufferState>(use.resource)))
                                 return true;
@@ -295,6 +296,17 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
     return {};
 }
 
+std::expected<std::shared_ptr<Completion>, Error> StreamImpl::enqueue(CommandList commands, const DeviceImpl *owner) {
+    commands.usages.clear();
+    commands.usages.reserve(commands.commands.size());
+    for (const auto &command : commands.commands) commands.usages.push_back(command_usages(command));
+    const auto valid = owner ? validate_commands(commands, owner->device_id(), owner->capabilities())
+                             : validate_immutable_writes(commands);
+    if (!valid) return std::unexpected(valid.error());
+    build_dependencies(commands);
+    return enqueue_prepared(std::move(commands));
+}
+
 std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::shared_ptr<DeviceImpl> &device,
                                                                   const std::shared_ptr<StreamImpl> &stream,
                                                                   CommandList commands) {
@@ -324,15 +336,7 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
             if (std::find(commands.waits.begin(), commands.waits.end(), wait) == commands.waits.end())
                 commands.waits.push_back(wait);
         const auto waits = commands.waits;
-        commands.usages.clear();
-        for (const auto &command : commands.commands) {
-            commands.usages.emplace_back(command_usages(command));
-        }
-        if (auto valid = validate_commands(commands, device->device_id(), device->capabilities()); !valid) {
-            return fail(valid.error());
-        }
-        build_dependencies(commands);
-        auto completion = stream->enqueue(std::move(commands));
+        auto completion = stream->enqueue(std::move(commands), device.get());
         if (!completion) {
             return fail(completion.error());
         }

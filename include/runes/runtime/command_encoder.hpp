@@ -186,7 +186,7 @@ class CommandEncoder {
     [[nodiscard]] bool empty() const noexcept { return _list.commands.empty() && _list.waits.empty(); }
     [[nodiscard]] std::size_t dependency_count() const {
         detail::CommandList list;
-        list.usages = _list.usages;
+        for (const auto &command : _list.commands) list.usages.push_back(detail::command_usages(command));
         detail::build_dependencies(list);
         return list.dependencies.size();
     }

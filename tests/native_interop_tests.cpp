@@ -52,7 +52,7 @@ struct Capture { detail::CommandList list; unsigned enqueues{}; };
 struct CaptureStream final : detail::StreamImpl {
     std::shared_ptr<Capture> capture;
     DeviceId device{};
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override {
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
         capture->list = std::move(list);
         ++capture->enqueues;
         auto completion = std::make_shared<detail::Completion>();
@@ -190,11 +190,10 @@ void acquire_contracts() {
     check(!Access::publish_acquire(encoder, device.id(), bad, waits) && encoder.empty() &&
           encoder.dependency_count() == 0, "failed marker partially recorded acquire");
     auto allocation_failure = marker(device.id()); allocation_failure->fail_usage_allocation = true;
-    bool threw = false;
-    try { (void)Access::publish_acquire(encoder, device.id(), allocation_failure, waits); }
-    catch (const std::bad_alloc&) { threw = true; }
-    check(threw && encoder.empty() && Access::can_acquire(encoder),
-          "host staging exception partially published acquire");
+    CommandEncoder failing;
+    require(Access::publish_acquire(failing, device.id(), allocation_failure, waits));
+    check(!device.submit(std::move(failing)) && impl->capture->enqueues == 0,
+          "resource derivation failure reached the native queue");
     check(!Access::publish_acquire(encoder, device.id(), marker(device.id()), {}), "empty signal set accepted");
     auto foreign = std::make_shared<detail::Completion>(); foreign->device_id = device.id() + 1;
     std::array<std::shared_ptr<detail::Completion>, 1> wrong{foreign};

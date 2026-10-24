@@ -73,8 +73,7 @@ class InterpreterStream final : public detail::StreamImpl {
         }
     }
 
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override {
-        if (auto valid = detail::validate_immutable_writes(list); !valid) return std::unexpected(valid.error());
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
         auto completion = std::make_shared<detail::Completion>();
         completion->device_id = _device;
         completion->dependencies = list.waits;

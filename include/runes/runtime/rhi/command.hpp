@@ -98,8 +98,8 @@ struct CommandList {
 };
 
 [[nodiscard]] std::vector<ResourceUsage> command_usages(const RecordedCommand &command);
-// Backend queue entry points also use this check because direct RHI submissions
-// need not pass through Runtime's ordinary command validation.
+// Consumes authoritative usages prepared by StreamImpl::enqueue, including
+// direct RHI submissions that bypass Runtime's device/capability validation.
 [[nodiscard]] std::expected<void, Error> validate_immutable_writes(const CommandList &list);
 void build_dependencies(CommandList &list);
 [[nodiscard]] std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device,

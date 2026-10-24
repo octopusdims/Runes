@@ -72,7 +72,7 @@ class MockStream final : public detail::StreamImpl {
 
   public:
     MockStream(DeviceId id, std::shared_ptr<Probe> probe) : _device{id}, _probe{probe} {}
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override {
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
         _probe->dependencies = list.dependencies;
         for (const auto &command : list.commands) {
             if (auto extension = std::get_if<std::shared_ptr<detail::ExtensionCommand>>(&command)) {

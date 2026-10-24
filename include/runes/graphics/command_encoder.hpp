@@ -17,7 +17,6 @@ namespace runes::graphics {
 class RenderEncoder {
 private:
     std::vector<detail::DrawCommand> _commands;
-    std::vector<std::vector<runes::detail::ResourceUsage>> _usages;
     RenderTarget *_target{nullptr};
     DepthTarget *_depth{nullptr};
     RenderPassDesc _pass{};
@@ -46,7 +45,7 @@ public:
     [[nodiscard]] std::expected<void, Error> end_pass();
     [[nodiscard]] std::size_t dependency_count() const {
         runes::detail::CommandList list;
-        list.usages = _usages;
+        for (const auto &command : _commands) list.usages.push_back(detail::draw_resource_usages(command));
         runes::detail::build_dependencies(list);
         return list.dependencies.size();
     }

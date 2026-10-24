@@ -17,7 +17,7 @@ class MetalStream final : public detail::StreamImpl {
     MetalStream(DeviceId device_id, id<MTLDevice> device, id<MTLCommandQueue> queue,
                 id<MTLSharedEvent> timeline)
         : _device_id{device_id}, _device{device}, _queue{queue}, _timeline{timeline} {}
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList list) override;
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override;
     std::expected<void, Error> validate_submission() const override;
 };
 

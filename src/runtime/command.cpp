@@ -18,7 +18,6 @@ std::expected<void, Error> CommandEncoder::wait(const Event &event) {
 }
 
 void CommandEncoder::record(detail::RecordedCommand command) {
-    _list.usages.emplace_back(detail::command_usages(command));
     _list.commands.emplace_back(std::move(command));
 }
 

@@ -25,10 +25,7 @@ std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
     return usages;
 }
 
-std::expected<void, Error> BuildCommand::validate(DeviceId device) const {
-    for (const auto &usage : resource_usages())
-        if (!usage.resource || usage.resource->device_id != device)
-            return std::unexpected(error("foreign acceleration build resource", ErrorCode::invalid_binding));
+std::expected<void, Error> BuildCommand::validate(DeviceId) const {
     return {};
 }
 

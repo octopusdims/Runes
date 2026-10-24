@@ -19,9 +19,6 @@ class VulkanDrawCommand final : public runes::detail::ExtensionCommand {
     std::expected<void, Error> validate(DeviceId device) const override {
         if (!_draw.pipeline || _draw.pipeline->device_id != device)
             return std::unexpected(vk::error("foreign raster pipeline", ErrorCode::invalid_binding));
-        for (auto &u : resource_usages())
-            if (!u.resource || u.resource->device_id != device)
-                return std::unexpected(vk::error("foreign raster resource", ErrorCode::invalid_binding));
         return {};
     }
     std::expected<void, Error> encode(const runes::detail::NativeCommandContext &context) const override {

@@ -15,16 +15,10 @@ std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
     return usages;
 }
 
-std::expected<void, Error> BuildCommand::validate(DeviceId device) const {
+std::expected<void, Error> BuildCommand::validate(DeviceId) const {
     if (!target || !target->handle || !scratch || !scratch->handle || !descriptor) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "incomplete Metal acceleration build"});
-    }
-    for (const auto &usage : resource_usages()) {
-        if (!usage.resource || !usage.resource->owner || usage.resource->device_id != device) {
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                         .message = "foreign acceleration build resource"});
-        }
     }
     return {};
 }

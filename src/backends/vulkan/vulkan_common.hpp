@@ -308,7 +308,7 @@ class VulkanStream final : public detail::StreamImpl {
     VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device);
     ~VulkanStream() override;
     std::expected<void, Error> validate_submission() const override;
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList commands) override;
+    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList commands) override;
 };
 
 } // namespace runes::vulkan

@@ -30,6 +30,41 @@ void require(std::expected<void, Error> value) {
     }
 }
 
+void resource_derivation(const Device &device) {
+    struct Marker final : detail::ExtensionCommand {
+        mutable unsigned enumerations{};
+        std::shared_ptr<detail::BufferState> buffer;
+        std::vector<detail::ResourceUsage> resource_usages() const override {
+            ++enumerations;
+            return {{buffer, ir::Access::read}};
+        }
+        std::expected<void, Error> validate(DeviceId) const override { return {}; }
+        std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+    };
+    auto finish = [&](auto &&wait) {
+        const auto status = wait();
+        if (device.implementation()->kind() == detail::BackendKind::interpreter)
+            check(!status && status.error().code == ErrorCode::unsupported,
+                  "interpreter extension rejection changed");
+        else require(status);
+    };
+    auto marker = std::make_shared<Marker>();
+    marker->buffer = device.create_buffer<float>(1).state();
+    CommandEncoder commands;
+    require(commands.append_extension(marker));
+    check(marker->enumerations == 0, "recording derived resource metadata prematurely");
+    const auto submitted = require(device.submit(std::move(commands)));
+    finish([&] { return submitted.wait(); });
+    check(marker->enumerations == 1, "submission enumerated extension resources more than once");
+    detail::CommandList direct;
+    direct.commands.emplace_back(marker);
+    // Caller-provided metadata is deliberately ignored by the RHI entry point.
+    direct.usages.push_back({});
+    const auto direct_work = require(require(device.implementation()->default_stream())->enqueue(std::move(direct)));
+    finish([&] { return direct_work->wait(); });
+    check(marker->enumerations == 2, "direct RHI submission did not derive resources exactly once");
+}
+
 void host_producer_contract(const Device &device) {
     auto stream = require(device.create_stream());
     auto buffer = device.create_uninitialized_buffer<float>(4);
@@ -213,6 +248,7 @@ int main(int argc, char **argv) {
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         host_producer_contract(*device);
+        resource_derivation(*device);
         backend_contract(std::move(*device));
         std::cout << "submission profiling/callback tests passed\n";
         return 0;

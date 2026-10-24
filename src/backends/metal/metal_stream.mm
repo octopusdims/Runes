@@ -43,8 +43,7 @@ std::expected<void, Error> MetalStream::validate_submission() const {
     return {};
 }
 
-std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue(detail::CommandList list) {
-    if (auto valid = detail::validate_immutable_writes(list); !valid) return std::unexpected(valid.error());
+std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue_prepared(detail::CommandList list) {
     if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
     @autoreleasepool {
         auto completion = std::make_shared<MetalCompletion>();

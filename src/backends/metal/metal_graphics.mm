@@ -88,12 +88,6 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "graphics pipeline belongs to a different device"});
         }
-        for (const auto &usage : resource_usages()) {
-            if (!usage.resource || usage.resource->device_id != device) {
-                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "graphics resource belongs to a different device"});
-            }
-        }
         return {};
     }
     std::expected<void, Error> encode(const runes::detail::NativeCommandContext &context) const override {

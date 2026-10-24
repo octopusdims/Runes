@@ -93,7 +93,6 @@ std::expected<void, Error> InteropAccess::publish_acquire(CommandEncoder &encode
     }
     if (auto valid = command->validate(device); !valid) return valid;
     pending.commands.emplace_back(std::move(command));
-    pending.usages.emplace_back(command_usages(pending.commands.front()));
     // No operations below this line can allocate. The ordinary submission path
     // rebuilds usages/dependencies and repeats ExtensionCommand::validate.
     static_assert(std::is_nothrow_move_assignable_v<CommandList>);

@@ -149,9 +149,8 @@ std::expected<void, Error> VulkanStream::validate_submission() const {
     return {};
 }
 
-std::expected<std::shared_ptr<detail::Completion>, Error> VulkanStream::enqueue(detail::CommandList commands) {
+std::expected<std::shared_ptr<detail::Completion>, Error> VulkanStream::enqueue_prepared(detail::CommandList commands) {
     try {
-        if (auto valid = detail::validate_immutable_writes(commands); !valid) return std::unexpected(valid.error());
         if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
         auto work = std::make_shared<NativeSubmission>();
         work->native = _native;

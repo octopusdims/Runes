@@ -215,7 +215,6 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
         .instance_count = instance_count,
         .first_in_pass = _first_in_pass,
     });
-    _usages.push_back(detail::draw_resource_usages(_commands.back()));
     _first_in_pass = false;
     return {};
 }
