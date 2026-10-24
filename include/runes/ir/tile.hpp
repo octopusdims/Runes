@@ -35,13 +35,18 @@ struct NativeMatmul {
 // Proves a complete, row-major FP16 dot (optionally followed by ReLU). Other
 // dataflow, masks, layouts and control flow retain the general blocked lowering.
 [[nodiscard]] std::optional<NativeMatmul> recognize_native_matmul(const Function &, const ir::Function &);
+struct Storage {
+    std::uint32_t registers{};
+    std::uint32_t shared{~0u};
+    bool fp16_exact{};
+};
 struct Value {
     ValueId id{};
     Shape shape;
     ir::Type type;
-    std::uint32_t registers{};
-    std::uint32_t shared{~0u};
-    bool fp16_exact{};
+    // Reshape is a view: register contents and storage facts belong to the
+    // allocation, rather than to the shape through which it is read.
+    std::shared_ptr<Storage> storage;
 };
 
 // Incremental lowering allows language frontends to embed tiles in structured

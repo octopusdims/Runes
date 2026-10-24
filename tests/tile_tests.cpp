@@ -164,6 +164,46 @@ void failed_event_dependency(const Device &device) {
     require(next.upload(data, std::span<const float>{value}));
     require(require(stream.submit(std::move(next))).wait());
 }
+void reshape_storage(const Device &device) {
+    auto function = std::make_shared<ir::Function>();
+    function->blocks.push_back({.id = 0});
+    function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+    Builder b{function};
+    tile::Lowering t{b, 4};
+    const auto mask = t.splat(b.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {});
+    const auto local = t.local(t.arange(0, 4));
+    const auto alias = t.reshape(local, {2, 2});
+    auto store = [&](unsigned offset, tile::ValueId value) {
+        const auto shape = t.value(value).shape;
+        unsigned size = 1;
+        for (const auto extent : shape) size *= extent;
+        t.store(t.reshape(t.arange(offset, offset + size), shape), value, mask,
+                [&](auto i, auto v) { b.buffer_write(0, i, v, {}); }, 0);
+    };
+    store(0, t.reduce(alias, 1, false));
+    t.assign(local, t.splat(u32(b, 10), {4}));
+    store(2, t.reduce(alias, 1, false));
+    store(4, t.binary(ir::BinaryOp::add, alias, t.splat(u32(b, 0), {2, 2})));
+    // Re-entering a collective must read the current allocation on every iteration.
+    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    const auto body = b.create_block();
+    b.append_statement({.kind = ir::StatementKind::for_,
+                        .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
+    b.push_block(body);
+    store(8, t.reduce(alias, 1, false));
+    t.assign(alias, t.splat(u32(b, 7), {2, 2}));
+    b.pop_block();
+    store(10, t.reduce(local, 0, false));
+    auto output = device.create_buffer<std::uint32_t>(11);
+    auto pipeline = require(device.compile(require(RecordedKernel::create(b.recorded_function())),
+                                           {.initial_threadgroup = {4, 1, 1}}));
+    std::array bindings{output.binding()};
+    CommandEncoder commands;
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()) == std::vector<std::uint32_t>{1, 5, 20, 20, 10, 10, 10, 10, 14, 14, 28},
+          "reshape collectives and elementwise reads disagree after storage assignment");
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -174,6 +214,7 @@ int main(int argc, char **argv) {
         }
         dynamic_signature(*device);
         tile_dot(*device);
+        reshape_storage(*device);
         failed_event_dependency(*device);
         std::cout << "recorded signatures, tile lowering and event dependencies passed\n";
     } catch (const std::exception &error) {

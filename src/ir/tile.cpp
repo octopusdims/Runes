@@ -54,7 +54,7 @@ Value Lowering::allocate(Op op, Shape shape, ir::Type type, std::vector<ValueId>
     auto allocation = _builder.add_private(type, (size + _group - 1) / _group, "tile" + std::to_string(id));
     _ir.nodes.push_back({op, shape, type, std::move(inputs), std::move(detail), _location, id});
     _ir.nodes.back().block = _builder.current_block();
-    Value value{id, std::move(shape), type, allocation};
+    Value value{id, std::move(shape), type, std::make_shared<Storage>(Storage{allocation})};
     _values.push_back(value);
     return value;
 }
@@ -66,18 +66,22 @@ void Lowering::compute(const Value &value, const std::function<ir::NodeId(ir::No
         auto condition = _builder.binary(ir::BinaryOp::less, flat, u32(size), ir::type_of<bool>(), _location);
         _builder.append_statement({.kind = ir::StatementKind::if_, .operands = {condition}, .body = block, .location = _location});
         _builder.push_block(block);
-        _builder.private_write(value.registers, u32(slot), expression(flat, slot), _location);
+        _builder.private_write(value.storage->registers, u32(slot), expression(flat, slot), _location);
         _builder.pop_block();
     }
 }
 void Lowering::share(ValueId id) {
-    if (_values.at(id).shared != ~0u) return;
     const auto size = count(_values[id].shape);
-    auto shared = _builder.add_shared(_values[id].type, size, "tile_shared" + std::to_string(id));
-    _values[id].shared = shared;
     auto value = _values[id];
+    if (value.storage->shared == ~0u)
+        value.storage->shared = _builder.add_shared(value.type, size, "tile_shared" + std::to_string(id));
+    else
+        _builder.barrier(_location); // Finish earlier readers before reusing transfer scratch.
+    const auto shared = value.storage->shared;
+    // Refill at the use site. A collective can run repeatedly inside a loop,
+    // after writes through any reshape view of the same registers.
     compute(value, [&](auto flat, auto slot) {
-        auto scalar = _builder.private_read(value.registers, u32(slot), value.type, _location);
+        auto scalar = _builder.private_read(value.storage->registers, u32(slot), value.type, _location);
         _builder.shared_write(shared, flat, scalar, _location);
         return scalar;
     });
@@ -103,8 +107,8 @@ ir::NodeId Lowering::mapped_index(ir::NodeId flat, const Shape &source, const Sh
 }
 ir::NodeId Lowering::read(ValueId id, ir::NodeId flat, std::uint32_t slot, const Shape &shape) {
     const auto &value = _values.at(id);
-    if (value.shape == shape) return _builder.private_read(value.registers, u32(slot), value.type, _location);
-    return _builder.shared_read(value.shared, mapped_index(flat, value.shape, shape), value.type, _location);
+    if (value.shape == shape) return _builder.private_read(value.storage->registers, u32(slot), value.type, _location);
+    return _builder.shared_read(value.storage->shared, mapped_index(flat, value.shape, shape), value.type, _location);
 }
 ValueId Lowering::splat(ir::NodeId scalar, Shape shape) {
     auto value = allocate(Op::splat, std::move(shape), _builder.function().node(scalar).type, {}, "scalar=" + std::to_string(scalar));
@@ -153,7 +157,7 @@ ValueId Lowering::intrinsic(ir::IntrinsicOp op, ValueId input) {
 ValueId Lowering::cast(ValueId input, ir::Type type) {
     const auto source = _values.at(input);
     auto value = allocate(Op::cast, source.shape, type, {input});
-    _values[value.id].fp16_exact = source.fp16_exact && type == source.type;
+    _values[value.id].storage->fp16_exact = source.storage->fp16_exact && type == source.type;
     compute(value, [&](auto flat, auto slot) { return _builder.cast(read(input, flat, slot, source.shape), type, _location); });
     return value.id;
 }
@@ -191,12 +195,12 @@ ValueId Lowering::transpose(ValueId input) {
     if (source.shape.size() != 2) throw dsl::detail::BuildFailure{Error{.message = "tile transpose requires two dimensions"}};
     share(input);
     auto value = allocate(Op::transpose, {source.shape[1], source.shape[0]}, source.type, {input});
-    _values[value.id].fp16_exact = source.fp16_exact;
+    _values[value.id].storage->fp16_exact = source.storage->fp16_exact;
     compute(value, [&](auto flat, auto) {
         auto row = _builder.binary(ir::BinaryOp::divide, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
         auto col = _builder.binary(ir::BinaryOp::modulo, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
         auto offset = _builder.binary(ir::BinaryOp::add, _builder.binary(ir::BinaryOp::multiply, col, u32(source.shape[1]), ir::type_of<std::uint32_t>(), _location), row, ir::type_of<std::uint32_t>(), _location);
-        return _builder.shared_read(_values[input].shared, offset, source.type, _location);
+        return _builder.shared_read(_values[input].storage->shared, offset, source.type, _location);
     });
     return value.id;
 }
@@ -221,7 +225,7 @@ ValueId Lowering::reduce(ValueId input, unsigned axis, bool maximum) {
             auto row = axis == 0 ? loop : flat, col = axis == 0 ? flat : loop;
             offset = _builder.binary(ir::BinaryOp::add, _builder.binary(ir::BinaryOp::multiply, row, u32(source.shape[1]), ir::type_of<std::uint32_t>(), _location), col, ir::type_of<std::uint32_t>(), _location);
         }
-        auto element = _builder.shared_read(_values[input].shared, offset, source.type, _location);
+        auto element = _builder.shared_read(_values[input].storage->shared, offset, source.type, _location);
         if (!maximum) _builder.assign(accumulator, _builder.binary(ir::BinaryOp::add, accumulator, element, source.type, _location), _location);
         else {
             auto branch = _builder.create_block();
@@ -248,8 +252,8 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
     auto fallback = _builder.create_block();
     auto &function = _builder.function();
     auto index = static_cast<std::uint32_t>(function.tile_dots.size());
-    function.tile_dots.push_back({_values[a].shared, _values[b].shared, value.registers,
-        lhs.shape[0], rhs.shape[1], lhs.shape[1], _group, lhs.fp16_exact && rhs.fp16_exact});
+    function.tile_dots.push_back({_values[a].storage->shared, _values[b].storage->shared, value.storage->registers,
+        lhs.shape[0], rhs.shape[1], lhs.shape[1], _group, lhs.storage->fp16_exact && rhs.storage->fp16_exact});
     _builder.append_statement({.kind=ir::StatementKind::tile_dot, .body=fallback, .index=index, .location=_location});
     _builder.push_block(fallback);
     compute(value, [&](auto flat, auto) {
@@ -263,8 +267,8 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
         _builder.push_block(block);
         auto ai = _builder.binary(ir::BinaryOp::add, _builder.binary(ir::BinaryOp::multiply, row, u32(lhs.shape[1]), ir::type_of<std::uint32_t>(), _location), k, ir::type_of<std::uint32_t>(), _location);
         auto bi = _builder.binary(ir::BinaryOp::add, _builder.binary(ir::BinaryOp::multiply, k, u32(rhs.shape[1]), ir::type_of<std::uint32_t>(), _location), col, ir::type_of<std::uint32_t>(), _location);
-        auto av = _builder.shared_read(_values[a].shared, ai, ir::type_of<float>(), _location);
-        auto bv = _builder.shared_read(_values[b].shared, bi, ir::type_of<float>(), _location);
+        auto av = _builder.shared_read(_values[a].storage->shared, ai, ir::type_of<float>(), _location);
+        auto bv = _builder.shared_read(_values[b].storage->shared, bi, ir::type_of<float>(), _location);
         auto product = _builder.binary(ir::BinaryOp::multiply, av, bv, ir::type_of<float>(), _location);
         _builder.assign(accumulator, _builder.binary(ir::BinaryOp::add, accumulator, product, ir::type_of<float>(), _location), _location);
         _builder.pop_block();
@@ -277,15 +281,14 @@ ValueId Lowering::local(ValueId source) {
     auto input = _values.at(source);
     auto value = allocate(Op::local, input.shape, input.type, {source});
     assign(value.id, source);
-    _values[value.id].fp16_exact = input.fp16_exact;
+    _values[value.id].storage->fp16_exact = input.storage->fp16_exact;
     return value.id;
 }
 void Lowering::assign(ValueId destination, ValueId source) {
     auto output = _values.at(destination), input = _values.at(source);
     if (output.shape != input.shape || output.type != input.type) throw dsl::detail::BuildFailure{Error{.message = "tile assignment changes type or shape"}};
     compute(output, [&](auto flat, auto slot) { return read(source, flat, slot, output.shape); });
-    _values[destination].shared = ~0u;
-    _values[destination].fp16_exact = output.fp16_exact && input.fp16_exact;
+    _values[destination].storage->fp16_exact = output.storage->fp16_exact && input.storage->fp16_exact;
     _ir.nodes.push_back({Op::assign, output.shape, output.type, {destination, source}, {}, _location});
     _ir.nodes.back().block = _builder.current_block();
 }
@@ -298,7 +301,7 @@ ValueId Lowering::load(ValueId offsets, ValueId mask, ir::NodeId other, ir::Type
     _ir.nodes.back().parameter = parameter;
     _ir.nodes.back().fp16_storage = fp16_storage;
     const auto &fill = _builder.function().node(other);
-    _values[value.id].fp16_exact = fp16_storage && fill.kind == ir::NodeKind::constant &&
+    _values[value.id].storage->fp16_exact = fp16_storage && fill.kind == ir::NodeKind::constant &&
         (fill.immediate[0] & 0x7fffffff) == 0;
     compute(value, [&](auto flat, auto slot) {
         auto result = _builder.local(type, other, _location);
