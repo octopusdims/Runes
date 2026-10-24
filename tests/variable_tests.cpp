@@ -48,6 +48,11 @@ static_assert(!ShiftAssignable<Var<int> &, int>);
 static_assert(std::same_as<decltype(std::declval<Var<float> &>() += 1.f), Var<float> &>);
 static_assert(std::same_as<decltype(std::declval<Var<float>>() += 1.f), Var<float>>);
 static_assert(requires(Var<State> &state) { state.history[0] += 1.f; });
+template <typename T, typename V>
+concept PrivateWritable = requires(PrivateArray<T> &array, V &&value) { array.write(0u, value); };
+static_assert(PrivateWritable<State, Var<State> &>);
+static_assert(!PrivateWritable<State, Var<Pair> &>);
+static_assert(!PrivateWritable<float, Value<unsigned>>);
 
 namespace {
 void check(bool valid, const char *message) {
@@ -102,7 +107,11 @@ void compound_assignment(Device &device) {
         history -= 2.f; // The returned array-element handle outlives the expression.
         state.history[1] += state.history[0] * 2.f;
         state.pair.x += advance(state.pair.x);
-        output.write(index * 5u, make_float4(state.pair.x, state.pair.y, state.history[0], state.history[1]));
+        PrivateArray<State> copies{1u};
+        copies.write(0u, state);
+        state.pair.x = 0.f;
+        const auto saved = copies.read(0u);
+        output.write(index * 5u, make_float4(saved.pair.x, saved.pair.y, saved.history[0], saved.history[1]));
 
         Var<unsigned> bits{5u};
         bits += 3u;

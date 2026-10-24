@@ -38,8 +38,10 @@ The layout never depends on `offsetof`, RTTI, a device, or uninitialized host
 bytes. Registration generates reusable named member views, so the DSL can use
 the same field list without renderer-specific adapters.
 
-`Value<T>` exposes immutable named fields. `Var<T>` exposes named state fields
-and uses explicit `load()`/`store()` operations. Default initialization honors
+`Value<T>` exposes immutable named fields. `Var<T>` exposes named state fields,
+assignment and expression reads; explicit `load()`/`store()` remain available.
+Primitive fields also support compound updates such as `state.mass *= 2.0f`.
+Default initialization honors
 the C++ defaults; whole initialization accepts a host `T` or a leading sequence
 of DSL values in registration order. Omitted record members retain their C++
 defaults, including nested records and fixed arrays. Fixed-array elements can
@@ -50,9 +52,9 @@ runes::Var<example::Particle> state;
 const runes::Value<example::Particle> placed{runes::Float3{runes::float3{1, 2, 3}}};
 // placed.mass == 1, placed.active == true, and placed.weights are zero.
 const auto saved = state.load();
-state.mass.store(saved.mass * 2.0f);
-state.weights[1].store(0.5f);
-state.store(saved); // restores a complete immutable snapshot
+state.mass *= 2.0f;
+state.weights[1] = 0.5f;
+state = saved; // restores a complete immutable snapshot
 ```
 
 If a member name overlaps a handle operation or type alias (`node`, `builder`,
@@ -64,7 +66,9 @@ ordinary registered member and checks the same recording lifetime as dot access.
 same types. Mutable Callable arguments are explicit `Var<T>&` parameters,
 including named fields of other variables. Whole assignment reads all source
 fields before writing any target field, including overlapping references.
-Copies of Values and moves of Vars record no instructions; fields retain their
+Copying Values and move-constructing Vars record no instructions. Var assignment,
+including move assignment, writes the device value and keeps both positions;
+ordinary shader algorithms do not need `std::move(Var)`. Fields retain their
 recording context and cannot outlive or cross that context.
 
 Anonymous `Struct<T...>` is a `Value<std::tuple<T...>>`; `get<I>()` selects a
@@ -74,7 +78,7 @@ Neither tuples nor ray values have a separate Callable encoding.
 
 Migration from the former local-record API uses `RUNES_STRUCT` in place of
 `RUNES_RECORD` and `<runes/struct.hpp>` in place of `<runes/dsl/record.hpp>`.
-Use `destination.store(source.load())` for a whole copy from mutable state.
+Use `destination = source` for a whole copy from mutable state.
 A DSL field list may omit trailing record members; `Value<T>{first}` and
 `Var<T>{first}` retain their C++ defaults. RayData and
 HitData now live in `runes::raytracing` and require no Runtime dependency.
@@ -118,6 +122,8 @@ location; `load()` produces an immutable snapshot. Storage views retain their
 recording context and cannot be reused after recording ends. Private arrays
 are zero-initialized device storage; use `store(T{})` when host member defaults
 are desired.
+Buffer and private-array writes accept matching `Value<T>` or `Var<T>` records;
+writing a variable snapshots its fields before subsequent mutations.
 
 Storage array fields use checked host indices, just like `Value<T>` and `Var<T>`
 array fields. The record index (`records[index]` or `scratch[index]`) may be a

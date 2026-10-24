@@ -64,7 +64,7 @@ template <DataType T> class PrivateArray {
     }
 
     template <detail::ResourceIndexArgument I, typename V>
-        requires(detail::is_value_v<V> || std::convertible_to<V, T>)
+        requires(detail::field_initializable<T, V>())
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         at(std::forward<I>(index), where).store(std::forward<V>(value), where);
     }
