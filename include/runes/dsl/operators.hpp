@@ -94,6 +94,43 @@ template <typename L, typename R>
     return detail::arithmetic(ir::BinaryOp::shift_right, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
+namespace detail {
+template <typename L, typename R>
+concept CompoundOperands = is_var_v<L> && !std::is_const_v<std::remove_reference_t<L>> && BinaryOperands<L, R> &&
+                           field_initializable<dsl_value_type_t<L>, R>();
+
+template <typename L>
+concept IntegerVariable =
+    std::same_as<dsl_value_type_t<L>, std::int32_t> || std::same_as<dsl_value_type_t<L>, std::uint32_t>;
+} // namespace detail
+
+// Reuse ordinary operators and value assignment: read both operands before
+// writing the position. Forwarding the left handle also admits array elements.
+#define RUNES_DETAIL_COMPOUND_ASSIGN(Assignment, Operation, ...)                                                       \
+    template <typename L, typename R>                                                                                  \
+        requires detail::CompoundOperands<L, R> && (__VA_ARGS__)                                                       \
+    decltype(auto) operator Assignment(L &&lhs, R &&rhs) {                                                             \
+        lhs = lhs Operation std::forward<R>(rhs);                                                                      \
+        if constexpr (std::is_lvalue_reference_v<L>)                                                                   \
+            return static_cast<std::remove_reference_t<L> &>(lhs);                                                     \
+        else                                                                                                           \
+            return std::remove_reference_t<L>{std::move(lhs)};                                                         \
+    }
+
+RUNES_DETAIL_COMPOUND_ASSIGN(+=, +, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(-=, -, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(*=, *, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(/=, /,
+                             !ir::type_of<detail::dsl_value_type_t<L>>().is_bool() &&
+                                 !is_float_matrix_v<detail::dsl_value_type_t<L>>)
+RUNES_DETAIL_COMPOUND_ASSIGN(%=, %, detail::IntegerVariable<L>)
+RUNES_DETAIL_COMPOUND_ASSIGN(&=, &, detail::IntegerVariable<L> || std::same_as<detail::dsl_value_type_t<L>, bool>)
+RUNES_DETAIL_COMPOUND_ASSIGN(|=, |, detail::IntegerVariable<L> || std::same_as<detail::dsl_value_type_t<L>, bool>)
+RUNES_DETAIL_COMPOUND_ASSIGN(^=, ^, detail::IntegerVariable<L>)
+RUNES_DETAIL_COMPOUND_ASSIGN(<<=, <<, std::same_as<detail::dsl_value_type_t<L>, std::uint32_t>)
+RUNES_DETAIL_COMPOUND_ASSIGN(>>=, >>, std::same_as<detail::dsl_value_type_t<L>, std::uint32_t>)
+#undef RUNES_DETAIL_COMPOUND_ASSIGN
+
 [[nodiscard]] inline Value<bool> logical_and(const Value<bool> &lhs, const Value<bool> &rhs) {
     return detail::arithmetic(ir::BinaryOp::logical_and, lhs, rhs);
 }

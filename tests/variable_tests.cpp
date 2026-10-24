@@ -5,6 +5,7 @@
 #include <bit>
 #include <iostream>
 #include <optional>
+#include <limits>
 
 using namespace runes;
 using namespace runes::dsl;
@@ -29,6 +30,25 @@ static_assert(!std::is_assignable_v<Var<float> &, Var<unsigned> &>);
 static_assert(std::is_convertible_v<const Var<Pair> &, Value<Pair>>);
 static_assert(!std::is_convertible_v<Var<bool>, bool>);
 
+template <typename L, typename R>
+concept AddAssignable = requires(L &&lhs, R &&rhs) { lhs += rhs; };
+template <typename L, typename R>
+concept DivideAssignable = requires(L &&lhs, R &&rhs) { lhs /= rhs; };
+template <typename L, typename R>
+concept ShiftAssignable = requires(L &&lhs, R &&rhs) { lhs <<= rhs; };
+static_assert(AddAssignable<Var<float> &, float>);
+static_assert(AddAssignable<Var<float3> &, Value<float3>>);
+static_assert(!AddAssignable<Value<float> &, float>);
+static_assert(!AddAssignable<const Var<float> &, float>);
+static_assert(!AddAssignable<Var<bool> &, bool>);
+static_assert(!AddAssignable<Var<Pair> &, Pair>);
+static_assert(!AddAssignable<Var<float> &, Var<unsigned> &>);
+static_assert(!DivideAssignable<Var<float2x2> &, float2x2>);
+static_assert(!ShiftAssignable<Var<int> &, int>);
+static_assert(std::same_as<decltype(std::declval<Var<float> &>() += 1.f), Var<float> &>);
+static_assert(std::same_as<decltype(std::declval<Var<float>>() += 1.f), Var<float>>);
+static_assert(requires(Var<State> &state) { state.history[0] += 1.f; });
+
 namespace {
 void check(bool valid, const char *message) {
     if (!valid) throw std::runtime_error(message);
@@ -47,11 +67,13 @@ void lifetime() {
         check(!owner.build_error(), "owner failed recording");
         Kernel1D foreign_read = [&] { const Value snapshot{*escaped}; };
         Kernel1D foreign_write = [&] { escaped->pair.x = 7.f; };
+        Kernel1D foreign_update = [&] { escaped->pair.x += 7.f; };
         Kernel1D foreign_copy = [&] {
             Var<State> local;
             local = *escaped;
         };
-        check(foreign_read.build_error() && foreign_write.build_error() && foreign_copy.build_error(),
+        check(foreign_read.build_error() && foreign_write.build_error() && foreign_update.build_error() &&
+                  foreign_copy.build_error(),
               "natural syntax bypassed foreign recording-context checks");
     }
     Kernel1D expired = [&] { (void)def(escaped->pair); };
@@ -62,6 +84,132 @@ void lifetime() {
         source = Pair{};
     };
     check(moved.build_error().has_value(), "assignment revived a moved-from position");
+}
+
+void compound_assignment(Device &device) {
+    Callable<float(float &)> advance = [](Var<float> &value) -> Float {
+        value += 1.f;
+        return value;
+    };
+    Kernel1D kernel = [advance](BufferRead<float> input, BufferWrite<float4> output) {
+        const UInt index = dispatch_id().x;
+        Var<State> state{Value<Pair>{input.read(index), 3.f}};
+        const Value before{state};
+        auto &same_position = (state.pair.x += state.pair.y);
+        same_position *= 2.f;
+        state.pair.y *= state.pair.y;
+        auto history = (state.history[0] += 7.f);
+        history -= 2.f; // The returned array-element handle outlives the expression.
+        state.history[1] += state.history[0] * 2.f;
+        state.pair.x += advance(state.pair.x);
+        output.write(index * 5u, make_float4(state.pair.x, state.pair.y, state.history[0], state.history[1]));
+
+        Var<unsigned> bits{5u};
+        bits += 3u;
+        bits -= 1u;
+        bits *= 3u;
+        bits /= 2u;
+        bits %= 7u;
+        bits &= 6u;
+        bits |= 8u;
+        bits ^= 3u;
+        bits <<= 33u;
+        bits >>= 1u;
+        Var<int> signed_value{-10};
+        signed_value /= 3;
+        signed_value %= 2;
+        signed_value *= -2;
+        Var<bool> flag{true};
+        flag &= false;
+        flag |= true;
+        output.write(index * 5u + 1u,
+                     make_float4(cast<float>(bits), cast<float>(signed_value), cast<float>(flag), before.pair.x));
+
+        Var<float3> vector{float3{1.f, 2.f, 4.f}};
+        vector += float3{2.f, 3.f, 4.f};
+        vector *= vector;
+        vector /= float3{3.f, 5.f, 8.f};
+        vector -= float3{1.f, 2.f, 4.f};
+        Var<unsigned> visits{0u};
+        while_([&] { return state.count > 0u; },
+               [&] {
+                   state.count -= 1u;
+                   visits += 2u;
+               });
+        output.write(index * 5u + 2u,
+                     make_float4(extract<0>(vector), extract<1>(vector), extract<2>(vector), cast<float>(visits)));
+        Var<float2x2> matrix{matrix_from_rows<2>({1.f, 2.f, 3.f, 4.f})};
+        matrix += identity_matrix<2>();
+        matrix *= identity_matrix<2>();
+        matrix -= identity_matrix<2>();
+        output.write(index * 5u + 3u, make_float4(extract<0>(extract<0>(matrix)), extract<1>(extract<0>(matrix)),
+                                                  extract<0>(extract<1>(matrix)), extract<1>(extract<1>(matrix))));
+        output.write(index * 5u + 4u,
+                     make_float4(before.pair.x, before.pair.y, cast<float>(before.count), cast<float>(state.count)));
+    };
+    if (kernel.build_error()) throw std::runtime_error(kernel.build_error()->describe());
+    require(codegen::compile_msl(kernel.ir_function()));
+    const std::array values{2.f, -3.f, .5f};
+    auto input = require(device.create_buffer<float>(values));
+    for (bool optimize : {false, true}) {
+        auto output = device.create_buffer<float4>(values.size() * 5u);
+        const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(input, output), unsigned(values.size()), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned i = 0; i < values.size(); ++i) {
+            check(actual[i * 5u] == float4{4.f * (values[i] + 3.f) + 2.f, 9.f, 5.f, 10.f},
+                  "compound field update lost aliasing, position identity or call side effects");
+            if (actual[i * 5u + 1u] != float4{9.f, 2.f, 1.f, values[i]}) {
+                const auto &row = actual[i * 5u + 1u];
+                throw std::runtime_error("compound integer/bool update changed, optimize=" + std::to_string(optimize) +
+                                         " row=" + std::to_string(i) + " values=" + std::to_string(row[0]) + "," +
+                                         std::to_string(row[1]) + "," + std::to_string(row[2]) + "," +
+                                         std::to_string(row[3]));
+            }
+            check(actual[i * 5u + 2u] == float4{2.f, 3.f, 4.f, 6.f}, "compound vector or loop update changed");
+            check(actual[i * 5u + 3u] == float4{1.f, 3.f, 2.f, 4.f}, "compound matrix update changed");
+            check(actual[i * 5u + 4u] == float4{values[i], 3.f, 3.f, 0.f}, "compound update changed a snapshot");
+        }
+    }
+}
+
+void signed_remainder(Device &device) {
+    const std::array input{int2{-10, 3},
+                           int2{10, -3},
+                           int2{-10, -3},
+                           int2{10, 3},
+                           int2{-3, 2},
+                           int2{3, -2},
+                           int2{std::numeric_limits<int>::min(), 3},
+                           int2{std::numeric_limits<int>::min(), -3},
+                           int2{3, std::numeric_limits<int>::min()},
+                           int2{-3, std::numeric_limits<int>::min()},
+                           int2{std::numeric_limits<int>::min(), std::numeric_limits<int>::min()}};
+    Kernel1D kernel = [](BufferRead<int2> pairs, BufferWrite<int2> output) {
+        const auto index = dispatch_id().x;
+        const auto pair = pairs.read(index);
+        const auto left = extract<0>(pair), right = extract<1>(pair);
+        Var<int> remainder = left;
+        remainder %= right;
+        output.write(index, runes::dsl::detail::make_vector<int, 2>(left % right, remainder));
+    };
+    if (kernel.build_error()) throw std::runtime_error(kernel.build_error()->describe());
+    require(codegen::compile_msl(kernel.ir_function()));
+    auto pairs = require(device.create_buffer<int2>(input));
+    for (bool optimize : {false, true}) {
+        auto output = device.create_buffer<int2>(input.size());
+        const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(pairs, output), unsigned(input.size()), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned i = 0; i < input.size(); ++i) {
+            const int expected = input[i][0] % input[i][1];
+            check(actual[i] == int2{expected, expected}, "signed remainder differs from truncating integer division");
+        }
+    }
 }
 void records(Device &device) {
     Callable<Pair(Pair, Pair &)> advance = [](Value<Pair> before, Var<Pair> &state) -> Value<Pair> {
@@ -173,6 +321,8 @@ int main(int argc, char **argv) {
         auto device = require(std::move(result));
         records(device);
         expressions(device);
+        compound_assignment(device);
+        signed_remainder(device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

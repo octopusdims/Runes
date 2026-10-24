@@ -156,6 +156,17 @@ checks as `load()` and `store(value)`, which remain available when explicit
 snapshot timing helps. Whole assignment reads every source field before writing
 any destination field, including self-assignment and aliased fields.
 
+Primitive variables and their named or fixed-array fields support compound
+assignment: `+=`, `-=`, `*=`, `/=`, integer `%=` and bitwise updates. They use
+the same operand types as the corresponding binary operation; shifts require
+`uint32_t`, and matrices support addition, subtraction and multiplication.
+`position += expression` evaluates the right-hand expression before reading and
+updating the destination, including when that expression calls a mutable Callable.
+Compound assignment returns the same mutable position and preserves older value
+snapshots. Boolean variables support `&=` and `|=`, but no arithmetic updates.
+For a temporary array-element handle the result retains its own handle to that
+position, so it can safely be saved with `auto` for subsequent updates.
+
 A `Value<T>` can be initialized from a `Var<T>`; record initializers, arithmetic,
 math functions, resource arguments and by-value Callable arguments also accept
 variables. Mutable Callable parameters still require explicit `Var<T>&` lvalues.
@@ -170,17 +181,17 @@ read/write and makes the source unusable. Move **assignment**, like all Var
 assignment, copies the device value and leaves both handles bound to their
 original positions. A default Var starts at zero (or registered member defaults)
 on each executed declaration.
+Keep handle transfers at ownership boundaries: ordinary shader algorithms use
+value snapshots and assignment, without `std::move(variable)`.
 
 ```cpp
 Var value = 1u;
 const Value before{value};         // Immutable snapshot, initially 1.
 Var copied{before};               // Independent mutable position.
-value = value + 2u;
+value += 2u;
 const auto expression = value * 3u;
 if_(value > 2u, [&] { copied = value; });
 // before remains 1; copied becomes 3; expression remains 9.
-auto owner = std::move(value);    // Construction transfers the handle.
-copied = std::move(owner);        // Assignment writes copied; owner stays valid.
 ```
 
 Arithmetic requires matching DSL operand types. Host literals are converted to

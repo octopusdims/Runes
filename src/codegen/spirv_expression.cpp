@@ -176,7 +176,13 @@ std::string Generator::binary(ir::BinaryOp op, T a, T b, T out, std::string x, s
         instruction = fp ? "OpFDiv" : signed_ ? "OpSDiv" : "OpUDiv";
         break;
     case B::modulo:
-        instruction = signed_ ? "OpSRem" : "OpUMod";
+        if (signed_) {
+            // Vulkan does not define negative OpSRem operands without maintenance8.
+            // Truncating division retains the C++ remainder sign on every device.
+            const auto quotient = value("OpSDiv", out, x + ' ' + y);
+            return value("OpISub", out, x + ' ' + value("OpIMul", out, quotient + ' ' + y));
+        }
+        instruction = "OpUMod";
         break;
     case B::equal:
         instruction = fp ? "OpFOrdEqual" : a.is_bool() ? "OpLogicalEqual" : "OpIEqual";
