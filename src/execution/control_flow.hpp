@@ -7,13 +7,12 @@ namespace runes::interpreter::internal {
 
 enum class Signal : std::uint8_t { none, break_, continue_, return_ };
 
-// Only kernels with nested barriers use these frames. A loop frame captures
-// its for-loop bounds once and survives any number of workgroup rendezvous.
+// Only kernels with nested barriers use these frames. Loop state survives
+// workgroup rendezvous; for-loop values live in the ordinary local storage.
 struct ContinuationFrame {
     ir::BlockId block{ir::invalid_block};
     std::size_t next{};
     const ir::Statement *loop{};
-    std::uint32_t counter{}, end{}, step{};
     bool entered{};
 };
 struct LaneContinuation {

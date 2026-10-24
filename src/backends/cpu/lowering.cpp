@@ -60,8 +60,6 @@ struct Lowering {
     std::vector<std::vector<std::optional<std::uint32_t>>> frozen_words;
     std::string entry_prefix;
     std::size_t iteration_word{}, continuation_word{};
-    std::unordered_map<const ir::Statement *, std::size_t> loop_offsets;
-    std::unordered_map<const ir::Statement *, std::array<llvm::Value *, 3>> loop_storage;
     llvm::Value *continuation{};
     llvm::SwitchInst *resume_switch{};
     unsigned next_continuation{1};
@@ -139,15 +137,7 @@ struct Lowering {
                 local_words += storage_words(node);
             }
         if (persistent) iteration_word = local_words++; // per-lane loop budget survives barriers
-        if (resumable) {
-            continuation_word = local_words++;
-            for (const auto &block : source.blocks)
-                for (const auto &statement : block.statements)
-                    if (statement.kind == ir::StatementKind::for_) {
-                        loop_offsets.emplace(&statement, local_words);
-                        local_words += 3; // counter and captured end/step
-                    }
-        }
+        if (resumable) continuation_word = local_words++;
         for (const auto &allocation : source.private_allocations) {
             private_offsets.push_back(private_words);
             private_words += allocation.count * allocation.element_type.scalar_count();
@@ -787,14 +777,7 @@ struct Lowering {
             auto *live = entry_alloca(scalar(Kind::bool_));
             auto *running = entry_alloca(scalar(Kind::bool_));
             b.CreateStore(parent, live);
-            llvm::Value *counter{}, *last{}, *step{};
-            if (s.kind == S::for_) {
-                auto *first = expression(s.operands[1])[0];
-                last = expression(s.operands[2])[0];
-                step = expression(s.operands[3])[0];
-                counter = entry_alloca(scalar(Kind::u32));
-                b.CreateStore(first, counter);
-            }
+            if (s.kind == S::for_) assign(s.operands[0], expression(s.operands[1]));
             auto *head = llvm::BasicBlock::Create(context, "simd.loop.test", function);
             auto *body = llvm::BasicBlock::Create(context, "simd.loop.body", function);
             auto *end = llvm::BasicBlock::Create(context, "simd.loop.end", function);
@@ -805,8 +788,9 @@ struct Lowering {
                 b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), live), b.CreateLoad(scalar(Kind::bool_), alive_mask)),
                 active_mask);
             llvm::Value *condition = mask();
-            if (counter)
-                condition = b.CreateSelect(condition, b.CreateICmpULT(b.CreateLoad(scalar(Kind::u32), counter), last),
+            if (s.kind == S::for_)
+                condition = b.CreateSelect(condition,
+                                           b.CreateICmpULT(expression(s.operands[0])[0], expression(s.operands[2])[0]),
                                            llvm::Constant::getNullValue(scalar(Kind::bool_)));
             else if (s.kind == S::while_)
                 condition = b.CreateSelect(condition, expression(s.operands[0])[0],
@@ -820,11 +804,14 @@ struct Lowering {
                 b.CreateAdd(b.CreateLoad(scalar(Kind::u32), iterations), b.CreateZExt(mask(), scalar(Kind::u32)));
             b.CreateStore(ticks, iterations);
             guard(b.CreateICmpULE(ticks, integer(1000000)), 3);
-            if (counter) assign(s.operands[0], {b.CreateLoad(scalar(Kind::u32), counter)}, false);
             vector_loops.push_back({live, running});
             block(s.body);
             vector_loops.pop_back();
-            if (counter) b.CreateStore(b.CreateAdd(b.CreateLoad(scalar(Kind::u32), counter), step), counter);
+            memo.clear();
+            b.CreateStore(b.CreateAnd(b.CreateLoad(scalar(Kind::bool_), live),
+                                     b.CreateLoad(scalar(Kind::bool_), alive_mask)), active_mask);
+            if (s.kind == S::for_)
+                assign(s.operands[0], {b.CreateAdd(expression(s.operands[0])[0], expression(s.operands[3])[0])});
             b.CreateBr(head);
             b.SetInsertPoint(end);
             restore_mask(parent);
@@ -939,20 +926,7 @@ struct Lowering {
         case S::while_:
         case S::loop:
         case S::for_: {
-            llvm::Value *first{}, *last{}, *step{};
-            std::array<llvm::Value *, 3> storage{};
-            if (s.kind == S::for_) {
-                first = expression(s.operands[1])[0];
-                last = expression(s.operands[2])[0];
-                step = expression(s.operands[3])[0];
-                if (resumable) {
-                    storage = loop_storage.at(&s);
-                    b.CreateStore(first, storage[0]);
-                    b.CreateStore(last, storage[1]);
-                    b.CreateStore(step, storage[2]);
-                }
-            }
-            auto *predecessor = b.GetInsertBlock();
+            if (s.kind == S::for_) assign(s.operands[0], expression(s.operands[1]));
             auto *head = llvm::BasicBlock::Create(context, "loop.test", function);
             auto *body = llvm::BasicBlock::Create(context, "loop.body", function);
             auto *next = llvm::BasicBlock::Create(context, "loop.next", function);
@@ -960,37 +934,22 @@ struct Lowering {
             b.CreateBr(head);
             b.SetInsertPoint(head);
             memo.clear();
-            llvm::PHINode *counter{};
             llvm::Value *condition = b.getTrue();
-            if (s.kind == S::for_) {
-                if (resumable)
-                    condition = b.CreateICmpULT(b.CreateLoad(b.getInt32Ty(), storage[0]),
-                                                b.CreateLoad(b.getInt32Ty(), storage[1]));
-                else {
-                    counter = b.CreatePHI(b.getInt32Ty(), 2);
-                    counter->addIncoming(first, predecessor);
-                    condition = b.CreateICmpULT(counter, last);
-                }
-            } else if (s.kind == S::while_)
+            if (s.kind == S::for_)
+                condition = b.CreateICmpULT(expression(s.operands[0])[0], expression(s.operands[2])[0]);
+            else if (s.kind == S::while_)
                 condition = expression(s.operands[0])[0];
             b.CreateCondBr(condition, body, end);
             b.SetInsertPoint(body);
             tick();
-            if (counter)
-                assign(s.operands[0], {counter});
-            else if (s.kind == S::for_)
-                assign(s.operands[0], {b.CreateLoad(b.getInt32Ty(), storage[0])});
             loops.emplace_back(end, next);
             block(s.body);
             loops.pop_back();
             if (!b.GetInsertBlock()->getTerminator()) b.CreateBr(next);
             b.SetInsertPoint(next);
-            if (counter)
-                counter->addIncoming(b.CreateAdd(counter, step), next);
-            else if (s.kind == S::for_)
-                b.CreateStore(
-                    b.CreateAdd(b.CreateLoad(b.getInt32Ty(), storage[0]), b.CreateLoad(b.getInt32Ty(), storage[2])),
-                    storage[0]);
+            memo.clear();
+            if (s.kind == S::for_)
+                assign(s.operands[0], {b.CreateAdd(expression(s.operands[0])[0], expression(s.operands[3])[0])});
             b.CreateBr(head);
             b.SetInsertPoint(end);
             break;
@@ -1123,17 +1082,6 @@ struct Lowering {
         if (resumable) {
             auto *scratch = pointer_field(offsetof(Invocation, locals));
             continuation = word(scratch, b.getInt64(continuation_word));
-            // Stable source order also keeps the persistent object-cache key
-            // independent of host addresses and unordered-map iteration order.
-            for (const auto &block : source.blocks)
-                for (const auto &statement : block.statements)
-                    if (statement.kind == ir::StatementKind::for_) {
-                        const auto offset = loop_offsets.at(&statement);
-                        loop_storage.emplace(&statement,
-                                             std::array<llvm::Value *, 3>{word(scratch, b.getInt64(offset)),
-                                                                          word(scratch, b.getInt64(offset + 1)),
-                                                                          word(scratch, b.getInt64(offset + 2))});
-                    }
             auto *start = llvm::BasicBlock::Create(context, "start", function);
             auto *invalid = llvm::BasicBlock::Create(context, "invalid.resume", function);
             resume_switch = b.CreateSwitch(b.CreateLoad(b.getInt32Ty(), continuation), invalid);

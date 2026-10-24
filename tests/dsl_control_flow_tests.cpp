@@ -1,5 +1,6 @@
 #include "backend_device.hpp"
 #include "msl_local_cases.hpp"
+#include <runes/compute/recorded_kernel.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif
@@ -65,6 +66,48 @@ template <typename Kernel> std::vector<std::uint32_t> run(Device &device, const 
     require(commands.dispatch(pipeline(output), 1u, 1u));
     require(require(device.submit(std::move(commands))).wait());
     return require(output.download());
+}
+
+void raw_for_values(Device &device) {
+    // Exercise ordinary/SIMD lowering and barrier continuations, with and
+    // without optimization. The loops mutate the upper bound and induction local.
+    for (const bool barriers : {false, true}) {
+        auto function = std::make_shared<ir::Function>();
+        function->blocks.push_back({.id = 0});
+        function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+        dsl::detail::FunctionBuilder b{function};
+        const auto type = ir::type_of<std::uint32_t>();
+        auto literal = [&](unsigned value) { return b.literal(type, {value, 0, 0, 0}); };
+        for (unsigned test = 0; test != 2; ++test) {
+            const auto end = b.local(type, literal(test == 0 ? 3 : 5), {});
+            const auto count = b.local(type, literal(0), {});
+            const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = type});
+            const auto body = b.create_block();
+            b.append_statement({.kind = ir::StatementKind::for_,
+                                .operands = {counter, literal(0), end, literal(1)}, .body = body});
+            b.push_block(body);
+            if (barriers) b.barrier({});
+            b.assign(count, b.binary(ir::BinaryOp::add, count, literal(1), type), {});
+            if (test == 0) b.assign(end, b.binary(ir::BinaryOp::subtract, end, literal(1), type), {});
+            if (test == 1) b.assign(counter, b.binary(ir::BinaryOp::add, counter, literal(1), type), {});
+            // Continue must still evaluate the current induction and step.
+            b.append_statement({.kind = ir::StatementKind::continue_});
+            b.pop_block();
+            b.buffer_write(0, b.binary(ir::BinaryOp::add, b.builtin(ir::NodeKind::dispatch_id, 0),
+                                      literal(test * 4), type), count, {});
+        }
+        const auto kernel = require(RecordedKernel::create(b.recorded_function()));
+        for (const bool optimized : {false, true}) {
+            auto output = device.create_buffer<std::uint32_t>(8);
+            auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimized}));
+            std::array bindings{output.binding()};
+            CommandEncoder commands;
+            require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+            require(require(device.submit(std::move(commands))).wait());
+            check_values(require(output.download()), {2, 2, 2, 2, 3, 3, 3, 3},
+                         "raw for operands did not use current values");
+        }
+    }
 }
 
 void predicate_recording_and_execution(Device &device) {
@@ -552,6 +595,7 @@ int main(int argc, char **argv) {
         local_lifetimes(*selected);
         snapshots_and_atomic_lifetimes(*selected);
         for_bounds_are_snapshots(*selected);
+        raw_for_values(*selected);
         eager_boolean_values(*selected);
         std::cout << "DSL predicate, snapshot bounds and nested control flow passed\n";
         return 0;

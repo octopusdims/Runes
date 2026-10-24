@@ -130,26 +130,19 @@ namespace runes::interpreter::internal {
     }
     case ir::StatementKind::for_: {
         auto begin_value = evaluate(statement.operands[1], context);
-        auto end_value = evaluate(statement.operands[2], context);
-        auto step_value = evaluate(statement.operands[3], context);
-        if (!begin_value) {
-            return std::unexpected(begin_value.error());
-        }
-        if (!end_value) {
-            return std::unexpected(end_value.error());
-        }
-        if (!step_value) {
-            return std::unexpected(step_value.error());
-        }
-        const auto step = as_u32(*step_value);
-        for (auto i = as_u32(*begin_value); i < as_u32(*end_value); i += step) {
+        if (!begin_value) return std::unexpected(begin_value.error());
+        context.locals[statement.operands[0]] = *begin_value;
+        while (true) {
+            auto counter = evaluate(statement.operands[0], context);
+            auto end = evaluate(statement.operands[2], context);
+            if (!counter) return std::unexpected(counter.error());
+            if (!end) return std::unexpected(end.error());
+            if (as_u32(*counter) >= as_u32(*end)) break;
             if (++context.loop_iterations > 1'000'000u) {
                 return std::unexpected(Error{.code = ErrorCode::execution_failed,
                                              .message = "interpreter loop iteration limit exceeded",
                                              .location = statement.location});
             }
-            context.locals[statement.operands[0]] =
-                Value{.type = ir::type_of<std::uint32_t>(), .words = {i, 0u, 0u, 0u}};
             auto signal = execute_block(statement.body, context);
             if (!signal) {
                 return std::unexpected(signal.error());
@@ -160,6 +153,12 @@ namespace runes::interpreter::internal {
             if (*signal == Signal::return_) {
                 return Signal::return_;
             }
+            counter = evaluate(statement.operands[0], context);
+            auto step = evaluate(statement.operands[3], context);
+            if (!counter) return std::unexpected(counter.error());
+            if (!step) return std::unexpected(step.error());
+            context.locals[statement.operands[0]] =
+                Value{.type = ir::type_of<std::uint32_t>(), .words = {as_u32(*counter) + as_u32(*step), 0u, 0u, 0u}};
         }
         return Signal::none;
     }
@@ -256,8 +255,17 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
             const auto &loop = *frame.loop;
             bool active = true;
             if (loop.kind == ir::StatementKind::for_) {
-                if (frame.entered) frame.counter += frame.step;
-                active = frame.counter < frame.end;
+                auto counter = evaluate(loop.operands[0], context);
+                if (!counter) return std::unexpected(counter.error());
+                if (frame.entered) {
+                    auto step = evaluate(loop.operands[3], context);
+                    if (!step) return std::unexpected(step.error());
+                    counter->words[0] += as_u32(*step);
+                    context.locals[loop.operands[0]] = *counter;
+                }
+                auto end = evaluate(loop.operands[2], context);
+                if (!end) return std::unexpected(end.error());
+                active = as_u32(*counter) < as_u32(*end);
             } else if (loop.kind == ir::StatementKind::while_) {
                 auto condition = evaluate(loop.operands[0], context);
                 if (!condition) return std::unexpected(condition.error());
@@ -271,9 +279,6 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
                 return std::unexpected(Error{.code = ErrorCode::execution_failed,
                                              .message = "interpreter loop iteration limit exceeded",
                                              .location = loop.location});
-            if (loop.kind == ir::StatementKind::for_)
-                context.locals[loop.operands[0]] =
-                    Value{.type = ir::type_of<std::uint32_t>(), .words = {frame.counter, 0u, 0u, 0u}};
             frame.entered = true;
             frames.push_back({.block = loop.body});
             continue;
@@ -301,14 +306,8 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
             ContinuationFrame next{.loop = &statement};
             if (statement.kind == S::for_) {
                 auto first = evaluate(statement.operands[1], context);
-                auto last = evaluate(statement.operands[2], context);
-                auto step = evaluate(statement.operands[3], context);
                 if (!first) return std::unexpected(first.error());
-                if (!last) return std::unexpected(last.error());
-                if (!step) return std::unexpected(step.error());
-                next.counter = as_u32(*first);
-                next.end = as_u32(*last);
-                next.step = as_u32(*step);
+                context.locals[statement.operands[0]] = *first;
             }
             frames.push_back(next);
             break;

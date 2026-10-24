@@ -154,6 +154,9 @@ enum class StatementKind : std::uint8_t {
     tile_dot,
 };
 
+// for_ operands are {induction local, begin, end, step}. Begin initializes the
+// local once; each test reads the current local/end and each increment reads
+// the current local/step. Frontends snapshot bounds when value semantics apply.
 struct Statement {
     StatementKind kind{StatementKind::expression};
     std::array<NodeId, 4> operands{invalid_node, invalid_node, invalid_node, invalid_node};
