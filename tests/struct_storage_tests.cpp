@@ -55,6 +55,19 @@ struct Wide {
     unsigned a0{1}, a1{2}, a2{3}, a3{4}, a4{5}, a5{6}, a6{7}, a7{8}, a8{9}, a9{10};
     unsigned a10{11}, a11{12}, a12{13}, a13{14}, a14{15}, a15{16}, a16{17}, a17{18}, a18{19}, a19{20};
 };
+struct Range {
+    unsigned begin{}, count{};
+};
+struct Indirect {
+    bool enabled{};
+    Range range;
+    runes::float3 offset{};
+    runes::float4x4 frame{};
+};
+struct Entry {
+    unsigned operation{};
+    runes::float3 value{};
+};
 using EmptyMember = std::tuple<unsigned, std::tuple<>>;
 } // namespace storage_fixture
 RUNES_STRUCT(storage_fixture::Flag, enabled, value);
@@ -65,6 +78,9 @@ RUNES_STRUCT(storage_fixture::OtherPadded, active, direction, tag);
 RUNES_STRUCT(storage_fixture::Collision, load, store, get);
 RUNES_STRUCT(storage_fixture::Wide, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18,
              a19);
+RUNES_STRUCT(storage_fixture::Range, begin, count);
+RUNES_STRUCT(storage_fixture::Indirect, enabled, range, offset, frame);
+RUNES_STRUCT(storage_fixture::Entry, operation, value);
 
 using namespace runes;
 using storage_fixture::Record;
@@ -464,6 +480,116 @@ void padding_and_policy(Device &device) {
           "shader read-only access became content immutability");
 }
 
+// An immutable row selects a range in a second typed table. Disabled rows
+// deliberately contain invalid indices: facts must retain the row predicate,
+// and lowering must not move their reads outside the guard.
+void indirect_records(Device &device) {
+    using namespace storage_fixture;
+    std::array rows{Indirect{true, {1, 2}, {1, 2, 3}}, Indirect{false, {~0u, 7}, {4, 5, 6}},
+                    Indirect{true, {0, 1}, {7, 8, 9}}, Indirect{true, {2, 1}, {10, 11, 12}}};
+    std::array entries{Entry{7, {2, 3, 4}}, Entry{7, {5, 6, 7}}, Entry{91, {8, 9, 10}}};
+    const auto record = [](auto indices, auto values) {
+        return Kernel1D{[indices, values](BufferWrite<float3> output) {
+            const auto i = dispatch_id().x;
+            const auto row = indices->read(i);
+            Var<float3> result{row.offset};
+            if_(row.enabled, [&] {
+                for_(row.range.count, [&](UInt j) {
+                    const auto entry = values->read(row.range.begin + j);
+                    result = result + dispatch(
+                                          entry.operation, DispatchCandidates{std::array{7u}},
+                                          [&] { return -entry.value; }, dispatch_case(7u, [&] { return entry.value; }));
+                });
+            });
+            output.write(i, result);
+        }};
+    };
+    const std::vector<float3> expected{{-2, -1, 0}, {4, 5, 6}, {9, 11, 13}, {2, 2, 2}};
+    auto output = device.create_buffer<float3>(rows.size());
+    const auto verify = [&](auto &pipeline, const auto &reference) {
+        run(device, pipeline(output), unsigned(rows.size()));
+        check(require(output.download()) == reference, "indirect record facts changed a guarded range or default");
+    };
+    auto indices = require(device.create_immutable_buffer<Indirect>(rows));
+    auto values = require(device.create_immutable_buffer<Entry>(entries));
+    auto kernel = record(indices, values);
+    require(codegen::compile_msl(*kernel.recorded_ir().body));
+    for (bool optimize : {false, true}) {
+        for (bool facts : {false, true}) {
+            ir::CompilationDiagnostics diagnostics;
+            auto pipeline =
+                require(device.compile(kernel, {.optimize_ir = optimize,
+                                                .immutable_fact_bytes = facts ? immutable_buffer_fact_limit : 0u,
+                                                .diagnostics = &diagnostics}));
+            verify(pipeline, expected);
+            if (optimize && !facts)
+                check(diagnostics.preparation.optimizations.fact_bytes == 0,
+                      "disabled facts admitted indirect records");
+        }
+    }
+    auto equal = require(device.create_immutable_buffer<Entry>(entries));
+    // Native pipeline caches may retain weak references. Keep the matching
+    // pipeline alive while asking for an equivalent capture.
+    auto retained = require(device.compile(kernel));
+    verify(retained, expected);
+    ir::CompilationDiagnostics repeat, changed;
+    auto same = require(device.compile(record(indices, equal), {.diagnostics = &repeat}));
+    if (repeat.backend_cache_lookup) check(repeat.backend_cache_hit, "equal indirect table missed the cache");
+    verify(same, expected);
+    entries[2].value = {4, 5, 6};
+    auto revised = expected;
+    revised[0] = {2, 3, 4};
+    revised[3] = {6, 6, 6};
+    auto replacement = require(device.create_immutable_buffer<Entry>(entries));
+    auto updated = require(device.compile(record(indices, replacement), {.diagnostics = &changed}));
+    if (changed.backend_cache_lookup) check(!changed.backend_cache_hit, "changed indirect field reused stale facts");
+    verify(updated, revised);
+    auto hidden_indices = require(device.create_immutable_buffer<Indirect>(rows, ImmutableBufferPolicy::opaque));
+    auto hidden_values = require(device.create_immutable_buffer<Entry>(entries, ImmutableBufferPolicy::opaque));
+    ir::CompilationDiagnostics hidden;
+    auto opaque = require(device.compile(record(hidden_indices, hidden_values), {.diagnostics = &hidden}));
+    check(hidden.preparation.optimizations.fact_bytes == 0, "opaque indirect records exposed contents");
+    verify(opaque, revised);
+    auto mutable_values = require(device.create_buffer<Entry>(entries));
+    auto dynamic = require(device.compile(record(indices, mutable_values)));
+    entries[2].value = {8, 9, 10};
+    require(mutable_values.upload(std::span<const Entry>{entries}));
+    verify(dynamic, expected);
+}
+
+template <class Resource, class T>
+concept WritesVariable = requires(Resource &buffer, Var<T> &value) { buffer.write(0u, value); };
+static_assert(WritesVariable<BufferWrite<Record>, Record>);
+static_assert(!WritesVariable<BufferRead<Record>, Record>);
+static_assert(!WritesVariable<BufferWrite<Record>, storage_fixture::Different>);
+static_assert(!WritesVariable<BufferWrite<float>, unsigned>);
+static_assert(WritesVariable<rd::CapturedBuffer<Record>, Record>);
+static_assert(!WritesVariable<rd::CapturedBuffer<Record, false>, Record>);
+
+void variable_writes(Device &device) {
+    auto records = device.create_buffer<Record>(2);
+    auto count = device.create_buffer<unsigned>(1);
+    Kernel1D kernel = [records, count](BufferWrite<Record> out, BufferReadWrite<unsigned> sums) {
+        Var<Record> value;
+        value.tag = 31u;
+        out.write(0u, value);
+        value.tag = 37u;
+        records->write(1u, value);
+        Var<unsigned> delta{3u};
+        (void)sums.atomic_fetch_add(0u, delta);
+        delta = 5u;
+        (void)count->atomic_fetch_add(0u, delta);
+    };
+    for (bool optimize : {false, true}) {
+        require(count.write(0, 0u));
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        run(device, pipeline(records, count), 1);
+        const auto actual = require(records.download());
+        check(actual[0].tag == 31u && actual[1].tag == 37u && require(count.read(0)) == 8u,
+              "variable buffer writes did not retain each statement's snapshot");
+    }
+}
+
 #ifdef RUNES_TEST_GRAPHICS
 void raster_codegen() {
     using namespace runes::graphics;
@@ -507,6 +633,8 @@ int main(int argc, char **argv) {
         field_access(*device);
         storage_contracts(*device);
         padding_and_policy(*device);
+        indirect_records(*device);
+        variable_writes(*device);
 #ifdef RUNES_TEST_GRAPHICS
         raster_codegen();
 #endif

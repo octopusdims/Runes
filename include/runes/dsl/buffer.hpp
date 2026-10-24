@@ -71,14 +71,14 @@ template <typename T, ir::Access Access> class BufferArg {
     }
 
     template <detail::ResourceIndexArgument I, typename V>
-        requires(Access != ir::Access::read && (detail::is_value_v<V> || std::convertible_to<V, T>))
+        requires(Access != ir::Access::read && detail::field_initializable<T, V>())
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         at(std::forward<I>(index), where).store(std::forward<V>(value), where);
     }
 
     template <detail::ResourceIndexArgument I, typename V>
         requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> || std::same_as<T, float>) &&
-                 Access == ir::Access::read_write && (detail::is_value_v<V> || std::convertible_to<V, T>))
+                 Access == ir::Access::read_write && detail::field_initializable<T, V>())
     [[nodiscard]] Value<T> atomic_fetch_add(I &&index, V &&value,
                                             const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);

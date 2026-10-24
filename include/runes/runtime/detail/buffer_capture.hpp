@@ -79,7 +79,7 @@ template <typename T, bool Writable = true> class CapturedBuffer {
         return proxy.read(std::forward<I>(index), where);
     }
     template <dsl::detail::ResourceIndexArgument I, typename V>
-        requires(Writable && (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
+        requires(Writable && dsl::detail::field_initializable<T, V>())
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::write>(_binding, SourceLocation::current(where));
         proxy.write(std::forward<I>(index), std::forward<V>(value), where);
@@ -87,7 +87,7 @@ template <typename T, bool Writable = true> class CapturedBuffer {
     template <dsl::detail::ResourceIndexArgument I, typename V>
         requires(Writable &&
                  (std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> || std::same_as<T, float>) &&
-                 (dsl::detail::is_value_v<V> || std::convertible_to<V, T>))
+                 dsl::detail::field_initializable<T, V>())
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
                                         const std::source_location &where = std::source_location::current()) const {
         auto proxy = capture_buffer<T, ir::Access::read_write>(_binding, SourceLocation::current(where));
