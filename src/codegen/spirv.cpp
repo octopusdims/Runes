@@ -1,4 +1,3 @@
-#include <runes/ir/aggregate.hpp>
 #include "spirv_generator.hpp"
 #include <runes/ir/aggregate.hpp>
 #include <spirv-tools/libspirv.hpp>

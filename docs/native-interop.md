@@ -83,6 +83,8 @@ unsupported. Tensor views may share one canonical imported buffer normally.
 same native handle, `count()`, `byte_extent()`, and `device_id()`.
 `reimport_buffer(context, lease)` preserves the original Runes resource state.
 Export is a lifetime operation; it does not synchronize external access.
+Immutable buffer storage cannot be exported, wrapped, or declared for native
+use, even with read-only access: a native lease would expose a writable address.
 Identical live imports of one native handle share one canonical state.
 Conflicting metadata, type, or allocator ownership is rejected. Raw import of
 a live handle already registered as a Runes-owned export is rejected; reimport

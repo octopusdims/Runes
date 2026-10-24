@@ -21,8 +21,10 @@ It returns a snapshot: reusing the result does not execute another reduction.
 It is not a memory barrier and does not provide ordering for shared or storage
 memory accesses.
 
-Every sum must execute under provably **workgroup-uniform control flow**, after
-Callable expansion. Constants, uniforms and group IDs can control enclosing
+Every sum must execute under provably **workgroup-uniform control flow**.
+Validation checks the recorded Callable graph with actual argument and reference
+alias information, then checks the expanded entry during compilation.
+Constants, uniforms and group IDs can control enclosing
 branches and loops. Memory reads, invocation IDs and subgroup query/reduction
 results are conservatively divergent for this analysis. Divergent exits that
 can skip a collective are rejected. Kernels containing a collective cannot use

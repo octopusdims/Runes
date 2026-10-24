@@ -69,6 +69,7 @@ the same ordering requirements as explicitly bound resources. See
 | Device operation | Result | Contract |
 | --- | --- | --- |
 | `create_buffer<T>(count)` | `Buffer<T>` | Allocate zero-filled primitive non-bool or aggregate storage |
+| `create_uninitialized_buffer<T>(count)` | `Buffer<T>` | Allocate without initialization; initialize every element before reading it |
 | `create_buffer<T>(span<const T>)` | `expected<Buffer<T>, Error>` | Allocate and synchronously upload initial elements |
 | `create_immutable_buffer<T>(span<const T>)` | `expected<ImmutableBuffer<T>, Error>` | Initialize and seal primitive non-bool or aggregate storage |
 | `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive or aggregate value |
@@ -88,11 +89,29 @@ when nonzero C++ member defaults are desired. Full types and layouts are checked
 at binding and participate in cache identity. See [structure storage](structs.md).
 
 `SamplerDesc` defaults to nearest filtering and clamp-to-edge in both axes.
+Creation from a complete span and uniform creation upload directly without a
+redundant zero fill; initialization still finishes before the handle is returned.
 Allocation APIs retain C++ exceptions: oversized checked buffer/texture
 allocations throw `std::length_error`, allocation failures may throw
 `std::bad_alloc`, and synchronous initialization helpers returning raw handles
 can throw `std::runtime_error` for transfer failures. An expected return does
 not suppress allocation exceptions raised before that result is constructed.
+
+### Immutable buffers
+
+Use `create_immutable_buffer<T>(values)` for data that stays fixed for the
+allocation's lifetime. Creation copies the input and completes its upload before
+returning. Copies of the handle retain the same sealed allocation.
+
+```cpp
+const std::array<float, 3> coefficients{1.f, 2.f, 3.f};
+auto created = device.create_immutable_buffer<float>(coefficients);
+if (!created) throw std::runtime_error(created.error().describe());
+auto coefficients_buffer = std::move(*created);
+Kernel1D kernel = [coefficients_buffer](BufferWrite<float> output) {
+    output.write(0u, coefficients_buffer->read(0u));
+};
+```
 
 `ImmutableBuffer<T>` supports `size()`, `empty()`, host `read()`/`download()`,
 read-only captures, and binding to `BufferRead<T>` parameters. Encoder copies
@@ -108,8 +127,19 @@ Immutability and compiler facts are separate policies. The default
 per buffer; larger allocations retain no host fact mirror. Pass
 `ImmutableBufferPolicy::opaque` as the second creation argument to retain no
 compiler contents at any size, for example for a voxel arena. Both policies
-keep the same write and native-interop restrictions.
+keep the same write and native-interop restrictions. Opaque captures also remain
+dynamic in CPU native-object specialization and can reuse code across payloads.
 
+Retained contents can supply compile-time semantic facts to the shared IR
+optimizer. Host/record/vector/matrix padding is excluded from those facts and canonicalized
+to zero in retained-content uploads. Signed zero and NaN payload bits are retained.
+Each entry independently admits facts under `CompileOptions::immutable_fact_bytes`
+(64 KiB by default); buffers without admitted contents keep runtime reads.
+Increasing that entry budget does not create host mirrors for opaque/large
+storage. Formal buffers
+bound after compilation supply no compile-time contents. Disabling `optimize_ir`
+does not change immutability. Ordinary `Buffer<T>` and `UniformValue<T>` retain
+their existing dynamic update behavior.
 
 ## Native ray tracing
 
@@ -173,8 +203,10 @@ with `accel->trace_closest(ray)` / `accel->occluded(ray)`; see
 
 `Device::compile(kernel, CompileOptions{})` returns an expected typed
 `ComputePipeline<Dimensions, ParameterTuple>`. Recording errors propagate from
-`build_error()`. Kernel construction has already finalized its independent
-callable graph into the common entry IR. Captured resources must belong to the
+`build_error()`. Kernel construction records and validates its independent
+callable graph; compilation specializes and expands that graph into common
+entry IR. Explicit `ir_function()` inspection lazily expands a generic entry.
+Captured resources must belong to the
 compilation device; a foreign-device capture reports `invalid_binding`.
 `CompileOptions::fast_math` defaults to false; native compilers include it in
 their device-local cache keys. The interpreter
@@ -200,10 +232,13 @@ pipeline. Independent MSL emission is described in
 [architecture](architecture.md#msl-lowering).
 
 Native code caches use finalized IR and compilation options, including resource
-descriptors but excluding captured handle identities and contents. Each typed
+descriptors but excluding captured handle identities. Captured immutable semantic
+contents and specialization policy contribute to preparation identity. Ordinary
+mutable resource contents do not become shared-compiler facts; backend-specific
+guarded specialization may use a snapshot while retaining dynamic behavior. Each typed
 pipeline retains its own capture bindings even when it shares compiled code
 with another pipeline. Preparation cache identity includes structural IR and
-optimization options; CPU object identity also includes generated LLVM IR and
+optimization options; CPU object identity also includes semantic IR, normalized captured data and
 target identity. See
 [CPU cache details](backends.md#llvm-cpu-backend).
 

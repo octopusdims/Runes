@@ -135,7 +135,13 @@ Host C++ definition
 FunctionBuilder -> ir::RecordedFunction graph + captured resource bindings
         |
         v
-ir::finalize_entry -> call-free ir::Function + separate captured bindings
+describe_entry -> validated recorded graph + stable capture layout
+        |
+        v
+Device::compile -> immutable facts + call-site argument propagation
+        |
+        v
+ir::finalize_entry -> call-free ir::Function -> shared IR preparation
                                             +-----------+------------+
                                             |           |            |
                                        Interpreter     MSL         SPIR-V
@@ -176,15 +182,16 @@ or callable construction and the host call sequence determine that count.
 A `Callable` records once in its own builder and owns an immutable source
 function graph. Calls reference that graph with value, reference, or resource
 arguments, and each function has its own return domain. Compute kernel
-construction validates the graph and collects a stable transitive capture layout.
-`Device::compile` expands calls before shared preparation. A separate lazy
-`ir_function()`/`ir_ptr()` expansion remains available for inspection and direct
-code generation, and does not replace the graph used by compilation.
-`compilation_signature()` exposes resource parameters only and is not executable
-IR. `RecordedKernel` follows the same rules, including retained capture ownership.
-Vertex and fragment construction retain their immediate `ir::finalize_entry`
-path. Finalization remaps locals/resources, lowers callable returns, and validates
-the resulting `ir::Function`. All backends consume call-free prepared entries.
+construction validates the graph and collects its stable transitive capture
+layout without expanding calls. `Device::compile` supplies immutable resource
+facts and propagates known actual arguments before expanding reachable calls.
+`ir::finalize_entry` remaps locals/resources, lowers callable returns, and
+validates the resulting `ir::Function`. `ir_function()` lazily supplies the
+generic expanded form for inspection; requesting it does not replace the
+recorded graph used by compilation. `compilation_signature()` exposes resource
+parameters only and is not executable IR. `RecordedKernel` follows the same
+rules, including retained capture ownership. Raster entry construction retains its
+existing finalization path. All backends consume call-free prepared entries.
 There is no native device call ABI for `Callable`. Registered records use the
 canonical storage layout described in [structure contracts](structs.md).
 
@@ -214,12 +221,33 @@ copies independent of device writes. Ordinary C++ helpers still execute while
 recording; reusing a helper does not retain a device function. The
 [DSL reference](dsl.md#types-and-expressions) defines the public semantics.
 
-Preparation validates before and after optimization, performs limited
-constant/copy propagation, and removes dead pure work or proven-unreachable
-branches. It preserves floating-point evaluation order, reachable reads and
-effects, allocation identities, and store/RNG ordering. Scheduling or storage
-reuse would require dependency, alias, escape, and live-range proofs; a shorter
-host scope alone does not establish those properties.
+Preparation validates before and after optimization. Structured dataflow tracks
+local definitions at each statement, immutable snapshots, branch joins and
+loop writes. Component constants, finite floating-point ranges and immutable
+table columns expose pure common expressions and unreachable branches without
+requiring an SSA rewrite. Constraints on a table row can refine other columns
+read at the same index; different indices do not share those constraints.
+
+Runtime provides normalized semantic words for explicit `ImmutableBuffer`
+captures. Core receives plain typed facts and never reads device memory.
+Ordinary buffers and uniforms remain dynamic. A captured mutable buffer's CPU
+snapshot validation and fallback remain separate from immutable facts.
+
+Default fact analysis is limited to 64 KiB per entry. Value-class guards retain
+a generic branch; specialization is bounded to four bodies per region, at most 50%
+additional nodes and statements, and at most 32K of each. Exceeding a budget
+keeps the generic path. These limits govern analysis and generated code, not
+the size of an immutable allocation.
+
+Floating-point operations keep their evaluation order. `exp(+0)` and `exp(-0)`
+can become one; multiplying zero by another value requires a finite-value and
+signed-zero proof. An overflowing intermediate cannot justify that rewrite.
+This pipeline does not enable fast math or approximate transcendental functions.
+Anchored reads retain bounds diagnostics, and atomic, trace and collective
+results keep their original execution points and snapshot identities.
+
+Domain algorithms, importance distributions and conservative geometric or
+majorant bounds remain the renderer's responsibility.
 
 ## IR structure
 
@@ -310,10 +338,11 @@ Source locations do not enter the structural cache hash.
 
 ## Preparation diagnostics
 
-`Kernel1D/2D/3D::preparation_diagnostics()` exposes recording, validation, expansion,
-node/local/allocation counts, and explicit Callable contributions. The expanded
-`ir_function()` remains available. `CompileOptions::diagnostics` reports optional
-optimization and inclusive backend wall time/cache information; that time also
+`Kernel1D/2D/3D::preparation_diagnostics()` initially exposes recording and graph
+validation metrics. After `ir_function()` it also includes generic expansion
+metrics and explicit Callable contributions. `CompileOptions::diagnostics`
+reports the actual compilation's expansion, shared optimization, and inclusive
+backend wall time/cache information; that time also
 includes driver compilation and specialization, so it is not shader-only time.
 Vulkan compute additionally reports optional `spirv_codegen_and_validation_ms`
 (the entire `compile_spirv` call, including IR validation, binary assembly,
@@ -383,8 +412,11 @@ compatibility promise.
 Hashing and backend metadata operate on the finalized entry, including all
 inlined callees and captured parameter descriptors. Callee code and captured
 access modes therefore affect the cache key. Concrete captured handle identities,
-device pointers and resource contents do not enter the code hash. The runtime's
-typed pipeline keeps those bindings outside the shared compiled representation,
+device pointers and resource contents do not enter the structural code hash.
+The preparation cache identity additionally includes the analyzed immutable
+contents, semantic types and optimization budgets. Changed facts or policies
+therefore cannot reuse a compiled specialization from an earlier request.
+The runtime's typed pipeline keeps those bindings outside the shared compiled representation,
 so different captures cannot inherit a previous caller's resources on a cache hit.
 
 The Metal and Vulkan compute compilers combine this hash with
@@ -497,7 +529,6 @@ validation, backend encoding and completion behavior. Graphics and presentation
 use `ExtensionCommand` rather than inserting native types into portable public
 headers. A complete backend's obligations and verification entry points are in
 [backend implementation](backends.md).
-
 
 ### Metal private loop entry boundaries
 

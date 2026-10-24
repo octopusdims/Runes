@@ -80,7 +80,7 @@ class Device {
     [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width, std::uint32_t height) const {
         static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
         auto &impl = require_impl();
-        if (width != 0u && height > std::vector<std::byte>{}.max_size() / sizeof(T) / width) {
+        if (width != 0u && height > std::vector<std::byte>{}.max_size() / detail::storage_stride<T> / width) {
             throw std::length_error{"texture allocation size exceeds the storage limit"};
         }
         auto state = impl.create_texture({width, height});
@@ -111,7 +111,8 @@ class Device {
     template <DataType T>
     [[nodiscard]] std::expected<Buffer<T>, Error> create_buffer(std::span<const T> initial,
                                                                 BufferUsage usage = BufferUsage::ordinary) const {
-        auto buffer = create_buffer<T>(initial.size(), usage);
+        // The complete upload finishes before this handle can escape.
+        auto buffer = create_uninitialized_buffer<T>(initial.size(), usage);
         if (auto result = buffer.upload(initial); !result) {
             return std::unexpected(result.error());
         }

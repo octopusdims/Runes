@@ -39,7 +39,8 @@ class Device {
         if (!device.valid()) {
             throw std::logic_error{"invalid graphics device"};
         }
-        state->storage = device.implementation()->create_buffer({{}, sizeof(Vertex), values.size()});
+        state->storage = device.implementation()->create_buffer(
+            {{}, sizeof(Vertex), values.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
         if (auto status = runes::detail::upload_buffer(state->storage, std::as_bytes(values)); !status) {
             throw std::runtime_error{status.error().describe()};
         }
@@ -62,7 +63,8 @@ class Device {
         if (!device.valid()) {
             throw std::logic_error{"invalid graphics device"};
         }
-        state->storage = device.implementation()->create_buffer({{}, sizeof(Index), values.size()});
+        state->storage = device.implementation()->create_buffer(
+            {{}, sizeof(Index), values.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
         if (auto status = runes::detail::upload_buffer(state->storage, std::as_bytes(values)); !status) {
             throw std::runtime_error{status.error().describe()};
         }

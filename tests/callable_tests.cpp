@@ -307,6 +307,274 @@ void capture_order(Device &device) {
           "merged captures were bound to the wrong resources");
 }
 
+void specialize_recorded_calls(Device &device) {
+    auto unused = device.create_buffer<std::uint32_t>(1);
+    auto used = device.create_buffer<std::uint32_t>(1);
+    require(used.write(0, 19u));
+    Callable<std::uint32_t()> expensive = [unused] {
+        // This private allocation and transitive capture must never be cloned
+        // for the false literal invocation.
+        Array<std::uint32_t, 128> scratch;
+        scratch.write(0u, unused->read(0u));
+        return scratch.read(0u);
+    };
+    Callable<std::uint32_t(bool)> select = [expensive, used](Bool enabled) {
+        Var<std::uint32_t> result = used->read(0u);
+        if_(enabled, [&] { result.store(expensive()); });
+        return result.load();
+    };
+    Kernel1D kernel = [select](BufferWrite<std::uint32_t> out) { out.write(0u, select(def(false))); };
+    check(kernel.preparation_diagnostics().expanded.nodes == 0 &&
+              kernel.preparation_diagnostics().recorded.functions > 1,
+          "recording eagerly expanded the call graph");
+    auto specialized = require(
+        ir::finalize_entry(kernel.recorded_ir_ptr(), {.specialize_calls = true, .capture_layout = kernel.captures()}));
+    check(specialized.function->private_allocations.empty(), "dead nested call still cloned private storage");
+    check(specialized.function->nodes.size() < kernel.ir_function().nodes.size(),
+          "literal call argument did not reduce expansion");
+    check(specialized.captures.size() == kernel.captures().size(),
+          "call pruning changed the public captured binding layout");
+    for (unsigned i = 0; i < specialized.captures.size(); ++i)
+        check(specialized.captures[i].resource == kernel.captures()[i].resource &&
+                  specialized.captures[i].parameter_index == kernel.captures()[i].parameter_index,
+              "call pruning reordered a live capture");
+    auto output = device.create_buffer<std::uint32_t>(1);
+    dispatch(device, kernel, output);
+    check(require(output.read(0)) == 19u, "specialized call used the wrong captured binding");
+
+    auto tags = require(device.create_immutable_buffer<std::uint32_t>(std::array{0u, 0u}));
+    Kernel1D from_table = [tags, select](BufferWrite<std::uint32_t> out) {
+        out.write(dispatch_id().x, select(tags->read(dispatch_id().x) != 0u));
+    };
+    ir::CompilationDiagnostics table_report;
+    auto table_pipeline = require(device.compile(from_table, {.diagnostics = &table_report}));
+    check(table_report.preparation.expanded.private_allocations == 0,
+          "immutable argument facts arrived only after unreachable call expansion");
+    check(from_table.preparation_diagnostics().expanded.nodes == 0,
+          "compilation eagerly requested the generic expanded inspection IR");
+    auto table_output = device.create_buffer<std::uint32_t>(2);
+    CommandEncoder table_commands;
+    require(table_commands.dispatch(table_pipeline(table_output), 2u));
+    require(require(device.submit(std::move(table_commands))).wait());
+    check(require(table_output.download()) == std::vector<std::uint32_t>{19u, 19u},
+          "immutable argument propagation changed dynamic index results");
+    ir::CompilationDiagnostics generic_report;
+    (void)require(device.compile(from_table, {.optimize_ir = false, .diagnostics = &generic_report}));
+    check(generic_report.preparation.expanded.private_allocations == 1,
+          "disabled optimization did not retain generic recorded calls");
+
+    auto alternatives = require(device.create_immutable_buffer<std::uint32_t>(std::array{2u, 5u, 2u, 5u}));
+    Kernel1D finite_dispatch = [alternatives, expensive](BufferWrite<std::uint32_t> out) {
+        const auto index = dispatch_id().x;
+        const auto tag = alternatives->read(index);
+        Var<std::uint32_t> sum = 0u;
+        for_(16u, [&](UInt i) { sum.store(sum.load() + i); });
+        const auto result = runes::dispatch(
+            tag, [] { return UInt{99u}; }, dispatch_case(2u, [] { return UInt{12u}; }),
+            dispatch_case(5u, [] { return UInt{15u}; }), dispatch_case(8u, [&] { return expensive(); }));
+        out.write(index, result + sum.load() - 120u);
+    };
+    ir::CompilationDiagnostics finite_report, finite_generic_report;
+    const auto finite_pipeline = require(device.compile(finite_dispatch, {.diagnostics = &finite_report}));
+    const auto finite_generic =
+        require(device.compile(finite_dispatch, {.optimize_ir = false, .diagnostics = &finite_generic_report}));
+    check(finite_report.preparation.expanded.private_allocations == 0 &&
+              finite_generic_report.preparation.expanded.private_allocations == 1,
+          "finite immutable alternatives did not prune an absent candidate before expansion");
+    auto finite_output = device.create_buffer<std::uint32_t>(4);
+    auto finite_reference = device.create_buffer<std::uint32_t>(4);
+    CommandEncoder finite_commands;
+    require(finite_commands.dispatch(finite_pipeline(finite_output), 4u));
+    require(finite_commands.dispatch(finite_generic(finite_reference), 4u));
+    require(require(device.submit(std::move(finite_commands))).wait());
+    check(require(finite_output.download()) == std::vector<std::uint32_t>{12u, 15u, 12u, 15u} &&
+              require(finite_reference.download()) == require(finite_output.download()),
+          "finite dispatch changed dynamic tag selection");
+
+    // The other columns vary, but the low flag bit is set in every row.
+    // Prove the predicate before cloning the nested private-storage callee.
+    auto records =
+        require(device.create_immutable_buffer<uint4>(std::array{uint4{13u, 8u, 20u, 1u}, uint4{19u, 3u, 12u, 5u}}));
+    Kernel1D masked = [records, select](BufferWrite<std::uint32_t> out) {
+        const auto index = dispatch_id().x;
+        const auto record = records->read(index);
+        out.write(index, select((extract<3>(record) & 1u) == 0u));
+    };
+    ir::CompilationDiagnostics masked_report, masked_generic_report;
+    const auto masked_pipeline = require(device.compile(masked, {.diagnostics = &masked_report}));
+    const auto masked_generic =
+        require(device.compile(masked, {.optimize_ir = false, .diagnostics = &masked_generic_report}));
+    check(masked_report.preparation.expanded.private_allocations == 0 &&
+              masked_generic_report.preparation.expanded.private_allocations == 1,
+          "integer mask facts arrived only after unreachable call expansion");
+    const auto masked_ir = masked_pipeline.prepared_ir();
+    bool anchored_record_read = false;
+    for (const auto &block : masked_ir->blocks)
+        for (const auto &statement : block.statements)
+            if (statement.kind == ir::StatementKind::declare_local && statement.operands[1] != ir::invalid_node) {
+                const auto &initializer = masked_ir->node(statement.operands[1]);
+                anchored_record_read |=
+                    initializer.kind == ir::NodeKind::buffer_read && initializer.type == ir::type_of<uint4>();
+            }
+    check(anchored_record_read, "integer predicate pruning removed its bounds-checking table snapshot");
+    auto masked_output = device.create_buffer<std::uint32_t>(2);
+    auto masked_reference = device.create_buffer<std::uint32_t>(2);
+    CommandEncoder masked_commands;
+    require(masked_commands.dispatch(masked_pipeline(masked_output), 2u));
+    require(masked_commands.dispatch(masked_generic(masked_reference), 2u));
+    require(require(device.submit(std::move(masked_commands))).wait());
+    check(require(masked_output.download()) == std::vector<std::uint32_t>{19u, 19u} &&
+              require(masked_reference.download()) == require(masked_output.download()),
+          "masked integer facts changed dynamic table indexing");
+
+    Kernel1D computed_dispatch = [alternatives, expensive](BufferWrite<std::uint32_t> out) {
+        const auto index = dispatch_id().x;
+        const auto tag = (alternatives->read(index) * 3u + 1u) & 7u;
+        out.write(index,
+                  runes::dispatch(
+                      tag, [] { return UInt{99u}; }, dispatch_case(7u, [] { return UInt{12u}; }),
+                      dispatch_case(0u, [] { return UInt{15u}; }), dispatch_case(8u, [&] { return expensive(); })));
+    };
+    ir::CompilationDiagnostics computed_report;
+    const auto computed_pipeline = require(device.compile(computed_dispatch, {.diagnostics = &computed_report}));
+    check(computed_report.preparation.expanded.private_allocations == 0,
+          "computed integer alternatives did not prune an absent call candidate");
+    CommandEncoder computed_commands;
+    require(computed_commands.dispatch(computed_pipeline(finite_output), 4u));
+    require(require(device.submit(std::move(computed_commands))).wait());
+    check(require(finite_output.download()) == std::vector<std::uint32_t>{12u, 15u, 12u, 15u},
+          "computed integer alternatives changed dispatch results");
+
+    // A possible integer error must not become proof that a call is unreachable.
+    // Inspect expansion only: division by zero is not executed by this test.
+    auto divisors = require(device.create_immutable_buffer<std::uint32_t>(std::array{0u, 2u}));
+    Kernel1D trapping_bound = [divisors, expensive](BufferWrite<std::uint32_t> out) {
+        const auto divisor = divisors->read(dispatch_id().x);
+        if_(4u / divisor == 9u, [&] { out.write(0u, expensive()); });
+    };
+    const auto divisor_layout = trapping_bound.captures();
+    ir::ImmutableBufferFacts divisor_facts{.parameter_index = divisor_layout[0].parameter_index,
+                                           .type = ir::type_of<std::uint32_t>(),
+                                           .count = 2,
+                                           .words = {0u, 2u}};
+    const auto trapping_expansion = require(
+        ir::finalize_entry(trapping_bound.recorded_ir_ptr(), {.specialize_calls = true,
+                                                              .capture_layout = divisor_layout,
+                                                              .immutable_buffers = std::span{&divisor_facts, 1}}));
+    check(trapping_expansion.function->private_allocations.size() == 1,
+          "potential integer division error was used to prune a recorded call");
+
+    std::array<std::uint32_t, 16> left_values;
+    for (unsigned i = 0; i < left_values.size(); ++i) left_values[i] = i;
+    auto left = require(device.create_immutable_buffer<std::uint32_t>(left_values));
+    for (const auto count : {16u, 17u}) {
+        std::vector<std::uint32_t> right_values(count);
+        for (unsigned i = 0; i < count; ++i) right_values[i] = i;
+        auto right = require(device.create_immutable_buffer<std::uint32_t>(right_values));
+        Kernel1D pair_budget = [left, right, expensive](BufferWrite<std::uint32_t> out) {
+            const auto a = left->read(dispatch_id().x);
+            const auto b = right->read(dispatch_id().y);
+            if_(a + b == 5000u, [&] { out.write(0u, expensive()); });
+        };
+        ir::CompilationDiagnostics budget_report;
+        (void)require(device.compile(pair_budget, {.diagnostics = &budget_report}));
+        check(budget_report.preparation.expanded.private_allocations == (count == 17u ? 1u : 0u),
+              "pre-expansion integer propagation did not respect its operand-pair budget");
+    }
+
+    for (const auto count : {64u, 65u}) {
+        std::vector<std::uint32_t> tags_with_tail(count);
+        for (unsigned i = 0; i < count; ++i) tags_with_tail[i] = i;
+        auto bounded = require(device.create_immutable_buffer<std::uint32_t>(tags_with_tail));
+        Kernel1D tail = [bounded, expensive](BufferWrite<std::uint32_t> out) {
+            if_(bounded->read(dispatch_id().x) == 64u, [&] { out.write(0u, expensive()); });
+        };
+        ir::CompilationDiagnostics tail_report;
+        (void)require(device.compile(tail, {.diagnostics = &tail_report}));
+        check(tail_report.preparation.expanded.private_allocations == (count == 65u ? 1u : 0u),
+              "integer-domain cap discarded a reachable tail candidate");
+    }
+
+    auto floats = require(device.create_immutable_buffer<float>(std::array{1.f, 2.f}));
+    Kernel1D float_conversion = [floats, expensive](BufferWrite<std::uint32_t> out) {
+        const auto tag = cast<std::uint32_t>(floats->read(dispatch_id().x));
+        if_(tag == 4u, [&] { out.write(0u, expensive()); });
+    };
+    ir::CompilationDiagnostics float_conversion_report;
+    (void)require(device.compile(float_conversion, {.diagnostics = &float_conversion_report}));
+    check(float_conversion_report.preparation.expanded.private_allocations == 1,
+          "integer-only pre-expansion propagation inferred a floating conversion");
+
+    // Argument facts select reachable calls without substituting runtime values.
+    // Turning either integer argument into a literal here would expose the
+    // callee's underflow to backend constant folding before the shared analysis.
+    auto integer_inputs = require(device.create_immutable_buffer<uint2>(std::array{uint2{1u, 0x00800000u}}));
+    Callable<float(std::uint32_t)> numeric_underflow = [](UInt value) {
+        return ((cast<float>(value) * 0x1p-126f) * .5f) * 0x1p100f;
+    };
+    Callable<float(std::uint32_t)> bit_underflow = [](UInt value) { return (bitcast<float>(value) * .5f) * 0x1p100f; };
+    Kernel1D floating_consumers = [integer_inputs, numeric_underflow, bit_underflow](BufferWrite<uint2> out) {
+        const auto row = integer_inputs->read(dispatch_id().x);
+        out.write(dispatch_id().x, make_uint2(bitcast<std::uint32_t>(numeric_underflow(extract<0>(row))),
+                                              bitcast<std::uint32_t>(bit_underflow(extract<1>(row)))));
+    };
+    const auto integer_layout = floating_consumers.captures();
+    const ir::ImmutableBufferFacts integer_facts{.parameter_index = integer_layout[0].parameter_index,
+                                                 .type = ir::type_of<uint2>(),
+                                                 .count = 1,
+                                                 .words = {1u, 0x00800000u}};
+    const auto floating_expansion = require(
+        ir::finalize_entry(floating_consumers.recorded_ir_ptr(), {.specialize_calls = true,
+                                                                  .capture_layout = integer_layout,
+                                                                  .immutable_buffers = std::span{&integer_facts, 1}}));
+    const auto floating_generic = require(ir::finalize_entry(
+        floating_consumers.recorded_ir_ptr(), {.specialize_calls = false, .capture_layout = integer_layout}));
+    check(ir::stable_hash(*floating_expansion.function) == ir::stable_hash(*floating_generic.function),
+          "argument propagation materialized an integer fact consumed by floating arithmetic");
+    const auto floating_pipeline = require(device.compile(floating_consumers));
+    const auto floating_reference = require(device.compile(floating_consumers, {.optimize_ir = false}));
+    auto floating_output = device.create_buffer<uint2>(1);
+    auto floating_reference_output = device.create_buffer<uint2>(1);
+    CommandEncoder floating_commands;
+    require(floating_commands.dispatch(floating_pipeline(floating_output), 1u));
+    require(floating_commands.dispatch(floating_reference(floating_reference_output), 1u));
+    require(require(device.submit(std::move(floating_commands))).wait());
+    check(require(floating_output.download()) == require(floating_reference_output.download()),
+          "integer call arguments changed runtime floating underflow");
+
+    Callable<void(std::uint32_t &)> set = [](Var<std::uint32_t> &value) { value.store(7u); };
+    Kernel1D snapshot = [set](BufferWrite<std::uint32_t> out) {
+        Var<std::uint32_t> state = 3u;
+        const auto saved = state.load();
+        set(state);
+        if_else(saved == 3u, [&] { out.write(0u, state.load()); }, [&] { out.write(0u, 99u); });
+        for_(2u, [&](UInt i) { if_(state.load() == 7u, [&] { state.store(i); }); });
+        out.write(1u, state.load());
+    };
+    auto values = device.create_buffer<std::uint32_t>(2);
+    dispatch(device, snapshot, values);
+    check(require(values.download()) == std::vector<std::uint32_t>{7u, 0u},
+          "call specialization changed a snapshot, reference write or loop backedge");
+
+    Kernel1D boolean_words = [expensive](BufferWrite<std::uint32_t> out) {
+        const Bool saved = true;
+        if_(saved == def(true), [&] { out.write(0u, expensive()); });
+    };
+    auto boolean_graph = std::make_shared<ir::RecordedFunction>(boolean_words.recorded_ir());
+    auto boolean_body = std::make_shared<ir::Function>(*boolean_graph->body);
+    bool changed = false;
+    for (auto &node : boolean_body->nodes)
+        if (!changed && node.kind == ir::NodeKind::constant && node.type.is_bool() && node.immediate[0]) {
+            node.immediate[0] = 2u; // Every nonzero boolean word denotes true.
+            changed = true;
+        }
+    boolean_graph->body = boolean_body;
+    auto boolean_expanded = require(
+        ir::finalize_entry(boolean_graph, {.specialize_calls = true, .capture_layout = boolean_words.captures()}));
+    check(changed && boolean_expanded.function->private_allocations.size() == 1,
+          "call specialization compared boolean words instead of their truth values");
+}
+
 void source_resource_contracts() {
     Callable<void(BufferReadWrite<std::uint32_t>)> writer = [](BufferReadWrite<std::uint32_t> data) {
         data.write(def(0u), 7u);
@@ -467,6 +735,7 @@ int main(int argc, char **argv) {
         predicate_calls(*selected);
         capture_order(*selected);
         lazy_compilation(*selected);
+        specialize_recorded_calls(*selected);
         return 0;
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

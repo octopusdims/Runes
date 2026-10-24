@@ -319,6 +319,7 @@ install(FILES
     docs/runtime.md
     docs/graphics.md
     docs/architecture.md
+    docs/optimization.md
     docs/backends.md
     docs/precision.md
     docs/subgroups.md

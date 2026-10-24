@@ -59,7 +59,52 @@ void contracts() {
               msl.source.find("#pragma clang loop unroll(disable)") != std::string::npos &&
               msl.source.find("private0[runes_private_init0] = float{};") != std::string::npos,
           "MSL private storage lost its exact extent or explicit zero initialization");
+    check(msl.source.find("volatile ") == std::string::npos, "constant private index gained a materialization barrier");
+    Kernel1D dynamic = [](BufferWrite<float> out) {
+        PrivateArray<float> values(4u);
+        out.write(dispatch_id().x, values.read(dispatch_id().x % 4u));
+    };
+    for (const auto fast_math : {false, true}) {
+        const auto dynamic_msl = require(codegen::compile_msl(dynamic.ir_function(), {.fast_math = fast_math}));
+        check(dynamic_msl.source.find("volatile float runes_expr") != std::string::npos,
+              "dynamic private float read lost its materialization boundary");
+    }
+    Kernel1D other_types = [](BufferWrite<float3> out) {
+        PrivateArray<float3> vectors(4u);
+        PrivateArray<std::uint32_t> integers(4u);
+        const auto index = dispatch_id().x % 4u;
+        out.write(integers.read(index), vectors.read(index));
+    };
+    check(require(codegen::compile_msl(other_types.ir_function())).source.find("volatile ") == std::string::npos,
+          "private float workaround changed integer or aggregate reads");
+}
 
+void floating_snapshots(Device &device) {
+    const std::array<std::uint32_t, 10> words{0u,          0x80000000u, 1u,          0x80000001u, 0x7f800000u,
+                                              0xff800000u, 0x7fc12345u, 0xffc23456u, 0x3f333333u, 0xbecccccdu};
+    std::array<float, words.size()> values{};
+    for (unsigned i = 0; i < words.size(); ++i) values[i] = std::bit_cast<float>(words[i]);
+    auto input = require(device.create_buffer<float>(values));
+    Kernel1D kernel = [](BufferRead<float> input, BufferWrite<uint2> output) {
+        PrivateArray<float> storage(10u);
+        for_(10u, [&](UInt i) { storage.write(i, input.read(i)); });
+        const auto index = dispatch_id().x % 10u;
+        const auto saved = storage.read(index);
+        storage.write(index, input.read((index + 1u) % 10u));
+        output.write(dispatch_id().x,
+                     make_uint2(bitcast<std::uint32_t>(saved), bitcast<std::uint32_t>(storage.read(index))));
+    };
+    for (const auto optimize : {false, true}) {
+        auto output = device.create_buffer<uint2>(30u);
+        auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(shader(input, output), 30u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned i = 0; i < actual.size(); ++i)
+            check(actual[i] == uint2{words[i % 10u], words[(i + 1u) % 10u]},
+                  "private float snapshot changed signed zero, subnormal, infinity, NaN payload or overwrite order");
+    }
 }
 
 void execution(Device &device) {
@@ -95,7 +140,8 @@ void execution(Device &device) {
                     std::cerr << "extent=" << count << " optimize=" << optimize << " lane=" << lane
                               << " actual=" << actual[lane * 3u] << ',' << actual[lane * 3u + 1u] << ','
                               << actual[lane * 3u + 2u] << " expected=0," << expected << ',' << expected + 100u << '\n';
-                    throw std::runtime_error("private array zero initialization, indexing, lane isolation or read snapshot changed");
+                    throw std::runtime_error(
+                        "private array zero initialization, indexing, lane isolation or read snapshot changed");
                 }
             }
         }
@@ -111,9 +157,10 @@ void aggregate_initialization(Device &device) {
         const auto vector = vectors.read(index);
         const auto matrix = matrices.read(index);
         for_(2u, [&](UInt) {
-            output.write(dispatch_id().x, make_float4(extract<0>(vector), extract<2>(vectors.read(index)),
-                         cast<float>(flags.read(index)), extract<1>(extract<1>(matrix)) +
-                         extract<0>(extract<0>(matrices.read(index)))));
+            output.write(dispatch_id().x,
+                         make_float4(extract<0>(vector), extract<2>(vectors.read(index)),
+                                     cast<float>(flags.read(index)),
+                                     extract<1>(extract<1>(matrix)) + extract<0>(extract<0>(matrices.read(index)))));
         });
     };
     for (const auto optimize : {false, true}) {
@@ -144,9 +191,8 @@ void loop_carried_storage(Device &device) {
             });
             for_(96u, [&](UInt row) {
                 Var<std::uint32_t> value = (lane * 257u + epoch * 65537u + row + 1u + bias.value()) * 6u;
-                if_(row < 64u, [&] {
-                    value.store(extract<0>(a.read(row)) + extract<1>(b.read(row)) + extract<2>(c.read(row)));
-                });
+                if_(row < 64u,
+                    [&] { value.store(extract<0>(a.read(row)) + extract<1>(b.read(row)) + extract<2>(c.read(row))); });
                 checksum.store(checksum.load() + value.load());
             });
             checksum.store(checksum.load() + output.size());
@@ -185,6 +231,7 @@ void loop_carried_storage(Device &device) {
         }
     }
 }
+
 void unused_private_storage(Device &device) {
     Kernel1D empty = [] { PrivateArray<uint4> unused(64u); };
     const auto unoptimized = require(ir::prepare_function(empty.ir_ptr(), {.enabled = false}));
@@ -206,8 +253,8 @@ void unused_private_storage(Device &device) {
         output.write(lane, values.read(index));
     };
     const auto kept = require(ir::prepare_function(kernel.ir_ptr()));
-    check(kept.function->private_allocations.size() == 2u &&
-              kept.function->private_allocations[0].count == 3u && kept.function->private_allocations[1].count == 1u,
+    check(kept.function->private_allocations.size() == 2u && kept.function->private_allocations[0].count == 3u &&
+              kept.function->private_allocations[1].count == 1u,
           "private remapping lost a live extent or write-only storage");
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(17u);
@@ -241,6 +288,7 @@ int main(int argc, char **argv) {
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         execution(*device);
+        floating_snapshots(*device);
         aggregate_initialization(*device);
         loop_carried_storage(*device);
         unused_private_storage(*device);

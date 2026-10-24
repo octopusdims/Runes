@@ -79,7 +79,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | --- | --- | --- |
 | `runes/runtime/context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
 | `runes/runtime/device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
-| `runes/runtime/buffer.hpp`, `runes/runtime/uniform.hpp` | `Buffer<T>`, `UniformValue<T>`, synchronous upload/download/read/write/update, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
+| `runes/runtime/buffer.hpp`, `runes/runtime/uniform.hpp` | `Buffer<T>`, readonly `ImmutableBuffer<T>`, `UniformValue<T>`, synchronous access according to handle permissions, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
 | `runes/runtime/texture.hpp`, `runes/runtime/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
 | `runes/runtime/pipeline.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
 | `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |

@@ -1,4 +1,5 @@
 #include "metal_device.hpp"
+#include "metal_compile_options.hpp"
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -6,9 +7,7 @@
 namespace runes::metal {
 namespace {
 
-Error invalid(std::string message) {
-    return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)};
-}
+Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 
 std::expected<id<MTLRenderPipelineState>, Error> make_present_pipeline(id<MTLDevice> device) {
     // Backend-owned display conversion only; application kernels still use the Runes IR.
@@ -26,11 +25,12 @@ std::expected<id<MTLRenderPipelineState>, Error> make_present_pipeline(id<MTLDev
         }
     )";
     NSError *error = nil;
-    auto library = [device newLibraryWithSource:source options:nil error:&error];
+    auto compile_options = [[MTLCompileOptions alloc] init];
+    configure_math_options(compile_options);
+    auto library = [device newLibraryWithSource:source options:compile_options error:&error];
     if (!library) {
-        return std::unexpected(
-            Error{.code = ErrorCode::compilation_failed,
-                  .message = "Metal presentation shader: " + from_ns(error.localizedDescription)});
+        return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                                     .message = "Metal presentation shader: " + from_ns(error.localizedDescription)});
     }
     auto descriptor = [[MTLRenderPipelineDescriptor alloc] init];
     descriptor.vertexFunction = [library newFunctionWithName:@"screen_vertex"];
@@ -38,9 +38,8 @@ std::expected<id<MTLRenderPipelineState>, Error> make_present_pipeline(id<MTLDev
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     auto pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
     if (!pipeline) {
-        return std::unexpected(
-            Error{.code = ErrorCode::compilation_failed,
-                  .message = "Metal presentation pipeline: " + from_ns(error.localizedDescription)});
+        return std::unexpected(Error{.code = ErrorCode::compilation_failed,
+                                     .message = "Metal presentation pipeline: " + from_ns(error.localizedDescription)});
     }
     return pipeline;
 }
@@ -52,11 +51,9 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
     __strong id<MTLRenderPipelineState> _pipeline;
 
   public:
-    MetalPresentCommand(std::shared_ptr<detail::SwapchainImpl> swapchain,
-                        std::shared_ptr<detail::TextureState> image, id<CAMetalDrawable> drawable,
-                        id<MTLRenderPipelineState> pipeline)
-        : _swapchain{std::move(swapchain)}, _image{std::move(image)}, _drawable{drawable},
-          _pipeline{pipeline} {}
+    MetalPresentCommand(std::shared_ptr<detail::SwapchainImpl> swapchain, std::shared_ptr<detail::TextureState> image,
+                        id<CAMetalDrawable> drawable, id<MTLRenderPipelineState> pipeline)
+        : _swapchain{std::move(swapchain)}, _image{std::move(image)}, _drawable{drawable}, _pipeline{pipeline} {}
     std::vector<detail::ResourceUsage> resource_usages() const override {
         return {{_image, ir::Access::read, detail::PipelineStage::graphics},
                 {_swapchain, ir::Access::write, detail::PipelineStage::graphics}};
@@ -78,8 +75,8 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         auto encoder = [buffer renderCommandEncoderWithDescriptor:pass];
         if (!encoder) {
-            return std::unexpected(Error{.code = ErrorCode::execution_failed,
-                                         .message = "Metal could not create a presentation encoder"});
+            return std::unexpected(
+                Error{.code = ErrorCode::execution_failed, .message = "Metal could not create a presentation encoder"});
         }
         for (auto fence : context.wait_fences) {
             [encoder waitForFence:(__bridge id<MTLFence>)fence beforeStages:MTLRenderStageFragment];
@@ -88,8 +85,7 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
         [encoder setFragmentTexture:native_texture(*_image) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (context.signal_fence) {
-            [encoder updateFence:(__bridge id<MTLFence>)context.signal_fence
-                     afterStages:MTLRenderStageFragment];
+            [encoder updateFence:(__bridge id<MTLFence>)context.signal_fence afterStages:MTLRenderStageFragment];
         }
         [encoder endEncoding];
         [buffer presentDrawable:_drawable];
@@ -97,8 +93,7 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
     }
 };
 
-class MetalSwapchain final : public detail::SwapchainImpl,
-                             public std::enable_shared_from_this<MetalSwapchain> {
+class MetalSwapchain final : public detail::SwapchainImpl, public std::enable_shared_from_this<MetalSwapchain> {
     __weak NSView *_view;
     __strong CAMetalLayer *_layer;
     __strong CALayer *_previous_layer;
@@ -136,8 +131,8 @@ class MetalSwapchain final : public detail::SwapchainImpl,
         if (!view) {
             return std::unexpected(invalid("swapchain view was destroyed"));
         }
-        if (!next.width || !next.height || next.width > 16384 || next.height > 16384 ||
-            next.buffer_count < 2 || next.buffer_count > 3) {
+        if (!next.width || !next.height || next.width > 16384 || next.height > 16384 || next.buffer_count < 2 ||
+            next.buffer_count > 3) {
             return std::unexpected(invalid("Metal swapchain requires a 1..16384 extent and 2..3 buffers"));
         }
         if (view.layer && view.layer != _layer && view.layer != _previous_layer) {
@@ -181,18 +176,16 @@ class MetalSwapchain final : public detail::SwapchainImpl,
             if (!drawable) {
                 return std::shared_ptr<detail::ExtensionCommand>{};
             }
-            return std::make_shared<MetalPresentCommand>(shared_from_this(), std::move(image), drawable,
-                                                         _pipeline);
+            return std::make_shared<MetalPresentCommand>(shared_from_this(), std::move(image), drawable, _pipeline);
         }
     }
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-MetalDevice::create_swapchain(NativeSurface surface, SwapchainOptions options) {
+std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> MetalDevice::create_swapchain(NativeSurface surface,
+                                                                                           SwapchainOptions options) {
     if (surface.kind != SurfaceKind::cocoa_view) {
-        return std::unexpected(
-            Error{.code = ErrorCode::unsupported, .message = "Metal requires a Cocoa view surface"});
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Metal requires a Cocoa view surface"});
     }
     if (![NSThread isMainThread]) {
         return std::unexpected(invalid("Metal swapchain creation must run on the main thread"));

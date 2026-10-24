@@ -208,7 +208,8 @@ void compilation_cache() {
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
         ir::CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
-        require(diagnostics.cpu_object_cache_hit == expect_cached && diagnostics.llvm_lowering_ms &&
+        require(diagnostics.cpu_object_cache_hit == expect_cached &&
+                    diagnostics.llvm_lowering_ms.has_value() != expect_cached &&
                     diagnostics.cpu_object_cache_lookup_ms && diagnostics.native_codegen_and_link_ms &&
                     diagnostics.llvm_optimization_ms.has_value() != expect_cached,
                 "CPU cache diagnostics do not describe the current compile request");
@@ -271,6 +272,43 @@ void compilation_cache() {
     captured(3.f, true);
     captured(4.f, false);
     captured(4.f, true);
+
+    // Cache hits must restore persistent locals, private/shared storage, barrier
+    // continuation state and both ordinary and guarded-specialized entry points.
+    for (const bool cached : {false, true}) {
+        auto device = check(cpu::create_device({.worker_threads = 2, .cache_directory = directory}));
+        auto input = check(device.create_buffer<std::uint32_t>(std::array{7u}));
+        Kernel1D kernel = [input](BufferWrite<std::uint32_t> output) {
+            const auto lane = thread_id().x;
+            Array<std::uint32_t, 3> scratch;
+            ThreadgroupArray<std::uint32_t, 4> shared;
+            scratch.write(lane % 3u, lane + 10u);
+            Var<std::uint32_t> sum{0u};
+            for_(2u, [&](UInt round) {
+                shared.write(lane, lane + round);
+                threadgroup_barrier();
+                sum.store(sum.load() + shared.read((lane + 1u) % 4u));
+                threadgroup_barrier();
+            });
+            output.write(lane, scratch.read(lane % 3u) + sum.load() + input->read(0u));
+        };
+        ir::CompilationDiagnostics diagnostics;
+        auto pipeline = check(device.compile(kernel, {.optimize_ir = false, .diagnostics = &diagnostics}));
+        require(diagnostics.cpu_object_cache_hit == cached && diagnostics.llvm_lowering_ms.has_value() != cached &&
+                    diagnostics.cpu_effective_vector_width == 1u,
+                "cached cooperative kernel did not bypass lowering or restore scalar execution");
+        auto output = device.create_buffer<std::uint32_t>(4);
+        for (const auto value : {7u, 9u}) {
+            check(input.upload(std::array{value}));
+            CommandEncoder commands;
+            check(commands.dispatch(pipeline(output), 4u, 4u));
+            check(check(device.submit(std::move(commands))).wait());
+            const auto result = check(output.download());
+            for (unsigned i = 0; i < 4; ++i)
+                require(result[i] == i + 2u * ((i + 1u) % 4u) + 11u + value,
+                        "cached cooperative layout or mutable-capture fallback changed execution");
+        }
+    }
 }
 
 template <class Integer>
@@ -553,7 +591,10 @@ void divergent_masks(Device &device) {
                         if (j == 1u) continue;
                         sum += i * 10u + j;
                     }
-                    if (i == 2u && id % 4u == 2u) { returned = true; break; }
+                    if (i == 2u && id % 4u == 2u) {
+                        returned = true;
+                        break;
+                    }
                 }
                 expected = sum + (returned ? 0u : 1000u);
             }
@@ -563,9 +604,17 @@ void divergent_masks(Device &device) {
 }
 
 void strict_libm(Device &device) {
-    std::vector<float> values{0.f, -0.f, std::numeric_limits<float>::denorm_min(),
-                             -std::numeric_limits<float>::denorm_min(), 8192.f, -8192.f,
-                             1e30f, -1e30f, INFINITY, -INFINITY, NAN};
+    std::vector<float> values{0.f,
+                              -0.f,
+                              std::numeric_limits<float>::denorm_min(),
+                              -std::numeric_limits<float>::denorm_min(),
+                              8192.f,
+                              -8192.f,
+                              1e30f,
+                              -1e30f,
+                              INFINITY,
+                              -INFINITY,
+                              NAN};
     for (int i = -2048; i <= 2048; ++i) values.push_back(i * .125f);
     const auto run = [&](bool sparse) {
         auto input = check(device.create_buffer<float>(values));
@@ -591,13 +640,13 @@ void strict_libm(Device &device) {
         const auto actual = check(output.download());
         for (unsigned i = 0; i < values.size(); ++i) {
             const float x = values[i];
-            const float reference[]{std::sin(x), std::cos(x), std::acos(x), std::atan2(x, -.75f),
+            const float reference[]{std::sin(x), std::cos(x),  std::acos(x), std::atan2(x, -.75f),
                                     std::exp(x), std::exp2(x), std::log2(x), std::pow(x, 1.25f)};
             for (unsigned op = 0; op < operations; ++op) {
                 const float expected = sparse && i % 5u == 4u ? 123.f : reference[op];
                 const auto value = actual[i * operations + op];
-                require(std::isnan(expected) ? std::isnan(value) :
-                        std::bit_cast<unsigned>(value) == std::bit_cast<unsigned>(expected),
+                require(std::isnan(expected) ? std::isnan(value)
+                                             : std::bit_cast<unsigned>(value) == std::bit_cast<unsigned>(expected),
                         "SIMD math differs from strict libm or changed an inactive lane");
             }
         }

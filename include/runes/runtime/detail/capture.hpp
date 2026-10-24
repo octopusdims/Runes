@@ -10,9 +10,8 @@
 
 namespace runes::detail {
 
-inline void reject_host_access_during_recording(
-    std::string_view resource,
-    const std::source_location &where = std::source_location::current()) {
+inline void reject_host_access_during_recording(std::string_view resource,
+                                                const std::source_location &where = std::source_location::current()) {
     if (dsl::detail::FunctionBuilder::try_current() != nullptr) {
         throw dsl::detail::BuildFailure{Error{
             .code = ErrorCode::invalid_binding,
@@ -23,29 +22,32 @@ inline void reject_host_access_during_recording(
     }
 }
 
-
-
-[[nodiscard]] inline std::uint32_t capture_parameter(
-    const ResourceBinding &binding, ir::ParameterKind kind, ir::Type type,
-    ir::Access access, SourceLocation location) {
+[[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, ir::ParameterKind kind,
+                                                     ir::Type type, ir::Access access, SourceLocation location) {
     auto &builder = dsl::detail::FunctionBuilder::current();
     std::shared_ptr<ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {
-            case ir::ParameterKind::buffer:
-            case ir::ParameterKind::uniform:
-                if (binding.buffer && binding.buffer->type == type) { resource = binding.buffer; }
-                break;
-            case ir::ParameterKind::texture:
-                if (binding.texture && binding.texture->type == type) { resource = binding.texture; }
-                break;
-            case ir::ParameterKind::sampler: resource = binding.sampler; break;
-            case ir::ParameterKind::acceleration_structure:
-                if (type.is_void() && binding.acceleration_structure &&
-                    binding.acceleration_structure->kind == AccelerationStructureState::Kind::instances) {
-                    resource = binding.acceleration_structure;
-                }
-                break;
+        case ir::ParameterKind::buffer:
+        case ir::ParameterKind::uniform:
+            if (binding.buffer && binding.buffer->type == type) {
+                resource = binding.buffer;
+            }
+            break;
+        case ir::ParameterKind::texture:
+            if (binding.texture && binding.texture->type == type) {
+                resource = binding.texture;
+            }
+            break;
+        case ir::ParameterKind::sampler:
+            resource = binding.sampler;
+            break;
+        case ir::ParameterKind::acceleration_structure:
+            if (type.is_void() && binding.acceleration_structure &&
+                binding.acceleration_structure->kind == AccelerationStructureState::Kind::instances) {
+                resource = binding.acceleration_structure;
+            }
+            break;
         }
     }
     if (!resource || !resource->owner || resource->device_id == 0) {
@@ -60,47 +62,46 @@ inline void reject_host_access_during_recording(
         throw dsl::detail::BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                               .message = "immutable buffers cannot be captured for writing",
                                               .location = std::move(location)}};
-    return builder.capture_resource(kind, type, access, std::move(resource), device_id,
-                                    std::move(location));
+    return builder.capture_resource(kind, type, access, std::move(resource), device_id, std::move(location));
 }
 
 [[nodiscard]] inline ResourceBinding captured_binding(const ir::CapturedResource &capture) {
     ResourceBinding binding{.kind = capture.descriptor.kind};
     switch (binding.kind) {
-        case ir::ParameterKind::buffer:
-        case ir::ParameterKind::uniform:
-            binding.buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
-            break;
-        case ir::ParameterKind::texture:
-            binding.texture = std::dynamic_pointer_cast<TextureState>(capture.resource);
-            break;
-        case ir::ParameterKind::sampler:
-            binding.sampler = std::dynamic_pointer_cast<SamplerState>(capture.resource);
-            break;
-        case ir::ParameterKind::acceleration_structure:
-            binding.acceleration_structure = std::dynamic_pointer_cast<AccelerationStructureState>(capture.resource);
-            break;
+    case ir::ParameterKind::buffer:
+    case ir::ParameterKind::uniform:
+        binding.buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
+        break;
+    case ir::ParameterKind::texture:
+        binding.texture = std::dynamic_pointer_cast<TextureState>(capture.resource);
+        break;
+    case ir::ParameterKind::sampler:
+        binding.sampler = std::dynamic_pointer_cast<SamplerState>(capture.resource);
+        break;
+    case ir::ParameterKind::acceleration_structure:
+        binding.acceleration_structure = std::dynamic_pointer_cast<AccelerationStructureState>(capture.resource);
+        break;
     }
     return binding;
 }
 
-[[nodiscard]] inline std::expected<void, Error> validate_captures(
-    std::span<const ir::CapturedResource> captures, const ir::Function &function,
-    std::size_t explicit_count, DeviceId device_id) {
+[[nodiscard]] inline std::expected<void, Error> validate_captures(std::span<const ir::CapturedResource> captures,
+                                                                  const ir::Function &function,
+                                                                  std::size_t explicit_count, DeviceId device_id) {
     if (function.parameters.size() != explicit_count + captures.size()) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "captured resource layout does not match the entry"});
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_binding, .message = "captured resource layout does not match the entry"});
     }
     std::vector<bool> occupied(function.parameters.size(), false);
     for (const auto &capture : captures) {
-        if (capture.parameter_index < explicit_count ||
-            capture.parameter_index >= occupied.size() || occupied[capture.parameter_index]) {
+        if (capture.parameter_index < explicit_count || capture.parameter_index >= occupied.size() ||
+            occupied[capture.parameter_index]) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "captured resource has an invalid parameter slot"});
         }
         occupied[capture.parameter_index] = true;
-        if (!capture.resource || !capture.resource->owner ||
-            capture.device_id != device_id || capture.resource->device_id != device_id) {
+        if (!capture.resource || !capture.resource->owner || capture.device_id != device_id ||
+            capture.resource->device_id != device_id) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "captured resource belongs to a different device"});
         }
@@ -109,8 +110,7 @@ inline void reject_host_access_during_recording(
         if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ir::Access::read)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "immutable buffers cannot be captured for writing"});
-        if (parameter.kind != capture.descriptor.kind ||
-            parameter.element_type != capture.descriptor.element_type ||
+        if (parameter.kind != capture.descriptor.kind || parameter.element_type != capture.descriptor.element_type ||
             parameter.access != capture.descriptor.access ||
             ((parameter.kind == ir::ParameterKind::buffer || parameter.kind == ir::ParameterKind::uniform) &&
              (!binding.buffer || binding.buffer->type != parameter.element_type)) ||
@@ -127,14 +127,13 @@ inline void reject_host_access_during_recording(
     return {};
 }
 
-[[nodiscard]] inline std::vector<ResourceBinding> merge_captured_bindings(
-    std::vector<ResourceBinding> explicit_bindings,
-    std::span<const ir::CapturedResource> captures) {
+[[nodiscard]] inline std::vector<ResourceBinding>
+merge_captured_bindings(std::vector<ResourceBinding> explicit_bindings,
+                        std::span<const ir::CapturedResource> captures) {
     const auto explicit_count = explicit_bindings.size();
     explicit_bindings.resize(explicit_count + captures.size());
     for (const auto &capture : captures) {
-        if (capture.parameter_index < explicit_count ||
-            capture.parameter_index >= explicit_bindings.size()) {
+        if (capture.parameter_index < explicit_count || capture.parameter_index >= explicit_bindings.size()) {
             throw std::logic_error{"invalid compiled capture layout"};
         }
         explicit_bindings[capture.parameter_index] = captured_binding(capture);

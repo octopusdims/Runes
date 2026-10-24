@@ -52,17 +52,15 @@ void registration(const Context::DeviceFactory &factory) {
 }
 
 void binding_layouts() {
-    Kernel1D mixed = [](BufferRead<float> input, Uniform<float> scale, TextureRead<float4> image,
-                        SamplerRef sampler, BufferWrite<float> output) {
-        output.write(dispatch_id().x,
-                     input.read(dispatch_id().x) * scale.value() +
-                         extract<0>(image.sample_level(sampler, def(float2{0.5f, 0.5f}), 0.0f)));
+    Kernel1D mixed = [](BufferRead<float> input, Uniform<float> scale, TextureRead<float4> image, SamplerRef sampler,
+                        BufferWrite<float> output) {
+        output.write(dispatch_id().x, input.read(dispatch_id().x) * scale.value() +
+                                          extract<0>(image.sample_level(sampler, def(float2{0.5f, 0.5f}), 0.0f)));
     };
     auto artifact = require(codegen::compile_msl(mixed.ir_function()));
     const std::array<unsigned, 5> slots{0, 1, 0, 0, 2};
     for (std::size_t i = 0; i < slots.size(); ++i) {
-        check(mixed.ir_function().parameters[i].name == "arg" + std::to_string(i),
-              "parameter order is unstable");
+        check(mixed.ir_function().parameters[i].name == "arg" + std::to_string(i), "parameter order is unstable");
         check(artifact.bindings.parameters[i].slot == slots[i], "MSL layout has incorrect physical slots");
     }
     check(artifact.bindings.metadata_buffer_slot == 3, "metadata binding collides with user bindings");
@@ -70,8 +68,7 @@ void binding_layouts() {
     Kernel1D empty = [] {};
     auto function = empty.ir_function();
     for (int i = 0; i < 20; ++i) {
-        function.parameters.push_back(
-            {.name = "sampler" + std::to_string(i), .kind = ir::ParameterKind::sampler});
+        function.parameters.push_back({.name = "sampler" + std::to_string(i), .kind = ir::ParameterKind::sampler});
     }
     require(ir::validate(function));
     check(require(codegen::compile_msl(function)).bindings.uses_argument_buffer,
@@ -113,9 +110,9 @@ void compilation_contract(Device &device) {
     check(!null && null.error().code == ErrorCode::invalid_program, "null IR reached backend compiler");
     Kernel1D empty = [] {};
     require(impl->compile(empty.ir_ptr(), {}));
-    for (const auto group : {ThreadgroupSize{0,1,1}, ThreadgroupSize{1,0,1}, ThreadgroupSize{1,1,0},
-                             ThreadgroupSize{device.capabilities().max_threadgroup_size_x+1,1,1}}) {
-        const auto invalid = device.compile(empty,{.initial_threadgroup=group});
+    for (const auto group : {ThreadgroupSize{0, 1, 1}, ThreadgroupSize{1, 0, 1}, ThreadgroupSize{1, 1, 0},
+                             ThreadgroupSize{device.capabilities().max_threadgroup_size_x + 1, 1, 1}}) {
+        const auto invalid = device.compile(empty, {.initial_threadgroup = group});
         check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
               "invalid initial workgroup reached backend compiler");
     }
@@ -123,13 +120,12 @@ void compilation_contract(Device &device) {
     // exceeds the thread count limit; the second also overflows uint64_t.
     auto cpu = interpreter::create_device();
     Kernel3D volume = [] {};
-    for (const auto group : {ThreadgroupSize{65536,65536,1},
-                             ThreadgroupSize{1u<<22,1u<<22,1u<<22}}) {
-        const auto invalid = cpu.compile(volume,{.initial_threadgroup=group});
+    for (const auto group : {ThreadgroupSize{65536, 65536, 1}, ThreadgroupSize{1u << 22, 1u << 22, 1u << 22}}) {
+        const auto invalid = cpu.compile(volume, {.initial_threadgroup = group});
         check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
               "initial workgroup volume exceeded the device limit");
     }
-    require(cpu.compile(volume,{.initial_threadgroup={std::numeric_limits<std::uint32_t>::max(),1,1}}));
+    require(cpu.compile(volume, {.initial_threadgroup = {std::numeric_limits<std::uint32_t>::max(), 1, 1}}));
     for (auto entry : {ir::EntryKind::vertex, ir::EntryKind::fragment}) {
         auto function = std::make_shared<ir::Function>(empty.ir_function());
         function->entry = entry;
@@ -148,30 +144,93 @@ void resource_descriptors(Device &device) {
         auto buffer = impl->create_buffer({ir::type_of<float3>(), sizeof(float3), 3u, usage});
         check(buffer->owner == impl && buffer->device_id == device.id(), "buffer ownership differs");
         check(buffer->usage == usage && buffer->type == ir::type_of<float3>() &&
-              buffer->element_size == sizeof(float3) && buffer->count == 3u,
+                  buffer->element_size == sizeof(float3) && buffer->count == 3u,
               "backend lost its buffer descriptor");
     }
     for (auto format : {detail::TextureFormat::rgba32float, detail::TextureFormat::depth32float}) {
         auto texture = impl->create_texture({3u, 2u, format});
         auto type = format == detail::TextureFormat::rgba32float ? ir::type_of<float4>() : ir::type_of<float>();
         check(texture->owner == impl && texture->device_id == device.id(), "texture ownership differs");
-        check(texture->type == type && texture->format == format && texture->width == 3 &&
-              texture->height == 2 && texture->size_bytes() == 6 * type.size_bytes(),
+        check(texture->type == type && texture->format == format && texture->width == 3 && texture->height == 2 &&
+                  texture->size_bytes() == 6 * type.size_bytes(),
               "backend lost its texture descriptor");
     }
-    auto sampler = impl->create_sampler(detail::Filter::linear, detail::AddressMode::repeat,
-                                       detail::AddressMode::clamp_to_edge);
-    check(sampler->owner == impl && sampler->device_id == device.id() &&
-          sampler->filter == detail::Filter::linear && sampler->address_u == detail::AddressMode::repeat &&
-          sampler->address_v == detail::AddressMode::clamp_to_edge, "backend lost its sampler descriptor");
+    auto sampler =
+        impl->create_sampler(detail::Filter::linear, detail::AddressMode::repeat, detail::AddressMode::clamp_to_edge);
+    check(sampler->owner == impl && sampler->device_id == device.id() && sampler->filter == detail::Filter::linear &&
+              sampler->address_u == detail::AddressMode::repeat &&
+              sampler->address_v == detail::AddressMode::clamp_to_edge,
+          "backend lost its sampler descriptor");
+}
+
+void initialized_resources(Device &device) {
+    auto zero = device.create_buffer<std::uint32_t>(5);
+    check(require(zero.download()) == std::vector<std::uint32_t>(5, 0u),
+          "size-only allocation is no longer zero-initialized");
+    std::array<std::uint32_t, 5> source{1u, 0xffffffffu, 0x80000000u, 0u, 17u};
+    const auto expected = std::vector(source.begin(), source.end());
+    auto complete = require(device.create_buffer<std::uint32_t>(source));
+    source.fill(0u);
+    check(require(complete.download()) == expected, "complete allocation upload lost data or retained host memory");
+    check(require(device.create_buffer<float>(std::span<const float>{})).size() == 0,
+          "empty initialized allocation failed");
+    auto uniform = device.create_uniform<std::uint32_t>(0x80000001u);
+    check(require(uniform.read()) == 0x80000001u, "uniform allocation returned before initialization");
+}
+
+// Failed initialization must not publish or retain an uninitialized resource.
+class FailedUploadDevice final : public detail::DeviceImpl {
+  public:
+    std::weak_ptr<detail::BufferState> allocation;
+    detail::BackendKind kind() const noexcept override { return detail::BackendKind::interpreter; }
+    std::string name() const override { return "failed upload"; }
+    DeviceCapabilities capabilities() const noexcept override { return {}; }
+    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc descriptor) override {
+        auto state = std::make_shared<detail::BufferState>();
+        detail::initialize_resource(*state, descriptor, shared_from_this());
+        allocation = state;
+        return state;
+    }
+    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc) override { return {}; }
+    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter, detail::AddressMode,
+                                                         detail::AddressMode) override {
+        return {};
+    }
+    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "injected upload failure"});
+    }
+    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
+                                                                             CompileOptions) override {
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unused"});
+    }
+};
+
+void initialization_failure() {
+    auto implementation = std::make_shared<FailedUploadDevice>();
+    Device device{implementation};
+    const std::array<float, 2> source{1.f, 2.f};
+    auto buffer = device.create_buffer<float>(source);
+    check(!buffer && buffer.error().message == "injected upload failure" && implementation->allocation.expired(),
+          "failed buffer initialization published or retained storage");
+    auto immutable = device.create_immutable_buffer<float>(source);
+    check(!immutable && immutable.error().message == "injected upload failure" && implementation->allocation.expired(),
+          "failed immutable initialization published or retained storage");
+    bool rejected = false;
+    try {
+        (void)device.create_uniform(3.f);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    check(rejected && implementation->allocation.expired(),
+          "failed uniform initialization published or retained storage");
 }
 
 void transfers_and_streams(Device &device) {
     resource_descriptors(device);
     if (device.implementation()->kind() == detail::BackendKind::metal) {
         for (const auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
-            const auto buffer = device.implementation()->create_buffer(
-                {ir::type_of<float3>(), sizeof(float3), 3u, usage});
+            const auto buffer =
+                device.implementation()->create_buffer({ir::type_of<float3>(), sizeof(float3), 3u, usage});
             check(buffer->usage == usage, "Metal allocation lost its buffer usage");
         }
         const auto ray_support = device.capabilities().ray_tracing;
@@ -183,8 +242,8 @@ void transfers_and_streams(Device &device) {
         auto compiled = device.compile(query);
         check(static_cast<bool>(compiled) == ray_support, "Metal ray capability and compiler disagree");
         if (!ray_support) {
-            check(extension.error().code == ErrorCode::unsupported &&
-                  compiled.error().code == ErrorCode::unsupported, "disabled Metal ray query error is incorrect");
+            check(extension.error().code == ErrorCode::unsupported && compiled.error().code == ErrorCode::unsupported,
+                  "disabled Metal ray query error is incorrect");
         }
     }
     Kernel1D increment = [](BufferReadWrite<std::uint32_t> value) {
@@ -222,8 +281,7 @@ void transfers_and_streams(Device &device) {
     }
     require(finished.wait());
     check(finished.ready() && result.ready(), "completion polling failed");
-    check(values.state()->native_handle() == native_handle,
-          "resource allocation changed between submissions");
+    check(values.state()->native_handle() == native_handle, "resource allocation changed between submissions");
 
     require(require(producer.wait(finished.event())).wait());
     require(producer.synchronize());
@@ -233,8 +291,7 @@ void transfers_and_streams(Device &device) {
     auto patched = require(update.download(values));
     require(require(device.submit(std::move(update))).wait());
     auto patched_values = require(patched.wait());
-    check(patched_values[2] == 28 && patched_values[3] == 80 && patched_values[4] == 90 &&
-              patched_values[5] == 31,
+    check(patched_values[2] == 28 && patched_values[3] == 80 && patched_values[4] == 90 && patched_values[5] == 31,
           "partial upload overwrote neighboring elements");
     require(values.write(0, 123));
     check(require(values.read(0)) == 123, "synchronous host access does not use device storage");
@@ -372,8 +429,7 @@ void recorded_event_waits(Device &device, Device &foreign) {
     require(upload_b.upload(b, std::span{bv}));
     auto first = require(producer_a.submit(std::move(upload_a)));
     auto second = require(producer_b.submit(std::move(upload_b)));
-    Kernel1D add = [](BufferRead<std::uint32_t> x, BufferRead<std::uint32_t> y,
-                      BufferWrite<std::uint32_t> z) {
+    Kernel1D add = [](BufferRead<std::uint32_t> x, BufferRead<std::uint32_t> y, BufferWrite<std::uint32_t> z) {
         auto i = dispatch_id().x;
         z.write(i, x.read(i) + y.read(i));
     };
@@ -428,6 +484,8 @@ int main(int argc, char **argv) {
         auto b = require(factory());
         ownership(a, b);
         compilation_contract(a);
+        initialized_resources(a);
+        initialization_failure();
         transfers_and_streams(a);
         recorded_event_waits(a, b);
         dependency_graph(a);

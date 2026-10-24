@@ -4,6 +4,7 @@
 #include <runes/graphics.hpp>
 #include <runes/metal.hpp>
 #include "metal_resource.hpp"
+#include "metal_compile_options.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -55,9 +56,7 @@ class MetalRenderPipeline final : public detail::RenderPipelineImpl {
 [[nodiscard]] std::uint64_t pipeline_key(const ir::Function &vertex, const ir::Function &fragment,
                                          const VertexLayout &layout, const PipelineDesc &descriptor) {
     auto hash = ir::preparation_cache_hash(vertex, descriptor.optimize_ir, false);
-    auto mix = [&](std::uint64_t value) {
-        hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
-    };
+    auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
     mix(ir::preparation_cache_hash(fragment, descriptor.optimize_ir, false));
     mix(layout.stride());
     for (const auto &attribute : layout.attributes()) {
@@ -99,21 +98,15 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
     }
     std::expected<void, Error> encode(const runes::detail::NativeCommandContext &context) const override {
         if (context.backend != runes::detail::BackendKind::metal) {
-            return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                         .message = "Metal raster command requires a Metal stream"});
+            return std::unexpected(
+                Error{.code = ErrorCode::unsupported, .message = "Metal raster command requires a Metal stream"});
         }
         @autoreleasepool {
             auto command_buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
             auto device = command_buffer.device;
-            auto resource_buffer = [](runes::detail::BufferState &state) {
-                return metal::native_buffer(state);
-            };
-            auto vertex_buffer = [&](detail::VertexBufferState &state) {
-                return resource_buffer(*state.storage);
-            };
-            auto index_buffer = [&](detail::IndexBufferState &state) {
-                return resource_buffer(*state.storage);
-            };
+            auto resource_buffer = [](runes::detail::BufferState &state) { return metal::native_buffer(state); };
+            auto vertex_buffer = [&](detail::VertexBufferState &state) { return resource_buffer(*state.storage); };
+            auto index_buffer = [&](detail::IndexBufferState &state) { return resource_buffer(*state.storage); };
             auto texture = [](runes::detail::TextureState &state) {
                 return (__bridge id<MTLTexture>)state.native_handle();
             };
@@ -121,10 +114,10 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                 return (__bridge id<MTLSamplerState>)state.native_handle();
             };
             auto depth_texture = [&](detail::DepthTargetState &state) { return texture(*state.storage); };
-            auto bind_stage_resources =
-                [&](id<MTLRenderCommandEncoder> encoder, const ir::Function &function,
-                    const std::vector<runes::detail::ResourceBinding> &bindings, bool vertex_stage,
-                    const codegen::BindingLayout &layout) -> std::expected<void, Error> {
+            auto bind_stage_resources = [&](id<MTLRenderCommandEncoder> encoder, const ir::Function &function,
+                                            const std::vector<runes::detail::ResourceBinding> &bindings,
+                                            bool vertex_stage,
+                                            const codegen::BindingLayout &layout) -> std::expected<void, Error> {
                 std::array<std::uint32_t, 32> sizes{};
                 for (std::size_t i = 0; i < bindings.size(); ++i) {
                     const auto &parameter = function.parameters[i];
@@ -134,9 +127,8 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     case ir::ParameterKind::uniform: {
                         auto buffer = resource_buffer(*binding.buffer);
                         if (buffer == nil) {
-                            return std::unexpected(
-                                Error{.code = ErrorCode::execution_failed,
-                                      .message = "Metal graphics buffer allocation failed"});
+                            return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                                         .message = "Metal graphics buffer allocation failed"});
                         }
                         const auto slot = layout.parameters[i].slot;
                         if (vertex_stage) {
@@ -150,9 +142,8 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     case ir::ParameterKind::texture: {
                         auto value = texture(*binding.texture);
                         if (value == nil) {
-                            return std::unexpected(
-                                Error{.code = ErrorCode::execution_failed,
-                                      .message = "Metal graphics texture allocation failed"});
+                            return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                                         .message = "Metal graphics texture allocation failed"});
                         }
                         if (vertex_stage) {
                             [encoder setVertexTexture:value atIndex:layout.parameters[i].slot];
@@ -164,9 +155,8 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     case ir::ParameterKind::sampler: {
                         auto value = sampler(*binding.sampler);
                         if (value == nil) {
-                            return std::unexpected(
-                                Error{.code = ErrorCode::execution_failed,
-                                      .message = "Metal graphics sampler allocation failed"});
+                            return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                                         .message = "Metal graphics sampler allocation failed"});
                         }
                         if (vertex_stage) {
                             [encoder setVertexSamplerState:value atIndex:layout.parameters[i].slot];
@@ -176,8 +166,9 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                         break;
                     }
                     case ir::ParameterKind::acceleration_structure:
-                        return std::unexpected(Error{.code = ErrorCode::unsupported,
-                            .message = "Metal acceleration structures require a compute kernel"});
+                        return std::unexpected(
+                            Error{.code = ErrorCode::unsupported,
+                                  .message = "Metal acceleration structures require a compute kernel"});
                     }
                 }
                 auto params = [device newBufferWithBytes:sizes.data()
@@ -204,8 +195,8 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                 }
                 auto color_texture = texture(*command.color);
                 if (color_texture == nil) {
-                    return std::unexpected(Error{.code = ErrorCode::execution_failed,
-                                                 .message = "Metal color target allocation failed"});
+                    return std::unexpected(
+                        Error{.code = ErrorCode::execution_failed, .message = "Metal color target allocation failed"});
                 }
                 auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
                 pass.colorAttachments[0].texture = color_texture;
@@ -234,8 +225,7 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     }
                 }
 
-                id<MTLRenderCommandEncoder> encoder =
-                    [command_buffer renderCommandEncoderWithDescriptor:pass];
+                id<MTLRenderCommandEncoder> encoder = [command_buffer renderCommandEncoderWithDescriptor:pass];
                 if (encoder == nil) {
                     return std::unexpected(Error{.code = ErrorCode::execution_failed,
                                                  .message = "Metal could not create a render encoder"});
@@ -251,11 +241,11 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                 if (pipeline->depth_state != nil) {
                     [encoder setDepthStencilState:pipeline->depth_state];
                 }
-                [encoder setViewport:MTLViewport{command.viewport.x, command.viewport.y,
-                                                 command.viewport.width, command.viewport.height,
-                                                 command.viewport.near_depth, command.viewport.far_depth}];
-                [encoder setScissorRect:MTLScissorRect{command.scissor.x, command.scissor.y,
-                                                       command.scissor.width, command.scissor.height}];
+                [encoder setViewport:MTLViewport{command.viewport.x, command.viewport.y, command.viewport.width,
+                                                 command.viewport.height, command.viewport.near_depth,
+                                                 command.viewport.far_depth}];
+                [encoder setScissorRect:MTLScissorRect{command.scissor.x, command.scissor.y, command.scissor.width,
+                                                       command.scissor.height}];
 
                 auto vb = vertex_buffer(*command.vertices);
                 auto ib = index_buffer(*command.indices);
@@ -265,24 +255,22 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                                                  .message = "Metal geometry buffer allocation failed"});
                 }
                 [encoder setVertexBuffer:vb offset:0 atIndex:0];
-                if (auto result = bind_stage_resources(encoder, *pipeline->vertex, command.vertex_resources,
-                                                       true, pipeline->vertex_bindings);
+                if (auto result = bind_stage_resources(encoder, *pipeline->vertex, command.vertex_resources, true,
+                                                       pipeline->vertex_bindings);
                     !result) {
                     [encoder endEncoding];
                     return result;
                 }
-                if (auto result =
-                        bind_stage_resources(encoder, *pipeline->fragment, command.fragment_resources, false,
-                                             pipeline->fragment_bindings);
+                if (auto result = bind_stage_resources(encoder, *pipeline->fragment, command.fragment_resources, false,
+                                                       pipeline->fragment_bindings);
                     !result) {
                     [encoder endEncoding];
                     return result;
                 }
                 const auto index_type =
                     command.indices->type == detail::IndexType::u16 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
-                const auto index_size = command.indices->type == detail::IndexType::u16
-                                            ? sizeof(std::uint16_t)
-                                            : sizeof(std::uint32_t);
+                const auto index_size =
+                    command.indices->type == detail::IndexType::u16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
                 [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                                     indexCount:command.index_count
                                      indexType:index_type
@@ -339,14 +327,15 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
                                                                length:source->size()
                                                              encoding:NSUTF8StringEncoding];
             NSError *library_error = nil;
+            auto compile_options = [[MTLCompileOptions alloc] init];
+            metal::configure_math_options(compile_options);
             id<MTLLibrary> library = [_device newLibraryWithSource:source_string
-                                                           options:nil
+                                                           options:compile_options
                                                              error:&library_error];
             if (library == nil) {
                 return std::unexpected(Error{
                     .code = ErrorCode::compilation_failed,
-                    .message = "Metal failed to compile graphics MSL: " +
-                               from_ns(library_error.localizedDescription),
+                    .message = "Metal failed to compile graphics MSL: " + from_ns(library_error.localizedDescription),
                     .generated_source = *source,
                 });
             }
@@ -380,13 +369,13 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
             }
 
             NSError *pipeline_error = nil;
-            id<MTLRenderPipelineState> state =
-                [_device newRenderPipelineStateWithDescriptor:pipeline_descriptor error:&pipeline_error];
+            id<MTLRenderPipelineState> state = [_device newRenderPipelineStateWithDescriptor:pipeline_descriptor
+                                                                                       error:&pipeline_error];
             if (state == nil) {
                 return std::unexpected(Error{
                     .code = ErrorCode::compilation_failed,
-                    .message = "Metal failed to create graphics pipeline: " +
-                               from_ns(pipeline_error.localizedDescription),
+                    .message =
+                        "Metal failed to create graphics pipeline: " + from_ns(pipeline_error.localizedDescription),
                     .generated_source = *source,
                 });
             }
@@ -431,13 +420,11 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
 
 std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
 create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &device) {
-    if (!device || device->kind() != runes::detail::BackendKind::metal ||
-        !device->capabilities().native_graphics) {
-        return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                     .message = "this device has no supported raster extension"});
+    if (!device || device->kind() != runes::detail::BackendKind::metal || !device->capabilities().native_graphics) {
+        return std::unexpected(
+            Error{.code = ErrorCode::unsupported, .message = "this device has no supported raster extension"});
     }
     return std::make_shared<MetalGraphicsDevice>(device);
 }
-
 
 } // namespace runes::graphics

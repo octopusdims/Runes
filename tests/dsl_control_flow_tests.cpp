@@ -12,42 +12,51 @@ using namespace runes;
 
 namespace {
 void check(bool condition, const char *message) {
-    if (!condition) { throw std::runtime_error{message}; }
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
 }
-void check_values(const std::vector<std::uint32_t> &actual,
-                  const std::vector<std::uint32_t> &expected, const char *message) {
-    if (actual == expected) { return; }
+void check_values(const std::vector<std::uint32_t> &actual, const std::vector<std::uint32_t> &expected,
+                  const char *message) {
+    if (actual == expected) {
+        return;
+    }
     std::ostringstream detail;
     detail << message << "; actual={";
     for (std::size_t i = 0; i < actual.size(); ++i) {
-        if (i != 0u) { detail << ", "; }
+        if (i != 0u) {
+            detail << ", ";
+        }
         detail << actual[i];
     }
     detail << "}, expected={";
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        if (i != 0u) { detail << ", "; }
+        if (i != 0u) {
+            detail << ", ";
+        }
         detail << expected[i];
     }
     detail << '}';
     throw std::runtime_error{detail.str()};
 }
-template<typename T> T require(std::expected<T, Error> result) {
-    if (!result) { throw std::runtime_error{result.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> result) {
+    if (!result) {
+        throw std::runtime_error{result.error().describe()};
+    }
     return std::move(*result);
 }
 void require(std::expected<void, Error> result) {
-    if (!result) { throw std::runtime_error{result.error().describe()}; }
+    if (!result) {
+        throw std::runtime_error{result.error().describe()};
+    }
 }
 
-template<typename Condition>
-concept AcceptsWhileCondition = requires(Condition &condition) {
-    while_(condition, [] {});
-};
+template <typename Condition>
+concept AcceptsWhileCondition = requires(Condition &condition) { while_(condition, [] {}); };
 static_assert(!AcceptsWhileCondition<Bool>);
 static_assert(!AcceptsWhileCondition<Value<bool>>);
 
-template<typename Kernel>
-std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
+template <typename Kernel> std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
     check(!kernel.build_error(), "control-flow kernel did not record");
     require(ir::validate(kernel.ir_function()));
     auto output = device.create_buffer<std::uint32_t>(count);
@@ -62,14 +71,16 @@ void predicate_recording_and_execution(Device &device) {
     unsigned predicate_recordings = 0u, body_recordings = 0u;
     Kernel1D kernel = [&](BufferWrite<std::uint32_t> output) {
         Var<std::uint32_t> index = 0u, comparisons = 0u;
-        while_([&] {
-            ++predicate_recordings;
-            comparisons.store(comparisons.load() + (1u));
-            return index.load() < 4u;
-        }, [&] {
-            ++body_recordings;
-            index.store(index.load() + (1u));
-        });
+        while_(
+            [&] {
+                ++predicate_recordings;
+                comparisons.store(comparisons.load() + (1u));
+                return index.load() < 4u;
+            },
+            [&] {
+                ++body_recordings;
+                index.store(index.load() + (1u));
+            });
         output.write(def(0u), index.load());
         output.write(def(1u), comparisons.load());
     };
@@ -80,10 +91,12 @@ void predicate_recording_and_execution(Device &device) {
 
     Kernel1D empty = [](BufferWrite<std::uint32_t> output) {
         Var<std::uint32_t> comparisons = 0u, bodies = 0u;
-        while_([&] {
-            comparisons.store(comparisons.load() + (1u));
-            return def(false);
-        }, [&] { bodies.store(bodies.load() + (1u)); });
+        while_(
+            [&] {
+                comparisons.store(comparisons.load() + (1u));
+                return def(false);
+            },
+            [&] { bodies.store(bodies.load() + (1u)); });
         output.write(def(0u), comparisons.load());
         output.write(def(1u), bodies.load());
     };
@@ -94,24 +107,28 @@ void predicate_recording_and_execution(Device &device) {
 void nested_continue_and_break(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
         Var<std::uint32_t> outer = 0u, outer_tests = 0u, inner_tests = 0u, sum = 0u;
-        while_([&] {
-            outer_tests.store(outer_tests.load() + (1u));
-            return outer.load() < 3u;
-        }, [&] {
-            outer.store(outer.load() + (1u));
-            Var<std::uint32_t> inner = 0u;
-            while_([&] {
-                inner_tests.store(inner_tests.load() + (1u));
-                return inner.load() < 5u;
-            }, [&] {
-                inner.store(inner.load() + (1u));
-                if_(inner.load() == 2u, [&] { continue_(); });
-                if_(inner.load() == 4u, [&] { break_(); });
-                sum.store(sum.load() + (outer.load() * 10u + inner.load()));
+        while_(
+            [&] {
+                outer_tests.store(outer_tests.load() + (1u));
+                return outer.load() < 3u;
+            },
+            [&] {
+                outer.store(outer.load() + (1u));
+                Var<std::uint32_t> inner = 0u;
+                while_(
+                    [&] {
+                        inner_tests.store(inner_tests.load() + (1u));
+                        return inner.load() < 5u;
+                    },
+                    [&] {
+                        inner.store(inner.load() + (1u));
+                        if_(inner.load() == 2u, [&] { continue_(); });
+                        if_(inner.load() == 4u, [&] { break_(); });
+                        sum.store(sum.load() + (outer.load() * 10u + inner.load()));
+                    });
+                if_(outer.load() == 2u, [&] { continue_(); });
+                sum.store(sum.load() + (100u));
             });
-            if_(outer.load() == 2u, [&] { continue_(); });
-            sum.store(sum.load() + (100u));
-        });
         output.write(def(0u), outer_tests.load());
         output.write(def(1u), inner_tests.load());
         output.write(def(2u), sum.load());
@@ -137,34 +154,39 @@ void branch_condition_values(Device &device) {
 
         Var<std::uint32_t> then_read = 0u;
         const auto then_condition = def(true);
-        if_else(then_condition, [&] {
-            then_read.store(cast<std::uint32_t>(then_condition));
-        }, [&] { then_read.store(100u); });
+        if_else(
+            then_condition, [&] { then_read.store(cast<std::uint32_t>(then_condition)); },
+            [&] { then_read.store(100u); });
         output.write(2u, then_read.load());
 
         Var<std::uint32_t> else_read = 0u;
         const auto else_condition = def(false);
-        if_else(else_condition, [&] { else_read.store(100u); }, [&] {
-            else_read.store(cast<std::uint32_t>(else_condition) + 10u);
-        });
+        if_else(
+            else_condition, [&] { else_read.store(100u); },
+            [&] { else_read.store(cast<std::uint32_t>(else_condition) + 10u); });
         output.write(3u, else_read.load());
 
         // The assignment targets are the only uses besides the if conditions.
         // They still require each condition's local declaration to survive.
         Var<std::uint32_t> then_assignment = 0u;
         Var<bool> assigned_in_then = def(true);
-        if_else(assigned_in_then.load(), [&] {
-            assigned_in_then.store(false);
-            then_assignment.store(7u);
-        }, [&] { then_assignment.store(100u); });
+        if_else(
+            assigned_in_then.load(),
+            [&] {
+                assigned_in_then.store(false);
+                then_assignment.store(7u);
+            },
+            [&] { then_assignment.store(100u); });
         output.write(4u, then_assignment.load());
 
         Var<std::uint32_t> else_assignment = 0u;
         Var<bool> assigned_in_else = def(false);
-        if_else(assigned_in_else.load(), [&] { else_assignment.store(100u); }, [&] {
-            assigned_in_else.store(true);
-            else_assignment.store(9u);
-        });
+        if_else(
+            assigned_in_else.load(), [&] { else_assignment.store(100u); },
+            [&] {
+                assigned_in_else.store(true);
+                else_assignment.store(9u);
+            });
         output.write(5u, else_assignment.load());
     };
     check_values(run(device, kernel, 6), {3u, 1u, 1u, 10u, 7u, 9u},
@@ -175,10 +197,12 @@ void branch_predicate_effects(Device &device) {
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> output) {
         output.write(0u, 0u);
         Var<std::uint32_t> selected = 0u;
-        if_else(output.atomic_fetch_add(0u, 1u) == 0u,
-                [&] { selected.store(selected.load() + (1u)); }, [&] { selected.store(selected.load() + (100u)); });
-        if_else(output.atomic_fetch_add(0u, 1u) == 0u,
-                [&] { selected.store(selected.load() + (1000u)); }, [&] { selected.store(selected.load() + (10u)); });
+        if_else(
+            output.atomic_fetch_add(0u, 1u) == 0u, [&] { selected.store(selected.load() + (1u)); },
+            [&] { selected.store(selected.load() + (100u)); });
+        if_else(
+            output.atomic_fetch_add(0u, 1u) == 0u, [&] { selected.store(selected.load() + (1000u)); },
+            [&] { selected.store(selected.load() + (10u)); });
         output.write(1u, selected.load());
     };
     check_values(run(device, kernel, 2), {2u, 11u},
@@ -240,14 +264,15 @@ void for_bounds_are_snapshots(Device &device) {
         output.write(def(2u), stride_sum.load());
 
         Var<std::uint32_t> outer = 0u, nested_sum = 0u;
-        while_([&] { return outer.load() < 3u; }, [&] {
-            outer.store(outer.load() + (1u));
-            Var<std::uint32_t> nested_end = outer.load();
-            for_(nested_end.load(), [&](auto index) {
-                nested_end.store(0u);
-                nested_sum.store(nested_sum.load() + (index + 1u));
-            });
-        });
+        while_([&] { return outer.load() < 3u; },
+               [&] {
+                   outer.store(outer.load() + (1u));
+                   Var<std::uint32_t> nested_end = outer.load();
+                   for_(nested_end.load(), [&](auto index) {
+                       nested_end.store(0u);
+                       nested_sum.store(nested_sum.load() + (index + 1u));
+                   });
+               });
         output.write(def(3u), nested_sum.load());
     };
     check(run(device, kernel, 4) == std::vector<std::uint32_t>{3u, 9u, 16u, 10u},
@@ -277,8 +302,7 @@ void local_assignment_selections(Device &device) {
         Var<std::uint32_t> value = 0u;
         if_(id % 2u == 0u, [&] { value.store(1u); });
         if_else(id % 3u == 0u, [&] { value.store(value.load() + 2u); }, [] {});
-        if_else(id % 5u == 0u, [&] { value.store(value.load() + 4u); },
-                [&] { value.store(value.load() + 8u); });
+        if_else(id % 5u == 0u, [&] { value.store(value.load() + 4u); }, [&] { value.store(value.load() + 8u); });
         output.write(id, value.load());
     };
 #ifdef RUNES_TEST_VULKAN
@@ -289,8 +313,7 @@ void local_assignment_selections(Device &device) {
         labels += line.find("OpLabel") != std::string::npos;
         selects += line.find("OpSelect ") != std::string::npos;
     }
-    check(labels == 3u && selects == 3u,
-          "simple local assignments were not lowered to selections without branches");
+    check(labels == 3u && selects == 3u, "simple local assignments were not lowered to selections without branches");
 #endif
     constexpr unsigned count = 17u, group = 8u;
     auto output = device.create_buffer<std::uint32_t>(count);
@@ -300,8 +323,7 @@ void local_assignment_selections(Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned id = 0; id < count; ++id)
-        check(values[id] == (id % 2u == 0u ? 1u : 0u) + (id % 3u == 0u ? 2u : 0u) +
-                               (id % 5u == 0u ? 4u : 8u),
+        check(values[id] == (id % 2u == 0u ? 1u : 0u) + (id % 3u == 0u ? 2u : 0u) + (id % 5u == 0u ? 4u : 8u),
               "single-arm branch or partial dispatch changed output");
 }
 
@@ -311,8 +333,7 @@ void guarded_operations(Device &device) {
         Var<std::uint32_t> read = 7u, quotient = 0u, previous = 99u, hash = 0u;
         if_(id != 0u, [&] { read.store(memory.read(id)); });
         if_else(id != 0u, [&] { quotient.store(42u / id); }, [] {});
-        if_else(id == 0u, [&] { previous.store(memory.atomic_fetch_add(0u, 1u)); },
-                [&] { previous.store(98u); });
+        if_else(id == 0u, [&] { previous.store(memory.atomic_fetch_add(0u, 1u)); }, [&] { previous.store(98u); });
         if_(id == 0u, [&] {
             std::vector<UInt> values{id};
             for (unsigned i = 0; i < 20u; ++i) values.push_back(values.back() * 1664525u + 1013904223u);
@@ -327,8 +348,7 @@ void guarded_operations(Device &device) {
     const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
     std::istringstream instructions{artifact.assembly};
     unsigned labels = 0;
-    for (std::string line; std::getline(instructions, line);)
-        labels += line.find("OpLabel") != std::string::npos;
+    for (std::string line; std::getline(instructions, line);) labels += line.find("OpLabel") != std::string::npos;
     // Entry + dispatch guard + three one-arm selections + one two-arm selection.
     check(labels == 12u, "guarded/expensive operations were speculated or empty else blocks were retained");
 #endif
@@ -347,10 +367,9 @@ void guarded_operations(Device &device) {
     std::uint32_t expected_hash = 0;
     for (unsigned i = 0; i < 20u; ++i) expected_hash = expected_hash * 1664525u + 1013904223u;
     for (unsigned i = 0; i < count; ++i) {
-        check(values[i * 4u] == (i ? initial[i] : 7u) &&
-              values[i * 4u + 1u] == (i ? 42u / i : 0u) &&
-              values[i * 4u + 2u] == (i ? 98u : 100u) &&
-              values[i * 4u + 3u] == (i ? 0u : expected_hash), "guarded load/divide/atomic/hash changed");
+        check(values[i * 4u] == (i ? initial[i] : 7u) && values[i * 4u + 1u] == (i ? 42u / i : 0u) &&
+                  values[i * 4u + 2u] == (i ? 98u : 100u) && values[i * 4u + 3u] == (i ? 0u : expected_hash),
+              "guarded load/divide/atomic/hash changed");
         check(stored[i] == initial[i] + (i == 0u), "guarded atomic executed an extra time");
     }
 }
@@ -359,11 +378,16 @@ void vector_selection_bits(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
         const auto id = dispatch_id().x;
         Var<runes::float3> selected = runes::float3{};
-        if_else(id % 2u == 0u,
-                [&] { selected.store(make_float3(bitcast<float>(def(0x80000000u)),
-                    bitcast<float>(def(0x7fc12345u)), bitcast<float>(def(1u)))); },
-                [&] { selected.store(make_float3(bitcast<float>(def(0u)),
-                    bitcast<float>(def(0xffc12345u)), bitcast<float>(def(0x7f800000u)))); });
+        if_else(
+            id % 2u == 0u,
+            [&] {
+                selected.store(make_float3(bitcast<float>(def(0x80000000u)), bitcast<float>(def(0x7fc12345u)),
+                                           bitcast<float>(def(1u))));
+            },
+            [&] {
+                selected.store(make_float3(bitcast<float>(def(0u)), bitcast<float>(def(0xffc12345u)),
+                                           bitcast<float>(def(0x7f800000u))));
+            });
         output.write(id * 3u, bitcast<std::uint32_t>(extract<0>(selected.load())));
         output.write(id * 3u + 1u, bitcast<std::uint32_t>(extract<1>(selected.load())));
         output.write(id * 3u + 2u, bitcast<std::uint32_t>(extract<2>(selected.load())));
@@ -381,6 +405,133 @@ void vector_selection_bits(Device &device) {
     check_values(require(output.download()), {0x80000000u, 0x7fc12345u, 1u, 0u, 0xffc12345u, 0x7f800000u},
                  "vector selection changed raw bits");
 }
+void negate_selection_bits(Device &device) {
+    // The reference keeps the same native negation behind control flow. Its
+    // observable integer witness prevents single-assignment if-conversion.
+    // Compare against that backend's original operation, not a new host IEEE
+    // payload/denormal contract: native negation already has backend limits.
+    const auto make_kernel = [](bool reference) {
+        return Kernel1D{[reference](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+            const auto id = dispatch_id().x;
+            const auto bits = input.read(id);
+            const auto x = bitcast<float>(bits);
+            const auto condition = id % 2u == 0u;
+            Var<std::uint32_t> witness = 0u;
+            const auto mark_reference_arm = [&] {
+                if (reference) witness.store(witness.load() + 1u);
+            };
+            Var<float> absolute = x;
+            if_(x < 0.f, [&] {
+                absolute.store(-x);
+                mark_reference_arm();
+            });
+            output.write(id * 9u, bitcast<std::uint32_t>(absolute.load()));
+            Var<float> source = x, result = 0.f;
+            const auto saved = source.load();
+            if_else(
+                condition,
+                [&] {
+                    result.store(-saved);
+                    mark_reference_arm();
+                },
+                [&] {
+                    result.store(saved);
+                    mark_reference_arm();
+                });
+            source.store(bitcast<float>(bits ^ 0x12345678u));
+            output.write(id * 9u + 1u, bitcast<std::uint32_t>(result.load()));
+            output.write(id * 9u + 2u, bitcast<std::uint32_t>(source.load()));
+            Var<runes::float3> vector = make_float3(x, bitcast<float>(bits ^ 0x80000000u), x);
+            if_(condition, [&] {
+                vector.store(-vector.load());
+                mark_reference_arm();
+            });
+            output.write(id * 9u + 3u, bitcast<std::uint32_t>(extract<0>(vector.load())));
+            output.write(id * 9u + 4u, bitcast<std::uint32_t>(extract<1>(vector.load())));
+            output.write(id * 9u + 5u, bitcast<std::uint32_t>(extract<2>(vector.load())));
+            Var<float> mutable_source = x, mutable_result = x;
+            if_(condition, [&] {
+                mutable_source.store(-mutable_source.load());
+                mutable_result.store(mutable_source.load());
+            });
+            output.write(id * 9u + 6u, bitcast<std::uint32_t>(mutable_result.load()));
+            Var<float> guarded = x;
+            if_(condition, [&] { guarded.store(-bitcast<float>(input.read(id))); });
+            output.write(id * 9u + 7u, bitcast<std::uint32_t>(guarded.load()));
+            output.write(id * 9u + 8u, witness.load());
+        }};
+    };
+    auto reference = make_kernel(true), selected = make_kernel(false);
+#ifdef RUNES_TEST_VULKAN
+    const auto count_op = [](const std::string &source, std::string_view operation) {
+        std::size_t count = 0, at = 0;
+        while ((at = source.find(operation, at)) != std::string::npos) {
+            ++count;
+            at += operation.size();
+        }
+        return count;
+    };
+    const auto old_source = require(codegen::compile_spirv(reference.ir_function()));
+    const auto new_source = require(codegen::compile_spirv(selected.ir_function()));
+    check(count_op(old_source.assembly, "OpSelectionMerge") == 6u &&
+              count_op(new_source.assembly, "OpSelectionMerge") == 3u,
+          "native negate selection or its control-flow reference changed");
+    check(count_op(old_source.assembly, "OpFNegate") == 5u && count_op(new_source.assembly, "OpFNegate") == 5u,
+          "selection changed native negate lowering");
+    const auto fast = require(codegen::compile_spirv(selected.ir_function(), {.fast_math = true}));
+    check(count_op(fast.assembly, "OpSelectionMerge") == 6u && count_op(fast.assembly, "OpFNegate") == 5u,
+          "fast-math negation/control flow changed");
+    Kernel1D rejected = [](BufferRead<float> input, BufferWrite<float> output) {
+        const auto id = dispatch_id().x;
+        const auto x = input.read(id);
+        Var<float> a = x, b = x;
+        if_(id == 0u, [&] { a.store(-input.read(id)); });
+        if_(id == 0u, [&] {
+            a.store(-a.load());
+            b.store(a.load());
+        });
+        if_(id == 0u, [&] { b.store(x * x); });
+        const auto column = make_float3(x, x, x);
+        const auto matrix = make_float3x3(column, column, column);
+        if_(id == 0u, [&] { b.store(extract<0>(extract<0>(-matrix))); });
+        output.write(id, b.load());
+    };
+    const auto guarded = require(codegen::compile_spirv(rejected.ir_function()));
+    check(count_op(guarded.assembly, "OpSelectionMerge") == 5u && count_op(guarded.assembly, "OpFSub") == 3u,
+          "resource reads, mutable sequences, FP multiply or matrix negate were speculated");
+#endif
+    constexpr std::array patterns{0u,          0x80000000u, 1u,          0x80000001u, 0x007fffffu, 0x807fffffu,
+                                  0x00800000u, 0x80800000u, 0x3f800000u, 0xbf800000u, 0x7f7fffffu, 0xff7fffffu,
+                                  0x7f800000u, 0xff800000u, 0x7fc12345u, 0xffc54321u, 0x7f812345u, 0xff812345u};
+    std::vector<std::uint32_t> words;
+    for (const auto bits : patterns) {
+        words.push_back(bits);
+        words.push_back(bits);
+    }
+    auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{words}));
+    auto old_output = device.create_buffer<std::uint32_t>(words.size() * 9u);
+    auto new_output = device.create_buffer<std::uint32_t>(words.size() * 9u);
+    const CompileOptions options{.initial_threadgroup = {8, 1, 1}, .optimize_ir = false};
+    auto old_pipeline = require(device.compile(reference, options));
+    auto new_pipeline = require(device.compile(selected, options));
+    CommandEncoder commands;
+    require(commands.dispatch(old_pipeline(input, old_output), static_cast<std::uint32_t>(words.size()), 8u));
+    require(commands.dispatch(new_pipeline(input, new_output), static_cast<std::uint32_t>(words.size()), 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto old_values = require(old_output.download()), new_values = require(new_output.download());
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        for (unsigned lane = 0; lane < 8; ++lane)
+            check(old_values[i * 9u + lane] == new_values[i * 9u + lane],
+                  "native negate if-conversion changed scalar/vector/snapshot bits");
+        const auto bits = words[i], magnitude = bits & 0x7fffffffu;
+        const bool negative = (bits & 0x80000000u) && magnitude && magnitude <= 0x7f800000u;
+        check(old_values[i * 9u + 8u] == static_cast<unsigned>(negative) + 1u + (i % 2u == 0u) &&
+                  new_values[i * 9u + 8u] == 0u,
+              "control-flow reference did not execute its original arms");
+        check(new_values[i * 9u + 2u] == (bits ^ 0x12345678u), "negate selection changed a subsequent mutable store");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -393,6 +544,7 @@ int main(int argc, char **argv) {
         local_assignment_selections(*selected);
         guarded_operations(*selected);
         vector_selection_bits(*selected);
+        negate_selection_bits(*selected);
         predicate_recording_and_execution(*selected);
         nested_continue_and_break(*selected);
         branch_condition_values(*selected);

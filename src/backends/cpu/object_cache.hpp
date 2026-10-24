@@ -1,10 +1,13 @@
 #pragma once
 
+#include "lowering.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <llvm/ExecutionEngine/ObjectCache.h>
 #include <llvm/IR/Module.h>
@@ -38,42 +41,61 @@ class ObjectCache final : public llvm::ObjectCache {
     std::filesystem::path directory;
     std::shared_ptr<CompilationStatistics> statistics;
     std::string generated_source;
+    LoweringResult layout;
 
   public:
     struct CachedObject {
         std::unique_ptr<llvm::MemoryBuffer> object;
         std::string source;
+        LoweringResult layout;
     };
     explicit ObjectCache(const CpuOptions &options)
         : directory(options.cache_directory), statistics(options.statistics) {
         if (!directory.empty()) std::filesystem::create_directories(directory);
     }
-    std::optional<CachedObject> lookup(const llvm::Module *module) {
+    std::optional<CachedObject> lookup(const std::string &identity) {
         if (directory.empty()) return {};
-        const auto path = directory / (module->getModuleIdentifier() + ".objcache");
+        const auto path = directory / (identity + ".objcache");
         std::ifstream input(path, std::ios::binary);
         if (!input) return {};
         char magic[8];
         input.read(magic, 8);
-        if (!input || std::string_view(magic, 8) != "RUNESCP2") return {};
+        if (!input || std::string_view(magic, 8) != "RUNESCP3") return {};
         std::string checksum(64, '\0');
         input.read(checksum.data(), 64);
         if (!input) return {};
         std::string payload{std::istreambuf_iterator<char>(input), {}};
-        if (payload.size() <= sizeof(std::uint64_t) || checksum != digest(payload)) return {};
-        std::uint64_t source_size;
-        std::memcpy(&source_size, payload.data(), sizeof(source_size));
-        if (source_size >= payload.size() - sizeof(source_size)) return {};
+        constexpr std::size_t header_size = 7 * sizeof(std::uint64_t);
+        if (payload.size() <= header_size || checksum != digest(payload)) return {};
+        std::array<std::uint64_t, 7> fields{};
+        for (std::size_t i = 0; i < fields.size(); ++i)
+            for (unsigned j = 0; j < 8; ++j)
+                fields[i] |= std::uint64_t{static_cast<unsigned char>(payload[i * 8 + j])} << (j * 8);
+        const auto source_size = fields[6];
+        if (!fields[0] || fields[0] > std::numeric_limits<unsigned>::max() || fields[4] > 1 ||
+            source_size >= payload.size() - header_size)
+            return {};
+        for (unsigned i : {1u, 2u, 3u, 5u})
+            if (fields[i] > std::numeric_limits<std::size_t>::max()) return {};
+        if (fields[4] && fields[5] >= fields[1]) return {};
+        LoweringResult restored{static_cast<unsigned>(fields[0]),
+                                static_cast<std::size_t>(fields[1]),
+                                static_cast<std::size_t>(fields[2]),
+                                static_cast<std::size_t>(fields[3]),
+                                fields[4] != 0,
+                                static_cast<std::size_t>(fields[5])};
         if (statistics) statistics->cache_hits.fetch_add(1, std::memory_order_relaxed);
-        const auto offset = sizeof(source_size) + source_size;
-        return CachedObject{
-            llvm::MemoryBuffer::getMemBufferCopy(llvm::StringRef(payload.data() + offset, payload.size() - offset),
-                                                 module->getModuleIdentifier()),
-            payload.substr(sizeof(source_size), source_size)};
+        const auto offset = header_size + static_cast<std::size_t>(source_size);
+        return CachedObject{llvm::MemoryBuffer::getMemBufferCopy(
+                                llvm::StringRef(payload.data() + offset, payload.size() - offset), identity),
+                            payload.substr(header_size, static_cast<std::size_t>(source_size)), restored};
     }
     // The compiler performs the only lookup before running the optimizer.
     std::unique_ptr<llvm::MemoryBuffer> getObject(const llvm::Module *) override { return {}; }
-    void source(std::string value) { generated_source = std::move(value); }
+    void source(std::string value, LoweringResult lowering) {
+        generated_source = std::move(value);
+        layout = lowering;
+    }
     void notifyObjectCompiled(const llvm::Module *module, llvm::MemoryBufferRef object) override {
         if (statistics) statistics->compilations.fetch_add(1, std::memory_order_relaxed);
         if (directory.empty()) return;
@@ -85,12 +107,18 @@ class ObjectCache final : public llvm::ObjectCache {
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             const auto bytes = object.getBuffer();
-            const std::uint64_t source_size = generated_source.size();
-            std::string payload(reinterpret_cast<const char *>(&source_size), sizeof(source_size));
+            std::string payload;
+            for (auto value : std::array<std::uint64_t, 7>{layout.segment_count, layout.local_words,
+                                                           layout.private_words, layout.shared_words, layout.resumable,
+                                                           layout.continuation_word, generated_source.size()})
+                for (unsigned i = 0; i < 8; ++i) {
+                    payload.push_back(static_cast<char>(value & 0xffu));
+                    value >>= 8;
+                }
             payload += generated_source;
             payload.append(bytes.data(), bytes.size());
             const auto checksum = digest(payload);
-            out.write("RUNESCP2", 8);
+            out.write("RUNESCP3", 8);
             out.write(checksum.data(), checksum.size());
             out.write(payload.data(), payload.size());
             out.close();

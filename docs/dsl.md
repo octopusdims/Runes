@@ -12,8 +12,9 @@ execute kernels.
 construction. The lambda's resource proxies identify explicit logical
 parameters, in declaration order. Ordinary operators record typed values and
 local declarations; assignments and control-flow builders append statements to
-structured blocks. Construction finalizes the recorded function graph into one
-entry IR, inlining any independently recorded `Callable` definitions. A kernel
+structured blocks. Construction validates the recorded function graph and its
+capture layout. Device compilation specializes and expands that graph into one
+entry IR, inlining independently recorded `Callable` definitions. A kernel
 without captured runtime resources can be compiled for multiple devices;
 [resource captures](#resource-captures) belong to their allocation's device.
 
@@ -41,13 +42,14 @@ against the output size does not validate the input's size.
 
 `build_error()` returns `const std::optional<Error>&`. Check it when inspecting
 recording independently; `Device::compile` also propagates it.
-`preparation_diagnostics()` reports recording validation and expansion metrics.
+`preparation_diagnostics()` reports recording validation and any requested
+inspection expansion; pipeline compilation diagnostics describe device preparation.
 `ir_function()` provides a const reference to the finalized entry, `ir_ptr()` a
-shared const handle, and `dump_ir()` its textual representation. These provide the expanded entry before optional backend-independent
+shared const handle, and `dump_ir()` its textual representation. These lazily provide the expanded entry before optional backend-independent
 compile preparation; standalone code generation consumes the function supplied
 by its caller. `recorded_ir()`,
 `recorded_ir_ptr()`, and `dump_recorded_ir()` expose the source graph with
-independent functions and call sites. `captures()` exposes the finalized entry's
+independent functions and call sites. `captures()` exposes the entry's stable
 resource bindings separately from its executable IR.
 
 ## Named records
@@ -349,7 +351,7 @@ see [resource creation](runtime.md#resource-creation).
 
 | Proxy | Bound runtime type | Operations |
 | --- | --- | --- |
-| `BufferRead<T>` | `Buffer<T>` | `size`, `read` |
+| `BufferRead<T>` | `Buffer<T>` or `ImmutableBuffer<T>` | `size`, `read` |
 | `BufferWrite<T>` | `Buffer<T>` | `size`, `write` |
 | `BufferReadWrite<T>` | `Buffer<T>` | `size`, `read`, `write`; scalar integer or compute FP32 `atomic_fetch_add` |
 | `Uniform<T>` | `UniformValue<T>` | `value()` or conversion to `Value<T>` |
@@ -403,6 +405,9 @@ The backend's texture access rules also apply; see
 The proxy's access mode defines permitted device operations. Constness of a host
 resource handle does not make the allocation read-only on the device. A const
 `Buffer<T>` handle can therefore bind a `BufferWrite<T>` parameter.
+`ImmutableBuffer<T>` instead owns sealed storage: it permits only read bindings
+and captures and has no writable conversion. Its contents may supply compiler
+facts; see [immutable resources](runtime.md#resource-creation).
 
 ## Resource captures
 
@@ -595,16 +600,18 @@ Runtime validation checks dimensionality and device limits. Partial final groups
 are supported only when the device advertises `non_uniform_threadgroups` and
 the prepared kernel has no nested barriers.
 
-`PrivateArray<T>(count)` allocates private per-lane storage with an extent
-chosen on the host during recording. The count must be in `[1, UINT32_MAX]`;
-it is fixed in the recorded IR and is not a device-side allocation.
-`Array<T, N>` delegates to the same storage with a compile-time count.
-Both expose `size()`, `read(index)` and `write(index, value)`. A read returns a
-snapshot that survives later writes, and each lane starts with zero values.
-Arrays belong to their recording context and cannot escape it.
-
-`ThreadgroupArray<T, N>` allocates storage shared within a group with a fixed
-compile-time count. Shared allocations contribute to the device's shared
+`Array<T, N>` allocates private per-lane storage. `ThreadgroupArray<T, N>`
+allocates storage shared within a group. Both expose `read(index)` and
+`write(index, value)` and use fixed compile-time counts. `PrivateArray<T>(count)`
+also provides `read`/`write`, with a host-selected extent at recording time and
+`size()` returning that host extent. Counts must be in `[1, UINT32_MAX]`; invalid
+counts fail recording. It lowers to the same fixed-count IR allocation as
+`Array<T, N>`, supports every extent in this range without template buckets, and
+does not add dynamic device allocation. Arrays belong to their recording
+context; callers must keep every device index below the recorded count.
+Private reads return snapshots that survive later writes; each lane starts
+with zero values. `Array<T, N>` also exposes its fixed `size()`.
+Shared allocations contribute to the device's shared
 memory limit. There is no synchronization between different threadgroups in a
 single dispatch.
 
@@ -614,8 +621,9 @@ Different groups may take different branches or execute different iteration
 counts, including zero. All lanes of one group must encounter the same sequence
 of barriers.
 
-Uniformity is checked after Callable expansion, using the actual arguments and
-reference writes. Constants, uniforms, dispatch/group sizes, group IDs and
+Uniformity is checked on the recorded Callable graph and after expansion,
+using actual arguments, reference aliases and reference writes. Constants,
+uniforms, dispatch/group sizes, group IDs and
 resource sizes are uniform; pure operations preserve uniformity when their
 operands are uniform. Lane/global IDs and buffer, texture, private and shared
 memory reads are conservatively divergent, as are atomic and ray-query results.

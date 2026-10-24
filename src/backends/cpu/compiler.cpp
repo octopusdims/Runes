@@ -1,6 +1,7 @@
 #include "compiler.hpp"
 #include "lowering.hpp"
 #include "../../ir/uniformity.hpp"
+#include "../../ir/semantic_encoding.hpp"
 #include <runes/ir/collective.hpp>
 #include "object_cache.hpp"
 #include <runes/cpu/options.hpp>
@@ -30,6 +31,57 @@ extern "C" void __chkstk();
 namespace runes::cpu::internal {
 namespace {
 std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(error)); }
+
+std::string cache_identity(const ir::Function &source, CompileOptions options, std::span<const FrozenBuffer> frozen,
+                           unsigned width, std::string_view target, const llvm::orc::LLJIT &jit) {
+    std::string bytes;
+    const auto integer = [&](std::uint64_t value) {
+        for (unsigned i = 0; i < 8; ++i) {
+            bytes.push_back(static_cast<char>(value & 0xffu));
+            value >>= 8;
+        }
+    };
+    const auto text = [&](std::string_view value) {
+        integer(value.size());
+        bytes.append(value);
+    };
+    text("runes-cpu-abi=11;O3;codegen=3");
+    text(LLVM_VERSION_STRING);
+    text(target);
+    text(jit.getTargetTriple().str());
+    text(jit.getDataLayout().getStringRepresentation());
+#ifdef NDEBUG
+    integer(0);
+#else
+    integer(1);
+#endif
+    integer(width);
+    integer(options.optimize_ir);
+    integer(options.preparation_identity);
+    integer(options.fast_math);
+    integer(options.initial_threadgroup.x);
+    integer(options.initial_threadgroup.y);
+    integer(options.initial_threadgroup.z);
+    ir::detail::encode_semantics(source, [&](std::uint8_t value) { bytes.push_back(static_cast<char>(value)); });
+    integer(frozen.size());
+    for (const auto &buffer : frozen) {
+        const auto type = source.parameters.at(buffer.binding).element_type;
+        integer(buffer.binding);
+        integer(buffer.count);
+        integer(buffer.stride);
+        integer(buffer.bytes.size());
+        // Match lowering's canonicalization: ABI padding is never shader data.
+        if (!buffer.stride || buffer.count > buffer.bytes.size() / buffer.stride ||
+            buffer.count * buffer.stride != buffer.bytes.size() || buffer.stride < type.size_bytes())
+            throw std::invalid_argument("invalid frozen CPU buffer layout");
+        for (std::uint64_t i = 0; i < buffer.count; ++i)
+            for (std::size_t component = 0; component < type.scalar_count(); ++component) {
+                const auto offset = i * buffer.stride + ir::component_layout(type, component).offset;
+                bytes.append(reinterpret_cast<const char *>(buffer.bytes.data() + offset), sizeof(std::uint32_t));
+            }
+    }
+    return digest(bytes);
+}
 
 } // namespace
 
@@ -143,40 +195,42 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             jit->getMainJITDylib().addGenerator(std::move(*generator));
         else
             llvm::consumeError(generator.takeError());
-        const auto lowering_start = Clock::now();
-        auto context = std::make_unique<llvm::LLVMContext>();
-        auto module = std::make_unique<llvm::Module>("runes-cpu", *context);
-        module->setDataLayout(jit->getDataLayout());
-        module->setTargetTriple(jit->getTargetTriple());
-        auto lowering = lower_function(source, *context, *module, options.fast_math, {}, "runes_cpu_entry_",
-                                       vectorized ? vector_width : 1);
-        if (!frozen.empty()) {
-            const auto specialized = lower_function(source, *context, *module, options.fast_math, frozen,
-                                                    "runes_cpu_specialized_", vectorized ? vector_width : 1);
-            lowering.local_words = std::max(lowering.local_words, specialized.local_words);
-        }
-#ifdef NDEBUG
-        if (vectorized)
-#endif
-        {
-            std::string invalid;
-            llvm::raw_string_ostream errors(invalid);
-            if (llvm::verifyModule(*module, &errors)) throw std::runtime_error("invalid CPU LLVM IR: " + invalid);
-        }
-        std::string fingerprint;
-        llvm::raw_string_ostream key(fingerprint);
-        key << "runes-cpu-abi=11;opt=" << options.optimize_ir << ";O3;codegen=3;" << LLVM_VERSION_STRING << ';'
-            << target_identity << ';' << options.fast_math << ';' << options.initial_threadgroup.x << ','
-            << options.initial_threadgroup.y << ',' << options.initial_threadgroup.z << ';';
-        key << ir::preparation_cache_hash(source, options.optimize_ir, options.fast_math, options.preparation_identity)
-            << ';';
-        module->print(key, nullptr);
-        module->setModuleIdentifier(digest(fingerprint));
-        if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);
         const auto cache_start = Clock::now();
-        auto cached = cache->lookup(module.get());
-        if (options.diagnostics) options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);
-        if (options.diagnostics) options.diagnostics->cpu_object_cache_hit = cached.has_value();
+        const auto identity = cache_identity(source, options, frozen, vector_width, target_identity, *jit);
+        auto cached = cache->lookup(identity);
+        if (options.diagnostics) {
+            options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);
+            options.diagnostics->cpu_object_cache_hit = cached.has_value();
+        }
+        std::unique_ptr<llvm::LLVMContext> context;
+        std::unique_ptr<llvm::Module> module;
+        LoweringResult lowering;
+        if (cached) {
+            lowering = cached->layout;
+        } else {
+            const auto lowering_start = Clock::now();
+            context = std::make_unique<llvm::LLVMContext>();
+            module = std::make_unique<llvm::Module>("runes-cpu", *context);
+            module->setDataLayout(jit->getDataLayout());
+            module->setTargetTriple(jit->getTargetTriple());
+            lowering =
+                lower_function(source, *context, *module, options.fast_math, {}, "runes_cpu_entry_", vector_width);
+            if (!frozen.empty()) {
+                const auto specialized = lower_function(source, *context, *module, options.fast_math, frozen,
+                                                        "runes_cpu_specialized_", vector_width);
+                lowering.local_words = std::max(lowering.local_words, specialized.local_words);
+            }
+#ifdef NDEBUG
+            if (vectorized)
+#endif
+            {
+                std::string invalid;
+                llvm::raw_string_ostream errors(invalid);
+                if (llvm::verifyModule(*module, &errors)) throw std::runtime_error("invalid CPU LLVM IR: " + invalid);
+            }
+            module->setModuleIdentifier(identity);
+            if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);
+        }
         NativeProgram result;
         result.vector_width = vectorized ? vector_width : 1;
         result.local_words = lowering.local_words;
@@ -203,7 +257,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             if (options.diagnostics) options.diagnostics->llvm_optimization_ms = milliseconds(optimization_start);
             llvm::raw_string_ostream output(result.generated_source);
             module->print(output, nullptr);
-            cache->source(result.generated_source);
+            cache->source(result.generated_source, lowering);
         } else {
             result.generated_source = std::move(cached->source);
         }

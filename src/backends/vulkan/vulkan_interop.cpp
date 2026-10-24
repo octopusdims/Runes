@@ -50,20 +50,17 @@ bool buffer_element(ir::Type type) noexcept {
 }
 
 std::expected<void, Error> ready_status(const std::shared_ptr<detail::Completion> &completion) {
-    if (!completion)
-        return std::unexpected(error("native signal has no completion", ErrorCode::invalid_binding));
+    if (!completion) return std::unexpected(error("native signal has no completion", ErrorCode::invalid_binding));
     if (completion->ready()) return completion->wait();
     return {};
 }
 
 std::shared_ptr<VulkanBuffer> checked_buffer(const std::shared_ptr<VulkanDevice> &device,
-                                           const std::shared_ptr<detail::BufferState> &state) {
+                                             const std::shared_ptr<detail::BufferState> &state) {
     auto buffer = std::dynamic_pointer_cast<VulkanBuffer>(state);
-    if (!buffer || !buffer->buffer || buffer->native != device->native ||
-        buffer->owner != device || buffer->device_id != device->device_id() ||
-        !buffer_element(buffer->type) || buffer->element_size != 4 ||
-        buffer->usage != BufferUsage::ordinary ||
-        buffer->count > std::numeric_limits<std::uint32_t>::max() ||
+    if (!buffer || !buffer->buffer || buffer->native != device->native || buffer->owner != device ||
+        buffer->device_id != device->device_id() || !buffer_element(buffer->type) || buffer->element_size != 4 ||
+        buffer->usage != BufferUsage::ordinary || buffer->count > std::numeric_limits<std::uint32_t>::max() ||
         buffer->count > std::numeric_limits<std::size_t>::max() / 4 ||
         buffer->allocation_size < std::max<std::size_t>(4, buffer->count * 4) ||
         buffer->allocation_size > device->native->properties.limits.maxStorageBufferRange)
@@ -90,22 +87,14 @@ struct BufferLeaseState {
     std::shared_ptr<VulkanBuffer> buffer;
 };
 struct Access {
-    static const std::shared_ptr<ContextState> &state(const Context &context) noexcept {
-        return context._state;
-    }
-    static const std::shared_ptr<ContextState> &state(const NativeDeviceLease &lease) noexcept {
-        return lease._state;
-    }
-    static const std::shared_ptr<ContextState> &state(const SignalLease &lease) noexcept {
-        return lease._context;
-    }
+    static const std::shared_ptr<ContextState> &state(const Context &context) noexcept { return context._state; }
+    static const std::shared_ptr<ContextState> &state(const NativeDeviceLease &lease) noexcept { return lease._state; }
+    static const std::shared_ptr<ContextState> &state(const SignalLease &lease) noexcept { return lease._context; }
     static const std::shared_ptr<rhi::Completion> &completion(const SignalLease &lease) noexcept {
         return lease._completion;
     }
     static Context context(std::shared_ptr<ContextState> state) { return Context{std::move(state)}; }
-    static NativeDeviceLease native(std::shared_ptr<ContextState> state) {
-        return NativeDeviceLease{std::move(state)};
-    }
+    static NativeDeviceLease native(std::shared_ptr<ContextState> state) { return NativeDeviceLease{std::move(state)}; }
     static SignalLease signal(std::shared_ptr<ContextState> state, std::shared_ptr<rhi::Completion> point) {
         return SignalLease{std::move(state), std::move(point)};
     }
@@ -122,16 +111,15 @@ std::shared_ptr<detail::ContextState> checked_context(const Context &context) {
 void check_token(const detail::ContextState &context, const NativeDeviceLease &lease) {
     const auto &state = detail::Access::state(lease);
     if (!state || state->device != context.device)
-        throw Failure{error("native device lease does not belong to this exact Vulkan device",
-                            ErrorCode::invalid_binding)};
+        throw Failure{
+            error("native device lease does not belong to this exact Vulkan device", ErrorCode::invalid_binding)};
 }
-std::shared_ptr<VulkanCompletion> checked_signal(const detail::ContextState &context,
-                                               const SignalLease &lease) {
+std::shared_ptr<VulkanCompletion> checked_signal(const detail::ContextState &context, const SignalLease &lease) {
     const auto &state = detail::Access::state(lease);
     auto point = std::dynamic_pointer_cast<VulkanCompletion>(detail::Access::completion(lease));
-    if (!state || state->device != context.device || !point ||
-        point->device_id != context.device->device_id() || !point->timeline ||
-        point->timeline->native != context.device->native || !point->timeline->semaphore || !point->value)
+    if (!state || state->device != context.device || !point || point->device_id != context.device->device_id() ||
+        !point->timeline || point->timeline->native != context.device->native || !point->timeline->semaphore ||
+        !point->value)
         throw Failure{error("native signal does not belong to this exact Vulkan device", ErrorCode::invalid_binding)};
     return point;
 }
@@ -142,12 +130,12 @@ class NativeCommand final : public rhi::ExtensionCommand {
     ComputeCallback _callback;
     std::vector<std::shared_ptr<rhi::Completion>> _waits;
     bool _acquire;
-public:
-    NativeCommand(std::shared_ptr<VulkanDevice> device, std::vector<rhi::ResourceUsage> uses,
-                  ComputeCallback callback, std::vector<std::shared_ptr<rhi::Completion>> waits,
-                  bool acquire)
-        : _device{std::move(device)}, _uses{std::move(uses)}, _callback{std::move(callback)},
-          _waits{std::move(waits)}, _acquire{acquire} {}
+
+  public:
+    NativeCommand(std::shared_ptr<VulkanDevice> device, std::vector<rhi::ResourceUsage> uses, ComputeCallback callback,
+                  std::vector<std::shared_ptr<rhi::Completion>> waits, bool acquire)
+        : _device{std::move(device)}, _uses{std::move(uses)}, _callback{std::move(callback)}, _waits{std::move(waits)},
+          _acquire{acquire} {}
     std::vector<rhi::ResourceUsage> resource_usages() const override { return _uses; }
     std::expected<void, Error> validate(DeviceId device) const override {
         try {
@@ -160,22 +148,24 @@ public:
                     throw Failure{error("invalid native buffer access", ErrorCode::invalid_binding)};
             }
             for (const auto &wait : _waits)
-                if (auto status = rhi::InteropAccess::validate_completion(wait, device); !status)
-                    return status;
+                if (auto status = rhi::InteropAccess::validate_completion(wait, device); !status) return status;
             return {};
-        } catch (const Failure &failure) { return std::unexpected(failure.error); }
+        } catch (const Failure &failure) {
+            return std::unexpected(failure.error);
+        }
     }
     std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override {
         try {
-            if (context.backend != rhi::BackendKind::vulkan ||
-                context.device_id != _device->device_id() || !context.backend_context)
+            if (context.backend != rhi::BackendKind::vulkan || context.device_id != _device->device_id() ||
+                !context.backend_context)
                 throw Failure{error("invalid native Vulkan encoding context", ErrorCode::invalid_binding)};
             auto &encoder = *static_cast<VulkanCommandEncoder *>(context.backend_context);
             if (&encoder.native() != _device->native.get() || context.command_buffer != encoder.cb())
                 throw Failure{error("foreign native Vulkan command buffer", ErrorCode::invalid_binding)};
             for (const auto &use : _uses) {
                 auto &buffer = *std::static_pointer_cast<VulkanBuffer>(use.resource);
-                if (_acquire) encoder.acquire(buffer);
+                if (_acquire)
+                    encoder.acquire(buffer);
                 else {
                     VkAccessFlags2 access{};
                     if (use.access != ir::Access::write) access |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
@@ -186,12 +176,15 @@ public:
             if (_acquire) return {};
             encoder.flush();
             const CallbackScope scope;
-            return _callback({_device->native->device, encoder.cb(),
-                              _device->native->instance_api.vkGetDeviceProcAddr});
-        } catch (const Failure &failure) { return std::unexpected(failure.error); }
-        catch (const std::exception &exception) {
+            return _callback(
+                {_device->native->device, encoder.cb(), _device->native->instance_api.vkGetDeviceProcAddr});
+        } catch (const Failure &failure) {
+            return std::unexpected(failure.error);
+        } catch (const std::exception &exception) {
             return std::unexpected(error(std::string{"native compute callback failed: "} + exception.what()));
-        } catch (...) { return std::unexpected(error("native compute callback failed")); }
+        } catch (...) {
+            return std::unexpected(error("native compute callback failed"));
+        }
     }
 };
 } // namespace
@@ -200,8 +193,12 @@ bool Context::valid() const noexcept { return _state && _state->device; }
 DeviceId Context::device_id() const noexcept { return valid() ? _state->device->device_id() : 0; }
 bool NativeDeviceLease::valid() const noexcept { return _state && _state->device; }
 DeviceId NativeDeviceLease::device_id() const noexcept { return valid() ? _state->device->device_id() : 0; }
-VkDevice NativeDeviceLease::device() const noexcept { return valid() ? _state->device->native->device : VK_NULL_HANDLE; }
-VkInstance NativeDeviceLease::instance() const noexcept { return valid() ? _state->device->native->instance : VK_NULL_HANDLE; }
+VkDevice NativeDeviceLease::device() const noexcept {
+    return valid() ? _state->device->native->device : VK_NULL_HANDLE;
+}
+VkInstance NativeDeviceLease::instance() const noexcept {
+    return valid() ? _state->device->native->instance : VK_NULL_HANDLE;
+}
 VkPhysicalDevice NativeDeviceLease::physical_device() const noexcept {
     return valid() ? _state->device->native->physical : VK_NULL_HANDLE;
 }
@@ -224,8 +221,7 @@ VkPhysicalDeviceMemoryProperties NativeDeviceLease::memory_properties() const no
 std::expected<Context, Error> open(const Device &device) {
     try {
         auto owner = std::dynamic_pointer_cast<VulkanDevice>(device.implementation());
-        if (!owner)
-            throw Failure{error("native Vulkan interop requires a Vulkan device", ErrorCode::unsupported)};
+        if (!owner) throw Failure{error("native Vulkan interop requires a Vulkan device", ErrorCode::unsupported)};
         auto state = std::make_shared<detail::ContextState>();
         state->device = owner;
         {
@@ -234,20 +230,26 @@ std::expected<Context, Error> open(const Device &device) {
             state->registry = owner->interop_registry;
         }
         return detail::Access::context(std::move(state));
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) { return std::unexpected(error(exception.what())); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
 std::expected<NativeDeviceLease, Error> native_device(const Context &context) {
-    try { return detail::Access::native(checked_context(context)); }
-    catch (const Failure &failure) { return std::unexpected(failure.error); }
+    try {
+        return detail::Access::native(checked_context(context));
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    }
 }
 
 namespace detail {
-std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
-    const Context &context, const NativeDeviceLease &token, VkBuffer handle, std::size_t count,
-    VkDeviceSize extent, VkBufferUsageFlags usage, VkBufferCreateFlags flags, VkSharingMode sharing,
-    std::span<const std::uint32_t> family_span, std::uint32_t current_family,
-    const std::shared_ptr<void> &owner, ir::Type type) {
+std::expected<std::shared_ptr<rhi::BufferState>, Error>
+import_buffer_state(const Context &context, const NativeDeviceLease &token, VkBuffer handle, std::size_t count,
+                    VkDeviceSize extent, VkBufferUsageFlags usage, VkBufferCreateFlags flags, VkSharingMode sharing,
+                    std::span<const std::uint32_t> family_span, std::uint32_t current_family,
+                    const std::shared_ptr<void> &owner, ir::Type type) {
     try {
         auto state = checked_context(context);
         check_token(*state, token);
@@ -256,16 +258,18 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
                               VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                               (type == ir::type_of<std::uint32_t>() ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
         if (!handle || !owner || !buffer_element(type) || count > std::numeric_limits<std::uint32_t>::max() ||
-            count > std::numeric_limits<std::size_t>::max() / 4 ||
-            extent < std::max<std::size_t>(4, count * 4) || extent > std::numeric_limits<std::size_t>::max() ||
+            count > std::numeric_limits<std::size_t>::max() / 4 || extent < std::max<std::size_t>(4, count * 4) ||
+            extent > std::numeric_limits<std::size_t>::max() ||
             extent > native.properties.limits.maxStorageBufferRange || (usage & required) != required)
-            throw Failure{error("invalid native Vulkan buffer type/count/extent/usage/owner", ErrorCode::invalid_binding)};
+            throw Failure{
+                error("invalid native Vulkan buffer type/count/extent/usage/owner", ErrorCode::invalid_binding)};
         if (flags)
             throw Failure{error("native Vulkan imports require buffer creation flags == 0", ErrorCode::unsupported)};
         std::vector<std::uint32_t> families;
         if (sharing == VK_SHARING_MODE_EXCLUSIVE) {
             if (current_family != native.family)
-                throw Failure{error("exclusive native buffer belongs to a foreign queue family", ErrorCode::unsupported)};
+                throw Failure{
+                    error("exclusive native buffer belongs to a foreign queue family", ErrorCode::unsupported)};
         } else if (sharing == VK_SHARING_MODE_CONCURRENT) {
             if (family_span.size() < 2 || family_span.size() > native.families.size())
                 throw Failure{error("invalid concurrent native buffer queue families", ErrorCode::invalid_binding)};
@@ -277,7 +281,8 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
                 throw Failure{error("concurrent native buffer does not declare valid unique queue families",
                                     ErrorCode::invalid_binding)};
             current_family = native.family; // Ignored for concurrent sharing.
-        } else throw Failure{error("unknown native buffer sharing mode", ErrorCode::invalid_binding)};
+        } else
+            throw Failure{error("unknown native buffer sharing mode", ErrorCode::invalid_binding)};
 
         auto buffer = std::make_shared<VulkanBuffer>();
         buffer->native = state->device->native;
@@ -286,8 +291,8 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
         buffer->buffer = handle;
         buffer->allocation_size = extent;
         rhi::initialize_resource(*buffer, {.type = type, .element_size = 4, .count = count}, state->device);
-        VulkanInteropRegistry::Entry entry{buffer, type, count, extent, usage, flags, sharing,
-                                           std::move(families), current_family, false};
+        VulkanInteropRegistry::Entry entry{
+            buffer, type, count, extent, usage, flags, sharing, std::move(families), current_family, false};
         // Keep a locked live resource outside the mutex scope so even an error
         // never invokes an allocator/resource destructor under the registry lock.
         std::shared_ptr<VulkanBuffer> existing;
@@ -302,8 +307,9 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
                         old.usage != usage || old.flags != flags || old.sharing != sharing ||
                         old.families != entry.families || old.current_family != current_family ||
                         !same_owner(existing->external_owner, owner))
-                        throw Failure{error("native buffer import conflicts with a live canonical buffer or exported Runes allocation",
-                                            ErrorCode::invalid_binding)};
+                        throw Failure{error(
+                            "native buffer import conflicts with a live canonical buffer or exported Runes allocation",
+                            ErrorCode::invalid_binding)};
                 }
             }
             if (!existing) {
@@ -312,12 +318,15 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error> import_buffer_state(
             }
         }
         return existing ? std::move(existing) : std::move(buffer);
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) { return std::unexpected(error(exception.what())); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
 
-std::expected<std::shared_ptr<const BufferLeaseState>, Error> export_buffer_state(
-    const Context &context, const std::shared_ptr<rhi::BufferState> &source, ir::Type type) {
+std::expected<std::shared_ptr<const BufferLeaseState>, Error>
+export_buffer_state(const Context &context, const std::shared_ptr<rhi::BufferState> &source, ir::Type type) {
     if (source && source->is_immutable())
         return std::unexpected(error("immutable buffers cannot be exported", ErrorCode::invalid_binding));
     try {
@@ -332,28 +341,37 @@ std::expected<std::shared_ptr<const BufferLeaseState>, Error> export_buffer_stat
             const auto found = state->registry->buffers.find(buffer->buffer);
             if (found != state->registry->buffers.end()) existing = found->second.state.lock();
             if (existing && existing != buffer)
-                throw Failure{error("native buffer export aliases another live canonical buffer", ErrorCode::invalid_binding)};
+                throw Failure{
+                    error("native buffer export aliases another live canonical buffer", ErrorCode::invalid_binding)};
             if (!existing) {
                 runes::interop::detail::prune_expired(state->registry->buffers);
                 VulkanInteropRegistry::Entry entry;
-                entry.state = buffer; entry.type = type; entry.count = buffer->count;
-                entry.extent = buffer->allocation_size; entry.exported = true;
+                entry.state = buffer;
+                entry.type = type;
+                entry.count = buffer->count;
+                entry.extent = buffer->allocation_size;
+                entry.exported = true;
                 state->registry->buffers.emplace(buffer->buffer, std::move(entry));
             }
         }
         return lease;
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) { return std::unexpected(error(exception.what())); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
-std::expected<std::shared_ptr<rhi::BufferState>, Error> reimport_buffer_state(
-    const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, ir::Type type) {
+std::expected<std::shared_ptr<rhi::BufferState>, Error>
+reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, ir::Type type) {
     try {
         auto state = checked_context(context);
-        if (!lease || !lease->context || lease->context->device != state->device ||
-            !lease->buffer || lease->buffer->type != type)
+        if (!lease || !lease->context || lease->context->device != state->device || !lease->buffer ||
+            lease->buffer->type != type)
             throw Failure{error("native buffer lease device or type mismatch", ErrorCode::invalid_binding)};
         return checked_buffer(state->device, lease->buffer);
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    }
 }
 VkBuffer lease_buffer(const std::shared_ptr<const BufferLeaseState> &lease) noexcept {
     return lease ? lease->buffer->buffer : VK_NULL_HANDLE;
@@ -381,7 +399,8 @@ std::uint64_t SignalLease::value() const noexcept {
 DeviceId SignalLease::device_id() const noexcept { return _completion ? _completion->device_id : 0; }
 std::expected<void, Error> SignalLease::on_complete(CompletionCallback callback) const {
     if (!valid() || !callback)
-        return std::unexpected(error("signal completion callback requires a valid signal and callback", ErrorCode::invalid_binding));
+        return std::unexpected(
+            error("signal completion callback requires a valid signal and callback", ErrorCode::invalid_binding));
     _completion->on_complete(std::move(callback));
     return {};
 }
@@ -392,10 +411,13 @@ std::expected<SignalLease, Error> export_signal(const Context &context, const Su
         auto point = std::dynamic_pointer_cast<VulkanCompletion>(rhi::InteropAccess::completion(submission));
         if (!point || point->device_id != state->device->device_id() || !point->timeline ||
             point->timeline->native != state->device->native || !point->timeline->semaphore || !point->value)
-            throw Failure{error("submission is not a native point from this Vulkan device", ErrorCode::invalid_binding)};
+            throw Failure{
+                error("submission is not a native point from this Vulkan device", ErrorCode::invalid_binding)};
         if (auto status = ready_status(point); !status) return std::unexpected(status.error());
         return detail::Access::signal(std::move(state), std::move(point));
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    }
 }
 std::expected<SignalLease, Error> import_signal(const Context &context, const SignalImport &input) {
     try {
@@ -408,8 +430,7 @@ std::expected<SignalLease, Error> import_signal(const Context &context, const Si
         std::vector<std::shared_ptr<rhi::Completion>> dependencies;
         dependencies.reserve(1 + input.predecessors.size());
         dependencies.push_back(std::move(terminal));
-        for (const auto &predecessor : input.predecessors)
-            dependencies.push_back(checked_signal(*state, predecessor));
+        for (const auto &predecessor : input.predecessors) dependencies.push_back(checked_signal(*state, predecessor));
         auto timeline = std::make_shared<Timeline>();
         timeline->native = state->device->native;
         timeline->owns_native = false;
@@ -424,34 +445,39 @@ std::expected<SignalLease, Error> import_signal(const Context &context, const Si
         // including distinct statuses referring to the same semaphore/value.
         point->finish({});
         return detail::Access::signal(std::move(state), std::move(point));
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    }
     // Allocation failures in the existing Completion join are not advertised as
     // a recoverable transaction after callbacks may already have been installed.
 }
 
 std::expected<void, Error> record_compute(const Context &context, CommandEncoder &encoder,
-                                        std::span<const runes::interop::BufferUse> uses,
-                                        ComputeCallback callback) {
+                                          std::span<const runes::interop::BufferUse> uses, ComputeCallback callback) {
     try {
         auto state = checked_context(context);
         if (!callback) throw Failure{error("native compute callback is empty", ErrorCode::invalid_binding)};
         auto normalized = rhi::InteropAccess::normalize_uses(state->device->device_id(), uses);
         if (!normalized) return std::unexpected(normalized.error());
         for (const auto &use : *normalized) (void)checked_buffer(state->device, rhi::InteropAccess::buffer(use));
-        auto command = std::make_shared<NativeCommand>(state->device,
-            rhi::InteropAccess::resource_usages(*normalized), std::move(callback),
-            std::vector<std::shared_ptr<rhi::Completion>>{}, false);
+        auto command = std::make_shared<NativeCommand>(state->device, rhi::InteropAccess::resource_usages(*normalized),
+                                                       std::move(callback),
+                                                       std::vector<std::shared_ptr<rhi::Completion>>{}, false);
         return encoder.append_extension(std::move(command));
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) { return std::unexpected(error(exception.what())); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
 std::expected<void, Error> acquire(const Context &context, CommandEncoder &encoder,
-                                 std::span<const runes::interop::BufferUse> uses,
-                                 std::span<const SignalLease> signals) {
+                                   std::span<const runes::interop::BufferUse> uses,
+                                   std::span<const SignalLease> signals) {
     try {
         auto state = checked_context(context);
         if (signals.empty() || !rhi::InteropAccess::can_acquire(encoder))
-            throw Failure{error("native acquire requires signals and an empty unfinished encoder", ErrorCode::invalid_binding)};
+            throw Failure{
+                error("native acquire requires signals and an empty unfinished encoder", ErrorCode::invalid_binding)};
         auto normalized = rhi::InteropAccess::normalize_uses(state->device->device_id(), uses);
         if (!normalized) return std::unexpected(normalized.error());
         for (const auto &use : *normalized) (void)checked_buffer(state->device, rhi::InteropAccess::buffer(use));
@@ -462,14 +488,17 @@ std::expected<void, Error> acquire(const Context &context, CommandEncoder &encod
             if (auto status = ready_status(point); !status) return std::unexpected(status.error());
             waits.push_back(std::move(point));
         }
-        auto command = std::make_shared<NativeCommand>(state->device,
-            rhi::InteropAccess::resource_usages(*normalized, true), ComputeCallback{}, waits, true);
+        auto command = std::make_shared<NativeCommand>(
+            state->device, rhi::InteropAccess::resource_usages(*normalized, true), ComputeCallback{}, waits, true);
         return rhi::InteropAccess::publish_acquire(encoder, state->device->device_id(), std::move(command), waits);
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) { return std::unexpected(error(exception.what())); }
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
-std::expected<void, Error> with_native_queue(
-    const Context &context, const std::function<VkResult(const QueueContext &)> &submission) {
+std::expected<void, Error> with_native_queue(const Context &context,
+                                             const std::function<VkResult(const QueueContext &)> &submission) {
     try {
         auto state = checked_context(context);
         if (!submission) throw Failure{error("native queue callback is empty", ErrorCode::invalid_binding)};
@@ -477,14 +506,17 @@ std::expected<void, Error> with_native_queue(
         auto &native = *state->device->native;
         std::lock_guard lock{native.submit_mutex};
         if (native.lost.load()) throw Failure{error("Vulkan device is lost")};
-        const auto result = submission({native.device, native.queues[native.family], native.family,
-                                       native.instance_api.vkGetDeviceProcAddr});
+        const auto result = submission(
+            {native.device, native.queues[native.family], native.family, native.instance_api.vkGetDeviceProcAddr});
         if (result == VK_ERROR_DEVICE_LOST) native.lost = true;
         check(result, "external Vulkan queue submission");
         return {};
-    } catch (const Failure &failure) { return std::unexpected(failure.error); }
-    catch (const std::exception &exception) {
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
         return std::unexpected(error(std::string{"native queue callback failed: "} + exception.what()));
-    } catch (...) { return std::unexpected(error("native queue callback failed")); }
+    } catch (...) {
+        return std::unexpected(error("native queue callback failed"));
+    }
 }
 } // namespace runes::vulkan::interop

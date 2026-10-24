@@ -1,5 +1,5 @@
-#include "metal_compile_options.hpp"
 #include "metal_compiler.hpp"
+#include "metal_compile_options.hpp"
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
@@ -189,7 +189,7 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const deta
     const auto same_resource = [&](std::size_t i, std::size_t j) {
         if (parameters[i].kind != parameters[j].kind) return false;
         if (parameters[i].kind == ir::ParameterKind::buffer)
-            return bindings[i].buffer->native_handle() == bindings[j].buffer->native_handle();
+            return native_buffer(*bindings[i].buffer) == native_buffer(*bindings[j].buffer);
         if (parameters[i].kind == ir::ParameterKind::texture)
             return bindings[i].texture->native_handle() == bindings[j].texture->native_handle();
         return false;

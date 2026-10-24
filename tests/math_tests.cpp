@@ -16,14 +16,20 @@
 using namespace runes;
 namespace {
 void check(bool condition, const char *message) {
-    if (!condition) { throw std::runtime_error{message}; }
+    if (!condition) {
+        throw std::runtime_error{message};
+    }
 }
-template<typename T> T require(std::expected<T, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+template <typename T> T require(std::expected<T, Error> value) {
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
     return std::move(*value);
 }
 void require(std::expected<void, Error> value) {
-    if (!value) { throw std::runtime_error{value.error().describe()}; }
+    if (!value) {
+        throw std::runtime_error{value.error().describe()};
+    }
 }
 void near(float actual, float expected, const char *operation) {
     if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-5f * std::max(1.f, std::abs(expected))) {
@@ -31,15 +37,20 @@ void near(float actual, float expected, const char *operation) {
                                  ", expected=" + std::to_string(expected)};
     }
 }
-template<typename T> concept HasSqrt = requires(T x) { runes::sqrt(x); };
+template <typename T>
+concept HasSqrt = requires(T x) { runes::sqrt(x); };
 static_assert(HasSqrt<Float> && HasSqrt<Float3> && !HasSqrt<UInt> && !HasSqrt<dsl::Value<float3x3>>);
 static_assert(std::same_as<decltype(runes::isfinite(std::declval<Float>())), Bool>);
 static_assert(std::same_as<decltype(runes::isfinite(std::declval<Float3>())), Bool3>);
 
-template<typename L, typename R> concept HasMin = requires(L l, R r) { runes::min(l, r); };
-template<typename L, typename R> concept HasDot = requires(L l, R r) { runes::dot(l, r); };
-template<typename L, typename R> concept HasCross = requires(L l, R r) { runes::cross(l, r); };
-template<typename L, typename R> concept HasScale = requires(L l, R r) { runes::scale(l, r); };
+template <typename L, typename R>
+concept HasMin = requires(L l, R r) { runes::min(l, r); };
+template <typename L, typename R>
+concept HasDot = requires(L l, R r) { runes::dot(l, r); };
+template <typename L, typename R>
+concept HasCross = requires(L l, R r) { runes::cross(l, r); };
+template <typename L, typename R>
+concept HasScale = requires(L l, R r) { runes::scale(l, r); };
 static_assert(HasMin<Float, float> && HasMin<float, Float> && HasMin<Float3, float3>);
 static_assert(HasMin<float, float> && !HasMin<Float3, Float2> && !HasMin<Float, UInt>);
 static_assert(!HasMin<UInt, UInt> && !HasMin<dsl::Value<float3x3>, dsl::Value<float3x3>>);
@@ -51,15 +62,28 @@ static_assert(HasScale<Float3, float> && HasScale<Float3, Float> && !HasScale<Fl
 void ordered_values(Device &device, bool fast_math = false) {
     const auto nan = std::bit_cast<float>(0xffc01234u);
     const auto inf = std::numeric_limits<float>::infinity();
-    std::vector<float2> inputs{float2{nan, 2.f}, float2{2.f, nan}, float2{-0.f, 0.f},
-        float2{0.f, -0.f}, float2{inf, -inf}, float2{-inf, inf}, float2{-3.f, 2.f},
-        float2{std::numeric_limits<float>::min(), -std::numeric_limits<float>::min()}, float2{1.f, 1.f},
+    std::vector<float2> inputs{
+        float2{nan, 2.f},
+        float2{2.f, nan},
+        float2{-0.f, 0.f},
+        float2{0.f, -0.f},
+        float2{inf, -inf},
+        float2{-inf, inf},
+        float2{-3.f, 2.f},
+        float2{std::numeric_limits<float>::min(), -std::numeric_limits<float>::min()},
+        float2{1.f, 1.f},
         float2{std::numeric_limits<float>::denorm_min(), 0.f},
         float2{0.f, -std::numeric_limits<float>::denorm_min()},
         float2{std::bit_cast<float>(0x00012345u), std::bit_cast<float>(0x00001234u)},
-        float2{-3.f, -2.f}, float2{-2.f, -3.f}, float2{-inf, -1.f}, float2{-1.f, -inf},
+        float2{-3.f, -2.f},
+        float2{-2.f, -3.f},
+        float2{-inf, -1.f},
+        float2{-1.f, -inf},
         float2{-0.f, -std::numeric_limits<float>::denorm_min()},
-        float2{-0.f, -1.f}, float2{-1.f, -0.f}, float2{0.f, 1.f}, float2{1.f, -0.f},
+        float2{-0.f, -1.f},
+        float2{-1.f, -0.f},
+        float2{0.f, 1.f},
+        float2{1.f, -0.f},
         float2{-std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::denorm_min()},
         float2{std::bit_cast<float>(0x007fffffu), std::bit_cast<float>(0x807fffffu)},
         float2{std::bit_cast<float>(0x807fffffu), std::bit_cast<float>(0x007fffffu)},
@@ -67,7 +91,10 @@ void ordered_values(Device &device, bool fast_math = false) {
     // Independent float comparisons exercise both signs, all exponent bands,
     // and NaN payloads against the backend's integer selection implementation.
     std::uint32_t state = 0x2917a5b3u;
-    const auto random_bits = [&] { state = state * 1664525u + 1013904223u; return state; };
+    const auto random_bits = [&] {
+        state = state * 1664525u + 1013904223u;
+        return state;
+    };
     for (unsigned i = 0; i < 4096; ++i)
         inputs.push_back({std::bit_cast<float>(random_bits()), std::bit_cast<float>(random_bits())});
     Kernel1D kernel = [](BufferRead<float2> input, BufferWrite<uint4> output) {
@@ -76,17 +103,19 @@ void ordered_values(Device &device, bool fast_math = false) {
         Var<float> a = extract<0>(pair), b = extract<1>(pair);
         auto lo = runes::min(a.load(), b.load()), hi = runes::max(a.load(), b.load());
         auto positive = runes::abs(a.load()), limited = runes::clamp(a.load(), -1.f, 1.f);
-        auto bounded = make_float4(runes::min(a.load(), 0.f), runes::max(a.load(), 0.f),
-                                  runes::min(0.f, a.load()), runes::max(-0.f, a.load()));
+        auto bounded = make_float4(runes::min(a.load(), 0.f), runes::max(a.load(), 0.f), runes::min(0.f, a.load()),
+                                   runes::max(-0.f, a.load()));
         auto signed_bound = make_float4(runes::min(a.load(), -0.f), runes::max(a.load(), -0.f),
-                                       runes::min(-0.f, a.load()), runes::max(0.f, a.load()));
+                                        runes::min(-0.f, a.load()), runes::max(0.f, a.load()));
         const auto mixed_bound = float2{std::numeric_limits<float>::denorm_min(), 2.f};
         const auto vector_low = runes::min(pair, mixed_bound), vector_high = runes::max(pair, mixed_bound);
-        a.store(42.f); b.store(43.f); // All four results must already be snapshots.
+        a.store(42.f);
+        b.store(43.f); // All four results must already be snapshots.
         output.write(i, bitcast<uint4>(make_float4(lo, hi, positive, limited)));
         output.write(i + input.size(), bitcast<uint4>(bounded));
-        output.write(i + input.size() * 2u, bitcast<uint4>(make_float4(
-            extract<0>(vector_low), extract<1>(vector_low), extract<0>(vector_high), extract<1>(vector_high))));
+        output.write(i + input.size() * 2u,
+                     bitcast<uint4>(make_float4(extract<0>(vector_low), extract<1>(vector_low), extract<0>(vector_high),
+                                                extract<1>(vector_high))));
         output.write(i + input.size() * 3u, bitcast<uint4>(signed_bound));
     };
     auto input = require(device.create_buffer<float2>(std::span{inputs}));
@@ -99,8 +128,8 @@ void ordered_values(Device &device, bool fast_math = false) {
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         const auto a = std::bit_cast<std::uint32_t>(inputs[i][0]);
         const auto b = std::bit_cast<std::uint32_t>(inputs[i][1]);
-        // Compute the reference from operand bits, independently of host FP
-        // selection optimizations and the backend integer implementation.
+        // Keep the reference independent of host FP selection optimizations:
+        // AppleClang can turn x < 0 ? x : +0 into a minimum that returns -0.
         const auto less = [](std::uint32_t x, std::uint32_t y) {
             const auto xm = x & 0x7fffffffu, ym = y & 0x7fffffffu;
             if (xm > 0x7f800000u || ym > 0x7f800000u || (xm | ym) == 0u) return false;
@@ -135,42 +164,50 @@ void ordered_values(Device &device, bool fast_math = false) {
     }
 }
 
-template<typename V>
-void composed_vectors(Device &device) {
+template <typename V> void composed_vectors(Device &device) {
     constexpr auto n = ir::type_of<V>().lanes;
     V a{}, b{}, low{}, high{};
-    for (unsigned c = 0; c < n; ++c) { a[c] = float(c) - 2.f; b[c] = 1.f - float(c); low[c] = -1.f; high[c] = 1.f; }
+    for (unsigned c = 0; c < n; ++c) {
+        a[c] = float(c) - 2.f;
+        b[c] = 1.f - float(c);
+        low[c] = -1.f;
+        high[c] = 1.f;
+    }
     const std::array<V, 2> inputs{a, b};
     Kernel1D kernel = [low, high](BufferRead<V> input, BufferWrite<V> output, BufferWrite<float> scalar) {
         auto a = input.read(0u), b = input.read(1u);
-        output.write(0u, runes::min(a, b)); output.write(1u, runes::max(a, b));
-        output.write(2u, runes::abs(a)); output.write(3u, runes::clamp(a, low, high));
-        output.write(4u, runes::scale(a, 2.f)); output.write(5u, runes::splat<n>(def(-0.f)));
+        output.write(0u, runes::min(a, b));
+        output.write(1u, runes::max(a, b));
+        output.write(2u, runes::abs(a));
+        output.write(3u, runes::clamp(a, low, high));
+        output.write(4u, runes::scale(a, 2.f));
+        output.write(5u, runes::splat<n>(def(-0.f)));
         scalar.write(0u, runes::dot(a, b));
         if constexpr (n == 3) output.write(6u, runes::cross(a, b));
     };
     auto input = require(device.create_buffer<V>(std::span{inputs}));
     auto output = device.create_buffer<V>(n == 3 ? 7 : 6);
     auto scalar = device.create_buffer<float>(1);
-    auto pipeline = require(device.compile(kernel)); CommandEncoder commands;
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
     require(commands.dispatch(pipeline(input, output, scalar), 1, 1));
     require(require(device.submit(std::move(commands))).wait());
     auto values = require(output.download());
     float sum = a[0] * b[0];
     for (unsigned c = 0; c < n; ++c) {
-        const std::array expected{std::min(a[c], b[c]), std::max(a[c], b[c]), std::abs(a[c]),
-            std::clamp(a[c], -1.f, 1.f), a[c] * 2.f, -0.f};
+        const std::array expected{std::min(a[c], b[c]),        std::max(a[c], b[c]), std::abs(a[c]),
+                                  std::clamp(a[c], -1.f, 1.f), a[c] * 2.f,           -0.f};
         for (unsigned k = 0; k < 6; ++k)
             if (std::bit_cast<std::uint32_t>(values[k][c]) != std::bit_cast<std::uint32_t>(expected[k]))
-                throw std::runtime_error("vector math lanes=" + std::to_string(n) + " component=" +
-                    std::to_string(c) + " operation=" + std::to_string(k) + " actual bits=" +
-                    std::to_string(std::bit_cast<std::uint32_t>(values[k][c])) + " expected bits=" +
-                    std::to_string(std::bit_cast<std::uint32_t>(expected[k])));
+                throw std::runtime_error("vector math lanes=" + std::to_string(n) + " component=" + std::to_string(c) +
+                                         " operation=" + std::to_string(k) +
+                                         " actual bits=" + std::to_string(std::bit_cast<std::uint32_t>(values[k][c])) +
+                                         " expected bits=" + std::to_string(std::bit_cast<std::uint32_t>(expected[k])));
         if (c) sum += a[c] * b[c];
     }
     check(require(scalar.download())[0] == sum, "dot value differs");
     if constexpr (n == 3) {
-        const V expected{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
+        const V expected{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
         check(values[6] == expected, "cross value differs");
     }
 }
@@ -182,13 +219,27 @@ void composed_contracts(Device &device) {
         Kernel1D bad = [&] {
             Float3 current{float3{}};
             switch (operation) {
-                case 0: (void)runes::min(current, *escaped); break;
-                case 1: (void)runes::max(*escaped, current); break;
-                case 2: (void)runes::abs(*escaped); break;
-                case 3: (void)runes::clamp(current, *escaped, current); break;
-                case 4: (void)runes::scale(*escaped, 2.f); break;
-                case 5: (void)runes::dot(current, *escaped); break;
-                case 6: (void)runes::cross(*escaped, current); break;
+            case 0:
+                (void)runes::min(current, *escaped);
+                break;
+            case 1:
+                (void)runes::max(*escaped, current);
+                break;
+            case 2:
+                (void)runes::abs(*escaped);
+                break;
+            case 3:
+                (void)runes::clamp(current, *escaped, current);
+                break;
+            case 4:
+                (void)runes::scale(*escaped, 2.f);
+                break;
+            case 5:
+                (void)runes::dot(current, *escaped);
+                break;
+            case 6:
+                (void)runes::cross(*escaped, current);
+                break;
             }
         };
         check(bad.build_error().has_value(), "composed math accepted a foreign recording context");
@@ -199,21 +250,29 @@ void composed_contracts(Device &device) {
     };
     const std::array inputs{float3{16777216.f, -16777216.f, 1.f}, float3{0.f, 0.f, 0.f}};
     auto input = require(device.create_buffer<float3>(std::span{inputs}));
-    auto out = device.create_buffer<float>(2); auto pipeline = require(device.compile(order));
-    CommandEncoder commands; require(commands.dispatch(pipeline(input, out), 1, 1));
+    auto out = device.create_buffer<float>(2);
+    auto pipeline = require(device.compile(order));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(input, out), 1, 1));
     require(require(device.submit(std::move(commands))).wait());
     check(require(out.download()) == std::vector<float>{1.f, 0.f}, "dot changed reduction order or zero-vector result");
 }
 
-template<typename X, typename Y> concept HasPow = requires(X x, Y y) { runes::pow(x, y); };
-template<typename X> concept HasLog2 = requires(X x) { runes::log2(x); runes::exp2(x); };
+template <typename X, typename Y>
+concept HasPow = requires(X x, Y y) { runes::pow(x, y); };
+template <typename X>
+concept HasLog2 = requires(X x) {
+    runes::log2(x);
+    runes::exp2(x);
+};
 static_assert(HasPow<Float, float> && HasPow<float, Float> && HasPow<Float3, float3>);
 static_assert(!HasPow<Float, UInt> && !HasPow<Float3, Float2> && HasPow<float, float>);
 static_assert(HasLog2<Float> && HasLog2<Float4> && !HasLog2<UInt> && !HasLog2<dsl::Value<float3x3>>);
 
-template<typename A, typename B, typename C>
+template <typename A, typename B, typename C>
 concept HasFma = requires(A a, B b, C c) { runes::fma(a, b, c); };
-template<typename T> concept HasDeterminant = requires(T m) { runes::determinant(m); };
+template <typename T>
+concept HasDeterminant = requires(T m) { runes::determinant(m); };
 static_assert(HasFma<Float, float, float> && HasFma<float, Float, float> && HasFma<float, float, Float>);
 static_assert(HasFma<Float3, float3, Float3> && HasFma<float, float, float>);
 static_assert(!HasFma<Float, Float, UInt> && !HasFma<Float3, Float2, Float3>);
@@ -226,8 +285,9 @@ void fused_contracts() {
         out.write(0u, runes::fma(in.read(0u), in.read(1u), in.read(2u)));
     };
     const auto &function = kernel.ir_function();
-    const auto found = std::find_if(function.nodes.begin(), function.nodes.end(),
-        [](const auto &n) { return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::fma; });
+    const auto found = std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &n) {
+        return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::fma;
+    });
     check(found != function.nodes.end(), "fma was not recorded as an intrinsic");
     const auto id = found->id;
     check(ir::dump(function).find("[op=fma]") != std::string::npos, "math dump omits fma");
@@ -238,14 +298,14 @@ void fused_contracts() {
     changed.node(id).operands[2] = ir::invalid_node;
     check(!ir::validate(changed), "fma accepted a missing addend");
     changed = function;
-    changed.node(id).operands[2] = std::find_if(function.nodes.begin(), function.nodes.end(),
-        [](const auto &n) { return n.type == ir::type_of<std::uint32_t>(); })->id;
+    changed.node(id).operands[2] = std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &n) {
+                                       return n.type == ir::type_of<std::uint32_t>();
+                                   })->id;
     check(!ir::validate(changed), "fma accepted an integer addend");
     changed = function;
     changed.node(id).operands[3] = found->operands[0];
     check(!ir::validate(changed), "fma accepted an extra operand");
-    check(require(codegen::compile_msl(function)).source.find("fma(") != std::string::npos,
-          "MSL fma lowering missing");
+    check(require(codegen::compile_msl(function)).source.find("fma(") != std::string::npos, "MSL fma lowering missing");
 #ifdef RUNES_TEST_VULKAN
     for (bool fast_math : {false, true}) {
         const auto spirv = require(codegen::compile_spirv(function, {.fast_math = fast_math}));
@@ -262,23 +322,25 @@ void fused_contracts() {
     for (unsigned slot = 0; slot < 3; ++slot) {
         Kernel1D bad = [&] {
             Value<float> current = def(2.f);
-            (void)runes::fma(slot == 0 ? *escaped : current,
-                slot == 1 ? *escaped : current, slot == 2 ? *escaped : current);
+            (void)runes::fma(slot == 0 ? *escaped : current, slot == 1 ? *escaped : current,
+                             slot == 2 ? *escaped : current);
         };
         check(bad.build_error().has_value(), "fused math accepted a foreign recording context");
     }
 }
 
-template<typename V>
-void fused_values(Device &device) {
+template <typename V> void fused_values(Device &device) {
     constexpr std::array cases{float4{4097.f, 4097.f, 4096.f, 4098.f},
-        float4{4096.f, 4098.f, 4097.f, 4097.f}, float4{-4097.f, 4097.f, -4096.f, 4098.f},
-        float4{41563.4f, -5643.727f, 7706.415f, -30438.8f},
-        float4{7706.415f, -24871.969f, 33962.035f, -5643.727f},
-        float4{33962.035f, -30438.8f, 41563.4f, -24871.969f}};
+                               float4{4096.f, 4098.f, 4097.f, 4097.f},
+                               float4{-4097.f, 4097.f, -4096.f, 4098.f},
+                               float4{41563.4f, -5643.727f, 7706.415f, -30438.8f},
+                               float4{7706.415f, -24871.969f, 33962.035f, -5643.727f},
+                               float4{33962.035f, -30438.8f, 41563.4f, -24871.969f}};
     const auto component = []<typename T>(T &value, unsigned lane) -> decltype(auto) {
-        if constexpr (std::same_as<std::remove_cv_t<T>, float>) return (value);
-        else return (value[lane]);
+        if constexpr (std::same_as<std::remove_cv_t<T>, float>)
+            return (value);
+        else
+            return (value[lane]);
     };
     std::array<V, cases.size() * 4> inputs{};
     for (unsigned i = 0; i < cases.size(); ++i)
@@ -290,7 +352,10 @@ void fused_values(Device &device) {
         Var<V> a = in.read(4u * i), b = in.read(4u * i + 1u);
         Var<V> c = in.read(4u * i + 2u), d = in.read(4u * i + 3u);
         const auto fused = runes::fma(a.load(), b.load(), -(c.load() * d.load()));
-        a.store(V{}); b.store(V{}); c.store(V{}); d.store(V{});
+        a.store(V{});
+        b.store(V{});
+        c.store(V{});
+        d.store(V{});
         out.write(i, fused);
     };
     auto input = require(device.create_buffer<V>(std::span{inputs}));
@@ -312,28 +377,30 @@ void fused_values(Device &device) {
     }
 }
 
-template<std::size_t N>
-void determinant_values(Device &device) {
+template <std::size_t N> void determinant_values(Device &device) {
     using Matrix = FloatMatrix<N>;
     std::vector<Matrix> inputs(1); // Singular zero matrix.
     Matrix identity;
     for (unsigned i = 0; i < N; ++i) identity.columns[i][i] = 1.f;
     inputs.push_back(identity);
-    for (unsigned a = 0; a < N; ++a) for (unsigned b = a + 1; b < N; ++b) {
-        auto shear = identity;
-        shear.columns[a][a] = shear.columns[b][b] = 4097.f;
-        shear.columns[b][a] = 4096.f; shear.columns[a][b] = 4098.f;
-        inputs.push_back(shear);
-        std::swap(shear.columns[a], shear.columns[b]);
-        inputs.push_back(shear);
-    }
+    for (unsigned a = 0; a < N; ++a)
+        for (unsigned b = a + 1; b < N; ++b) {
+            auto shear = identity;
+            shear.columns[a][a] = shear.columns[b][b] = 4097.f;
+            shear.columns[b][a] = 4096.f;
+            shear.columns[a][b] = 4098.f;
+            inputs.push_back(shear);
+            std::swap(shear.columns[a], shear.columns[b]);
+            inputs.push_back(shear);
+        }
     unsigned random = 73;
     for (unsigned i = 0; i < 32; ++i) {
         Matrix dense;
-        for (auto &column : dense.columns) for (auto &element : column.data) {
-            random = random * 1664525u + 1013904223u;
-            element = float(int((random >> 24) % 9) - 4);
-        }
+        for (auto &column : dense.columns)
+            for (auto &element : column.data) {
+                random = random * 1664525u + 1013904223u;
+                element = float(int((random >> 24) % 9) - 4);
+            }
         inputs.push_back(dense);
     }
     Kernel1D kernel = [](BufferRead<Matrix> in, BufferWrite<float> out) {
@@ -358,7 +425,8 @@ void determinant_values(Device &device) {
         for (unsigned j = 0; j < N; ++j) permutation[j] = j;
         double expected = 0.;
         do {
-            double product = 1.; unsigned inversions = 0;
+            double product = 1.;
+            unsigned inversions = 0;
             for (unsigned row = 0; row < N; ++row) {
                 product *= inputs[i].columns[permutation[row]][row];
                 for (unsigned j = row + 1; j < N; ++j) inversions += permutation[row] > permutation[j];
@@ -378,7 +446,7 @@ void contracts() {
     check(!kernel.build_error(), "math recording failed");
     const auto &function = kernel.ir_function();
     const auto found = std::find_if(function.nodes.begin(), function.nodes.end(),
-        [](const auto &n) { return n.kind == ir::NodeKind::intrinsic; });
+                                    [](const auto &n) { return n.kind == ir::NodeKind::intrinsic; });
     check(found != function.nodes.end(), "math was not recorded as an intrinsic");
     const auto id = found->id;
     check(!found->location.file.empty(), "math diagnostic has no source location");
@@ -397,8 +465,10 @@ void contracts() {
         require(codegen::compile_spirv(candidate));
 #endif
         check(ir::stable_hash(candidate) != ir::stable_hash(function), "color intrinsic missing from hash");
-        if (operation == ir::IntrinsicOp::pow) candidate.node(id).operands[1] = ir::invalid_node;
-        else candidate.node(id).operands[1] = found->operands[0];
+        if (operation == ir::IntrinsicOp::pow)
+            candidate.node(id).operands[1] = ir::invalid_node;
+        else
+            candidate.node(id).operands[1] = found->operands[0];
         check(!ir::validate(candidate), "color intrinsic accepted incorrect arity");
     }
     auto invalid = function;
@@ -461,14 +531,24 @@ void scalar_values(Device &device) {
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         const auto x = inputs[i];
-        const std::array expected{std::sqrt(x), std::sin(x), std::cos(x), std::floor(-x),
-            std::atan2(x - 2.f, 1.f - x), std::acos(x / 4.f - 1.f), std::exp(x / 4.f), 1.f, std::exp2(x / 4.f), std::log2(x + 1.f), std::pow(x, 1.f / 2.4f)};
-        for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 11 + k], expected[k], "scalar math"); }
+        const std::array expected{std::sqrt(x),
+                                  std::sin(x),
+                                  std::cos(x),
+                                  std::floor(-x),
+                                  std::atan2(x - 2.f, 1.f - x),
+                                  std::acos(x / 4.f - 1.f),
+                                  std::exp(x / 4.f),
+                                  1.f,
+                                  std::exp2(x / 4.f),
+                                  std::log2(x + 1.f),
+                                  std::pow(x, 1.f / 2.4f)};
+        for (std::size_t k = 0; k < expected.size(); ++k) {
+            near(values[i * 11 + k], expected[k], "scalar math");
+        }
     }
 }
 
-template<typename V>
-void acos_accuracy(Device &device) {
+template <typename V> void acos_accuracy(Device &device) {
     constexpr auto lanes = ir::type_of<V>().lanes;
     std::vector<float> samples;
     for (int i = -16384; i <= 16384; ++i) samples.push_back(static_cast<float>(i) / 16384.f);
@@ -481,8 +561,10 @@ void acos_accuracy(Device &device) {
     samples.push_back(-0.f);
     std::vector<V> packed((samples.size() + lanes - 1) / lanes);
     for (std::size_t i = 0; i < samples.size(); ++i) {
-        if constexpr (lanes == 1) packed[i] = samples[i];
-        else packed[i / lanes][i % lanes] = samples[i];
+        if constexpr (lanes == 1)
+            packed[i] = samples[i];
+        else
+            packed[i / lanes][i % lanes] = samples[i];
     }
     Kernel1D kernel = [](BufferRead<V> input, BufferWrite<V> output) {
         const auto i = dispatch_id().x;
@@ -492,8 +574,8 @@ void acos_accuracy(Device &device) {
     const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
     const auto fast = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
     check(strict.assembly.find(" Acos ") == std::string::npos &&
-          strict.assembly.find("NoContraction") != std::string::npos &&
-          fast.assembly.find(" Acos ") != std::string::npos,
+              strict.assembly.find("NoContraction") != std::string::npos &&
+              fast.assembly.find(" Acos ") != std::string::npos,
           "acos did not select the requested strict/native lowering");
 #endif
     auto input = require(device.create_buffer<V>(std::span{packed}));
@@ -507,8 +589,10 @@ void acos_accuracy(Device &device) {
         const auto values = require(output.download());
         for (std::size_t i = 0; i < samples.size(); ++i) {
             const float actual = [&] {
-                if constexpr (lanes == 1) return values[i];
-                else return values[i / lanes][i % lanes];
+                if constexpr (lanes == 1)
+                    return values[i];
+                else
+                    return values[i / lanes][i % lanes];
             }();
             const double expected = std::acos(static_cast<double>(samples[i]));
             const auto error = std::abs(static_cast<double>(actual) - expected);
@@ -521,8 +605,7 @@ void acos_accuracy(Device &device) {
               << " max_abs_error=" << maximum_error << '\n';
 }
 
-template<typename V>
-void vector_math(Device &device, const std::array<V, 2> &inputs) {
+template <typename V> void vector_math(Device &device, const std::array<V, 2> &inputs) {
     Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
         const auto i = dispatch_id().x;
         const auto x = in.read(i);
@@ -554,9 +637,19 @@ void vector_math(Device &device, const std::array<V, 2> &inputs) {
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
             const auto x = inputs[i][c];
-            const std::array expected{std::sqrt(x), std::sin(x), std::cos(x), std::floor(-x),
-                std::atan2(x, c % 2 ? 1.f : -1.f), std::acos(x / 8.f), std::exp(x / 4.f), std::exp2(x / 4.f), std::log2(x), std::pow(x, c % 2 ? 1.f : -1.f)};
-            for (std::size_t k = 0; k < expected.size(); ++k) { near(values[i * 10 + k][c], expected[k], "vector math"); }
+            const std::array expected{std::sqrt(x),
+                                      std::sin(x),
+                                      std::cos(x),
+                                      std::floor(-x),
+                                      std::atan2(x, c % 2 ? 1.f : -1.f),
+                                      std::acos(x / 8.f),
+                                      std::exp(x / 4.f),
+                                      std::exp2(x / 4.f),
+                                      std::log2(x),
+                                      std::pow(x, c % 2 ? 1.f : -1.f)};
+            for (std::size_t k = 0; k < expected.size(); ++k) {
+                near(values[i * 10 + k][c], expected[k], "vector math");
+            }
         }
     }
 }
@@ -607,7 +700,9 @@ void snapshots(Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const std::array expected{2.f, std::sqrt(17.f), 1.f, 2.f, 3.f, std::sqrt(10.f)};
-    for (std::size_t k = 0; k < expected.size(); ++k) { near(values[k], expected[k], "math snapshot/callable/loop"); }
+    for (std::size_t k = 0; k < expected.size(); ++k) {
+        near(values[k], expected[k], "math snapshot/callable/loop");
+    }
 }
 void polynomial_values(Device &device) {
     constexpr std::array coefficients{1.f, 2.f, 3.f};

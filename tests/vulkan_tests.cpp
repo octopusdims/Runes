@@ -11,17 +11,14 @@
 using namespace runes;
 namespace {
 template <class T> T require(std::expected<T, Error> r) {
-    if (!r)
-        throw std::runtime_error{r.error().describe() + '\n' + r.error().generated_source};
+    if (!r) throw std::runtime_error{r.error().describe() + '\n' + r.error().generated_source};
     return std::move(*r);
 }
 void require(std::expected<void, Error> r) {
-    if (!r)
-        throw std::runtime_error{r.error().describe()};
+    if (!r) throw std::runtime_error{r.error().describe()};
 }
 void check(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error{message};
+    if (!ok) throw std::runtime_error{message};
 }
 bool same_history(const vulkan::ResourceHistory &a, const vulkan::ResourceHistory &b) {
     return a.writer.stages == b.writer.stages && a.writer.access == b.writer.access &&
@@ -45,7 +42,9 @@ struct BarrierProbe {
     }
     static VKAPI_ATTR void VKAPI_CALL record(VkCommandBuffer commands, const VkDependencyInfo *dependency) {
         for (unsigned i = 0; i < dependency->bufferMemoryBarrierCount; ++i) {
-            if (dependency->pBufferMemoryBarriers[i].buffer == active->buffer) { ++active->barriers; }
+            if (dependency->pBufferMemoryBarriers[i].buffer == active->buffer) {
+                ++active->barriers;
+            }
         }
         active->original(commands, dependency);
     }
@@ -86,63 +85,61 @@ struct SubmissionPoolProbe {
         native.vk.vkDestroyQueryPool = original.vkDestroyQueryPool;
         active = nullptr;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL create_command(
-        VkDevice device, const VkCommandPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
-        VkCommandPool *pool) {
+    static VKAPI_ATTR VkResult VKAPI_CALL create_command(VkDevice device, const VkCommandPoolCreateInfo *info,
+                                                         const VkAllocationCallbacks *allocator, VkCommandPool *pool) {
         auto result = active->original.vkCreateCommandPool(device, info, allocator, pool);
         if (result == VK_SUCCESS) ++active->command_creates;
         return result;
     }
-    static VKAPI_ATTR void VKAPI_CALL destroy_command(
-        VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator) {
+    static VKAPI_ATTR void VKAPI_CALL destroy_command(VkDevice device, VkCommandPool pool,
+                                                      const VkAllocationCallbacks *allocator) {
         active->original.vkDestroyCommandPool(device, pool, allocator);
         ++active->command_destroys;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL reset_command(
-        VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags) {
+    static VKAPI_ATTR VkResult VKAPI_CALL reset_command(VkDevice device, VkCommandPool pool,
+                                                        VkCommandPoolResetFlags flags) {
         if (active->fail_next_reset.exchange(false)) return VK_ERROR_OUT_OF_HOST_MEMORY;
         auto result = active->original.vkResetCommandPool(device, pool, flags);
         if (result == VK_SUCCESS) ++active->command_resets;
         return result;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL allocate_commands(
-        VkDevice device, const VkCommandBufferAllocateInfo *info, VkCommandBuffer *commands) {
+    static VKAPI_ATTR VkResult VKAPI_CALL allocate_commands(VkDevice device, const VkCommandBufferAllocateInfo *info,
+                                                            VkCommandBuffer *commands) {
         auto result = active->original.vkAllocateCommandBuffers(device, info, commands);
         if (result == VK_SUCCESS) active->command_buffer_allocations += info->commandBufferCount;
         return result;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL create_descriptor(
-        VkDevice device, const VkDescriptorPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
-        VkDescriptorPool *pool) {
+    static VKAPI_ATTR VkResult VKAPI_CALL create_descriptor(VkDevice device, const VkDescriptorPoolCreateInfo *info,
+                                                            const VkAllocationCallbacks *allocator,
+                                                            VkDescriptorPool *pool) {
         auto result = active->original.vkCreateDescriptorPool(device, info, allocator, pool);
         if (result == VK_SUCCESS) ++active->descriptor_creates;
         return result;
     }
-    static VKAPI_ATTR void VKAPI_CALL destroy_descriptor(
-        VkDevice device, VkDescriptorPool pool, const VkAllocationCallbacks *allocator) {
+    static VKAPI_ATTR void VKAPI_CALL destroy_descriptor(VkDevice device, VkDescriptorPool pool,
+                                                         const VkAllocationCallbacks *allocator) {
         active->original.vkDestroyDescriptorPool(device, pool, allocator);
         ++active->descriptor_destroys;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL reset_descriptor(
-        VkDevice device, VkDescriptorPool pool, VkDescriptorPoolResetFlags flags) {
+    static VKAPI_ATTR VkResult VKAPI_CALL reset_descriptor(VkDevice device, VkDescriptorPool pool,
+                                                           VkDescriptorPoolResetFlags flags) {
         auto result = active->original.vkResetDescriptorPool(device, pool, flags);
         if (result == VK_SUCCESS) ++active->descriptor_resets;
         return result;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL create_query(
-        VkDevice device, const VkQueryPoolCreateInfo *info, const VkAllocationCallbacks *allocator,
-        VkQueryPool *pool) {
+    static VKAPI_ATTR VkResult VKAPI_CALL create_query(VkDevice device, const VkQueryPoolCreateInfo *info,
+                                                       const VkAllocationCallbacks *allocator, VkQueryPool *pool) {
         auto result = active->original.vkCreateQueryPool(device, info, allocator, pool);
         if (result == VK_SUCCESS) ++active->query_creates;
         return result;
     }
-    static VKAPI_ATTR VkResult VKAPI_CALL allocate_descriptors(
-        VkDevice device, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *sets) {
+    static VKAPI_ATTR VkResult VKAPI_CALL allocate_descriptors(VkDevice device, const VkDescriptorSetAllocateInfo *info,
+                                                               VkDescriptorSet *sets) {
         const auto result = active->next_descriptor_result.exchange(VK_SUCCESS);
         return result == VK_SUCCESS ? active->original.vkAllocateDescriptorSets(device, info, sets) : result;
     }
-    static VKAPI_ATTR void VKAPI_CALL destroy_query(
-        VkDevice device, VkQueryPool pool, const VkAllocationCallbacks *allocator) {
+    static VKAPI_ATTR void VKAPI_CALL destroy_query(VkDevice device, VkQueryPool pool,
+                                                    const VkAllocationCallbacks *allocator) {
         active->original.vkDestroyQueryPool(device, pool, allocator);
         ++active->query_destroys;
     }
@@ -220,11 +217,11 @@ void transfer_buffer_reuse(Device device) {
     check(first.pooled && second.pooled && first.buffer != second.buffer,
           "transfers in one submission shared writable storage");
     context.reset();
-    first.buffer->history = {.writer={VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT}};
+    first.buffer->history = {.writer = {VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT}};
     vulkan::VulkanCommandEncoder encoder{work};
     auto reused = encoder.staging(std::vector<std::byte>(5, std::byte{0x72}));
     check(reused == first.buffer && context.transfer_buffers.size() == 2 &&
-          reused->history.writer.access == VK_ACCESS_2_HOST_WRITE_BIT && !reused->history.readers.access,
+              reused->history.writer.access == VK_ACCESS_2_HOST_WRITE_BIT && !reused->history.readers.access,
           "retired staging storage was not reused with fresh host access state");
     const auto *mapped = static_cast<const std::byte *>(reused->mapped);
     for (unsigned i = 0; i < 8; ++i)
@@ -279,12 +276,12 @@ void parameter_buffer_reuse(Device device) {
     check(b.offset % alignment == 0 && a.size == 8 && b.size == 12,
           "parameter descriptor offset or range is not aligned");
     check(static_cast<const std::byte *>(a.buffer->mapped)[0] == std::byte{0xa5} &&
-          static_cast<const std::byte *>(b.buffer->mapped)[b.offset] == std::byte{0xb6},
+              static_cast<const std::byte *>(b.buffer->mapped)[b.offset] == std::byte{0xb6},
           "later parameter data overwrote an earlier dispatch");
     work.context->reset();
     work.retained.clear();
     a.buffer->history = {.writer = {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT},
-                  .readers = {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT}};
+                         .readers = {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT}};
     const std::vector<std::byte> smaller(5, std::byte{0xc7});
     auto reused = encoder.parameters(smaller);
     check(reused.buffer == a.buffer && reused.offset == 0 && work.context->parameter_pages.size() == 1,
@@ -403,8 +400,10 @@ void submission_context_reuse(Device device) {
             const auto dispatches = dispatch_counts[batch];
             CommandEncoder commands;
             for (unsigned i = 0; i < dispatches; ++i) {
-                if (i % 2 == 0) require(commands.dispatch(fill_pipeline(output), 1u));
-                else require(commands.dispatch(copy_pipeline(input, output), 1u));
+                if (i % 2 == 0)
+                    require(commands.dispatch(fill_pipeline(output), 1u));
+                else
+                    require(commands.dispatch(copy_pipeline(input, output), 1u));
             }
             auto readback = require(commands.download(output));
             const auto resets_before = probe.command_resets.load();
@@ -417,8 +416,8 @@ void submission_context_reuse(Device device) {
             check(submission.wait_for(std::chrono::seconds{5}), "pooled submission did not complete");
             require(submission.wait());
             check(probe.command_resets > resets_before, "completion became ready before pool reset");
-            check(notification.wait_for(std::chrono::seconds{5}) == std::future_status::ready &&
-                      notification.get(), "completion callback ran before pool reset");
+            check(notification.wait_for(std::chrono::seconds{5}) == std::future_status::ready && notification.get(),
+                  "completion callback ran before pool reset");
             check(require(readback.wait())[0] == (dispatches == 1 ? 17u : 32u),
                   "reused descriptors or command buffers changed readback");
             const auto profile = require(submission.profile());
@@ -435,8 +434,8 @@ void submission_context_reuse(Device device) {
                       "warmed descriptor capacity was not reused across workloads");
         }
         check(probe.descriptor_resets > 0, "retirement did not reset descriptor pools");
-        check(probe.query_creates == (device.capabilities().gpu_timing ? 1u : 0u) &&
-                  probe.query_destroys == 0, "sequential submissions did not reuse timestamp queries");
+        check(probe.query_creates == (device.capabilities().gpu_timing ? 1u : 0u) && probe.query_destroys == 0,
+              "sequential submissions did not reuse timestamp queries");
         for (auto failure : {VK_ERROR_OUT_OF_POOL_MEMORY, VK_ERROR_FRAGMENTED_POOL}) {
             const auto pools_before = probe.descriptor_creates.load();
             probe.next_descriptor_result = failure;
@@ -453,8 +452,7 @@ void submission_context_reuse(Device device) {
             check(require(readback.wait())[0] == 17u, "stream did not recover after descriptor failure");
         }
     }
-    check(probe.command_destroys == probe.command_creates &&
-              probe.descriptor_destroys == probe.descriptor_creates &&
+    check(probe.command_destroys == probe.command_creates && probe.descriptor_destroys == probe.descriptor_creates &&
               probe.query_destroys == probe.query_creates,
           "draining a stream did not release every cached native pool");
     {
@@ -466,11 +464,9 @@ void submission_context_reuse(Device device) {
         check(!failed->wait(), "native pool reset failure was reported as successful completion");
         const auto creates_after_failure = probe.command_creates.load();
         require(require(stream->enqueue({}))->wait());
-        check(probe.command_creates == creates_after_failure + 1,
-              "a context with a failed reset was reused");
+        check(probe.command_creates == creates_after_failure + 1, "a context with a failed reset was reused");
     }
-    check(probe.command_destroys == probe.command_creates &&
-              probe.descriptor_destroys == probe.descriptor_creates &&
+    check(probe.command_destroys == probe.command_creates && probe.descriptor_destroys == probe.descriptor_creates &&
               probe.query_destroys == probe.query_creates,
           "reset failure leaked native pools");
 }
@@ -487,8 +483,7 @@ std::vector<std::uint32_t> partial_groups(Device device) {
         Var<std::uint32_t> sum = 0u;
         for_(size.x * size.y * size.z, [&](auto i) {
             const auto x = i % size.x, y = (i / size.x) % size.y, z = i / (size.x * size.y);
-            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) &
-                    (g.z * size.z + z < extent.z),
+            if_((g.x * size.x + x < extent.x) & (g.y * size.y + y < extent.y) & (g.z * size.z + z < extent.z),
                 [&] { sum.store(sum.load() + shared.read(i)); });
         });
         threadgroup_barrier();
@@ -509,8 +504,7 @@ void constants_and_layout(Device device) {
     constexpr std::array<std::uint32_t, 7> bits{0x80000000u, 1u,          0x7f800000u, 0xff800000u,
                                                 0x7fc01234u, 0xffc54321u, 0x3f800001u};
     Kernel1D constants = [bits](BufferWrite<float> out) {
-        for (unsigned i = 0; i < bits.size(); ++i)
-            out.write(def(i), std::bit_cast<float>(bits[i]));
+        for (unsigned i = 0; i < bits.size(); ++i) out.write(def(i), std::bit_cast<float>(bits[i]));
     };
     auto artifact = require(codegen::compile_spirv(constants.ir_function()));
     check(artifact.entry == ir::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
@@ -563,8 +557,7 @@ struct EncodingFailure : detail::ExtensionCommand {
     std::vector<detail::ResourceUsage> resource_usages() const override { return {}; }
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
     std::expected<void, Error> encode(const detail::NativeCommandContext &) const override {
-        return std::unexpected(
-            Error{.code = ErrorCode::execution_failed, .message = "intentional encoding failure"});
+        return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "intentional encoding failure"});
     }
 };
 struct RetirementGate {
@@ -610,8 +603,7 @@ void bounded_submission_cache(Device device) {
         // Prevent the worker from returning any context while the burst is
         // submitted, so this exercises cache overflow deterministically.
         constexpr unsigned burst_size = 33;
-        for (unsigned i = 1; i < burst_size; ++i)
-            submissions.push_back(require(stream->enqueue({})));
+        for (unsigned i = 1; i < burst_size; ++i) submissions.push_back(require(stream->enqueue({})));
         check(probe.command_creates == burst_size && probe.command_destroys == 0,
               "an in-flight submission context was shared or prematurely destroyed");
         gate->open();
@@ -628,8 +620,7 @@ void bounded_submission_cache(Device device) {
     }
     check(probe.command_buffer_allocations == probe.command_creates,
           "burst contexts allocated more than one command buffer per command pool");
-    check(probe.command_destroys == probe.command_creates &&
-              probe.descriptor_destroys == probe.descriptor_creates &&
+    check(probe.command_destroys == probe.command_creates && probe.descriptor_destroys == probe.descriptor_creates &&
               probe.query_destroys == probe.query_creates,
           "draining a burst left cached native pools alive");
 }
@@ -698,8 +689,7 @@ void rollback_and_reentrancy(Device device) {
             finished.set_value(false);
             return;
         }
-        (void)nested->on_complete(
-            [&finished](auto nested_status) { finished.set_value(nested_status.has_value()); });
+        (void)nested->on_complete([&finished](auto nested_status) { finished.set_value(nested_status.has_value()); });
     }));
     check(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready && future.get(),
           "callback reentrancy stalled");
@@ -713,15 +703,13 @@ VKAPI_ATTR VkResult VKAPI_CALL lost_submit(VkQueue, std::uint32_t, const VkSubmi
 }
 void pipeline_resource_limits(Device device) {
     using namespace graphics;
-    auto vertex = make_vertex_shader<EmptyIO, StageIO<Position>>(
-        [](VertexInput<EmptyIO>, VertexOutput<StageIO<Position>> out) {
+    auto vertex =
+        make_vertex_shader<EmptyIO, StageIO<Position>>([](VertexInput<EmptyIO>, VertexOutput<StageIO<Position>> out) {
             out.position(dsl::make_float4(0.f, 0.f, 0.f, 1.f));
         });
     using Output = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<EmptyIO, Output>(
-        [](FragmentInput<EmptyIO>, FragmentOutput<Output> out) {
-            out.color(dsl::make_float4(1.f, 1.f, 1.f, 1.f));
-        });
+        [](FragmentInput<EmptyIO>, FragmentOutput<Output> out) { out.color(dsl::make_float4(1.f, 1.f, 1.f, 1.f)); });
     auto va = require(codegen::compile_spirv(vertex.ir_function()));
     auto fa = require(codegen::compile_spirv(fragment.ir_function()));
     auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
@@ -739,29 +727,59 @@ void pipeline_resource_limits(Device device) {
     check(rejected, "combined graphics descriptor limit was not checked before pipeline creation");
     (void)vulkan::create_raster_pipeline(native, std::move(va), std::move(fa));
 }
+void strict_float_controls(Device device) {
+    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    Kernel1D kernel = [](BufferRead<float> input, BufferWrite<float> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, exp(input.read(i)));
+    };
+    const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto relaxed = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
+    check(strict.uses_strict_float32 && !relaxed.uses_strict_float32,
+          "SPIR-V float-control requirements must follow the requested math policy");
+    struct Restore {
+        vulkan::NativeDevice &native;
+        VkPhysicalDeviceFloatControlsProperties original;
+        ~Restore() { native.float_controls = original; }
+    } restore{*native, native->float_controls};
+    native->float_controls.shaderRoundingModeRTEFloat32 = VK_FALSE;
+    (void)vulkan::create_module(native, strict);
+    native->float_controls = restore.original;
+    native->float_controls.shaderSignedZeroInfNanPreserveFloat32 = VK_FALSE;
+    bool rejected = false;
+    try {
+        (void)vulkan::create_module(native, strict);
+    } catch (const vulkan::Failure &failure) {
+        rejected = failure.error.code == ErrorCode::unsupported;
+    }
+    check(rejected, "unsupported strict float preservation must fail before native shader creation");
+    // An explicitly requested relaxed shader does not claim preservation.
+    (void)vulkan::create_module(native, relaxed);
+}
 void initial_workgroup(Device device) {
     Kernel2D kernel = [](BufferWrite<std::uint32_t> out) {
         const auto i = dispatch_id();
-        out.write(i.y*16u+i.x, i.x+i.y*16u);
+        out.write(i.y * 16u + i.x, i.x + i.y * 16u);
     };
-    const auto implementation = require(device.implementation()->compile(kernel.ir_ptr(),{.initial_threadgroup={8,8,1}}));
+    const auto implementation =
+        require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {8, 8, 1}}));
     const auto compiled = std::dynamic_pointer_cast<vulkan::VulkanPipeline>(implementation);
-    auto pipeline = require(device.compile(kernel,{.initial_threadgroup={8,8,1}}));
-    check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8,8,1}),
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
+    check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8, 8, 1}),
           "compile must create only the requested workgroup variant");
     auto output = device.create_buffer<std::uint32_t>(256);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output),DispatchSize::two(16,16),{8,8,1}));
+    require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16), {8, 8, 1}));
     require(require(device.submit(std::move(commands))).wait());
-    check(compiled->variants.size() == 1,"first dispatch repeated pipeline creation");
-    auto second = require(device.implementation()->compile(kernel.ir_ptr(),{.initial_threadgroup={4,4,1}}));
-    check(second == implementation && compiled->variants.size() == 2 &&
-          compiled->variants.contains({4,4,1}),"cache hit must prepare the requested variant on the shared pipeline");
-    check(!device.compile(kernel,{.initial_threadgroup={0,8,1}}),"zero workgroup accepted at compile time");
-    check(!device.compile(kernel,{.initial_threadgroup={device.capabilities().max_threadgroup_size_x+1,1,1}}),
+    check(compiled->variants.size() == 1, "first dispatch repeated pipeline creation");
+    auto second = require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {4, 4, 1}}));
+    check(second == implementation && compiled->variants.size() == 2 && compiled->variants.contains({4, 4, 1}),
+          "cache hit must prepare the requested variant on the shared pipeline");
+    check(!device.compile(kernel, {.initial_threadgroup = {0, 8, 1}}), "zero workgroup accepted at compile time");
+    check(!device.compile(kernel, {.initial_threadgroup = {device.capabilities().max_threadgroup_size_x + 1, 1, 1}}),
           "oversized workgroup accepted at compile time");
     const auto values = require(output.download());
-    for (unsigned i = 0; i < values.size(); ++i) check(values[i] == i,"prepared workgroup changed dispatch results");
+    for (unsigned i = 0; i < values.size(); ++i) check(values[i] == i, "prepared workgroup changed dispatch results");
 }
 void submission_failures(Device device) {
     auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
@@ -810,6 +828,7 @@ int main() {
         retirement_before_completion(device);
         rollback_and_reentrancy(device);
         pipeline_resource_limits(device);
+        strict_float_controls(device);
         initial_workgroup(device);
         auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
         require(require(device.default_stream()).synchronize());

@@ -19,6 +19,7 @@ contains a complete executable example.
 | [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
 | [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
 | [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
+| [Shared IR preparation](optimization.md) | Immutable facts, propagation, specialization budgets, floating-point proofs and pass diagnostics |
 | [Backends](backends.md) | Backend capabilities, implementation contracts and extension requirements |
 | [Precision](precision.md) | Strict FP16/BF16 storage conversion and unchanged scalar ABI |
 | [Subgroups](subgroups.md) | Native subgroup queries/reduction, uniformity and participation |
@@ -40,6 +41,7 @@ host execution; see [its build requirements](build.md#llvm-cpu-dependencies).
 | Use raster and compute together | [Shared command submission](graphics.md#shared-command-submission) |
 | Present a compute texture | [Presentation](runtime.md#presentation) |
 | Understand generated code and cache keys | [MSL lowering](architecture.md#msl-lowering), [structural hashing](architecture.md#structural-hashing) |
+| Understand shared optimization and its limits | [Shared IR preparation](optimization.md) |
 | Implement an additional backend | [Backend contracts](backends.md#backend-contracts), [integration requirements](backends.md#integration-and-validation) |
 | Interpret a performance measurement | [Timing definitions](examples.md#timing-definitions) |
 

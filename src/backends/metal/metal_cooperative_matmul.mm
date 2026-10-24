@@ -1,4 +1,5 @@
 #include "metal_device.hpp"
+#include "metal_compile_options.hpp"
 #include "metal_resource.hpp"
 #include <runes/runtime/detail/cooperative_matmul.hpp>
 #include <runes/runtime/compute_features.hpp>
@@ -160,17 +161,7 @@ class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
                 if (tensor) options.languageVersion = MTLLanguageVersion4_0;
             }
 #endif
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
-            if (@available(macOS 15.0, *))
-                options.mathMode = MTLMathModeSafe;
-            else
-#endif
-            {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-                options.fastMathEnabled = NO;
-#pragma clang diagnostic pop
-            }
+            configure_math_options(options);
             NSError *error = nil;
             auto library = [native newLibraryWithSource:[NSString stringWithUTF8String:result->generated_source.c_str()]
                                                 options:options

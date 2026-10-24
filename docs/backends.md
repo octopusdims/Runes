@@ -95,6 +95,11 @@ When requested through `CompileOptions::diagnostics`,
 `CompilationDiagnostics::cpu_selected_vector_width` records the ISA-selected packet
 width; `cpu_effective_vector_width` records the width after those fallbacks.
 Both are reported on native object-cache hits as well as fresh compilations.
+The object cache is queried before LLVM lowering. Its SHA-256 key encodes the
+complete semantic IR, normalized captured data, target layout/features, LLVM
+version, lowering ABI and compiler policy. Checksummed entries retain execution
+layout metadata and generated LLVM text alongside the native object; a verified
+hit skips both lowering and optimization. Older or corrupt entries are rebuilt.
 
 Validated Runes IR is lowered to LLVM IR, optimized at O3, and compiled with
 ORC for the host CPU. Fast math is off unless explicitly requested in
@@ -204,6 +209,34 @@ stay in that source directory rather than the installed include tree.
 The compiler uses the [MSL artifact](architecture.md#msl-lowering) for both source
 and binding reflection, compiles a library at runtime and creates a native
 pipeline. Compilation failures include generated source when available.
+On macOS 15 and later, strict compilation selects `MTLMathModeSafe` and retains
+the SDK's default `MTLMathFloatingPointFunctionsFast` library. It does not select
+Precise globally, which would change the ordinary finite-function policy.
+Strict MSL handles exceptional `exp`/`exp2` inputs
+with bit-based selection (NaN, positive infinity and negative infinity), and
+constructs all four `atan2(±0, ±0)` results as signed zero or signed pi. Ordinary
+finite calls keep their native accuracy. Compute `fast_math=true` selects Fast
+algebra and omits these guards. Cooperative matrix, graphics and presentation
+libraries use the same algebra/function policy. Older SDKs or operating systems
+use the legacy `fastMathEnabled` switch. Neither policy disables hardware
+subnormal flushing; native execution must be validated on the selected platform.
+Strict floating-point comparisons and conversion to `bool` use integer bit
+ordering, because native Metal predicates can flush subnormal operands even
+with Safe algebra (including with Precise functions) selected. Positive and negative zero compare equal;
+NaNs make ordered predicates false and inequality true. Fast-math compute
+retains native predicates. Ordered minimum and maximum preserve the selected
+operand's bits, including their first-operand NaN and zero-tie behavior.
+Private arrays retain their exact extent and zero-initialized contents. Their
+MSL zero-fill loops disable automatic unrolling as a backend compiler workaround.
+This applies to compute and raster stages and leaves user loops eligible for
+optimization.
+Dynamic scalar `float` reads from private arrays also use a volatile expression
+temporary in compute and raster. This backend workaround preserves the load
+location and exact bits through complex control flow. Constant indices,
+integer and aggregate reads, array extents, and arithmetic remain unchanged.
+The regression includes signed zero, subnormals, infinities, NaN payloads and a
+read snapshot followed by an overwrite. Offline MSL checks inspect these
+boundaries; they do not substitute for native renderer validation.
 Compute metadata must retain its uint3 alignment and tail padding. Native
 encoding checks the actual pipeline's maximum threads per group in addition
 to common device-capability validation.
@@ -330,6 +363,23 @@ fast-math negation retain their conditional control flow.
 Typed-constant lookup checks at most the two operand IDs through a reverse
 index. The ordered interner still controls declaration IDs and literal priority;
 comparison and ordered min/max selection rules remain unchanged.
+Strict modules containing FP32 values also declare signed-zero/Inf/NaN
+preservation. Shader creation returns `unsupported` when the selected device
+cannot satisfy that mode, rather than silently relaxing the shader. This core
+Vulkan property needs no optional feature opt-in. No explicit rounding mode is
+requested: imposing one can change finite arithmetic and driver instruction
+selection in existing kernels. Strict `exp` and `exp2` explicitly handle NaN and
+infinite inputs because the core preservation mode alone does not constrain
+every GLSL extended instruction. Finite division and transcendental results still follow
+[Vulkan's operation accuracy requirements](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation);
+strict mode does not promise identical last bits when constant propagation
+changes a driver's instruction selection.
+Strict comparisons and conversion from floating point to `bool` use integer
+bit ordering, independently of native denormal modes. Positive and negative
+zero compare equal, subnormals remain nonzero, ordered comparisons with NaNs
+are false, and inequality with NaNs is true. Explicit fast math keeps native
+predicates. This predicate contract does not impose a global subnormal mode
+on ordinary floating-point arithmetic.
 Static triangle and instance acceleration structures support compute ray queries
 when the device exposes the required features; see
 [ray-tracing contracts](runtime.md#native-ray-tracing).
@@ -459,8 +509,10 @@ recording guards belong to the Runtime–DSL capture bridge.
 
 ### Recorded entries and storage layout
 
-The public DSL finalizes independent callable graphs before the backend compile
-entry is reached. Backends consume the same call-free `ir::Function` for compute
+Compute construction retains validated independent callable graphs. The common
+Runtime compile entry prepares and expands them before the backend's
+`compile_impl` hook; standalone IR callers supply their own expanded function.
+Backends consume the same call-free `ir::Function` for compute
 and raster stages; they do not replay C++ definitions or implement a device call
 ABI. Captures appear as ordinary logical resource parameters in this function.
 The typed runtime pipeline holds their concrete bindings separately and appends
