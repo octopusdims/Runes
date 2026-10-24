@@ -11,8 +11,11 @@ shares resources and command submission with compute.
 
 - Explicit 1D, 2D, and 3D SIMT dispatch, structured control flow, and reusable
   independently recorded callables with value/reference parameters and scoped returns.
-- Immutable `Value` snapshots for expressions and resource reads; move-only
-  `Var` positions with explicit `load/store`, and owned resource captures.
+- Immutable `Value` snapshots for expressions and resource reads; explicit
+  mutable `Var` positions with value assignment, compound updates and `load/store`.
+- Registered [C++ structs](docs/structs.md) with named fields, nested records and
+  fixed arrays across values, callables, buffers, uniforms and private storage.
+  Runes owns device layout, upload/download conversion and immutable resource facts.
 - 32-bit integer and floating-point values, booleans, vectors, square float
   matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
   Compute kernels also support FP32 buffer atomic add with host reference and
