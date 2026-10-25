@@ -451,7 +451,7 @@ compiled pipeline while retaining different resources.
 
 The dot syntax on a runtime handle remains host access. Immutable metadata such
 as `buffer.size()` and `texture.width()/height()` is available during recording
-and can become a host constant. Synchronous data access such as `buffer.read()`
+and can become a host constant. Synchronous data access such as `buffer.download_at()`
 or `upload()` and `uniform.read()/update()` is rejected while recording. Use
 `buffer->read()` or `uniform->value()` for device data. Closures need not be
 trivially copyable; their host definitions run synchronously and are not kept

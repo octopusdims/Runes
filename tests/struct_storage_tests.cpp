@@ -133,10 +133,11 @@ void transfers(Device &device) {
     Record replacement;
     replacement.gain = 47;
     replacement.flags[0] = {false, 53};
-    require(buffer.write(2, replacement));
-    const auto one = require(buffer.read(2));
+    require(buffer.upload_at(2, replacement));
+    const auto one = require(buffer.download_at(2));
     check(same(std::span{&one, 1}, std::span{&replacement, 1}), "host indexed record transfer failed");
-    check(!buffer.read(source.size()) && !buffer.write(source.size(), replacement), "host record bounds accepted");
+    check(!buffer.download_at(source.size()) && !buffer.upload_at(source.size(), replacement),
+          "host record bounds accepted");
     auto target = device.create_uninitialized_buffer<Record>(source.size());
     CommandEncoder commands;
     require(commands.copy<Record>(frozen, target, source.size()));
@@ -388,7 +389,7 @@ void storage_contracts(Device &device) {
         field<&Collision::get>(item).store(11.f);
     };
     run(device, require(device.compile(collision))(collisions), 1);
-    const auto actual = require(collisions.read(0));
+    const auto actual = require(collisions.download_at(0));
     check(actual.load == 5 && actual.store == 5 && actual.get == 11, "storage field names collided with operations");
 
     Kernel1D reader = [](BufferRead<Padded> input, BufferWrite<unsigned> output) {
@@ -581,11 +582,11 @@ void variable_writes(Device &device) {
         (void)count->atomic_fetch_add(0u, delta);
     };
     for (bool optimize : {false, true}) {
-        require(count.write(0, 0u));
+        require(count.upload_at(0, 0u));
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         run(device, pipeline(records, count), 1);
         const auto actual = require(records.download());
-        check(actual[0].tag == 31u && actual[1].tag == 37u && require(count.read(0)) == 8u,
+        check(actual[0].tag == 31u && actual[1].tag == 37u && require(count.download_at(0)) == 8u,
               "variable buffer writes did not retain each statement's snapshot");
     }
 }

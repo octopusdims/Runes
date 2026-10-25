@@ -989,7 +989,7 @@ void limits_and_context(Device &device) {
           "transform corrupted or silently entered active recording context");
     auto output = device.create_buffer<float>(3);
     dispatch(device, context, 1, output);
-    near(take(output.read(0)), 9);
+    near(take(output.download_at(0)), 9);
     const auto transformed = take(ad::jvp(square));
     std::source_location call_site;
     Kernel1D located = [&](BufferWrite<float> out) {

@@ -103,11 +103,11 @@ void resource_ranges(Device &device) {
     check(!count_result && count_result.error().code == ErrorCode::out_of_bounds,
           "overflowing copy count is rejected");
 
-    require(source.write(3u, 42u));
+    require(source.upload_at(3u, 42u));
     CommandEncoder valid;
     require(valid.copy(source, target, 1u, 3u, 3u));
     require(require(device.submit(std::move(valid))).wait());
-    check(require(target.read(3u)) == 42u, "copy ending at the buffer boundary succeeds");
+    check(require(target.download_at(3u)) == 42u, "copy ending at the buffer boundary succeeds");
 
     expect_length_error([&] {
         (void)device.create_buffer<float4>(maximum / sizeof(float4) + 1u);
@@ -263,7 +263,7 @@ void repeated_texture_sampling(Device &device, [[maybe_unused]] bool check_diagn
                                   -std::numeric_limits<float>::infinity(),
                                   std::numeric_limits<float>::quiet_NaN()}) {
             for (const auto coordinate : {float2{value, 0.5f}, float2{0.5f, value}}) {
-                require(input.write(0u, coordinate));
+                require(input.upload_at(0u, coordinate));
                 CommandEncoder invalid;
                 require(invalid.dispatch(pipeline(image, sampler, input, output), 1u, 1u));
                 check_numeric_error(require(device.submit(std::move(invalid))).wait(), device);
@@ -290,7 +290,7 @@ void arithmetic_domains(Device &device) {
         CommandEncoder encoder;
         require(encoder.dispatch(pipeline(input, output), 1u, 1u));
         require(require(device.submit(std::move(encoder))).wait());
-        check(require(output.read(0u)) == (remainder ? -1 : -4),
+        check(require(output.download_at(0u)) == (remainder ? -1 : -4),
               "host integer division and remainder preserve signed truncation");
 #ifndef NDEBUG
         for (const auto pair : {std::array<std::int32_t, 2>{1, 0},
@@ -320,7 +320,7 @@ void arithmetic_domains(Device &device) {
     CommandEncoder valid;
     require(valid.dispatch(pipeline(fraction, output), 1u, 1u));
     require(require(device.submit(std::move(valid))).wait());
-    check(require(output.read(0u)) == 0u, "float-to-integer conversions truncate before casting");
+    check(require(output.download_at(0u)) == 0u, "float-to-integer conversions truncate before casting");
 
     const Kernel1D signed_convert = [](Uniform<float> value, BufferWrite<std::int32_t> output) {
         output.write(def(0u), cast<std::int32_t>(value.value()));
@@ -339,7 +339,7 @@ void arithmetic_domains(Device &device) {
     CommandEncoder signed_valid;
     require(signed_valid.dispatch(signed_pipeline(minimum, signed_output), 1u, 1u));
     require(require(device.submit(std::move(signed_valid))).wait());
-    check(require(signed_output.read(0u)) == std::numeric_limits<std::int32_t>::min(),
+    check(require(signed_output.download_at(0u)) == std::numeric_limits<std::int32_t>::min(),
           "the minimum signed integer remains a valid float-to-integer conversion");
 }
 

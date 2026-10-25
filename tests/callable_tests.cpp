@@ -280,8 +280,8 @@ void predicate_calls(Device &device) {
 void capture_order(Device &device) {
     auto first = device.create_buffer<float>(1);
     auto second = device.create_buffer<float>(1);
-    require(first.write(0, 2.0f));
-    require(second.write(0, 3.0f));
+    require(first.upload_at(0, 2.0f));
+    require(second.upload_at(0, 3.0f));
     Callable<float()> inner = [first] { return first->read(0u); };
     Callable<float()> outer = [inner] { return inner(); };
     check(outer.captures().size() == 1 && outer.captures()[0].resource == first.state(),
@@ -303,14 +303,14 @@ void capture_order(Device &device) {
           "entry access merging mutated the independently recorded Callable");
     auto output = device.create_buffer<float>(1);
     dispatch(device, kernel, output);
-    check(require(first.read(0)) == 5.0f && require(output.read(0)) == 2.0f,
+    check(require(first.download_at(0)) == 5.0f && require(output.download_at(0)) == 2.0f,
           "merged captures were bound to the wrong resources");
 }
 
 void specialize_recorded_calls(Device &device) {
     auto unused = device.create_buffer<std::uint32_t>(1);
     auto used = device.create_buffer<std::uint32_t>(1);
-    require(used.write(0, 19u));
+    require(used.upload_at(0, 19u));
     Callable<std::uint32_t()> expensive = [unused] {
         // This private allocation and transitive capture must never be cloned
         // for the false literal invocation.
@@ -340,7 +340,7 @@ void specialize_recorded_calls(Device &device) {
               "call pruning reordered a live capture");
     auto output = device.create_buffer<std::uint32_t>(1);
     dispatch(device, kernel, output);
-    check(require(output.read(0)) == 19u, "specialized call used the wrong captured binding");
+    check(require(output.download_at(0)) == 19u, "specialized call used the wrong captured binding");
 
     auto tags = require(device.create_immutable_buffer<std::uint32_t>(std::array{0u, 0u}));
     Kernel1D from_table = [tags, select](BufferWrite<std::uint32_t> out) {
@@ -656,7 +656,7 @@ void lazy_compilation(Device &device) {
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
-    check(require(output.read(0)) == 19u, "lazy compilation lost a captured resource");
+    check(require(output.download_at(0)) == 19u, "lazy compilation lost a captured resource");
     require(codegen::compile_msl(kernel.ir_function()));
     check(kernel.preparation_diagnostics().expanded.nodes > 0, "inspection did not finalize executable IR");
 }

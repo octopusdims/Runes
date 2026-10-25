@@ -57,11 +57,11 @@ template <DataType T> class ImmutableBuffer {
         return result;
     }
     [[nodiscard]] std::expected<T, Error>
-    read(std::size_t index, const std::source_location &where = std::source_location::current()) const {
+    download_at(std::size_t index, const std::source_location &where = std::source_location::current()) const {
         detail::reject_host_access_during_recording("buffer", where);
         if (!_state || index >= _state->count)
             return std::unexpected(
-                Error{.code = ErrorCode::out_of_bounds, .message = "host immutable buffer read is out of bounds"});
+                Error{.code = ErrorCode::out_of_bounds, .message = "immutable buffer download index is out of bounds"});
         auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
         if (!bytes) return std::unexpected(bytes.error());
         T result{};
@@ -133,11 +133,11 @@ template <DataType T> class Buffer {
     }
 
     [[nodiscard]] std::expected<T, Error>
-    read(std::size_t index, const std::source_location &where = std::source_location::current()) const {
+    download_at(std::size_t index, const std::source_location &where = std::source_location::current()) const {
         detail::reject_host_access_during_recording("buffer", where);
         if (!_state || index >= _state->count) {
             return std::unexpected(
-                Error{.code = ErrorCode::out_of_bounds, .message = "host buffer read is out of bounds"});
+                Error{.code = ErrorCode::out_of_bounds, .message = "buffer download index is out of bounds"});
         }
         T value{};
         auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
@@ -149,11 +149,11 @@ template <DataType T> class Buffer {
     }
 
     [[nodiscard]] std::expected<void, Error>
-    write(std::size_t index, const T &value, const std::source_location &where = std::source_location::current()) {
+    upload_at(std::size_t index, const T &value, const std::source_location &where = std::source_location::current()) {
         detail::reject_host_access_during_recording("buffer", where);
         if (!_state || index >= _state->count) {
             return std::unexpected(
-                Error{.code = ErrorCode::out_of_bounds, .message = "host buffer write is out of bounds"});
+                Error{.code = ErrorCode::out_of_bounds, .message = "buffer upload index is out of bounds"});
         }
         auto bytes = detail::pack_storage(std::span{&value, 1});
         return detail::upload_buffer(_state, std::move(bytes), index * detail::storage_stride<T>);

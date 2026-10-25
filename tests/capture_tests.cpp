@@ -51,7 +51,7 @@ static_assert(runes::detail::binding_compatible_v<BufferWrite<float>, const Buff
 
 void compute_captures(const runes::Device &device) {
     auto buffer = device.create_buffer<float>(1);
-    require(buffer.write(0, 3.f));
+    require(buffer.upload_at(0, 3.f));
     const auto original = buffer;
     Kernel1D fixed = [&] {
         auto before = buffer->read(0u);
@@ -64,10 +64,10 @@ void compute_captures(const runes::Device &device) {
     check(fixed.captures()[0].descriptor.access == ir::Access::read_write,
           "deduplicated capture did not merge read/write access");
     buffer = device.create_buffer<float>(1);
-    require(buffer.write(0, 99.f));
+    require(buffer.upload_at(0, 99.f));
     auto fixed_pipeline = require(device.compile(fixed));
     run(device, fixed_pipeline());
-    check(require(original.read(0)) == 6.f && require(buffer.read(0)) == 99.f,
+    check(require(original.download_at(0)) == 6.f && require(buffer.download_at(0)) == 99.f,
           "capture identity changed when the host handle was rebound");
 
     auto output = device.create_buffer<float>(1);
@@ -88,7 +88,7 @@ void compute_captures(const runes::Device &device) {
     auto nested_pipeline = require(device.compile(nested));
     require(uniform.update(7.f));
     run(device, nested_pipeline(output));
-    check(require(output.read(0)) == 26.f, "nested captured bindings or live uniform contents are incorrect");
+    check(require(output.download_at(0)) == 26.f, "nested captured bindings or live uniform contents are incorrect");
 
     // Identical generated code with different capture identities must stay isolated,
     // including when a native backend returns the same cached PipelineImpl.
@@ -97,10 +97,11 @@ void compute_captures(const runes::Device &device) {
     };
     auto a = device.create_buffer<float>(1);
     auto b = device.create_buffer<float>(1);
-    require(a.write(0, 10.f)); require(b.write(0, 20.f));
+    require(a.upload_at(0, 10.f));
+    require(b.upload_at(0, 20.f));
     auto pa = require(make_increment(a)); auto pb = require(make_increment(b));
     run(device, pa()); run(device, pb()); run(device, pa());
-    check(require(a.read(0)) == 12.f && require(b.read(0)) == 21.f,
+    check(require(a.download_at(0)) == 12.f && require(b.download_at(0)) == 21.f,
           "pipeline cache reused another compilation's capture environment");
 
     std::weak_ptr<runes::detail::BufferState> first_owner, second_owner;
@@ -122,7 +123,7 @@ void compute_captures(const runes::Device &device) {
     {
         auto owning_pipeline = [&] {
             auto temporary = device.create_buffer<float>(1);
-            require(temporary.write(0, 5.f));
+            require(temporary.upload_at(0, 5.f));
             lifetime = temporary.state();
             return require(make_increment(temporary));
         }();
@@ -134,13 +135,13 @@ void compute_captures(const runes::Device &device) {
     }
 
     auto counter = device.create_buffer<std::uint32_t>(1);
-    require(counter.write(0, 2u));
+    require(counter.upload_at(0, 2u));
     Kernel1D atomic = [counter] {
         auto old = counter->atomic_fetch_add(0u, 3u);
         counter->write(0u, old + old);
     };
     run(device, require(device.compile(atomic))());
-    check(require(counter.read(0)) == 4u, "atomic return was evaluated more than once");
+    check(require(counter.download_at(0)) == 4u, "atomic return was evaluated more than once");
 
     auto texture = device.create_texture2d(1u, 1u);
     const std::array<float4, 1> pixels{{{1.f, 2.f, 3.f, 4.f}}};
@@ -156,7 +157,7 @@ void compute_captures(const runes::Device &device) {
     };
     check(image_kernel.captures().size() == 2, "texture/sampler arguments were not captured");
     run(device, require(device.compile(image_kernel))(colors));
-    check(require(colors.read(0))[0] == 1.f, "captured texture sampling failed");
+    check(require(colors.download_at(0))[0] == 1.f, "captured texture sampling failed");
 
     auto dimensions = device.create_buffer<std::uint32_t>(3);
     Kernel1D extent = [dimensions, texture] {
@@ -174,13 +175,13 @@ void compute_captures(const runes::Device &device) {
         colors->write(0u, before);
     };
     run(device, require(device.compile(replace_pixel))());
-    check(require(colors.read(0))[0] == 1.f && require(texture.download())[0][0] == 4.f,
+    check(require(colors.download_at(0))[0] == 1.f && require(texture.download())[0][0] == 4.f,
           "captured texture write/read failed or its read was not a snapshot");
     Kernel1D direct_sample = [texture, sampler, colors] {
         colors->write(0u, texture->sample_level(sampler, float2{0.5f, 0.5f}, 0.f));
     };
     run(device, require(device.compile(direct_sample))());
-    check(require(colors.read(0))[0] == 4.f, "runtime arrow captured sampling failed");
+    check(require(colors.download_at(0))[0] == 4.f, "runtime arrow captured sampling failed");
 }
 
 void rejected_captures(const runes::Device &device) {
@@ -191,7 +192,7 @@ void rejected_captures(const runes::Device &device) {
               "host allocation metadata is unavailable while recording");
     };
     check(!metadata.build_error() && metadata.captures().empty(), "host metadata unnecessarily captured a resource");
-    Kernel1D host_read = [buffer] { (void)buffer.read(0); };
+    Kernel1D host_read = [buffer] { (void)buffer.download_at(0); };
     check(host_read.build_error() && host_read.build_error()->code == ErrorCode::invalid_binding,
           "host resource content access was allowed while recording");
     Kernel1D empty = [missing = Buffer<float>{}] { (void)missing->read(0u); };

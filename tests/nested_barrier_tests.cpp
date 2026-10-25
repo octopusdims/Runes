@@ -204,7 +204,7 @@ void atomic_snapshot(Device &device) {
         check(ticket < 16 && !seen[ticket], "atomic snapshot reevaluated or lost across a barrier");
         seen[ticket] = true;
     }
-    check(take(counter.read(0)) == 16, "atomic executed more than once per logical statement");
+    check(take(counter.download_at(0)) == 16, "atomic executed more than once per logical statement");
 }
 
 void nested_loop_state(Device &device) {

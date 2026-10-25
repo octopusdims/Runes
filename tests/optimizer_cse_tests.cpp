@@ -126,7 +126,7 @@ void mutable_reads(const Device &device) {
         require(data.upload(std::array<unsigned, 2>{2u, 9u}));
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized}));
         run(device, pipeline(data, output), 1u);
-        check(require(output.read(0)) == uint4{2u, 9u, 12u, 9u},
+        check(require(output.download_at(0)) == uint4{2u, 9u, 12u, 9u},
               "mutable read CSE crossed a write or changed the resource index");
     }
 }
@@ -144,7 +144,8 @@ void ordinary_reads(const Device &device) {
     for (bool optimized : {false, true}) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized, .diagnostics = &diagnostics}));
         run(device, pipeline(data, output), 2u);
-        check(require(output.read(0)) == uint4{2u, 2u, 0u, 0u} && require(output.read(1)) == uint4{9u, 9u, 0u, 0u},
+        check(require(output.download_at(0)) == uint4{2u, 2u, 0u, 0u} &&
+                  require(output.download_at(1)) == uint4{9u, 9u, 0u, 0u},
               "ordinary read CSE changed a saved value");
     }
     check(diagnostics.preparation.optimizations.expressions_reused > 0,
@@ -162,7 +163,7 @@ void ordinary_reads(const Device &device) {
         require(data.upload(std::array<unsigned, 2>{2u, 9u}));
         const auto pipeline = require(device.compile(alias, {.optimize_ir = optimized}));
         run(device, pipeline(data, data, output), 1u);
-        check(require(output.read(0)) == uint4{2u, 12u, 9u, 0u},
+        check(require(output.download_at(0)) == uint4{2u, 12u, 9u, 0u},
               "ordinary read CSE crossed a write through an aliasing binding");
     }
 }

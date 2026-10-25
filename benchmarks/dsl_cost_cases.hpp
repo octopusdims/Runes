@@ -11,7 +11,7 @@ namespace runes::bench {
 
 inline Fixture arithmetic_fixture(const Device &device, unsigned count, bool temporary, bool copies = false) {
     auto input = device.create_buffer<float>(1);
-    require(input.write(0, 1.f));
+    require(input.upload_at(0, 1.f));
     auto output = device.create_buffer<float>(1);
     return compute_fixture(
         [=] {
@@ -42,13 +42,13 @@ inline Fixture arithmetic_fixture(const Device &device, unsigned count, bool tem
         },
         [=](const Device &d, const auto &k) {
             dispatch(d, k, {1, 1, 1}, {1, 1, 1}, input, output);
-            return verified({require(output.read(0))}, {double(count + (copies ? 0u : 2u))});
+            return verified({require(output.download_at(0))}, {double(count + (copies ? 0u : 2u))});
         });
 }
 
 inline Fixture callable_fixture(const Device &device, unsigned count, unsigned depth, bool calls) {
     auto input = device.create_buffer<float>(1);
-    require(input.write(0, 1.f));
+    require(input.upload_at(0, 1.f));
     auto output = device.create_buffer<float>(1);
     const auto start = Clock::now();
     Callable<float(float)> helper;
@@ -74,7 +74,7 @@ inline Fixture callable_fixture(const Device &device, unsigned count, unsigned d
         },
         [=](const Device &d, const auto &k) {
             dispatch(d, k, {1, 1, 1}, {1, 1, 1}, input, output);
-            return verified({require(output.read(0))}, {double(1u + count * depth)});
+            return verified({require(output.download_at(0))}, {double(1u + count * depth)});
         },
         calls ? setup : 0);
 }
@@ -89,7 +89,7 @@ inline Fixture struct_fixture(const Device &device, unsigned count, bool calls) 
     matrix.columns[0] = float2{9.f, 10.f};
     matrix.columns[1] = float2{11.f, 12.f};
     auto matrices = device.create_buffer<float2x2>(1);
-    require(matrices.write(0, matrix));
+    require(matrices.upload_at(0, matrix));
     const auto start = Clock::now();
     Callable<SixFields(SixFields)> identity;
     if (calls) identity = [](SixFields value) { return value; };

@@ -113,7 +113,7 @@ Kernel1D kernel = [coefficients_buffer](BufferWrite<float> output) {
 };
 ```
 
-`ImmutableBuffer<T>` supports `size()`, `empty()`, host `read()`/`download()`,
+`ImmutableBuffer<T>` supports `size()`, `empty()`, host `download_at()`/`download()`,
 read-only captures, and binding to `BufferRead<T>` parameters. Encoder copies
 may use it as a source, and encoder downloads retain their normal asynchronous
 semantics. It has no upload/write operations or conversion to `Buffer<T>` or
@@ -344,10 +344,12 @@ auto values = readback->wait();
 if (!values) { throw std::runtime_error(values.error().describe()); }
 ```
 
-`Buffer::upload/download/read/write`, `UniformValue::update/read`, and
+`Buffer::upload/download/upload_at/download_at`, `UniformValue::update/read`, and
 `Texture2D::upload/download` are synchronous convenience APIs using the owner's
 **default stream**. Buffer `upload` requires exactly the allocated element count;
-use command upload for partial ranges. These helpers do not automatically wait
+use `upload_at(index, value)` and `download_at(index)` for one element, or command
+transfers for partial ranges. The single-element helpers also transfer data and
+wait for completion; they are not direct memory access. These helpers do not automatically wait
 for independent streams. Wait for the relevant producer submission first,
 enqueue its event on the default stream, or record the transfer on the original
 stream. Avoid blocking transfer helpers from a completion callback.

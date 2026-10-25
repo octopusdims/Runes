@@ -47,14 +47,15 @@ void run(const Device &device, BoundKernel kernel) {
     require(require(device.submit(std::move(encoder))).wait());
 }
 template <typename T>
-concept HostWrite = requires(T value) { value.write(0u, 1.f); };
+concept HostUploadAt = requires(T value) { value.upload_at(0u, 1.f); };
 template <typename T>
 concept HostUpload = requires(T value, std::span<const float> data) { value.upload(data); };
 template <typename T>
 concept CapturedWrite = requires(T value) { value->write(0u, 1.f); };
 template <typename T>
 concept CapturedAtomic = requires(T value) { value->atomic_fetch_add(0u, 1u); };
-static_assert(!HostWrite<ImmutableBuffer<float>> && !HostUpload<ImmutableBuffer<float>>);
+static_assert(HostUploadAt<Buffer<float>> && HostUpload<Buffer<float>>);
+static_assert(!HostUploadAt<ImmutableBuffer<float>> && !HostUpload<ImmutableBuffer<float>>);
 static_assert(!CapturedWrite<ImmutableBuffer<float>> && !CapturedAtomic<ImmutableBuffer<std::uint32_t>>);
 static_assert(!std::convertible_to<ImmutableBuffer<float>, Buffer<float>>);
 static_assert(std::convertible_to<ImmutableBuffer<float>, BufferRead<float>>);
@@ -77,7 +78,7 @@ void storage(const Device &device) {
     check(downloaded[0] == 1.f && std::bit_cast<std::uint32_t>(downloaded[1]) == 0x80000000u &&
               std::bit_cast<std::uint32_t>(downloaded[2]) == 0x7fc12345u,
           "immutable download changed bits");
-    check(!values.read(3), "host out-of-bounds immutable read accepted");
+    check(!values.download_at(3), "host out-of-bounds immutable download accepted");
     check(!ImmutableBuffer<float>{}.download(), "empty handle download accepted");
     auto empty = require(device.create_immutable_buffer<float>(std::span<const float>{}));
     check(empty.empty() && require(empty.download()).empty() && empty.state()->is_immutable(),
@@ -111,8 +112,9 @@ void storage(const Device &device) {
     require(encoder.copy<float>(values, target, 3));
     auto readback = require(encoder.download(values));
     require(require(device.submit(std::move(encoder))).wait());
-    check(require(target.read(0)) == 1.f && require(readback.wait())[0] == 1.f, "immutable read transfer failed");
-    Kernel1D host_read = [values] { (void)values.read(0); };
+    check(require(target.download_at(0)) == 1.f && require(readback.wait())[0] == 1.f,
+          "immutable read transfer failed");
+    Kernel1D host_read = [values] { (void)values.download_at(0); };
     check(host_read.build_error().has_value(), "host read allowed during recording");
 }
 
@@ -158,43 +160,43 @@ void captures_and_cache(const Device &device) {
         check(region_policy.cpu_object_cache_hit == false && repeated_region_policy.cpu_object_cache_hit == true,
               "CPU object cache ignored the per-region specialization policy");
     run(device, one_body(output));
-    check(require(output.read(0)) == 9.f, "per-region policy changed output");
+    check(require(output.download_at(0)) == 9.f, "per-region policy changed output");
     run(device, repeat_one_body(output));
-    check(require(output.read(0)) == 9.f, "repeated per-region policy changed output");
+    check(require(output.download_at(0)) == 9.f, "repeated per-region policy changed output");
     run(device, pa(output));
-    check(require(output.read(0)) == 9.f, "first capture value incorrect");
+    check(require(output.download_at(0)) == 9.f, "first capture value incorrect");
     run(device, pb(output));
-    check(require(output.read(0)) == 13.f, "cache reused another immutable capture");
+    check(require(output.download_at(0)) == 13.f, "cache reused another immutable capture");
     run(device, repeat(output));
-    check(require(output.read(0)) == 9.f, "repeated capture value incorrect");
+    check(require(output.download_at(0)) == 9.f, "repeated capture value incorrect");
     run(device, different_policy(output));
-    check(require(output.read(0)) == 9.f, "policy fallback changed output");
+    check(require(output.download_at(0)) == 9.f, "policy fallback changed output");
     run(device, require(device.compile(ka, {.optimize_ir = false}))(output));
-    check(require(output.read(0)) == 9.f, "optimization-disabled output changed");
+    check(require(output.download_at(0)) == 9.f, "optimization-disabled output changed");
     run(device, require(device.compile(ka, {.immutable_fact_bytes = 0}))(output));
-    check(require(output.read(0)) == 9.f, "fact budget fallback changed output");
+    check(require(output.download_at(0)) == 9.f, "fact budget fallback changed output");
     const auto &function = ka.ir_function();
     check(ir::preparation_cache_hash(function, true, false, 1) != ir::preparation_cache_hash(function, true, false, 2),
           "cache ignored preparation context");
 
     Kernel1D formal = [](BufferRead<float> source, BufferWrite<float> target) { target.write(0u, source.read(0u)); };
     run(device, require(device.compile(formal))(b, output));
-    check(require(output.read(0)) == 11.f, "immutable formal binding failed");
+    check(require(output.download_at(0)) == 11.f, "immutable formal binding failed");
     Callable<float(BufferRead<float>)> read = [](BufferRead<float> data) { return data.read(0u); };
     Kernel1D callable = [a, read](BufferWrite<float> target) { target.write(0u, read(a)); };
     run(device, require(device.compile(callable))(output));
-    check(require(output.read(0)) == 7.f, "immutable Callable conversion failed");
+    check(require(output.download_at(0)) == 7.f, "immutable Callable conversion failed");
     auto retained = [&] { return require(device.compile(record(make(17.f)))); }();
     run(device, retained(output));
-    check(require(output.read(0)) == 19.f, "immutable capture did not retain lifetime");
+    check(require(output.download_at(0)) == 19.f, "immutable capture did not retain lifetime");
 
     const std::array initial{3.f};
     auto dynamic = require(device.create_buffer<float>(initial));
     Kernel1D live = [dynamic](BufferWrite<float> target) { target.write(0u, dynamic->read(0u)); };
     auto pipeline = require(device.compile(live));
-    require(dynamic.write(0, 5.f));
+    require(dynamic.upload_at(0, 5.f));
     run(device, pipeline(output));
-    check(require(output.read(0)) == 5.f, "ordinary buffer was incorrectly frozen");
+    check(require(output.download_at(0)) == 5.f, "ordinary buffer was incorrectly frozen");
 
     if (device.implementation()->kind() == rd::BackendKind::interpreter) {
         Kernel1D bounds = [a](BufferWrite<float> result) {
@@ -225,7 +227,7 @@ void storage_policy(const Device &device) {
         check(buffer.state()->is_immutable() && !buffer.state()->has_immutable_contents() &&
                   buffer.state()->immutable_words().empty(),
               "large immutable storage retained an unbounded host mirror");
-    check(require(large.read(words.size() - 1)) == words.back(), "opaque large storage changed payload");
+    check(require(large.download_at(words.size() - 1)) == words.back(), "opaque large storage changed payload");
 
     const std::array small_words{0x80000000u, 0x7fc12345u};
     const auto opaque = require(device.create_immutable_buffer<unsigned>(small_words, ImmutableBufferPolicy::opaque));
@@ -240,7 +242,7 @@ void storage_policy(const Device &device) {
         ir::CompilationDiagnostics diagnostics;
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized, .diagnostics = &diagnostics}));
         run(device, pipeline(output));
-        check(require(output.read(0)) == uint4{words.front(), words.back(), small_words[0], small_words[1]},
+        check(require(output.download_at(0)) == uint4{words.front(), words.back(), small_words[0], small_words[1]},
               "opaque reads changed payload bits");
         check(diagnostics.preparation.optimizations.fact_bytes == 0,
               "opaque capture supplied partial or invalid table facts");
@@ -256,10 +258,10 @@ void storage_policy(const Device &device) {
     const auto first = require(device.compile(record(opaque), {.diagnostics = &first_diagnostics}));
     const auto next = require(device.compile(record(other), {.diagnostics = &next_diagnostics}));
     run(device, first(output));
-    check(require(output.read(0)) == uint4{small_words[0], small_words[1], 3u, 5u},
+    check(require(output.download_at(0)) == uint4{small_words[0], small_words[1], 3u, 5u},
           "opaque first capture changed bits");
     run(device, next(output));
-    check(require(output.read(0)) == uint4{other_words[0], other_words[1], 3u, 5u},
+    check(require(output.download_at(0)) == uint4{other_words[0], other_words[1], 3u, 5u},
           "opaque cache reused stale contents");
     if (next_diagnostics.cpu_object_cache_hit.has_value())
         check(*next_diagnostics.cpu_object_cache_hit, "CPU retained opaque values in its native object cache key");
@@ -295,7 +297,7 @@ void specialization_bindings(const Device &device) {
     for (const auto &selected : {pipeline, same_pipeline}) {
         for (const auto &input : {original, equivalent}) {
             require(require(dispatch(selected, input.binding()))->wait());
-            check(require(output.read(0)) == 9.f, "equal immutable content failed specialization binding");
+            check(require(output.download_at(0)) == 9.f, "equal immutable content failed specialization binding");
         }
         rejected(dispatch(selected, changed.binding()));
         rejected(dispatch(selected, mutable_copy.binding()));
@@ -305,10 +307,10 @@ void specialization_bindings(const Device &device) {
     // Without shared facts, ordinary low-level rebinding remains supported.
     auto generic = require(device.implementation()->compile(function, {.optimize_ir = false}, kernel.captures()));
     require(require(dispatch(generic, changed.binding()))->wait());
-    check(require(output.read(0)) == 13.f, "generic pipeline acquired an immutable specialization restriction");
-    require(mutable_copy.write(0u, 19.f));
+    check(require(output.download_at(0)) == 13.f, "generic pipeline acquired an immutable specialization restriction");
+    require(mutable_copy.upload_at(0u, 19.f));
     require(require(dispatch(generic, mutable_copy.binding()))->wait());
-    check(require(output.read(0)) == 21.f, "ordinary mutable binding was frozen by specialization validation");
+    check(require(output.download_at(0)) == 21.f, "ordinary mutable binding was frozen by specialization validation");
 }
 
 class WriteExtension final : public rd::ExtensionCommand {
@@ -378,7 +380,7 @@ void write_guards(const Device &device) {
         rejected(metal::interop::detail::export_buffer_state(require(metal::interop::open(device)), fixed.state(),
                                                              ir::type_of<float>()));
 #endif
-    check(require(fixed.read(0)) == 23.f, "a rejected operation changed immutable data");
+    check(require(fixed.download_at(0)) == 23.f, "a rejected operation changed immutable data");
 
     Kernel1D forged_capture = [fixed] {
         rd::capture_buffer<float, ir::Access::write>(fixed.binding(), SourceLocation::current()).write(0u, 0.f);

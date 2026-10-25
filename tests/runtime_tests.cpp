@@ -293,8 +293,8 @@ void transfers_and_streams(Device &device) {
     auto patched_values = require(patched.wait());
     check(patched_values[2] == 28 && patched_values[3] == 80 && patched_values[4] == 90 && patched_values[5] == 31,
           "partial upload overwrote neighboring elements");
-    require(values.write(0, 123));
-    check(require(values.read(0)) == 123, "synchronous host access does not use device storage");
+    require(values.upload_at(0, 123));
+    check(require(values.download_at(0)) == 123, "synchronous host access does not use device storage");
 
     auto empty = device.create_buffer<std::uint32_t>(0);
     CommandEncoder zero;

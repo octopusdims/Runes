@@ -504,9 +504,7 @@ void diagnostics() {
           "empty command submission is rejected");
 
     auto hidden_buffer = device.create_buffer<std::uint32_t>(1u);
-    Kernel1D hidden_reference = [&hidden_buffer](BufferWrite<std::uint32_t>) {
-        (void)hidden_buffer.read(0u);
-    };
+    Kernel1D hidden_reference = [&hidden_buffer](BufferWrite<std::uint32_t>) { (void)hidden_buffer.download_at(0u); };
     check(hidden_reference.build_error().has_value() &&
               hidden_reference.build_error()->code == ErrorCode::invalid_binding &&
               !hidden_reference.build_error()->location.file.empty(),
