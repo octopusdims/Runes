@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <source_location>
 #include <string>
 #include <type_traits>
@@ -13,6 +14,9 @@ namespace runes::dsl {
 
 template<DslPrimitive T, std::size_t N>
 class ThreadgroupArray {
+    static_assert(N > 0u && N <= std::numeric_limits<std::uint32_t>::max(),
+                  "Runes threadgroup array count must be in [1, UINT32_MAX]");
+
 private:
     detail::FunctionBuilder *_builder;
     std::uint32_t _allocation;

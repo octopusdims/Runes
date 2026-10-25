@@ -432,6 +432,10 @@ runes_add_compile_fail_test(runes.compile_fail.dispatch_negative_tag
     compile_fail/dispatch_negative_tag.cpp "dispatch tags must fit uint32_t")
 runes_add_compile_fail_test(runes.compile_fail.dispatch_wide_tag
     compile_fail/dispatch_wide_tag.cpp "dispatch tags must fit uint32_t")
+foreach(extent IN ITEMS zero overflow)
+    runes_add_compile_fail_test(runes.compile_fail.shared_array_${extent}
+        compile_fail/shared_array_${extent}.cpp "Runes threadgroup array count must be in [1, UINT32_MAX]")
+endforeach()
 
 runes_add_compile_fail_test(runes.compile_fail.variable_copy
     compile_fail/variable_copy.cpp "deleted")
