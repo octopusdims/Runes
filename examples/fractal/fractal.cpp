@@ -34,12 +34,13 @@ void Metrics::complete(std::expected<SubmissionProfile, Error> result, Clock::ti
                 measured.push_back(timing);
             }
         }
+        // Keep shutdown waiting until the window wakeup has also completed.
+        if (wake) {
+            wake();
+        }
         --in_flight;
     }
     finished.notify_all();
-    if (wake) {
-        wake();
-    }
 }
 void Metrics::wait_idle() {
     std::unique_lock lock{mutex};

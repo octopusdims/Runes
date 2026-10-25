@@ -10,6 +10,17 @@
 using namespace runes;
 using namespace runes::examples::fractal;
 namespace {
+void completion_order() {
+    Metrics metrics;
+    metrics.in_flight = 1;
+    bool woke_while_pending = false;
+    metrics.wake = [&] { woke_while_pending = metrics.in_flight.load() == 1; };
+    metrics.complete(SubmissionProfile{}, Clock::now(), false);
+    metrics.wait_idle();
+    if (!woke_while_pending || metrics.in_flight != 0) {
+        throw std::runtime_error{"fractal became idle before its window wakeup completed"};
+    }
+}
 std::vector<float4> render(Device device, double x, double y, double span) {
     Options options;
     options.benchmark = true;
@@ -63,6 +74,7 @@ void compare(const std::vector<float4> &a, const std::vector<float4> &b) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        completion_order();
         auto cpu = interpreter::create_device();
         auto gpu = tests::create_device(argc > 1 ? argv[1] : "");
         if (!gpu) {
