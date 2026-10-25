@@ -178,17 +178,10 @@ numeric domains are valid.
 Buffer/array bounds checks and the loop limit remain enabled in both builds.
 The Interpreter follows the same build policy for numeric diagnostics.
 
-The object cache key contains lowered IR, target triple and CPU features,
-LLVM version, compiler options and optimization policy. Generated LLVM IR
-includes the target data layout and continuation storage accesses, so changes
-to lowered code or those layouts change the object cache key.
 Loop storage is assigned in stable IR order rather than host-address order.
-Resource addresses are runtime bindings. Entries include a checksum;
-truncated or corrupt entries trigger compilation. Only use a cache directory
+Resource addresses are runtime bindings. Only use a cache directory
 you control, since its contents are native executable code.
-Verified cache entries retain both native objects and optimized LLVM diagnostics.
-The compiler checks the cache before O3 and skips optimization and native code
-generation on a hit. Compilation diagnostics report LLVM lowering, object-cache
+Compilation diagnostics report LLVM lowering, object-cache
 lookup, optimization, native code generation/linking and whether the current
 request reused an object. An unexecuted optimization stage is absent.
 

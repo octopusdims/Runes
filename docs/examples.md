@@ -113,7 +113,7 @@ interpreter.
 | Option | Default | Meaning / accepted range |
 | --- | --- | --- |
 | `--help` | Off | Print available options and exit |
-| `--backend NAME` | `metal` if compiled in, otherwise `interpreter` | Select a registered backend; Interpreter requires headless mode |
+| `--backend NAME` | First compiled backend in order: `metal`, `vulkan`, `interpreter` | Select a registered backend; Interpreter requires headless mode |
 | `--benchmark` | Off | Fixed-view headless workload; no drawable or display synchronization |
 | `--width N`, `--height N` | 960, 640 | 16..4096; Cocoa points in window mode, compute pixels in benchmark mode |
 | `--iterations N` | 256 | Escape iteration cap, 1..4096 |
