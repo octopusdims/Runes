@@ -390,6 +390,14 @@ class Lowering {
         assign(destination, written[target], literal(Scalar::bool_, 1));
         state = Accumulation::known;
     }
+    template <class F> void with_adjoint(BlockId destination, ValueId result, F &&propagate) {
+        // An unselected expression has no contribution, which is distinct from
+        // an actual zero adjoint: propagating zero through sqrt(0) produces NaN.
+        if (accumulated[result] == Accumulation::known)
+            propagate(destination);
+        else if (accumulated[result] == Accumulation::conditional)
+            reverse_branch(destination, written[result], propagate, [](BlockId) {});
+    }
     void reverse(RegionId region, BlockId destination) {
         const auto &instructions = source.regions[region].instructions;
         for (auto iterator = instructions.rbegin(); iterator != instructions.rend(); ++iterator) {
@@ -420,13 +428,7 @@ class Lowering {
                             if (live(operands[i])) accumulate(target, operands[i], weighted(target, *e, i, weight));
                     }
                 };
-                // A semantic selection must not send a zero adjoint through an
-                // unselected singular expression (e.g. sqrt(0)). Track whether
-                // an actual contribution was written, independently of its value.
-                if (accumulated[e->result] == Accumulation::known)
-                    propagate(destination);
-                else if (accumulated[e->result] == Accumulation::conditional)
-                    reverse_branch(destination, written[e->result], propagate, [](BlockId) {});
+                with_adjoint(destination, e->result, propagate);
             } else {
                 const auto &c = std::get<Conditional>(*iterator);
                 origin(c.origin);
@@ -440,7 +442,8 @@ class Lowering {
                 for (const auto &merge : c.merges)
                     if (live(merge.result)) {
                         origin_value(merge.result);
-                        accumulate(yes, merge.then_value, derivative[merge.result]);
+                        with_adjoint(yes, merge.result,
+                                     [&](BlockId arm) { accumulate(arm, merge.then_value, derivative[merge.result]); });
                     }
                 reverse(c.then_region, yes);
                 const auto yes_accumulated = accumulated;
@@ -448,7 +451,8 @@ class Lowering {
                 for (const auto &merge : c.merges)
                     if (live(merge.result)) {
                         origin_value(merge.result);
-                        accumulate(no, merge.else_value, derivative[merge.result]);
+                        with_adjoint(no, merge.result,
+                                     [&](BlockId arm) { accumulate(arm, merge.else_value, derivative[merge.result]); });
                     }
                 reverse(c.else_region, no);
                 for (std::size_t i = 0; i != accumulated.size(); ++i)

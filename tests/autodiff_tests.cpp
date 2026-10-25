@@ -128,6 +128,20 @@ void scalar_case(Device &device, std::string_view label, const Callable<float(fl
                     {.primal_storage = ad::PrimalStorage::recompute_bounded});
 }
 
+void unselected_branch_merge(Device &device) {
+    for (bool zero_in_then : {false, true}) {
+        Callable<float(float)> source = [=](Float x) {
+            Var<float> root = 0.f;
+            if_else(zero_in_then ? x >= 0.f : x > 0.f, [&] { root = sqrt(x); }, [&] { root = sqrt(-x); });
+            return runes::max(def(root), 1.f);
+        };
+        scalar_case(
+            device, "unselected-branch-merge", source, {-4.f, 0.f, 4.f},
+            [](double x) { return std::max(std::sqrt(std::abs(x)), 1.); },
+            [](double x) { return std::abs(x) < 1 ? 0. : std::copysign(.5 / std::sqrt(std::abs(x)), x); });
+    }
+}
+
 void elementary_and_storage(Device &device) {
     Callable<float(float)> arithmetic = [](Float x) {
         return sqrt(x) + sin(x) + cos(x) + exp(x * .25f) + exp2(x * .5f) + log2(x) + fma(x, x, .25f) - x / (x + 1.f);
@@ -1039,6 +1053,7 @@ int main(int argc, char **argv) {
         std::cout << "autodiff device=" << device->name() << '\n';
         elementary_and_storage(*device);
         branches_and_loops(*device);
+        unselected_branch_merge(*device);
         vectors(*device);
         raw_ir(*device);
         masked_shift_loop_bounds(*device);
