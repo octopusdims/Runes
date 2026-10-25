@@ -225,7 +225,7 @@ template <detail::FloatMathValue X, class S>
     requires is_vec_v<detail::dsl_value_type_t<X>>
 [[nodiscard]] auto normalize_safe(X &&value, S &&minimum) {
     const auto x = detail::as_value<detail::dsl_value_type_t<X>>(std::forward<X>(value));
-    return dsl::scale(x, 1.f / dsl::sqrt(dsl::max(dsl::dot(x, x), std::forward<S>(minimum))));
+    return dsl::scale(x, 1.f / dsl::sqrt(dsl::max(dsl::length_squared(x), std::forward<S>(minimum))));
 }
 
 } // namespace runes::dsl

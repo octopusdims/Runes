@@ -32,13 +32,6 @@ std::vector<Leaf> leaves(Type type) {
     return result;
 }
 
-bool contains_aggregates(const Function &f) {
-    return std::any_of(f.nodes.begin(), f.nodes.end(),
-                       [](const auto &n) { return n.type.is_aggregate() || n.kind == NodeKind::aggregate_extract; }) ||
-           std::any_of(f.private_allocations.begin(), f.private_allocations.end(),
-                       [](const auto &a) { return a.element_type.is_aggregate(); });
-}
-
 class FunctionLowering {
     const Function &source;
     std::shared_ptr<Function> output;
@@ -245,7 +238,7 @@ class GraphLowering {
   public:
     std::shared_ptr<const RecordedFunction> run(const std::shared_ptr<const RecordedFunction> &source) {
         if (const auto found = memo.find(source.get()); found != memo.end()) return found->second;
-        const auto has_aggregates = contains_aggregates(*source->body);
+        const auto has_aggregates = has_aggregate_values(*source->body);
         bool changed = has_aggregates;
         std::vector<std::shared_ptr<const RecordedFunction>> callees;
         for (const auto &call : source->calls) {
@@ -310,14 +303,19 @@ class GraphLowering {
 };
 } // namespace
 
-bool has_aggregate_values(const Function &source) noexcept { return contains_aggregates(source); }
+bool has_aggregate_values(const Function &source) noexcept {
+    return std::any_of(source.nodes.begin(), source.nodes.end(),
+                       [](const auto &n) { return n.type.is_aggregate() || n.kind == NodeKind::aggregate_extract; }) ||
+           std::any_of(source.private_allocations.begin(), source.private_allocations.end(),
+                       [](const auto &a) { return a.element_type.is_aggregate(); });
+}
 
 std::shared_ptr<const RecordedFunction> lower_aggregates(const std::shared_ptr<const RecordedFunction> &source) {
     return GraphLowering{}.run(source);
 }
 
 std::shared_ptr<const Function> lower_aggregates(const std::shared_ptr<const Function> &source) {
-    if (!contains_aggregates(*source)) return source;
+    if (!has_aggregate_values(*source)) return source;
     return FunctionLowering{*source, true}.run();
 }
 

@@ -1,9 +1,9 @@
 #include "normalized.hpp"
 #include <runes/ir/aggregate.hpp>
+#include "../ir/integer_folding.hpp"
 #include "../ir/validation_detail.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cassert>
 #include <functional>
 #include <limits>
@@ -383,48 +383,7 @@ class Normalizer {
         }
         if (e.kind != ir::NodeKind::binary) return {};
         const auto b = *constants[e.operands[1]];
-        const bool signed_op = result.values[e.operands[0]].scalar == ir::ScalarKind::i32;
-        const auto sa = std::bit_cast<std::int32_t>(a), sb = std::bit_cast<std::int32_t>(b);
-        switch (e.binary) {
-        case ir::BinaryOp::add:
-            return a + b;
-        case ir::BinaryOp::subtract:
-            return a - b;
-        case ir::BinaryOp::multiply:
-            return a * b;
-        case ir::BinaryOp::divide:
-        case ir::BinaryOp::modulo:
-            if (b == 0 || (signed_op && sa == std::numeric_limits<std::int32_t>::min() && sb == -1)) return {};
-            if (signed_op) return static_cast<std::uint32_t>(e.binary == ir::BinaryOp::divide ? sa / sb : sa % sb);
-            return e.binary == ir::BinaryOp::divide ? a / b : a % b;
-        case ir::BinaryOp::equal:
-            return std::uint32_t(a == b);
-        case ir::BinaryOp::not_equal:
-            return std::uint32_t(a != b);
-        case ir::BinaryOp::less:
-            return std::uint32_t(signed_op ? sa < sb : a < b);
-        case ir::BinaryOp::less_equal:
-            return std::uint32_t(signed_op ? sa <= sb : a <= b);
-        case ir::BinaryOp::greater:
-            return std::uint32_t(signed_op ? sa > sb : a > b);
-        case ir::BinaryOp::greater_equal:
-            return std::uint32_t(signed_op ? sa >= sb : a >= b);
-        case ir::BinaryOp::bit_and:
-            return a & b;
-        case ir::BinaryOp::bit_or:
-            return a | b;
-        case ir::BinaryOp::bit_xor:
-            return a ^ b;
-        case ir::BinaryOp::logical_and:
-            return std::uint32_t(a != 0 && b != 0);
-        case ir::BinaryOp::logical_or:
-            return std::uint32_t(a != 0 || b != 0);
-        case ir::BinaryOp::shift_left:
-            return a << (b & 31u);
-        case ir::BinaryOp::shift_right:
-            return a >> (b & 31u);
-        }
-        return {};
+        return ir::detail::integer_binary_word(e.binary, result.values[e.operands[0]].scalar, a, b);
     }
     ValueId emit(RegionId target, ir::ScalarKind scalar, OriginId where, Evaluate instruction) {
         instruction.result = value(scalar, target, where, constant_result(instruction, scalar));

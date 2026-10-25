@@ -90,7 +90,7 @@ template <std::size_t N> constexpr auto clamp(FloatVec<N> x, FloatVec<N> lo, Flo
     return min(max(x, lo), hi);
 }
 template <std::size_t N> auto normalize_safe(FloatVec<N> v, float minimum) {
-    return v / std::sqrt(max(dot(v, v), minimum));
+    return v / std::sqrt(max(length_squared(v), minimum));
 }
 #define RUNES_HOST_UNARY(NAME)                                                                                         \
     inline float NAME(float x) { return std::NAME(x); }                                                                \

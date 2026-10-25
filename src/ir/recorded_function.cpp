@@ -686,18 +686,16 @@ class Inliner {
                     return {};
                 }
             };
-            std::optional<bool> result;
             const auto x = a->immediate[lane], y = b->immediate[lane];
-            if (a->type.scalar == ScalarKind::f32)
-                result = compare(std::bit_cast<float>(x), std::bit_cast<float>(y));
-            else if (a->type.scalar == ScalarKind::i32)
-                result = compare(std::bit_cast<std::int32_t>(x), std::bit_cast<std::int32_t>(y));
-            else if (a->type.is_bool())
-                result = compare(bool(x), bool(y));
-            else
-                result = compare(x, y);
-            if (!result) return {};
-            value.immediate[lane] = *result;
+            if (a->type.scalar == ScalarKind::f32) {
+                const auto result = compare(std::bit_cast<float>(x), std::bit_cast<float>(y));
+                if (!result) return {};
+                value.immediate[lane] = *result;
+            } else {
+                const auto result = detail::integer_binary_word(n.binary, a->type.scalar, x, y);
+                if (!result) return {};
+                value.immediate[lane] = *result;
+            }
         }
         return value;
     }

@@ -2,6 +2,7 @@
 
 #include <runes/ir/pipeline.hpp>
 #include "reachable_blocks.hpp"
+#include "integer_folding.hpp"
 #include "snapshot_map.hpp"
 #include "epoch_memo.hpp"
 #include <algorithm>
@@ -495,54 +496,11 @@ class StructuredDataflow {
             std::vector<std::uint32_t> outputs;
             for (auto x : lhs)
                 for (auto y : rhs) {
-                    std::uint32_t value{};
-                    switch (op) {
-                    case BinaryOp::add:
-                        value = x + y;
-                        break;
-                    case BinaryOp::subtract:
-                        value = x - y;
-                        break;
-                    case BinaryOp::multiply:
-                        value = x * y;
-                        break;
-                    case BinaryOp::bit_and:
-                        value = x & y;
-                        break;
-                    case BinaryOp::bit_or:
-                        value = x | y;
-                        break;
-                    case BinaryOp::bit_xor:
-                        value = x ^ y;
-                        break;
-                    case BinaryOp::logical_and:
-                        value = x != 0 && y != 0;
-                        break;
-                    case BinaryOp::logical_or:
-                        value = x != 0 || y != 0;
-                        break;
-                    case BinaryOp::shift_left:
-                        value = x << (y & 31u);
-                        break;
-                    case BinaryOp::shift_right:
-                        value = x >> (y & 31u);
-                        break;
-                    case BinaryOp::divide:
-                    case BinaryOp::modulo:
-                        if (!y || (input == ScalarKind::i32 && x == 0x80000000u && y == 0xffffffffu)) return {};
-                        if (input == ScalarKind::i32) {
-                            const auto sx = std::bit_cast<std::int32_t>(x), sy = std::bit_cast<std::int32_t>(y);
-                            value = std::bit_cast<std::uint32_t>(op == BinaryOp::divide ? sx / sy : sx % sy);
-                        } else
-                            value = op == BinaryOp::divide ? x / y : x % y;
-                        break;
-                    default:
-                        value = compare(x, y, input, op);
-                        break;
-                    }
-                    if (std::find(outputs.begin(), outputs.end(), value) == outputs.end()) {
+                    const auto value = integer_binary_word(op, input, x, y);
+                    if (!value) return {};
+                    if (std::find(outputs.begin(), outputs.end(), *value) == outputs.end()) {
                         if (outputs.size() == 64) return {};
-                        outputs.push_back(value);
+                        outputs.push_back(*value);
                     }
                 }
             if (outputs.size() == 1) return literal(outputs.front(), output);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/ir.hpp>
+#include <runes/ir/collective.hpp>
 #include <algorithm>
 #include <iterator>
 #include <set>
@@ -30,8 +31,7 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
         if (p.kind != ir::ParameterKind::buffer && p.kind != ir::ParameterKind::uniform) return {};
     for (const auto &n : function.nodes)
         if (n.kind == ir::NodeKind::atomic_fetch_add || n.kind == ir::NodeKind::trace_closest ||
-            n.kind == ir::NodeKind::trace_occluded || n.kind == ir::NodeKind::subgroup_sum ||
-            n.kind == ir::NodeKind::subgroup_size || n.kind == ir::NodeKind::subgroup_lane_id) return {};
+            n.kind == ir::NodeKind::trace_occluded || ir::is_subgroup_node(n.kind)) return {};
 
     std::vector<MslLoopOutline> result;
     for (const auto &loop : function.block(function.entry_block).statements) {

@@ -28,7 +28,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
     const auto &node = context.function->node(id);
     switch (node.kind) {
     case ir::NodeKind::constant: {
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         std::copy(node.immediate.begin(), node.immediate.end(), result.words.begin());
         return result;
     }
@@ -113,7 +113,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
             }
             addend = *value;
         }
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
             const auto x = std::bit_cast<float>(lhs->words[lane]);
             float value{};
@@ -169,7 +169,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         return result;
     }
     case ir::NodeKind::construct: {
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         std::size_t destination = 0u;
         for (std::uint32_t i = 0; i < node.immediate[0]; ++i) {
             auto component_value = evaluate(node.operands[i], context);
@@ -190,7 +190,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         if (!vector) {
             return std::unexpected(vector.error());
         }
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         const auto width = node.type.storage_scalar_count();
         const auto offset =
             static_cast<std::size_t>(node.index) * (vector->type.is_matrix() ? vector->type.column_stride() : 1u);
@@ -229,7 +229,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         if (!index) {
             return std::unexpected(index.error());
         }
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         std::scoped_lock lock{*buffer.mutex};
         std::memcpy(result.words.data(), buffer.storage.data() + *index * buffer.element_size + node.immediate[0],
                     node.type.size_bytes());
@@ -237,7 +237,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
     }
     case ir::NodeKind::uniform_read: {
         auto &uniform = *context.bindings->at(node.index).buffer;
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         std::scoped_lock lock{*uniform.mutex};
         if (node.type.is_bool() && !node.immediate[2]) {
             // Host/MSL bools occupy bytes; interpreter components occupy words.
@@ -265,7 +265,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         if (x >= texture.width || y >= texture.height) {
             return std::unexpected(node_error(ErrorCode::out_of_bounds, "texture read is out of bounds", node));
         }
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         const auto offset = (static_cast<std::size_t>(y) * texture.width + x) * sizeof(float4);
         std::scoped_lock lock{*texture.mutex};
         std::memcpy(result.words.data(), texture.storage.data() + offset, sizeof(float4));
@@ -340,7 +340,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         const auto p10 = load(x1, y0);
         const auto p01 = load(x0, y1);
         const auto p11 = load(x1, y1);
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         for (std::size_t lane = 0; lane < 4u; ++lane) {
             const auto a = std::lerp(std::bit_cast<float>(p00.words[lane]), std::bit_cast<float>(p10.words[lane]), tx);
             const auto b = std::lerp(std::bit_cast<float>(p01.words[lane]), std::bit_cast<float>(p11.words[lane]), tx);
@@ -407,7 +407,7 @@ std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
         if (!source) {
             return std::unexpected(source.error());
         }
-        Value result{.type = node.type};
+        auto result = zero(node.type);
         for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
             const auto word = source->words[lane];
             if (source->type.is_integer() && node.type.is_integer()) {

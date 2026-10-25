@@ -41,10 +41,6 @@ struct CallbackScope {
     ~CallbackScope() { native_interop_callback_active = false; }
 };
 
-bool same_owner(const std::shared_ptr<void> &a, const std::shared_ptr<void> &b) noexcept {
-    return !a.owner_before(b) && !b.owner_before(a);
-}
-
 bool buffer_element(ir::Type type) noexcept {
     return type == ir::type_of<float>() || type == ir::type_of<std::uint32_t>();
 }
@@ -306,7 +302,7 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, VkBu
                     if (old.exported || old.type != type || old.count != count || old.extent != extent ||
                         old.usage != usage || old.flags != flags || old.sharing != sharing ||
                         old.families != entry.families || old.current_family != current_family ||
-                        !same_owner(existing->external_owner, owner))
+                        !runes::interop::detail::same_owner(existing->external_owner, owner))
                         throw Failure{error(
                             "native buffer import conflicts with a live canonical buffer or exported Runes allocation",
                             ErrorCode::invalid_binding)};

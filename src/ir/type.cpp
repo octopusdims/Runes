@@ -41,8 +41,7 @@ std::size_t Type::size_bytes() const {
     }
     // Runes' canonical word-based storage ABI pads three-lane vectors to four.
     // Backends adapt their native types to this ABI; it is not a claim about every GPU ABI.
-    const auto storage_lanes = lanes == 3u ? 4u : lanes;
-    return static_cast<std::size_t>(storage_lanes) * columns * sizeof(std::uint32_t);
+    return storage_scalar_count() * sizeof(std::uint32_t);
 }
 
 } // namespace runes::ir

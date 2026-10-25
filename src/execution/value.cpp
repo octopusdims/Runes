@@ -22,7 +22,7 @@ template<typename Predicate>
 
 [[nodiscard]] std::expected<Value, Error>
 apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
-    Value result{.type = node.type};
+    auto result = zero(node.type);
     const auto input_type = lhs.type;
     const auto stride = input_type.column_stride();
     if (node.binary == ir::BinaryOp::multiply && input_type.is_matrix()) {
