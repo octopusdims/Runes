@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace runes::ir {
 namespace {
@@ -24,18 +25,45 @@ struct Failure {
 [[noreturn]] void fail(std::string message, SourceLocation location = {}, ErrorCode code = ErrorCode::invalid_program) {
     throw Failure{Error{.code = code, .message = std::move(message), .location = std::move(location)}};
 }
-using Anchor = std::pair<BlockId, std::size_t>;
-bool at(const auto &site, BlockId block, std::size_t statement) {
-    return site.block == block && site.statement == statement;
-}
-const ReturnSite *return_at(const RecordedFunction &f, BlockId b, std::size_t i) {
-    auto it = std::find_if(f.returns.begin(), f.returns.end(), [&](auto &r) { return at(r, b, i); });
-    return it == f.returns.end() ? nullptr : &*it;
-}
-const CallSite *call_at(const RecordedFunction &f, BlockId b, std::size_t i) {
-    auto it = std::find_if(f.calls.begin(), f.calls.end(), [&](auto &c) { return at(c, b, i); });
-    return it == f.calls.end() ? nullptr : &*it;
-}
+class RecordedSites {
+    struct Site {
+        const CallSite *call{};
+        const ReturnSite *returned{};
+        bool claimed{};
+    };
+    std::vector<std::size_t> block_offsets;
+    std::vector<Site> sites;
+
+  public:
+    explicit RecordedSites(const RecordedFunction &function) {
+        if (function.calls.empty() && function.returns.empty()) return;
+        const auto &blocks = function.body->blocks;
+        block_offsets.reserve(blocks.size());
+        std::size_t count = 0;
+        for (const auto &block : blocks) {
+            block_offsets.push_back(count);
+            count += block.statements.size();
+        }
+        sites.resize(count);
+        const auto add = [&](const auto &values, auto member) {
+            for (const auto &value : values) {
+                // Leave malformed anchors to the validator, preserving its
+                // diagnostic order and the first site at each valid anchor.
+                if (value.block >= blocks.size() || value.statement >= blocks[value.block].statements.size()) continue;
+                auto &slot = sites[block_offsets[value.block] + value.statement].*member;
+                if (!slot) slot = &value;
+            }
+        };
+        add(function.calls, &Site::call);
+        add(function.returns, &Site::returned);
+    }
+    Site at(BlockId block, std::size_t statement) const {
+        return sites.empty() ? Site{} : sites[block_offsets[block] + statement];
+    }
+    bool claim(BlockId block, std::size_t statement) {
+        return !std::exchange(sites[block_offsets[block] + statement].claimed, true);
+    }
+};
 bool readable(Access a) { return a != Access::write; }
 bool writable(Access a) { return a != Access::read; }
 bool compatible(const Parameter &actual, const Parameter &formal) {
@@ -46,6 +74,7 @@ bool compatible(const Parameter &actual, const Parameter &formal) {
 
 class RecordedScopeValidator {
     const RecordedFunction &function;
+    const RecordedSites &sites;
     std::vector<bool> available, declared;
     std::vector<std::uint64_t> visited;
     std::uint64_t epoch{0};
@@ -89,7 +118,9 @@ class RecordedScopeValidator {
         std::vector<NodeId> locals;
         const auto &statements = function.body->block(id).statements;
         for (std::size_t i = 0; i < statements.size(); ++i) {
-            if (const auto *call = call_at(function, id, i)) {
+            const auto &s = statements[i];
+            const auto site = sites.at(id, i);
+            if (const auto *call = site.call) {
                 for (const auto &argument : call->arguments) {
                     if (argument.mode != PassingMode::resource) {
                         use(argument.node);
@@ -101,13 +132,12 @@ class RecordedScopeValidator {
                 }
                 continue;
             }
-            if (const auto *result = return_at(function, id, i)) {
+            if (const auto *result = site.returned) {
                 for (auto value : result->values) {
                     use(value);
                 }
                 continue;
             }
-            const auto &s = statements[i];
             if (s.kind == StatementKind::declare_local) {
                 use(s.operands[1]);
                 declare(s.operands[0]);
@@ -152,8 +182,9 @@ class RecordedScopeValidator {
     }
 
   public:
-    explicit RecordedScopeValidator(const RecordedFunction &f)
-        : function{f}, available(f.body->nodes.size()), declared(f.body->nodes.size()), visited(f.body->nodes.size()) {}
+    RecordedScopeValidator(const RecordedFunction &f, const RecordedSites &index)
+        : function{f}, sites{index}, available(f.body->nodes.size()), declared(f.body->nodes.size()),
+          visited(f.body->nodes.size()) {}
     void run(std::span<const NodeId> collective_nodes) {
         for (const auto &p : function.formals) {
             if (p.mode != PassingMode::resource) {
@@ -173,8 +204,8 @@ class GraphValidator {
     struct Flow {
         bool next{true}, returned{false}, broken{false}, continued{false};
     };
-    Flow block_flow(const RecordedFunction &f, BlockId id, std::unordered_set<BlockId> &active,
-                    unsigned loop_depth = 0) {
+    Flow block_flow(const RecordedFunction &f, const RecordedSites &sites, BlockId id,
+                    std::unordered_set<BlockId> &active, unsigned loop_depth = 0) {
         if (id >= f.body->blocks.size() || !active.insert(id).second) {
             fail("recorded block graph has an invalid reference or cycle");
         }
@@ -190,12 +221,12 @@ class GraphValidator {
             }
             Flow body, otherwise, current;
             if (s.body != invalid_block) {
-                body = block_flow(f, s.body, active, loop_depth + loop);
+                body = block_flow(f, sites, s.body, active, loop_depth + loop);
             }
             if (s.else_body != invalid_block) {
-                otherwise = block_flow(f, s.else_body, active, loop_depth);
+                otherwise = block_flow(f, sites, s.else_body, active, loop_depth);
             }
-            if (return_at(f, id, i) || s.kind == StatementKind::return_) {
+            if (sites.at(id, i).returned || s.kind == StatementKind::return_) {
                 current = {false, true};
             } else if (s.kind == StatementKind::break_) {
                 current = {false, false, true};
@@ -227,18 +258,20 @@ class GraphValidator {
         if (auto valid = detail::validate_recorded_resources(body); !valid) {
             throw Failure{valid.error()};
         }
+        RecordedSites sites{f};
         for (std::size_t i = 0; i < body.blocks.size(); ++i) {
             if (body.blocks[i].id != i) {
                 fail("recorded block ids are not contiguous");
             }
             for (std::size_t j = 0; j < body.blocks[i].statements.size(); ++j) {
                 const auto &s = body.blocks[i].statements[j];
+                const auto site = sites.at(static_cast<BlockId>(i), j);
                 for (auto operand : s.operands) {
                     if (operand != invalid_node && operand >= body.nodes.size()) {
                         fail("recorded statement references an invalid node", s.location);
                     }
                 }
-                if (!call_at(f, static_cast<BlockId>(i), j) && !return_at(f, static_cast<BlockId>(i), j)) {
+                if (!site.call && !site.returned) {
                     if (auto valid = detail::validate_recorded_statement_types(body, s); !valid) {
                         throw Failure{valid.error()};
                     }
@@ -246,8 +279,8 @@ class GraphValidator {
                 if (f.callable && s.kind == StatementKind::return_) {
                     fail("Callable return does not belong to its recorded return domain", s.location);
                 }
-                if (s.kind == StatementKind::expression && s.operands[0] == invalid_node &&
-                    !call_at(f, static_cast<BlockId>(i), j) && !return_at(f, static_cast<BlockId>(i), j)) {
+                if (s.kind == StatementKind::expression && s.operands[0] == invalid_node && !site.call &&
+                    !site.returned) {
                     fail("recorded expression has no operand or call/return anchor", s.location);
                 }
             }
@@ -286,16 +319,14 @@ class GraphValidator {
         for (const auto &node : body.nodes) {
             node_graph(node.id);
         }
-        std::vector<Anchor> anchors;
         const auto anchor = [&](BlockId block, std::size_t statement, SourceLocation location) {
             if (block >= body.blocks.size() || statement >= body.block(block).statements.size()) {
                 fail("recorded call/return has an invalid statement anchor", location);
             }
-            if (std::find(anchors.begin(), anchors.end(), Anchor{block, statement}) != anchors.end()) {
+            const auto &s = body.block(block).statements[statement];
+            if (!sites.claim(block, statement)) {
                 fail("recorded call/return anchors overlap", location);
             }
-            anchors.emplace_back(block, statement);
-            const auto &s = body.block(block).statements[statement];
             if (s.kind != StatementKind::expression || s.operands[0] != invalid_node) {
                 fail("recorded call/return anchor was modified", location);
             }
@@ -369,14 +400,14 @@ class GraphValidator {
             if (!c.callee || !c.callee->callable) fail("call target is not a Callable", c.location);
         }
         std::unordered_set<BlockId> active;
-        const auto flow = block_flow(f, body.entry_block, active);
+        const auto flow = block_flow(f, sites, body.entry_block, active);
         if (flow.broken || flow.continued) {
             fail("break/continue cannot cross a Callable boundary", {}, ErrorCode::invalid_control_flow);
         }
         if (f.callable && !f.return_types.empty() && flow.next) {
             fail("non-void Callable has a path with no return value");
         }
-        RecordedScopeValidator{f}.run(collective_nodes);
+        RecordedScopeValidator{f, sites}.run(collective_nodes);
     }
     void validate_call(const RecordedFunction &f, const CallSite &c) {
         const auto &body = *f.body;
@@ -706,6 +737,7 @@ class Inliner {
     };
     std::vector<ExpansionFrame> chain;
     std::unordered_map<const RecordedFunction *, std::size_t> contribution_indices;
+    std::unordered_map<const RecordedFunction *, RecordedSites> site_indices;
     void enter(const RecordedFunction &source, const SourceLocation &site) {
         auto [it, inserted] = contribution_indices.try_emplace(&source, diagnostics.expansion_sources.size());
         if (inserted)
@@ -728,6 +760,7 @@ class Inliner {
     }
     struct Frame {
         const RecordedFunction &source;
+        const RecordedSites &sites;
         std::vector<NodeId> nodes;
         std::vector<std::uint32_t> parameters;
         std::uint32_t private_base, shared_base, tile_dot_base;
@@ -741,7 +774,7 @@ class Inliner {
             if (statement.kind == StatementKind::declare_local || statement.kind == StatementKind::assign_local ||
                 statement.kind == StatementKind::for_)
                 writes.insert(frame.nodes.at(statement.operands[0]));
-            if (const auto *call = call_at(frame.source, id, i))
+            if (const auto *call = frame.sites.at(id, i).call)
                 for (const auto &argument : call->arguments)
                     if (argument.mode == PassingMode::reference) writes.insert(frame.nodes.at(argument.node));
             loop_writes(frame, statement.body, writes);
@@ -835,6 +868,7 @@ class Inliner {
     Frame clone(const RecordedFunction &source, const Frame *caller = nullptr, const CallSite *call = nullptr) {
         const auto &body = *source.body;
         Frame f{source,
+                site_indices.try_emplace(&source, source).first->second,
                 std::vector<NodeId>(body.nodes.size(), invalid_node),
                 std::vector<std::uint32_t>(body.parameters.size(), ~0u),
                 static_cast<std::uint32_t>(output->private_allocations.size()),
@@ -984,7 +1018,8 @@ class Inliner {
         const auto &statements = f.source.body->block(source_block).statements;
         bool any_return = false;
         for (std::size_t i = start; i < statements.size(); ++i) {
-            if (const auto *c = call_at(f.source, source_block, i)) {
+            const auto site = f.sites.at(source_block, i);
+            if (const auto *c = site.call) {
                 try {
                     call(f, *c, destination, depth);
                 } catch (Failure &e) {
@@ -993,7 +1028,7 @@ class Inliner {
                 }
                 continue;
             }
-            if (const auto *r = return_at(f.source, source_block, i)) {
+            if (const auto *r = site.returned) {
                 for (std::size_t k = 0; k < results.size(); ++k) {
                     assign(destination, results[k], mapped(f, r->values[k]), r->location);
                 }
@@ -1207,13 +1242,16 @@ std::expected<PreparedEntry, Error> describe_entry(const std::shared_ptr<const R
             }
         }
         // Visit calls in structured execution order, matching ordinary expansion.
+        const RecordedSites sites{source};
         std::function<void(BlockId)> block = [&](BlockId id) {
             const auto &statements = source.body->block(id).statements;
             for (std::size_t i = 0; i < statements.size(); ++i) {
-                if (return_at(source, id, i)) break;
-                if (const auto *site = call_at(source, id, i)) visit(*site->callee);
-                if (statements[i].body != invalid_block) block(statements[i].body);
-                if (statements[i].else_body != invalid_block) block(statements[i].else_body);
+                const auto &statement = statements[i];
+                const auto site = sites.at(id, i);
+                if (site.returned) break;
+                if (site.call) visit(*site.call->callee);
+                if (statement.body != invalid_block) block(statement.body);
+                if (statement.else_body != invalid_block) block(statement.else_body);
             }
         };
         block(source.body->entry_block);

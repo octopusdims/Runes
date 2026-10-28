@@ -640,6 +640,89 @@ void source_resource_contracts() {
     check(!ir::finalize_entry(bad_arrays), "later callee allocation concealed a source allocation remapping error");
 }
 
+void recorded_anchor_contracts() {
+    Callable<void(std::uint32_t &)> increment = [](Var<std::uint32_t> &value) { value += 1u; };
+    Callable<void(std::uint32_t &, bool)> branch = [increment](Var<std::uint32_t> &value, Bool condition) {
+        if_else(
+            condition,
+            [&] {
+                increment(value);
+                return_();
+            },
+            [&] {
+                increment(value);
+                return_();
+            });
+    };
+    Kernel1D entry = [branch](BufferWrite<std::uint32_t> output) {
+        Var<std::uint32_t> value = 0u;
+        for (unsigned i = 0; i < 128; ++i) branch(value, def(i % 2 == 0));
+        output.write(0u, value.load());
+    };
+    auto shuffled_branch = std::make_shared<ir::RecordedFunction>(branch.recorded_ir());
+    std::reverse(shuffled_branch->calls.begin(), shuffled_branch->calls.end());
+    std::reverse(shuffled_branch->returns.begin(), shuffled_branch->returns.end());
+    auto shuffled_entry = std::make_shared<ir::RecordedFunction>(entry.recorded_ir());
+    std::reverse(shuffled_entry->calls.begin(), shuffled_entry->calls.end());
+    for (auto &call : shuffled_entry->calls) call.callee = shuffled_branch;
+    require(ir::validate_recorded(*shuffled_entry));
+    const auto original = require(ir::finalize_entry(entry.recorded_ir_ptr()));
+    const auto shuffled = require(ir::finalize_entry(shuffled_entry));
+    check(ir::stable_hash(*original.function) == ir::stable_hash(*shuffled.function),
+          "call/return metadata order changed expansion or confused anchors in different blocks");
+
+    const auto reject = [&](auto mutate, const char *message, SourceLocation location) {
+        auto graph = branch.recorded_ir();
+        mutate(graph);
+        const auto result = ir::validate_recorded(graph);
+        check(!result && result.error().code == ErrorCode::invalid_program && result.error().message == message &&
+                  result.error().location.file == location.file && result.error().location.line == location.line,
+              "malformed call/return anchor changed its diagnostic or location");
+    };
+    const SourceLocation duplicate_location{.file = "duplicate-anchor", .line = 42};
+    reject(
+        [&](ir::RecordedFunction &graph) {
+            auto duplicate = graph.calls.front();
+            duplicate.location = duplicate_location;
+            graph.calls.push_back(std::move(duplicate));
+        },
+        "recorded call/return anchors overlap", duplicate_location);
+    reject(
+        [&](ir::RecordedFunction &graph) {
+            auto duplicate = graph.returns.front();
+            duplicate.location = duplicate_location;
+            graph.returns.push_back(std::move(duplicate));
+        },
+        "recorded call/return anchors overlap", duplicate_location);
+    reject(
+        [](ir::RecordedFunction &graph) {
+            const auto &call = graph.calls.front();
+            graph.returns.push_back({call.block, call.statement, {}, {}});
+        },
+        "recorded call/return anchors overlap", branch.recorded_ir().calls.front().location);
+    for (bool invalid_block : {false, true}) {
+        reject(
+            [&](ir::RecordedFunction &graph) {
+                auto invalid = graph.calls.front();
+                invalid.location = duplicate_location;
+                if (invalid_block)
+                    invalid.block = ir::invalid_block;
+                else
+                    invalid.statement = static_cast<std::size_t>(-1);
+                graph.calls.push_back(std::move(invalid));
+            },
+            "recorded call/return has an invalid statement anchor", duplicate_location);
+    }
+    reject(
+        [](ir::RecordedFunction &graph) {
+            auto body = std::make_shared<ir::Function>(*graph.body);
+            const auto &call = graph.calls.front();
+            body->block(call.block).statements[call.statement].kind = ir::StatementKind::break_;
+            graph.body = std::move(body);
+        },
+        "recorded call/return anchor was modified", branch.recorded_ir().calls.front().location);
+}
+
 void lazy_compilation(Device &device) {
     const std::array data{19u};
     const auto input = require(device.create_immutable_buffer<unsigned>(data));
@@ -724,6 +807,7 @@ int main(int argc, char **argv) {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         source_resource_contracts();
+        recorded_anchor_contracts();
         call_site_locations();
         expansion_limit_locations();
         diagnostics();
