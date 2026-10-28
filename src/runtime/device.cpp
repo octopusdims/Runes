@@ -86,18 +86,35 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
             }
         },
         recorded);
-    // Merge aliases before tracking: a read alias must not erase a write in the same command.
-    std::vector<ResourceUsage> merged;
-    for (auto &usage : result) {
-        auto found = std::find_if(merged.begin(), merged.end(),
-                                  [&](const auto &other) { return usage.resource == other.resource; });
-        if (found == merged.end()) {
-            merged.emplace_back(std::move(usage));
-        } else if (found->access != usage.access) {
-            found->access = ir::Access::read_write;
+    // Merge in first-use order: a read alias must not erase a write. Index
+    // large sets of distinct resources; repeated aliases keep the cheap linear path.
+    std::optional<std::unordered_map<const ResourceState *, std::size_t>> positions;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        if (!positions && count > 256) {
+            auto &index = positions.emplace();
+            index.reserve(count);
+            for (std::size_t j = 0; j < count; ++j) index.emplace(result[j].resource.get(), j);
+        }
+        auto &usage = result[i];
+        std::size_t position;
+        if (positions) {
+            position = positions->try_emplace(usage.resource.get(), count).first->second;
+        } else {
+            const auto end = result.begin() + count;
+            position =
+                std::find_if(result.begin(), end, [&](const auto &other) { return usage.resource == other.resource; }) -
+                result.begin();
+        }
+        if (position == count) {
+            if (i != count) result[count] = std::move(usage);
+            ++count;
+        } else if (result[position].access != usage.access) {
+            result[position].access = ir::Access::read_write;
         }
     }
-    return merged;
+    result.resize(count);
+    return result;
 }
 
 std::expected<void, Error> validate_immutable_writes(const CommandList &list) {

@@ -304,6 +304,41 @@ void transfers_and_streams(Device &device) {
     check(require(empty_result.wait()).empty(), "empty resource transfer failed");
 }
 
+void resource_usage_aliases() {
+    struct Resources final : detail::ExtensionCommand {
+        std::vector<detail::ResourceUsage> usages;
+        std::vector<detail::ResourceUsage> resource_usages() const override { return usages; }
+        std::expected<void, Error> validate(DeviceId) const override { return {}; }
+        std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+    };
+    constexpr std::array accesses{ir::Access::read, ir::Access::write, ir::Access::read_write};
+    for (const std::size_t count : {0, 1, 2, 8, 32, 128, 256, 257, 512}) {
+        std::vector<std::shared_ptr<detail::ResourceState>> resources(count);
+        // Keep a null entry: usage derivation must preserve it for validation.
+        for (std::size_t i = 1; i < count; ++i) resources[i] = std::make_shared<detail::ResourceState>();
+        for (const auto first : accesses) {
+            for (const auto second : accesses) {
+                auto command = std::make_shared<Resources>();
+                for (std::size_t i = 0; i < count; ++i) {
+                    command->usages.push_back({resources[i], first, detail::PipelineStage::graphics});
+                    command->usages.push_back(command->usages.back());
+                }
+                for (std::size_t i = count; i != 0; --i)
+                    command->usages.push_back({resources[i - 1], second, detail::PipelineStage::graphics});
+                const auto usages = detail::command_usages(command);
+                check(usages.size() == count, "resource aliases were not merged exactly once");
+                for (std::size_t i = 0; i < count; ++i) {
+                    check(usages[i].resource == resources[i], "resource merging changed first-use order");
+                    check(usages[i].access == (first == second ? first : ir::Access::read_write),
+                          "resource merging lost a read or write");
+                    check(usages[i].stage == detail::PipelineStage::graphics,
+                          "resource merging lost the pipeline stage");
+                }
+            }
+        }
+    }
+}
+
 void dependency_graph(Device &device) {
     auto buffer = device.create_buffer<std::uint32_t>(1);
     const std::array<std::uint32_t, 1> one{1}, two{2};
@@ -480,6 +515,7 @@ int main(int argc, char **argv) {
         }
         registration(factory);
         binding_layouts();
+        resource_usage_aliases();
         auto a = require(factory());
         auto b = require(factory());
         ownership(a, b);
