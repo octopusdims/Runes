@@ -1,5 +1,5 @@
 #pragma once
-#include "context.hpp"
+#include "control_flow.hpp"
 #include <algorithm>
 
 namespace runes::interpreter::internal {
@@ -8,8 +8,10 @@ namespace runes::interpreter::internal {
 struct DispatchWorkspace {
     GroupMemory shared;
     std::vector<LaneContext> lanes;
+    std::vector<LaneContinuation> continuations;
 
-    DispatchWorkspace(const ir::Function &function, std::size_t active_lanes) {
+    DispatchWorkspace(const ir::Function &function, std::size_t active_lanes, bool resumable) {
+        if (resumable) continuations.resize(active_lanes);
         for (const auto &a : function.shared_allocations)
             shared.allocations.emplace_back(a.count, zero(a.element_type));
         lanes.reserve(active_lanes);

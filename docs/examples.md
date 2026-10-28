@@ -251,9 +251,9 @@ multi-configuration generators; Windows adds `.exe`. Use the platform compiler
 and dependency setup in [Build](build.md).
 
 The default is three warmups and thirty samples per case: one-lane and
-4,096-lane arithmetic/DAG evaluation, fractal, shared-memory reduction and
-linear/repeating texture sampling. JSONL contains the configure-time Git
-revision and dirty state, compiler/configuration, dispatch/group dimensions,
+4,096-lane arithmetic/DAG evaluation, fractal, shared-memory reduction, nested
+workgroup barriers and linear/repeating texture sampling. JSONL contains the
+configure-time Git revision and dirty state, compiler/configuration, dispatch/group dimensions,
 all raw microsecond samples, median, nearest-rank P95 and verification status.
 Record the machine and operating system alongside the output when the CPU
 environment variable is unavailable.

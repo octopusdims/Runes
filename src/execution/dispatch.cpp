@@ -46,9 +46,9 @@ execute_group(const ExecutionRequest &command, DispatchSize group_id, DispatchWo
 
     const auto lanes = std::span{workspace.lanes}.first(lane_count);
     if (command.resumable) {
-        std::vector<LaneContinuation> continuations(lane_count);
-        for (auto &continuation : continuations)
-            continuation.frames.push_back({.block = function.entry_block});
+        const auto continuations = std::span{workspace.continuations}.first(lane_count);
+        // Restart execution while retaining each lane's frame capacity between groups.
+        for (auto &continuation : continuations) continuation.frames.assign(1, {.block = function.entry_block});
         while (true) {
             auto rendezvous = resume_lane(lanes.front(), continuations.front());
             if (!rendezvous) return std::unexpected(rendezvous.error());
@@ -79,7 +79,7 @@ execute_dispatch(const ExecutionRequest &command) {
         std::min(command.dispatch.x, command.threadgroup.x),
         std::min(command.dispatch.y, command.threadgroup.y),
         std::min(command.dispatch.z, command.threadgroup.z)};
-    DispatchWorkspace workspace{command.function, static_cast<std::size_t>(maximum_active.volume())};
+    DispatchWorkspace workspace{command.function, static_cast<std::size_t>(maximum_active.volume()), command.resumable};
     const DispatchSize groups{
         1u + (command.dispatch.x - 1u) / command.threadgroup.x,
         1u + (command.dispatch.y - 1u) / command.threadgroup.y,

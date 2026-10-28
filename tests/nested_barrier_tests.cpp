@@ -247,6 +247,38 @@ void nested_loop_state(Device &device) {
     }
 }
 
+void loop_exit_and_reentry(Device &device) {
+    Kernel1D kernel = [](Uniform<std::uint32_t> extra, BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 4> shared;
+        const auto lane = thread_id().x, group = threadgroup_id().x;
+        Var<std::uint32_t> value = dispatch_id().x;
+        for_(3u, [&](UInt round) {
+            shared.write(lane, value.load());
+            threadgroup_barrier();
+            value.store(shared.read((lane + 1u) % 4u) + round + 1u);
+            threadgroup_barrier();
+            if_(round == (group + extra.value()) % 3u, [&] { break_(); });
+        });
+        out.write(dispatch_id().x, value.load());
+    };
+    for (const bool optimize : {false, true}) {
+        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        auto output = device.create_buffer<std::uint32_t>(28);
+        for (const auto extra : {0u, 2u, 1u}) {
+            auto parameter = device.create_uniform(extra);
+            CommandEncoder encoder;
+            take(encoder.dispatch(pipeline(parameter, output), 28u, 4u));
+            submit(device, std::move(encoder));
+            const auto actual = take(output.download());
+            for (unsigned i = 0; i < actual.size(); ++i) {
+                const auto group = i / 4u, rounds = (group + extra) % 3u + 1u;
+                const auto expected = group * 4u + (i % 4u + rounds) % 4u + rounds * (rounds + 1u) / 2u;
+                check(actual[i] == expected, "loop exit leaked continuation state into another workgroup or dispatch");
+            }
+        }
+    }
+}
+
 void persistent_loop_budget(Device &device, std::string_view backend) {
     if (!(backend.empty() || backend == "--interpreter" || backend == "--cpu")) return;
     Kernel1D kernel = [] {
@@ -279,6 +311,7 @@ int main(int argc, char **argv) {
         uniform_branches_and_exits(device);
         atomic_snapshot(device);
         nested_loop_state(device);
+        loop_exit_and_reentry(device);
         persistent_loop_budget(device, argc > 1 ? argv[1] : "");
         std::cout << device.name() << ": nested barrier execution passed\n";
     } catch (const std::exception &error) {

@@ -112,6 +112,39 @@ Case reduction(Device &device, bool smoke) {
             }
         }};
 }
+Case nested_barriers(Device &device, bool smoke) {
+    const unsigned count = smoke ? 32 : 4096;
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        ThreadgroupArray<std::uint32_t, 4> shared;
+        const auto lane = thread_id().x;
+        Var<std::uint32_t> value = dispatch_id().x;
+        for_(threadgroup_id().x % 4u, [&](UInt round) {
+            shared.write(lane, value.load());
+            threadgroup_barrier();
+            value.store(shared.read((lane + 1u) % 4u) + round + 1u);
+            threadgroup_barrier();
+        });
+        out.write(dispatch_id().x, value.load());
+    };
+    auto out = device.create_buffer<std::uint32_t>(count);
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    return {"nested_barriers",
+            {count, 1, 1},
+            {4, 1, 1},
+            [=] {
+                CommandEncoder e;
+                require(e.dispatch(pipeline(out), count, 4u));
+                return e;
+            },
+            [=] {
+                const auto values = require(out.download());
+                for (unsigned i = 0; i < count; ++i) {
+                    const auto group = i / 4u, rounds = group % 4u;
+                    const auto expected = group * 4u + (i % 4u + rounds) % 4u + rounds * (rounds + 1u) / 2u;
+                    check(values[i] == expected);
+                }
+            }};
+}
 Case sampling(Device &device, bool smoke) {
     const unsigned width = smoke ? 9 : 65, height = smoke ? 5 : 33;
     const std::array<float4,4> texels{{{0,1,2,3},{4,5,6,7},{8,9,10,11},{12,13,14,15}}};
@@ -178,6 +211,7 @@ int main(int argc, char **argv) {
         std::vector<Case> cases;
         cases.push_back(arithmetic(device,1)); cases.push_back(arithmetic(device,smoke ? 129 : 4096));
         cases.push_back(fractal(device,smoke)); cases.push_back(reduction(device,smoke)); cases.push_back(sampling(device,smoke));
+        cases.push_back(nested_barriers(device,smoke));
         std::erase_if(cases, [&](const Case &c) { return c.name.find(filter) == std::string::npos; });
         if (cases.empty()) throw std::runtime_error("no benchmark cases match the filter");
         for (const auto &c : cases) {
