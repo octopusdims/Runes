@@ -220,7 +220,8 @@ namespace runes::interpreter::internal {
     case ir::StatementKind::tile_dot:
         return execute_block(statement.body, context);
     case ir::StatementKind::expression: {
-        context.effects[statement.operands[0]].reset();
+        if (function.node(statement.operands[0]).kind == ir::NodeKind::atomic_fetch_add)
+            context.effects[statement.operands[0]].reset();
         auto value = evaluate(statement.operands[0], context);
         if (!value) {
             return std::unexpected(value.error());

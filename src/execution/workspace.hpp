@@ -18,14 +18,18 @@ struct DispatchWorkspace {
             if (node.kind == ir::NodeKind::local) local_nodes.push_back(node.id);
             if (node.kind == ir::NodeKind::atomic_fetch_add) effect_nodes.push_back(node.id);
         }
+        // Validated node IDs are ordered. Keep direct indexing without allocating
+        // slots after the last state-bearing node, or any slots for an absent kind.
+        const auto local_count = local_nodes.empty() ? 0 : static_cast<std::size_t>(local_nodes.back()) + 1;
+        const auto effect_count = effect_nodes.empty() ? 0 : static_cast<std::size_t>(effect_nodes.back()) + 1;
         if (resumable) continuations.resize(active_lanes);
         for (const auto &a : function.shared_allocations)
             shared.allocations.emplace_back(a.count, zero(a.element_type));
         lanes.reserve(active_lanes);
         for (std::size_t i = 0; i < active_lanes; ++i) {
             LaneContext lane;
-            lane.locals.resize(function.nodes.size());
-            lane.effects.resize(function.nodes.size());
+            lane.locals.resize(local_count);
+            lane.effects.resize(effect_count);
             for (const auto &a : function.private_allocations)
                 lane.private_memory.emplace_back(a.count, zero(a.element_type));
             lanes.push_back(std::move(lane));

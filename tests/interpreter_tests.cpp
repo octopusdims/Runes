@@ -162,17 +162,54 @@ void leaf_reads_follow_assignments(Device &device) {
     }
 }
 
-void sparse_lane_state_reset() {
+void lane_state_storage() {
+    using namespace interpreter::internal;
+    const auto type = ir::type_of<std::uint32_t>();
+    ir::Function function;
+    for (ir::NodeId id = 0; id < 1024; ++id)
+        function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type});
+    function.nodes[1].immediate[0] = 7u;
+    function.blocks = {{.id = 0, .statements = {{.kind = ir::StatementKind::expression, .operands = {1023}}}}};
+
+    {
+        DispatchWorkspace workspace{function, 1, false};
+        auto &lane = workspace.lanes.front();
+        lane.function = &function;
+        check(lane.locals.empty() && lane.effects.empty(), "stateless expressions allocated lane state");
+        require(execute_block(0, lane));
+        workspace.reset_lane(lane, function);
+        require(execute_block(0, lane));
+    }
+
+    function.nodes[1023].kind = ir::NodeKind::local;
+    function.blocks[0].statements.insert(function.blocks[0].statements.begin(),
+        {.kind = ir::StatementKind::declare_local, .operands = {1023, 1}});
+    DispatchWorkspace workspace{function, 1, false};
+    auto &lane = workspace.lanes.front();
+    lane.function = &function;
+    check(lane.locals.size() == 1024 && lane.effects.empty(), "local storage requires only local slots");
+    for (unsigned group = 0; group < 2; ++group) {
+        require(execute_block(0, lane));
+        check(as_u32(require(evaluate(1023, lane))) == 7u, "the last local slot lost its value");
+        workspace.reset_lane(lane, function);
+        check(!evaluate(1023, lane), "the last local slot retained its previous group value");
+    }
+}
+
+void sparse_lane_state_reset(ir::NodeId local_id, ir::NodeId effect_id) {
     using namespace interpreter::internal;
     const auto type = ir::type_of<std::uint32_t>();
     ir::Function function;
     for (ir::NodeId id = 0; id < 1024; ++id)
         function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type});
     function.nodes[1].immediate[0] = 1u;
-    function.nodes[127].kind = ir::NodeKind::local;
-    function.nodes[1023].kind = ir::NodeKind::atomic_fetch_add;
-    function.nodes[1023].operands = {0, 1, ir::invalid_node, ir::invalid_node};
-    function.blocks = {{.id = 0, .statements = {{.kind = ir::StatementKind::declare_local, .operands = {127, 1}}}}};
+    function.nodes[local_id].kind = ir::NodeKind::local;
+    function.nodes[effect_id].kind = ir::NodeKind::atomic_fetch_add;
+    function.nodes[effect_id].operands = {0, 1, ir::invalid_node, ir::invalid_node};
+    function.blocks = {{.id = 0, .statements = {
+        {.kind = ir::StatementKind::declare_local, .operands = {local_id, 1}},
+        {.kind = ir::StatementKind::expression, .operands = {1022}},
+    }}};
 
     std::array<std::uint32_t, 1> counter{5u};
     std::mutex mutex;
@@ -180,16 +217,19 @@ void sparse_lane_state_reset() {
         {.buffer = BufferView{std::as_writable_bytes(std::span{counter}), sizeof(std::uint32_t), 1, &mutex}}};
     DispatchWorkspace workspace{function, 1, false};
     auto &lane = workspace.lanes.front();
+    check(lane.locals.size() == static_cast<std::size_t>(local_id) + 1 &&
+          lane.effects.size() == static_cast<std::size_t>(effect_id) + 1,
+          "lane state extends beyond its last state-bearing node");
     lane.function = &function;
     lane.bindings = &bindings;
     for (unsigned group = 0; group < 3; ++group) {
-        const auto local = evaluate(127, lane);
+        const auto local = evaluate(local_id, lane);
         check(!local && local.error().code == ErrorCode::invalid_program,
               "a fresh lane inherited an initialized local");
         require(execute_block(0, lane));
-        check(as_u32(require(evaluate(127, lane))) == 1u, "local declaration did not initialize lane state");
+        check(as_u32(require(evaluate(local_id, lane))) == 1u, "local declaration did not initialize lane state");
         for (unsigned read = 0; read < 2; ++read)
-            check(as_u32(require(evaluate(1023, lane))) == 5u + group,
+            check(as_u32(require(evaluate(effect_id, lane))) == 5u + group,
                   "atomic result was repeated or inherited from another lane");
         check(counter[0] == 6u + group, "atomic operation did not execute exactly once per lane");
         workspace.reset_lane(lane, function);
@@ -202,7 +242,9 @@ int main() {
         reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
         per_lane_loop_budget(device);
         leaf_reads_follow_assignments(device);
-        sparse_lane_state_reset();
+        lane_state_storage();
+        sparse_lane_state_reset(127, 1023);
+        sparse_lane_state_reset(1023, 127);
         std::cout << "interpreter execution contracts passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
