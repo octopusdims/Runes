@@ -176,6 +176,40 @@ Case sampling(Device &device, bool smoke) {
             }
         }};
 }
+
+Case sparse_state(Device &device, bool smoke) {
+    const unsigned count = smoke ? 129 : 4099;
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        const auto id = dispatch_id().x;
+        Var<std::uint32_t> result = id;
+        // A rare branch keeps a large expression graph but few mutable locals.
+        if_(id == 0u, [&] {
+            std::vector<UInt> values{id};
+            values.reserve(257);
+            for (unsigned step = 0; step < 256; ++step)
+                values.push_back(values.back() * 1664525u + (1013904223u + step));
+            result.store(values.back());
+        });
+        out.write(id, result.load());
+    };
+    auto out = device.create_buffer<std::uint32_t>(count);
+    auto pipeline = require(device.compile(kernel));
+    return {"sparse_state",
+            {count, 1, 1},
+            {64, 1, 1},
+            [=] {
+                CommandEncoder commands;
+                require(commands.dispatch(pipeline(out), count, 64u));
+                return commands;
+            },
+            [=] {
+                const auto values = require(out.download());
+                unsigned expected = 0;
+                for (unsigned step = 0; step < 256; ++step) expected = expected * 1664525u + (1013904223u + step);
+                check(values[0] == expected);
+                for (unsigned i = 1; i < count; ++i) check(values[i] == i);
+            }};
+}
 }
 int main(int argc, char **argv) {
     try {
@@ -212,6 +246,7 @@ int main(int argc, char **argv) {
         cases.push_back(arithmetic(device,1)); cases.push_back(arithmetic(device,smoke ? 129 : 4096));
         cases.push_back(fractal(device,smoke)); cases.push_back(reduction(device,smoke)); cases.push_back(sampling(device,smoke));
         cases.push_back(nested_barriers(device,smoke));
+        cases.push_back(sparse_state(device, smoke));
         std::erase_if(cases, [&](const Case &c) { return c.name.find(filter) == std::string::npos; });
         if (cases.empty()) throw std::runtime_error("no benchmark cases match the filter");
         for (const auto &c : cases) {

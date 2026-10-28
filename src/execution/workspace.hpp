@@ -9,8 +9,15 @@ struct DispatchWorkspace {
     GroupMemory shared;
     std::vector<LaneContext> lanes;
     std::vector<LaneContinuation> continuations;
+    std::vector<ir::NodeId> local_nodes;
+    std::vector<ir::NodeId> effect_nodes;
 
     DispatchWorkspace(const ir::Function &function, std::size_t active_lanes, bool resumable) {
+        // Only locals and atomics retain node state between expression evaluations.
+        for (const auto &node : function.nodes) {
+            if (node.kind == ir::NodeKind::local) local_nodes.push_back(node.id);
+            if (node.kind == ir::NodeKind::atomic_fetch_add) effect_nodes.push_back(node.id);
+        }
         if (resumable) continuations.resize(active_lanes);
         for (const auto &a : function.shared_allocations)
             shared.allocations.emplace_back(a.count, zero(a.element_type));
@@ -30,8 +37,8 @@ struct DispatchWorkspace {
                       zero(function.shared_allocations[i].element_type));
     }
     void reset_lane(LaneContext &lane, const ir::Function &function) {
-        std::fill(lane.locals.begin(), lane.locals.end(), std::nullopt);
-        std::fill(lane.effects.begin(), lane.effects.end(), std::nullopt);
+        for (const auto id : local_nodes) lane.locals[id].reset();
+        for (const auto id : effect_nodes) lane.effects[id].reset();
         for (std::size_t i = 0; i < lane.private_memory.size(); ++i)
             std::fill(lane.private_memory[i].begin(), lane.private_memory[i].end(),
                       zero(function.private_allocations[i].element_type));

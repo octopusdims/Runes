@@ -1,5 +1,7 @@
 #include <runes/interpreter.hpp>
 #include "../src/backends/interpreter/command.hpp"
+#include "../src/execution/evaluation.hpp"
+#include "../src/execution/workspace.hpp"
 #include <array>
 #include <iostream>
 #include <limits>
@@ -159,6 +161,40 @@ void leaf_reads_follow_assignments(Device &device) {
         }
     }
 }
+
+void sparse_lane_state_reset() {
+    using namespace interpreter::internal;
+    const auto type = ir::type_of<std::uint32_t>();
+    ir::Function function;
+    for (ir::NodeId id = 0; id < 1024; ++id)
+        function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type});
+    function.nodes[1].immediate[0] = 1u;
+    function.nodes[127].kind = ir::NodeKind::local;
+    function.nodes[1023].kind = ir::NodeKind::atomic_fetch_add;
+    function.nodes[1023].operands = {0, 1, ir::invalid_node, ir::invalid_node};
+    function.blocks = {{.id = 0, .statements = {{.kind = ir::StatementKind::declare_local, .operands = {127, 1}}}}};
+
+    std::array<std::uint32_t, 1> counter{5u};
+    std::mutex mutex;
+    const std::vector<BindingView> bindings{
+        {.buffer = BufferView{std::as_writable_bytes(std::span{counter}), sizeof(std::uint32_t), 1, &mutex}}};
+    DispatchWorkspace workspace{function, 1, false};
+    auto &lane = workspace.lanes.front();
+    lane.function = &function;
+    lane.bindings = &bindings;
+    for (unsigned group = 0; group < 3; ++group) {
+        const auto local = evaluate(127, lane);
+        check(!local && local.error().code == ErrorCode::invalid_program,
+              "a fresh lane inherited an initialized local");
+        require(execute_block(0, lane));
+        check(as_u32(require(evaluate(127, lane))) == 1u, "local declaration did not initialize lane state");
+        for (unsigned read = 0; read < 2; ++read)
+            check(as_u32(require(evaluate(1023, lane))) == 5u + group,
+                  "atomic result was repeated or inherited from another lane");
+        check(counter[0] == 6u + group, "atomic operation did not execute exactly once per lane");
+        workspace.reset_lane(lane, function);
+    }
+}
 }
 int main() {
     try {
@@ -166,6 +202,7 @@ int main() {
         reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
         per_lane_loop_budget(device);
         leaf_reads_follow_assignments(device);
+        sparse_lane_state_reset();
         std::cout << "interpreter execution contracts passed\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
