@@ -500,27 +500,24 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
 }
 
 std::string MslExpressions::reference(ir::NodeId id) {
-    if (auto found = _values.find(id); found != _values.end()) {
-        return found->second;
-    }
-    auto value = emit_node(id);
-    const auto &node = _function.node(id);
-    if (node.kind != ir::NodeKind::constant && node.kind != ir::NodeKind::local &&
-        node.kind != ir::NodeKind::atomic_fetch_add && node.kind != ir::NodeKind::subgroup_sum &&
-        node.kind != ir::NodeKind::trace_closest && node.kind != ir::NodeKind::trace_occluded) {
-        // Apple Metal can miscompile dynamic private float reads across complex
-        // control flow, in both math modes. Materialize only this scalar load;
-        // the array, index, surrounding arithmetic and shared IR stay unchanged.
-        const bool materialized = node.kind == ir::NodeKind::private_read && node.type == ir::type_of<float>() &&
-                                  _function.node(node.operands[0]).kind != ir::NodeKind::constant;
-        value = temporary(node.type, std::move(value), materialized);
-    }
-    _values.emplace(id, value);
-    return value;
+    return _values.evaluate(id, [&] {
+        auto value = emit_node(id);
+        const auto &node = _function.node(id);
+        if (node.kind != ir::NodeKind::constant && node.kind != ir::NodeKind::local &&
+            node.kind != ir::NodeKind::atomic_fetch_add && node.kind != ir::NodeKind::subgroup_sum &&
+            node.kind != ir::NodeKind::trace_closest && node.kind != ir::NodeKind::trace_occluded) {
+            // Apple Metal can miscompile dynamic private float reads across complex
+            // control flow, in both math modes. Materialize only this scalar load;
+            // the array, index, surrounding arithmetic and shared IR stay unchanged.
+            const bool materialized = node.kind == ir::NodeKind::private_read && node.type == ir::type_of<float>() &&
+                                      _function.node(node.operands[0]).kind != ir::NodeKind::constant;
+            value = temporary(node.type, std::move(value), materialized);
+        }
+        return value;
+    });
 }
 
 std::string MslExpressions::expression(ir::NodeId id) {
-    _values.clear();
     _clauses.str({});
     _clauses.clear();
     auto result = reference(id);

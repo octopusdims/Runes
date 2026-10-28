@@ -3,8 +3,8 @@
 #include <functional>
 #include <optional>
 #include <sstream>
-#include <unordered_map>
 #include <runes/ir.hpp>
+#include "../ir/evaluation_cache.hpp"
 
 namespace runes::codegen::detail {
 
@@ -37,7 +37,7 @@ class MslExpressions {
     std::optional<Error> &_error;
     std::function<std::string(const ir::Node &)> _stage_input;
     bool _fast_math;
-    std::unordered_map<ir::NodeId, std::string> _values;
+    ir::detail::EvaluationCache<std::string> _values;
     struct Temporary {
         ir::Type type;
         std::string name;

@@ -71,6 +71,40 @@ void expression_and_control_flow() {
           "generated compute MSL");
 }
 
+void msl_expression_evaluation_scope() {
+    using namespace ir;
+    const auto type = type_of<std::uint32_t>();
+    Function function;
+    function.parameters = {{"input", ParameterKind::buffer, type, Access::read},
+                           {"output", ParameterKind::buffer, type, Access::write}};
+    function.nodes = {
+        {.id = 0, .kind = NodeKind::constant, .type = type, .immediate = {0}},
+        {.id = 1, .kind = NodeKind::constant, .type = type, .immediate = {1}},
+        {.id = 2, .kind = NodeKind::local, .type = type},
+        {.id = 3,
+         .kind = NodeKind::buffer_read,
+         .type = type,
+         .operands = {2, invalid_node, invalid_node, invalid_node}},
+        {.id = 4, .kind = NodeKind::binary, .type = type, .operands = {3, 3, invalid_node, invalid_node}}};
+    // Each sum shares one read, but the second sum must read the updated index.
+    function.blocks = {
+        {.id = 0,
+         .statements = {
+             {.kind = StatementKind::declare_local, .operands = {2, 0, invalid_node, invalid_node}},
+             {.kind = StatementKind::buffer_write, .operands = {0, 4, invalid_node, invalid_node}, .index = 1},
+             {.kind = StatementKind::assign_local, .operands = {2, 1, invalid_node, invalid_node}},
+             {.kind = StatementKind::buffer_write, .operands = {1, 4, invalid_node, invalid_node}, .index = 1}}}};
+    const auto source = require(codegen::generate_msl(function), "generate shared expression MSL");
+    const auto first = source.find(" = arg0[v2]");
+    const auto assignment = source.find("v2 = 1u;", first);
+    const auto second = source.find(" = arg0[v2]", assignment);
+    check(first != std::string::npos && assignment != std::string::npos && second != std::string::npos,
+          "MSL reevaluates a shared read after its index changes");
+    check(first != std::string::npos && source.find(" = arg0[v2]", first + 1) == second &&
+              second != std::string::npos && source.find(" = arg0[v2]", second + 1) == std::string::npos,
+          "MSL emits a shared DAG read once per expression evaluation");
+}
+
 void stable_hashing() {
     Kernel1D first = [](BufferRead<float> input, BufferWrite<float> output) {
         output.write(dispatch_id().x, input.read(dispatch_id().x) + 1.0f);
@@ -551,6 +585,7 @@ void diagnostics() {
 
 int main() {
     expression_and_control_flow();
+    msl_expression_evaluation_scope();
     stable_hashing();
     full_control_flow();
     standard_builder_control_flow();
