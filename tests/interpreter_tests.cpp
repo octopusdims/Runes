@@ -92,29 +92,34 @@ void storage_isolation(Device &device) {
         Array<std::uint32_t, 2> private_values;
         ThreadgroupArray<std::uint32_t, 2> shared;
         const auto id = dispatch_id().x;
+        const auto private_index = id % 2u;
         // Shared storage starts at zero for each group in the reference interpreter.
         UInt before = shared.read(0u);
         shared.write(def(0u), id + 1u);
-        Var<std::uint32_t> result = private_values.read(0u);
-        private_values.write(def(0u), id + 10u);
+        Var<std::uint32_t> result = private_values.read(private_index);
+        private_values.write(private_index, id + 10u);
         for_(id % 5u, [&](UInt i) { result.store(result.load() + (i + 1u)); });
         out.write(id, result.load() + before * 100u);
         if_(id % 2u == 0u, [&] { return_(); });
-        out.write(id, result.load() + before * 100u + private_values.read(0u));
+        out.write(id, result.load() + before * 100u + private_values.read(private_index));
     };
-    auto pipeline = require(device.compile(kernel));
+    auto pipeline = require(device.compile(kernel, {.optimize_ir = false}));
     auto a = device.create_buffer<std::uint32_t>(37), b = device.create_buffer<std::uint32_t>(37);
     auto sa = require(device.create_stream()), sb = require(device.create_stream());
-    for (unsigned pass = 0; pass < 3; ++pass) {
+    for (const auto group_size : {1u, 8u, 4u}) {
         CommandEncoder ca, cb;
-        require(ca.dispatch(pipeline(a), 37u, 1u));
-        require(cb.dispatch(pipeline(b), 37u, 1u));
+        require(ca.dispatch(pipeline(a), 37u, group_size));
+        require(cb.dispatch(pipeline(b), 37u, group_size));
         auto ta = require(sa.submit(std::move(ca))), tb = require(sb.submit(std::move(cb)));
-        require(ta.wait()); require(tb.wait());
+        require(ta.wait());
+        require(tb.wait());
         for (auto values : {require(a.download()), require(b.download())}) {
             for (unsigned i = 0; i < values.size(); ++i) {
                 const auto n = i % 5u;
-                check(values[i] == n * (n + 1u) / 2u + (i % 2u ? i + 10u : 0u),
+                // Barrier-free lanes run in order; shared storage survives each
+                // lane and resets at the next group, including partial groups.
+                const auto previous_shared = i % group_size == 0u ? 0u : i;
+                check(values[i] == n * (n + 1u) / 2u + (i % 2u ? i + 10u : 0u) + previous_shared * 100u,
                       "lane/group/dispatch/stream storage leaked");
             }
         }
@@ -127,18 +132,71 @@ void storage_isolation(Device &device) {
     check(require(a.download())[1] == 9u, "nominal group allocated inactive lanes");
 }
 
+void barrier_free_coordinates(Device &device) {
+    Kernel3D kernel = [](BufferWrite<uint4> out) {
+        const auto d = dispatch_id(), t = thread_id(), g = threadgroup_id();
+        const auto size = threadgroup_size(), extent = dispatch_size();
+        const auto index = (d.z * extent.y + d.y) * extent.x + d.x;
+        out.write(index, make_uint4((t.z * size.y + t.y) * size.x + t.x, g.x + g.y * 10u + g.z * 100u,
+                                    size.x * size.y * size.z, extent.x + extent.y * 10u + extent.z * 100u));
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto out = device.create_buffer<uint4>(7u * 5u * 3u);
+    for (const auto group : {ThreadgroupSize{4, 3, 2}, ThreadgroupSize{2, 2, 2}}) {
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(out), {7, 5, 3}, group));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(out.download());
+        for (unsigned z = 0; z < 3; ++z)
+            for (unsigned y = 0; y < 5; ++y)
+                for (unsigned x = 0; x < 7; ++x) {
+                    const auto local = ((z % group.z) * group.y + y % group.y) * group.x + x % group.x;
+                    check(values[(z * 5 + y) * 7 + x] == uint4{local,
+                                                               x / group.x + (y / group.y) * 10u + (z / group.z) * 100u,
+                                                               group.x * group.y * group.z, 357u},
+                          "barrier-free invocation coordinates leaked between lanes or partial groups");
+                }
+    }
+}
+
 void per_lane_loop_budget(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
         for_(def(400001u), [](UInt) {});
         out.write(dispatch_id().x, 1u);
     };
-    auto pipeline = require(device.compile(kernel));
+    auto pipeline = require(device.compile(kernel, {.optimize_ir = false}));
     auto out = device.create_buffer<std::uint32_t>(3);
-    CommandEncoder commands;
-    require(commands.dispatch(pipeline(out), 3u, 1u));
-    require(require(device.submit(std::move(commands))).wait());
-    check(require(out.download()) == std::vector<std::uint32_t>{1,1,1},
-          "loop iteration budget leaked between lane invocations");
+    for (const auto group_size : {1u, 4u}) {
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(out), 3u, group_size));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(out.download()) == std::vector<std::uint32_t>{1, 1, 1},
+              "loop iteration budget leaked between lane invocations");
+    }
+}
+
+void later_lane_failure(Device &device) {
+    Kernel1D kernel = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        const auto id = dispatch_id().x;
+        output.write(id, input.read(id) + 1u);
+    };
+    auto pipeline = require(device.compile(kernel));
+    auto short_input = require(device.create_buffer<std::uint32_t>(std::array{4u, 5u}));
+    auto output = require(device.create_buffer<std::uint32_t>(std::array{99u, 99u, 99u, 99u}));
+    CommandEncoder bad;
+    require(bad.dispatch(pipeline(short_input, output), 4u, 4u));
+    auto failed = require(device.submit(std::move(bad))).wait();
+    check(!failed && failed.error().code == ErrorCode::out_of_bounds && !failed.error().location.file.empty(),
+          "a later lane lost its bounds diagnostic");
+    check(require(output.download()) == std::vector<std::uint32_t>{5u, 6u, 99u, 99u},
+          "a later lane failure changed earlier writes or executed following lanes");
+
+    auto input = require(device.create_buffer<std::uint32_t>(std::array{4u, 5u, 6u, 7u}));
+    CommandEncoder good;
+    require(good.dispatch(pipeline(input, output), 4u, 4u));
+    require(require(device.submit(std::move(good))).wait());
+    check(require(output.download()) == std::vector<std::uint32_t>{5u, 6u, 7u, 8u},
+          "a failed dispatch poisoned the next dispatch");
 }
 
 void leaf_reads_follow_assignments(Device &device) {
@@ -288,13 +346,21 @@ void sparse_lane_state_reset(ir::NodeId local_id, ir::NodeId effect_id) {
 int main() {
     try {
         auto device = interpreter::create_device();
-        reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
+        reject_non_cpu_storage();
+        empty_segments(device);
+        partial_groups(device);
+        storage_isolation(device);
+        barrier_free_coordinates(device);
         per_lane_loop_budget(device);
+        later_lane_failure(device);
         leaf_reads_follow_assignments(device);
         leaf_reads_follow_context();
         lane_state_storage();
         sparse_lane_state_reset(127, 1023);
         sparse_lane_state_reset(1023, 127);
         std::cout << "interpreter execution contracts passed\n";
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
 }

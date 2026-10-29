@@ -38,13 +38,14 @@ Evaluation uses typed internal values, separate local/effect state, per-lane
 private arrays and per-group shared arrays. Storage reads/writes adapt host
 vector, matrix and bool-uniform layout to internal components.
 
-A dispatch visits groups in a fixed z/y/x traversal. It owns reusable scratch
-storage sized to the largest active group, and executes only active x/y/z lanes
-in each group, including partial final groups. Shared/private arrays, locals,
-effect results and loop budgets start fresh for each invocation; scratch capacity
-is reused without sharing mutable state through a pipeline. Kernels with only
-top-level barriers keep the compile-time partition into immutable statement
-segments; all active lanes finish a segment before the next begins.
+A dispatch visits groups and their active lanes in a fixed z/y/x traversal,
+including partial final groups. Without barriers, each lane runs to completion
+before the next starts, reusing one lane workspace. Private arrays, locals,
+effect results and loop budgets start fresh for each lane; shared arrays persist
+until the next group. Scratch storage belongs to the dispatch, never a shared
+pipeline. Kernels with barriers retain a workspace per active lane, sized to the
+largest active group. Top-level barriers partition execution into immutable
+statement segments; all active lanes finish a segment before the next begins.
 
 For nested barriers, each lane retains a structured continuation stack. Branch
 positions, loop positions and captured `for_` bounds survive a yield; local,
