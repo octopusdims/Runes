@@ -79,13 +79,13 @@ void codegen_boundaries() {
 }
 
 void texture_access_codegen() {
-    Kernel1D kernel = [](TextureRead<float4> sampled, TextureRead<float4> read,
-                         TextureWrite<float4> write, TextureReadWrite<float4> read_write,
-                         TextureRead<float4>, SamplerRef sampler) {
+    Kernel1D kernel = [](TextureRead<float4> sampled, TextureRead<float4> read, TextureWrite<float4> write,
+                         TextureReadWrite<float4> read_write, TextureRead<float4>, TextureRead<float4> size_only,
+                         SamplerRef sampler) {
         write.write(uint2{0, 0}, sampled.sample_level(sampler, float2{.5f, .5f}, 0.f) + read.read(uint2{0, 0}));
-        read_write.write(uint2{0, 0}, read_write.read(uint2{0, 0}));
+        if_(size_only.size().x != 0u, [&] { read_write.write(uint2{0, 0}, read_write.read(uint2{0, 0})); });
     };
-    const std::array modes{"sample", "read", "write", "read_write", "read"};
+    const std::array modes{"sample", "read", "write", "read_write", "read", "read"};
     for (const bool indirect : {false, true}) {
         const auto artifact = require(codegen::compile_msl(kernel.ir_function(), {.force_argument_buffer = indirect}));
         for (std::size_t i = 0; i < modes.size(); ++i)
@@ -112,6 +112,25 @@ void texture_access_codegen() {
     check(!result && result.error().code == ErrorCode::unsupported &&
               result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
           "MSL accepted mixed sampling and direct reads from one texture");
+
+#ifdef RUNES_TEST_VULKAN
+    const auto spirv = require(codegen::compile_spirv(kernel.ir_function()));
+    const std::array kinds{codegen::SpirvResourceKind::sampled_image, codegen::SpirvResourceKind::storage_image,
+                           codegen::SpirvResourceKind::storage_image, codegen::SpirvResourceKind::storage_image,
+                           codegen::SpirvResourceKind::storage_image, codegen::SpirvResourceKind::storage_image,
+                           codegen::SpirvResourceKind::sampler};
+    check(spirv.parameters.size() == kinds.size(), "SPIR-V texture reflection lost a parameter");
+    for (std::size_t i = 0; i < kinds.size(); ++i)
+        check(spirv.parameters[i].binding == i && spirv.parameters[i].kind == kinds[i] &&
+                  spirv.parameters[i].access == kernel.ir_function().parameters[i].access,
+              "SPIR-V texture reflection changed resource kind, access or binding order");
+    for (const auto *invalid : {&writable_sample, &mixed_sample}) {
+        const auto rejected = codegen::compile_spirv(*invalid);
+        check(!rejected && rejected.error().code == ErrorCode::compilation_failed &&
+                  rejected.error().message == "a sampled texture cannot also use direct read/write access",
+              "SPIR-V accepted mixed sampling and direct read/write access");
+    }
+#endif
 }
 
 #ifdef RUNES_TEST_VULKAN

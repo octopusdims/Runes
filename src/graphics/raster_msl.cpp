@@ -1,12 +1,13 @@
 #include <runes/graphics.hpp>
 #include <runes/ir/aggregate.hpp>
 #include "../codegen/msl_expression.hpp"
-#include "../codegen/msl_texture_usage.hpp"
+#include "../codegen/texture_usage.hpp"
 
 #include <cmath>
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 
 namespace runes::graphics {
@@ -220,7 +221,7 @@ class StageGenerator {
 };
 
 void emit_parameters(std::ostringstream &out, const ir::Function &function, const codegen::BindingLayout &bindings,
-                     std::span<const codegen::detail::MslTextureUsage> textures) {
+                     std::span<const codegen::detail::TextureUsage> textures) {
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         const auto &parameter = function.parameters[i];
         switch (parameter.kind) {
@@ -238,8 +239,8 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
                 << bindings.parameters[i].slot << ")]],\n";
             break;
         case ir::ParameterKind::texture: {
-            out << "    texture2d<float, access::" << textures[i].access_name(parameter.access)
-                << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
+            out << "    texture2d<float, access::" << textures[i].msl_access_name(parameter.access) << "> arg" << i
+                << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
             break;
         }
         case ir::ParameterKind::sampler:
@@ -323,10 +324,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     if (!fragment_bindings) {
         return std::unexpected(fragment_bindings.error());
     }
-    const auto vertex_textures = codegen::detail::msl_texture_usage(vertex);
-    const auto fragment_textures = codegen::detail::msl_texture_usage(fragment);
+    const auto vertex_textures = codegen::detail::texture_usage(vertex);
+    const auto fragment_textures = codegen::detail::texture_usage(fragment);
     const auto check_resource_limits = [](const ir::Function &function,
-                                          std::span<const codegen::detail::MslTextureUsage> textures,
+                                          std::span<const codegen::detail::TextureUsage> textures,
                                           bool vertex_stage) -> std::expected<void, Error> {
         std::size_t buffer_count = 0u;
         std::size_t texture_count = 0u;

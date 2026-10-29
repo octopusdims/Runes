@@ -1,4 +1,5 @@
 #include "spirv_generator.hpp"
+#include "texture_usage.hpp"
 #include "../ir/reachable_blocks.hpp"
 #include "../ir/uniformity.hpp"
 #include <algorithm>
@@ -97,21 +98,16 @@ SpirvArtifact Generator::generate() {
     const bool writable_textures = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
         return p.kind == ir::ParameterKind::texture && p.access != ir::Access::read;
     });
+    const auto textures = detail::texture_usage(f);
     for (unsigned k = 0; k < f.parameters.size(); ++k) {
         auto &p = f.parameters[k];
         auto kind = SpirvResourceKind::storage_buffer;
         if (p.kind == ir::ParameterKind::sampler) kind = SpirvResourceKind::sampler;
         if (p.kind == ir::ParameterKind::acceleration_structure) kind = SpirvResourceKind::acceleration_structure;
         if (p.kind == ir::ParameterKind::texture) {
-            bool sampled = false, read = false;
-            for (auto &n : f.nodes)
-                if (n.index == k) {
-                    sampled |= n.kind == ir::NodeKind::texture_sample_level;
-                    read |= n.kind == ir::NodeKind::texture_read;
-                }
-            if (sampled && (read || p.access != ir::Access::read))
+            if (textures[k].conflicts(p.access))
                 throw std::runtime_error{"a sampled texture cannot also use direct read/write access"};
-            kind = sampled ? SpirvResourceKind::sampled_image : SpirvResourceKind::storage_image;
+            kind = textures[k].sampled ? SpirvResourceKind::sampled_image : SpirvResourceKind::storage_image;
         }
         auto n = "%arg" + std::to_string(k);
         resource(n, kind, k, float_atomic_buffers[k]);

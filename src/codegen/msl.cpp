@@ -4,10 +4,11 @@
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"
 #include "msl_loop_outlining.hpp"
-#include "msl_texture_usage.hpp"
+#include "texture_usage.hpp"
 
 #include <algorithm>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string_view>
 
@@ -21,7 +22,7 @@ class Generator {
   private:
     const ir::Function &_function;
     const BindingLayout &_layout;
-    std::span<const detail::MslTextureUsage> _textures;
+    std::span<const detail::TextureUsage> _textures;
     std::ostringstream _out;
     std::optional<Error> _error;
     detail::MslExpressions _expressions;
@@ -355,7 +356,7 @@ class Generator {
     [[nodiscard]] bool uses_tile_matmul() const noexcept { return _matrices.used(); }
 
     Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options,
-              std::span<const detail::MslTextureUsage> textures)
+              std::span<const detail::TextureUsage> textures)
         : _function{function}, _layout{layout}, _textures{textures},
           _expressions{function, _error, {}, options.fast_math},
           _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
@@ -399,7 +400,8 @@ class Generator {
                 attribute(i, "buffer");
                 break;
             case ir::ParameterKind::texture: {
-                _out << "    texture2d<float, access::" << _textures[i].access_name(parameter.access) << "> arg" << i;
+                _out << "    texture2d<float, access::" << _textures[i].msl_access_name(parameter.access) << "> arg"
+                     << i;
                 attribute(i, "texture");
                 break;
             }
@@ -554,7 +556,7 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
     }
     if (ir::has_aggregate_values(function))
         return compile_msl(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
-    const auto textures = detail::msl_texture_usage(function);
+    const auto textures = detail::texture_usage(function);
     for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
         if (function.parameters[parameter].kind != ir::ParameterKind::texture) {
             continue;

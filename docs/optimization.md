@@ -30,6 +30,11 @@ without changing literal eligibility, signed-zero/NaN handling or emitted
 operations. These are compiler implementation costs, not new rendering or
 floating-point transformations.
 
+MSL and SPIR-V share a single texture-usage scan per shader. Parameter-indexed
+sample and direct-read flags drive resource declarations and reject conflicting
+access modes. Unused nodes still contribute to access validation; size-only and
+unused textures retain their existing declarations.
+
 Before call expansion, recorded arguments and immutable integer columns also
 propagate through integer arithmetic, masks, casts, and vector components.
 This transfer can reject a dispatch candidate or a conditional call without
