@@ -4,6 +4,7 @@
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"
 #include "msl_loop_outlining.hpp"
+#include "msl_texture_usage.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -20,6 +21,7 @@ class Generator {
   private:
     const ir::Function &_function;
     const BindingLayout &_layout;
+    std::span<const detail::MslTextureUsage> _textures;
     std::ostringstream _out;
     std::optional<Error> _error;
     detail::MslExpressions _expressions;
@@ -72,7 +74,7 @@ class Generator {
     std::string loop_helpers() {
         std::string result;
         for (const auto &outline : _outlines) {
-            Generator helper{_function, _layout, _options};
+            Generator helper{_function, _layout, _options, _textures};
             helper._only_statement = outline.statement;
             helper.emit_block(_function.entry_block, 1u);
             if (helper._error) {
@@ -352,8 +354,10 @@ class Generator {
     [[nodiscard]] bool uses_float_atomic_add() const noexcept { return _uses_float_atomic_add; }
     [[nodiscard]] bool uses_tile_matmul() const noexcept { return _matrices.used(); }
 
-    Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options)
-        : _function{function}, _layout{layout}, _expressions{function, _error, {}, options.fast_math},
+    Generator(const ir::Function &function, const BindingLayout &layout, MslOptions options,
+              std::span<const detail::MslTextureUsage> textures)
+        : _function{function}, _layout{layout}, _textures{textures},
+          _expressions{function, _error, {}, options.fast_math},
           _matrices{detail::tile_matrix_storage(function, 8, 8, 8, 32,
                                                 options.native_tile_matmul ? options.threadgroup_size : 0,
                                                 options.max_shared_bytes)},
@@ -395,23 +399,7 @@ class Generator {
                 attribute(i, "buffer");
                 break;
             case ir::ParameterKind::texture: {
-                _out << "    texture2d<float, access::";
-                const auto sampled =
-                    std::any_of(_function.nodes.begin(), _function.nodes.end(), [i](const ir::Node &node) {
-                        return node.kind == ir::NodeKind::texture_sample_level && node.index == i;
-                    });
-                switch (parameter.access) {
-                case ir::Access::read:
-                    _out << (sampled ? "sample" : "read");
-                    break;
-                case ir::Access::write:
-                    _out << "write";
-                    break;
-                case ir::Access::read_write:
-                    _out << "read_write";
-                    break;
-                }
-                _out << "> arg" << i;
+                _out << "    texture2d<float, access::" << _textures[i].access_name(parameter.access) << "> arg" << i;
                 attribute(i, "texture");
                 break;
             }
@@ -566,17 +554,12 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
     }
     if (ir::has_aggregate_values(function))
         return compile_msl(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
+    const auto textures = detail::msl_texture_usage(function);
     for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
         if (function.parameters[parameter].kind != ir::ParameterKind::texture) {
             continue;
         }
-        bool sampled = false;
-        bool directly_read = false;
-        for (const auto &node : function.nodes) {
-            sampled |= node.kind == ir::NodeKind::texture_sample_level && node.index == parameter;
-            directly_read |= node.kind == ir::NodeKind::texture_read && node.index == parameter;
-        }
-        if (sampled && (directly_read || function.parameters[parameter].access != ir::Access::read)) {
+        if (textures[parameter].conflicts(function.parameters[parameter].access)) {
             return std::unexpected(Error{
                 .code = ErrorCode::unsupported,
                 .message = "a v0.1 texture parameter cannot mix sampling with read/write access",
@@ -587,7 +570,7 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
     if (!layout) {
         return std::unexpected(layout.error());
     }
-    auto generator = Generator{function, *layout, options};
+    auto generator = Generator{function, *layout, options, textures};
     auto source = generator.run();
     if (!source) {
         return std::unexpected(source.error());

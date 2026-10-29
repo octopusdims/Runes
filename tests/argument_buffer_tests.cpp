@@ -4,6 +4,7 @@
 #include <runes/codegen/spirv.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <future>
 #include <iostream>
@@ -75,6 +76,42 @@ void codegen_boundaries() {
     check(!codegen::msl_binding_layout(graphics), "graphics overflow unexpectedly changed its ABI");
     check(!codegen::msl_binding_layout(graphics, true),
           "compute alias specialization changed the graphics binding ABI");
+}
+
+void texture_access_codegen() {
+    Kernel1D kernel = [](TextureRead<float4> sampled, TextureRead<float4> read,
+                         TextureWrite<float4> write, TextureReadWrite<float4> read_write,
+                         TextureRead<float4>, SamplerRef sampler) {
+        write.write(uint2{0, 0}, sampled.sample_level(sampler, float2{.5f, .5f}, 0.f) + read.read(uint2{0, 0}));
+        read_write.write(uint2{0, 0}, read_write.read(uint2{0, 0}));
+    };
+    const std::array modes{"sample", "read", "write", "read_write", "read"};
+    for (const bool indirect : {false, true}) {
+        const auto artifact = require(codegen::compile_msl(kernel.ir_function(), {.force_argument_buffer = indirect}));
+        for (std::size_t i = 0; i < modes.size(); ++i)
+            check(artifact.source.contains("texture2d<float, access::" + std::string{modes[i]} + "> arg" + std::to_string(i)),
+                  "MSL texture access mode changed in direct or argument-buffer declarations");
+    }
+
+    auto writable_sample = kernel.ir_function();
+    writable_sample.parameters[0].access = ir::Access::read_write;
+    auto result = codegen::compile_msl(writable_sample);
+    check(!result && result.error().code == ErrorCode::unsupported &&
+              result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
+          "MSL accepted sampling from a writable texture");
+
+    auto mixed_sample = kernel.ir_function();
+    // Even an unused read contributes to the parameter's MSL access contract.
+    auto unused_read = *std::find_if(mixed_sample.nodes.begin(), mixed_sample.nodes.end(), [](const auto &node) {
+        return node.kind == ir::NodeKind::texture_read;
+    });
+    unused_read.id = static_cast<ir::NodeId>(mixed_sample.nodes.size());
+    unused_read.index = 0;
+    mixed_sample.nodes.push_back(std::move(unused_read));
+    result = codegen::compile_msl(mixed_sample);
+    check(!result && result.error().code == ErrorCode::unsupported &&
+              result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
+          "MSL accepted mixed sampling and direct reads from one texture");
 }
 
 #ifdef RUNES_TEST_VULKAN
@@ -431,6 +468,7 @@ void textures_and_samplers(Device &device) {
 int main(int argc, char **argv) {
     try {
         codegen_boundaries();
+        texture_access_codegen();
 #ifdef RUNES_TEST_VULKAN
         alias_decorations();
 #endif

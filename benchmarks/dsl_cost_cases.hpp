@@ -46,6 +46,41 @@ inline Fixture arithmetic_fixture(const Device &device, unsigned count, bool tem
         });
 }
 
+inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsigned repeats) {
+    std::vector<Texture2D<float4>> textures;
+    for (unsigned i = 0; i < count; ++i) {
+        auto image = device.create_texture2d<float4>(1, 1);
+        const std::array pixels{float4{float(i + 1), 1.f, 2.f, 3.f}};
+        require(image.upload(pixels));
+        textures.push_back(std::move(image));
+    }
+    auto sampler = device.create_sampler();
+    auto output = device.create_buffer<float4>(1);
+    return compute_fixture(
+        [=] {
+            return Kernel1D{[=](BufferWrite<float4> out) {
+                Var<float4> sum = float4{};
+                for (unsigned repeat = 0; repeat < repeats; ++repeat) {
+                    for (unsigned i = 0; i < count; ++i) {
+                        if (i % 2 == 0)
+                            sum += textures[i]->read(uint2{0, 0});
+                        else
+                            sum += textures[i]->sample_level(sampler, float2{.5f, .5f}, 0.f);
+                    }
+                }
+                out.write(0u, sum.load());
+            }};
+        },
+        [=](const Device &d, const auto &kernel) {
+            dispatch(d, kernel, {1, 1, 1}, {1, 1, 1}, output);
+            const auto value = require(output.download_at(0));
+            const double reads = double(count) * repeats;
+            return verified({value[0], value[1], value[2], value[3]},
+                            {reads * (count + 1) / 2, reads, reads * 2, reads * 3},
+                            "distinct textures alternate direct reads and sampling; exact texel sum");
+        });
+}
+
 inline Fixture callable_fixture(const Device &device, unsigned count, unsigned depth, bool calls) {
     auto input = device.create_buffer<float>(1);
     require(input.upload_at(0, 1.f));
@@ -259,6 +294,10 @@ inline Fixture graphics_fixture(const Device &device) {
 
 inline std::vector<Workload> workloads(bool smoke) {
     std::vector<Workload> result;
+    for (auto count : (smoke ? std::vector<unsigned>{4} : std::vector<unsigned>{8, 32, 128})) {
+        result.push_back({"multi_texture", "mixed_read_sample", {}, count, 0,
+                          [=](const Device &d) { return multi_texture_fixture(d, count, smoke ? 2u : 16u); }});
+    }
     for (auto count : (smoke ? std::vector<unsigned>{8} : std::vector<unsigned>{64, 512, 4096})) {
         for (bool temporary : {false, true}) {
             result.push_back({"arithmetic", temporary ? "explicit_value_copy" : "compound_assignment",

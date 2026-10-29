@@ -309,6 +309,7 @@ Resources, devices, semantic verification, result destruction and report formatt
 - One, eight and sixty-four Callable invocations at depths one and four compare pre-recorded device functions with the same handwritten arithmetic.
 - Six-field Struct round trips include a float4 and float2x2, comparing direct construction with value parameters and multiple Callable results.
 - Fractal, integer reduction and textured triangle use the factories in `examples/common/`. These are the same algorithms used by the real examples, not benchmark-only substitutes.
+- `multi_texture` alternates direct reads and sampling across 8, 32 and 128 distinct textures, with 16 reads per texture and an exact host sum. Use `--filter multi_texture` to examine how resource count affects `msl_api`, including the transition to argument buffers.
 
 Every compute workload executes once against a host reference before timing. Paired outputs are also compared before collecting the second variant's timing samples. Integer reduction checks all partial sums and a uint64 host total. The native graphics run checks two textured interior pixels and the untouched background. Portable graphics explicitly records `semantic_verification: null`, because Interpreter has no raster execution; linked MSL and optional SPIR-V validation still run. Compilation success is not reported as pixel correctness.
 

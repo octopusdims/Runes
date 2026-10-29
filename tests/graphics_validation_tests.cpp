@@ -186,11 +186,63 @@ void branch_condition_codegen() {
     check_source(fragment.ir_function(), source.substr(fragment_start));
 }
 
+void texture_access_codegen() {
+    using Positions = StageIO<Position>;
+    using Colors = StageIO<Color<0, float4>>;
+    using Textures = ResourceContract<Resource<"sampled", TextureRead<float4>>,
+                                      Resource<"read", TextureRead<float4>>,
+                                      Resource<"unused", TextureRead<float4>>,
+                                      Resource<"sampler", SamplerRef>>;
+    const auto read = [](auto resources) {
+        return resources.template get<"sampled">().sample_level(
+                   resources.template get<"sampler">(), float2{.5f, .5f}, 0.f) +
+               resources.template get<"read">().read(uint2{0, 0});
+    };
+    const auto vertex = make_vertex_shader<EmptyIO, Positions, Textures>(
+        [read](VertexInput<EmptyIO>, VertexOutput<Positions> out, auto resources) { out.position(read(resources)); });
+    const auto fragment = make_fragment_shader<EmptyIO, Colors, Textures>(
+        [read](FragmentInput<EmptyIO>, FragmentOutput<Colors> out, auto resources) { out.color(read(resources)); });
+    const auto compile = [](const ir::Function &v, const ir::Function &f) {
+        return graphics::detail::compile_graphics_msl(v, f, VertexLayout{sizeof(float4)});
+    };
+    const auto artifact = require(compile(vertex.ir_function(), fragment.ir_function()));
+    const std::string_view source{artifact.source};
+    const auto fragment_start = source.find("fragment float4 runes_fragment_main(");
+    if (fragment_start == std::string_view::npos) throw std::runtime_error{"missing MSL fragment stage"};
+    for (const auto stage : {source.substr(0, fragment_start), source.substr(fragment_start)}) {
+        if (!stage.contains("texture2d<float, access::sample> arg0") ||
+            !stage.contains("texture2d<float, access::read> arg1") ||
+            !stage.contains("texture2d<float, access::read> arg2"))
+            throw std::runtime_error{"raster MSL did not preserve each texture's access mode"};
+    }
+    for (const bool vertex_stage : {false, true}) {
+        for (const bool writable : {false, true}) {
+            auto v = vertex.ir_function(), f = fragment.ir_function();
+            auto &stage = vertex_stage ? v : f;
+            if (writable) {
+                stage.parameters[0].access = ir::Access::read_write;
+            } else {
+                auto unused_read = *std::find_if(stage.nodes.begin(), stage.nodes.end(), [](const auto &node) {
+                    return node.kind == ir::NodeKind::texture_read;
+                });
+                unused_read.id = static_cast<ir::NodeId>(stage.nodes.size());
+                unused_read.index = 0;
+                stage.nodes.push_back(std::move(unused_read));
+            }
+            const auto result = compile(v, f);
+            if (result || result.error().code != ErrorCode::unsupported ||
+                result.error().message != "a v0.1 raster texture cannot mix sampling with read/write access")
+                throw std::runtime_error{"raster MSL accepted mixed texture access in a shader stage"};
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     try {
         branch_condition_codegen();
+        texture_access_codegen();
         auto compute = interpreter::create_device();
         graphics::Device device{std::make_shared<RecordingDevice>(compute)};
         using Inputs = StageIO<Attribute<"position", float4, 0>>;

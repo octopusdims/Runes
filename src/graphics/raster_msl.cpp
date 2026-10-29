@@ -1,6 +1,7 @@
 #include <runes/graphics.hpp>
 #include <runes/ir/aggregate.hpp>
 #include "../codegen/msl_expression.hpp"
+#include "../codegen/msl_texture_usage.hpp"
 
 #include <cmath>
 #include <limits>
@@ -218,7 +219,8 @@ class StageGenerator {
     }
 };
 
-void emit_parameters(std::ostringstream &out, const ir::Function &function, const codegen::BindingLayout &bindings) {
+void emit_parameters(std::ostringstream &out, const ir::Function &function, const codegen::BindingLayout &bindings,
+                     std::span<const codegen::detail::MslTextureUsage> textures) {
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         const auto &parameter = function.parameters[i];
         switch (parameter.kind) {
@@ -236,22 +238,8 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
                 << bindings.parameters[i].slot << ")]],\n";
             break;
         case ir::ParameterKind::texture: {
-            out << "    texture2d<float, access::";
-            const auto sampled = std::any_of(function.nodes.begin(), function.nodes.end(), [i](const ir::Node &node) {
-                return node.kind == ir::NodeKind::texture_sample_level && node.index == i;
-            });
-            switch (parameter.access) {
-            case ir::Access::read:
-                out << (sampled ? "sample" : "read");
-                break;
-            case ir::Access::write:
-                out << "write";
-                break;
-            case ir::Access::read_write:
-                out << "read_write";
-                break;
-            }
-            out << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
+            out << "    texture2d<float, access::" << textures[i].access_name(parameter.access)
+                << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
             break;
         }
         case ir::ParameterKind::sampler:
@@ -335,7 +323,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     if (!fragment_bindings) {
         return std::unexpected(fragment_bindings.error());
     }
+    const auto vertex_textures = codegen::detail::msl_texture_usage(vertex);
+    const auto fragment_textures = codegen::detail::msl_texture_usage(fragment);
     const auto check_resource_limits = [](const ir::Function &function,
+                                          std::span<const codegen::detail::MslTextureUsage> textures,
                                           bool vertex_stage) -> std::expected<void, Error> {
         std::size_t buffer_count = 0u;
         std::size_t texture_count = 0u;
@@ -348,13 +339,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
             if (argument.kind != ir::ParameterKind::texture) {
                 continue;
             }
-            bool sampled = false;
-            bool directly_read = false;
-            for (const auto &node : function.nodes) {
-                sampled |= node.kind == ir::NodeKind::texture_sample_level && node.index == parameter;
-                directly_read |= node.kind == ir::NodeKind::texture_read && node.index == parameter;
-            }
-            if (sampled && (directly_read || argument.access != ir::Access::read)) {
+            if (textures[parameter].conflicts(argument.access)) {
                 return std::unexpected(Error{
                     .code = ErrorCode::unsupported,
                     .message = "a v0.1 raster texture cannot mix sampling with read/write access",
@@ -368,10 +353,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
         }
         return {};
     };
-    if (auto result = check_resource_limits(vertex, true); !result) {
+    if (auto result = check_resource_limits(vertex, vertex_textures, true); !result) {
         return std::unexpected(result.error());
     }
-    if (auto result = check_resource_limits(fragment, false); !result) {
+    if (auto result = check_resource_limits(fragment, fragment_textures, false); !result) {
         return std::unexpected(result.error());
     }
 
@@ -391,7 +376,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     }
     out << "};\n\nvertex RunesRasterOut runes_vertex_main(\n"
            "    const device uchar *runes_vertices [[buffer(0)]],\n";
-    emit_parameters(out, vertex, *vertex_bindings);
+    emit_parameters(out, vertex, *vertex_bindings, vertex_textures);
     out << "    constant RunesGraphicsParams &runes_params [[buffer(" << vertex_bindings->metadata_buffer_slot
         << ")]],\n"
         << "    uint runes_vertex_id [[vertex_id]],\n"
@@ -407,7 +392,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     out << "    return runes_out;\n}\n\n"
            "fragment float4 runes_fragment_main(\n"
            "    RunesRasterOut runes_in [[stage_in]],\n";
-    emit_parameters(out, fragment, *fragment_bindings);
+    emit_parameters(out, fragment, *fragment_bindings, fragment_textures);
     out << "    constant RunesGraphicsParams &runes_params [[buffer(" << fragment_bindings->metadata_buffer_slot
         << ")]]) {\n"
         << "    float4 runes_color{};\n";

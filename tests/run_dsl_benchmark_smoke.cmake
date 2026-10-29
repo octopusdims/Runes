@@ -140,11 +140,11 @@ endforeach()
 list(LENGTH workload_keys workload_count)
 list(LENGTH pairs pair_count)
 list(LENGTH verified_pairs verified_count)
-if((NOT workload_count EQUAL 10 AND NOT workload_count EQUAL 11) OR
+if((NOT workload_count EQUAL 11 AND NOT workload_count EQUAL 12) OR
    NOT pair_count EQUAL 4 OR NOT verified_count EQUAL 4)
     message(FATAL_ERROR "Incomplete smoke run: ${workload_count} workloads, ${verified_count}/${pair_count} pairs")
 endif()
-foreach(name arithmetic readonly_reuse callable struct fractal reduction)
+foreach(name arithmetic readonly_reuse callable struct fractal reduction multi_texture)
     if(NOT name IN_LIST workload_names)
         message(FATAL_ERROR "Missing smoke workload: ${name}")
     endif()
