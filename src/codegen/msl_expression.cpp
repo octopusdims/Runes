@@ -61,6 +61,18 @@ std::string MslLocals::declarations(std::size_t depth) const {
 
 std::string msl_storage_type(ir::Type type) { return type.is_aggregate() ? "uchar" : msl_type(type); }
 
+const char *msl_texture_access_name(ir::Access access, bool sampled) {
+    switch (access) {
+    case ir::Access::read:
+        return sampled ? "sample" : "read";
+    case ir::Access::write:
+        return "write";
+    case ir::Access::read_write:
+        return "read_write";
+    }
+    return "";
+}
+
 std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter, const std::string &index,
                                   ir::Type type, std::uint32_t offset) {
     const auto &p = function.parameters.at(parameter);

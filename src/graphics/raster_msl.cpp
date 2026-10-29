@@ -16,6 +16,7 @@ namespace {
 
 using codegen::detail::msl_type;
 using codegen::detail::msl_storage_type;
+using codegen::detail::msl_texture_access_name;
 
 void visit_statements(const ir::Function &function, ir::BlockId block,
                       const std::function<void(const ir::Statement &)> &visitor) {
@@ -239,8 +240,8 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
                 << bindings.parameters[i].slot << ")]],\n";
             break;
         case ir::ParameterKind::texture: {
-            out << "    texture2d<float, access::" << textures[i].msl_access_name(parameter.access) << "> arg" << i
-                << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
+            out << "    texture2d<float, access::" << msl_texture_access_name(parameter.access, textures[i].sampled)
+                << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
             break;
         }
         case ir::ParameterKind::sampler:

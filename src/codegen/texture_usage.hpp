@@ -13,18 +13,6 @@ struct TextureUsage {
     [[nodiscard]] bool conflicts(ir::Access access) const {
         return sampled && (directly_read || access != ir::Access::read);
     }
-
-    [[nodiscard]] const char *msl_access_name(ir::Access access) const {
-        switch (access) {
-        case ir::Access::read:
-            return sampled ? "sample" : "read";
-        case ir::Access::write:
-            return "write";
-        case ir::Access::read_write:
-            return "read_write";
-        }
-        return "";
-    }
 };
 
 // Analyze validated IR once, then share the result between resource validation

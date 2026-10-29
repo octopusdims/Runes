@@ -10,6 +10,7 @@ namespace runes::codegen::detail {
 
 [[nodiscard]] std::string msl_type(ir::Type type);
 [[nodiscard]] std::string msl_storage_type(ir::Type type);
+[[nodiscard]] const char *msl_texture_access_name(ir::Access access, bool sampled);
 [[nodiscard]] std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter,
                                                 const std::string &index, ir::Type type, std::uint32_t offset);
 [[nodiscard]] std::string msl_private_declarations(const ir::Function &function, std::size_t depth);

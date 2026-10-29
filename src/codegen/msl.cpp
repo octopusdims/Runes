@@ -17,6 +17,7 @@ namespace {
 
 using detail::msl_type;
 using detail::msl_storage_type;
+using detail::msl_texture_access_name;
 
 class Generator {
   private:
@@ -400,8 +401,8 @@ class Generator {
                 attribute(i, "buffer");
                 break;
             case ir::ParameterKind::texture: {
-                _out << "    texture2d<float, access::" << _textures[i].msl_access_name(parameter.access) << "> arg"
-                     << i;
+                _out << "    texture2d<float, access::"
+                     << msl_texture_access_name(parameter.access, _textures[i].sampled) << "> arg" << i;
                 attribute(i, "texture");
                 break;
             }
