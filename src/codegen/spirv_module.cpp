@@ -292,8 +292,8 @@ SpirvArtifact Generator::generate() {
     if (f.entry == ir::EntryKind::compute) module << "OpExecutionModeId %main LocalSizeId %local0 %local1 %local2\n";
     if (f.entry == ir::EntryKind::fragment) module << "OpExecutionMode %main OriginUpperLeft\n";
     if (artifact.uses_strict_float32) module << "OpExecutionMode %main SignedZeroInfNanPreserve 32\n";
-    module << annotations.str() << declarations.str() << body.str();
-    artifact.assembly = module.str();
+    module << annotations.view() << declarations.view() << body.view();
+    artifact.assembly = std::move(module).str();
     return std::move(artifact);
 }
 
