@@ -8,6 +8,7 @@ namespace runes::interpreter::internal {
 
 struct ExecutionRequest {
     const ir::Function &function;
+    const LaneStateLayout &state;
     std::span<const StatementRange> segments;
     const std::vector<BindingView> &bindings;
     DispatchSize dispatch;

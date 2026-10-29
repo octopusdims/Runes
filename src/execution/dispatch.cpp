@@ -89,7 +89,7 @@ execute_dispatch(const ExecutionRequest &command) {
     // lane's storage while keeping shared memory alive for the entire group.
     const bool run_to_completion = !command.resumable && command.segments.size() == 1;
     const auto active_lanes = run_to_completion ? std::size_t{1} : static_cast<std::size_t>(maximum_active.volume());
-    DispatchWorkspace workspace{command.function, active_lanes, command.resumable};
+    DispatchWorkspace workspace{command.function, command.state, active_lanes, command.resumable};
     const DispatchSize groups{
         1u + (command.dispatch.x - 1u) / command.threadgroup.x,
         1u + (command.dispatch.y - 1u) / command.threadgroup.y,

@@ -121,7 +121,9 @@ The command layer resolves resource storage once into borrowed views, then
 passes an execution request to the core. The queued command owns the resources
 for the entire call, and the views carry references to their resource mutexes.
 The compiled program stores prepared IR, its diagnostic dump and immutable
-barrier ranges. All mutable scratch
+barrier ranges and the local/atomic node classification used to size and reset
+lane storage. Dispatches borrow this immutable classification instead of
+rescanning the expression graph. All mutable scratch
 storage belongs to a dispatch, so sharing a pipeline across streams cannot
 share lane state. The expression cache remains in `src/ir/evaluation_cache.hpp`
 and clears values for each top-level expression use.

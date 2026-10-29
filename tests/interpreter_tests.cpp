@@ -279,7 +279,8 @@ void lane_state_storage() {
     function.blocks = {{.id = 0, .statements = {{.kind = ir::StatementKind::expression, .operands = {1023}}}}};
 
     {
-        DispatchWorkspace workspace{function, 1, false};
+        const LaneStateLayout state{function};
+        DispatchWorkspace workspace{function, state, 1, false};
         auto &lane = workspace.lanes.front();
         lane.function = &function;
         check(lane.locals.empty() && lane.effects.empty(), "stateless expressions allocated lane state");
@@ -291,7 +292,8 @@ void lane_state_storage() {
     function.nodes[1023].kind = ir::NodeKind::local;
     function.blocks[0].statements.insert(function.blocks[0].statements.begin(),
         {.kind = ir::StatementKind::declare_local, .operands = {1023, 1}});
-    DispatchWorkspace workspace{function, 1, false};
+    const LaneStateLayout state{function};
+    DispatchWorkspace workspace{function, state, 1, false};
     auto &lane = workspace.lanes.front();
     lane.function = &function;
     check(lane.locals.size() == 1024 && lane.effects.empty(), "local storage requires only local slots");
@@ -322,7 +324,8 @@ void sparse_lane_state_reset(ir::NodeId local_id, ir::NodeId effect_id) {
     std::mutex mutex;
     const std::vector<BindingView> bindings{
         {.buffer = BufferView{std::as_writable_bytes(std::span{counter}), sizeof(std::uint32_t), 1, &mutex}}};
-    DispatchWorkspace workspace{function, 1, false};
+    const LaneStateLayout state{function};
+    DispatchWorkspace workspace{function, state, 1, false};
     auto &lane = workspace.lanes.front();
     check(lane.locals.size() == static_cast<std::size_t>(local_id) + 1 &&
           lane.effects.size() == static_cast<std::size_t>(effect_id) + 1,

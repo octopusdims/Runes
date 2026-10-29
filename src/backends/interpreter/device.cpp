@@ -63,6 +63,7 @@ protected:
         pipeline->function = std::move(function);
         pipeline->generated_source = ir::dump(*pipeline->function);
         pipeline->segments = execution_segments(*pipeline->function);
+        pipeline->lane_state = LaneStateLayout{*pipeline->function};
         pipeline->resumable = ir::detail::has_nested_barriers(*pipeline->function);
         return pipeline;
     }

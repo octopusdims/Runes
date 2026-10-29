@@ -1,5 +1,6 @@
 #pragma once
 #include "control_flow.hpp"
+#include "program.hpp"
 #include <algorithm>
 
 namespace runes::interpreter::internal {
@@ -9,19 +10,16 @@ struct DispatchWorkspace {
     GroupMemory shared;
     std::vector<LaneContext> lanes;
     std::vector<LaneContinuation> continuations;
-    std::vector<ir::NodeId> local_nodes;
-    std::vector<ir::NodeId> effect_nodes;
+    const LaneStateLayout &state;
 
-    DispatchWorkspace(const ir::Function &function, std::size_t active_lanes, bool resumable) {
-        // Only locals and atomics retain node state between expression evaluations.
-        for (const auto &node : function.nodes) {
-            if (node.kind == ir::NodeKind::local) local_nodes.push_back(node.id);
-            if (node.kind == ir::NodeKind::atomic_fetch_add) effect_nodes.push_back(node.id);
-        }
+    DispatchWorkspace(const ir::Function &function, const LaneStateLayout &layout, std::size_t active_lanes,
+                      bool resumable)
+        : state{layout} {
         // Validated node IDs are ordered. Keep direct indexing without allocating
         // slots after the last state-bearing node, or any slots for an absent kind.
-        const auto local_count = local_nodes.empty() ? 0 : static_cast<std::size_t>(local_nodes.back()) + 1;
-        const auto effect_count = effect_nodes.empty() ? 0 : static_cast<std::size_t>(effect_nodes.back()) + 1;
+        const auto local_count = state.local_nodes.empty() ? 0 : static_cast<std::size_t>(state.local_nodes.back()) + 1;
+        const auto effect_count =
+            state.effect_nodes.empty() ? 0 : static_cast<std::size_t>(state.effect_nodes.back()) + 1;
         if (resumable) continuations.resize(active_lanes);
         for (const auto &a : function.shared_allocations)
             shared.allocations.emplace_back(a.count, zero(a.element_type));
@@ -41,8 +39,8 @@ struct DispatchWorkspace {
                       zero(function.shared_allocations[i].element_type));
     }
     void reset_lane(LaneContext &lane, const ir::Function &function) {
-        for (const auto id : local_nodes) lane.locals[id].reset();
-        for (const auto id : effect_nodes) lane.effects[id].reset();
+        for (const auto id : state.local_nodes) lane.locals[id].reset();
+        for (const auto id : state.effect_nodes) lane.effects[id].reset();
         for (std::size_t i = 0; i < lane.private_memory.size(); ++i)
             std::fill(lane.private_memory[i].begin(), lane.private_memory[i].end(),
                       zero(function.private_allocations[i].element_type));
