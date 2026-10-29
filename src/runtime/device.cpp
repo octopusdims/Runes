@@ -88,10 +88,13 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
         recorded);
     // Merge in first-use order: a read alias must not erase a write. Index
     // large sets of distinct resources; repeated aliases keep the cheap linear path.
+    // Resource-usage benchmarks motivate this cutoff: avoid hash allocation for
+    // small commands and dense aliases while bounding scans of distinct resources.
+    constexpr std::size_t resource_index_threshold = 256;
     std::optional<std::unordered_map<const ResourceState *, std::size_t>> positions;
     std::size_t count = 0;
     for (std::size_t i = 0; i < result.size(); ++i) {
-        if (!positions && count > 256) {
+        if (!positions && count > resource_index_threshold) {
             auto &index = positions.emplace();
             index.reserve(count);
             for (std::size_t j = 0; j < count; ++j) index.emplace(result[j].resource.get(), j);
