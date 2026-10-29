@@ -162,6 +162,55 @@ void leaf_reads_follow_assignments(Device &device) {
     }
 }
 
+void leaf_reads_follow_context() {
+    using namespace interpreter::internal;
+    const auto type = ir::type_of<std::uint32_t>();
+    ir::Function function;
+    function.nodes = {
+        {.id = 0, .kind = ir::NodeKind::dispatch_id, .type = type},
+        {.id = 1, .kind = ir::NodeKind::dispatch_size, .type = type, .index = 1},
+        {.id = 2, .kind = ir::NodeKind::thread_id, .type = type, .index = 2},
+        {.id = 3, .kind = ir::NodeKind::threadgroup_id, .type = type},
+        {.id = 4, .kind = ir::NodeKind::threadgroup_size, .type = type, .index = 1},
+        {.id = 5, .kind = ir::NodeKind::buffer_size, .type = type},
+        {.id = 6, .kind = ir::NodeKind::texture_size, .type = type, .index = 1},
+        {.id = 7, .kind = ir::NodeKind::texture_size, .type = type, .immediate = {1}, .index = 1},
+    };
+    const auto add = [&](ir::NodeId lhs, ir::NodeId rhs) {
+        const auto id = static_cast<ir::NodeId>(function.nodes.size());
+        function.nodes.push_back({.id = id, .kind = ir::NodeKind::binary, .type = type,
+                                  .operands = {lhs, rhs, ir::invalid_node, ir::invalid_node},
+                                  .binary = ir::BinaryOp::add});
+        return id;
+    };
+    auto sum = ir::NodeId{0};
+    for (ir::NodeId id = 1; id < 8; ++id) sum = add(sum, id);
+    const auto doubled = add(sum, sum);
+    LaneContext lane;
+    lane.function = &function;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        const auto offset = pass * 10u;
+        lane.global_id = {offset + 1u, 0, 0};
+        lane.dispatch = {1, offset + 2u, 1};
+        lane.local_id = {0, 0, offset + 3u};
+        lane.group_id = {offset + 4u, 0, 0};
+        lane.group_size = {1, offset + 5u, offset + 4u};
+        const std::vector<BindingView> bindings{
+            {.buffer = BufferView{.count = offset + 6u}},
+            {.texture = TextureView{.width = offset + 7u, .height = offset + 8u}},
+        };
+        lane.bindings = &bindings;
+        // Reusing the graph and lane must observe current invocation metadata and bindings.
+        check(as_u32(require(evaluate(doubled, lane))) == 2u * (36u + 8u * offset),
+              "shared expression retained an earlier lane or resource extent");
+        for (ir::NodeId id = 0; id < 8; ++id)
+            check(as_u32(require(evaluate(id, lane))) == offset + id + 1u,
+                  "direct leaf read ignored current invocation metadata or resource extent");
+        check(as_u32(require(evaluate(doubled, lane))) == 2u * (36u + 8u * offset),
+              "direct leaf reads changed a later shared expression evaluation");
+    }
+}
+
 void lane_state_storage() {
     using namespace interpreter::internal;
     const auto type = ir::type_of<std::uint32_t>();
@@ -242,6 +291,7 @@ int main() {
         reject_non_cpu_storage(); empty_segments(device); partial_groups(device); storage_isolation(device);
         per_lane_loop_budget(device);
         leaf_reads_follow_assignments(device);
+        leaf_reads_follow_context();
         lane_state_storage();
         sparse_lane_state_reset(127, 1023);
         sparse_lane_state_reset(1023, 127);

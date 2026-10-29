@@ -9,23 +9,32 @@
 namespace runes::interpreter::internal {
 
 namespace {
-std::expected<Value, Error> evaluate_node(ir::NodeId, LaneContext &);
+std::expected<Value, Error> evaluate_node(const ir::Node &, LaneContext &);
 }
 
 std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context) {
-    // Leaves have no effects or child expressions to memoize. Read locals
-    // afresh so assignments between expression evaluations remain visible.
-    const auto kind = context.function->node(id).kind;
-    if (kind == ir::NodeKind::constant || kind == ir::NodeKind::local) {
-        return evaluate_node(id, context);
+    const auto &node = context.function->node(id);
+    switch (node.kind) {
+    // These leaves are cheaper to read directly than to cache. Mutable resource
+    // reads still use expression-scoped memoization, including uniform reads.
+    case ir::NodeKind::constant:
+    case ir::NodeKind::local:
+    case ir::NodeKind::dispatch_id:
+    case ir::NodeKind::dispatch_size:
+    case ir::NodeKind::thread_id:
+    case ir::NodeKind::threadgroup_id:
+    case ir::NodeKind::threadgroup_size:
+    case ir::NodeKind::buffer_size:
+    case ir::NodeKind::texture_size:
+        return evaluate_node(node, context);
+    default:
+        return context.expressions.evaluate(id, [&] { return evaluate_node(node, context); });
     }
-    return context.expressions.evaluate(id,
-                                        [&]() -> std::expected<Value, Error> { return evaluate_node(id, context); });
 }
 
 namespace {
-std::expected<Value, Error> evaluate_node(ir::NodeId id, LaneContext &context) {
-    const auto &node = context.function->node(id);
+std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &context) {
+    const auto id = node.id;
     switch (node.kind) {
     case ir::NodeKind::constant: {
         auto result = zero(node.type);
