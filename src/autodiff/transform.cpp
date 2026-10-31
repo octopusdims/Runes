@@ -6,6 +6,7 @@
 #include <bit>
 #include <cassert>
 #include <chrono>
+#include <span>
 
 namespace runes::ad::detail {
 namespace {
@@ -164,19 +165,17 @@ class Lowering {
             if (accumulated[i] != yes_accumulated[i]) accumulated[i] = Accumulation::conditional;
     }
 
-    std::vector<ValueId> differentiable_operands(const Evaluate &e) const {
+    std::span<const ValueId> differentiable_operands(const Evaluate &e) const {
         if (source.values[e.result].scalar != Scalar::f32) return {};
         switch (e.kind) {
         case ir::NodeKind::constant:
             return {};
         case ir::NodeKind::unary:
-            return {e.operands[0]};
+            return std::span{e.operands}.first(1);
         case ir::NodeKind::binary:
-            return {e.operands[0], e.operands[1]};
-        case ir::NodeKind::intrinsic: {
-            const auto count = ir::intrinsic_arity(e.intrinsic);
-            return {e.operands.begin(), e.operands.begin() + count};
-        }
+            return std::span{e.operands}.first(2);
+        case ir::NodeKind::intrinsic:
+            return std::span{e.operands}.first(ir::intrinsic_arity(e.intrinsic));
         default:
             return {};
         }
