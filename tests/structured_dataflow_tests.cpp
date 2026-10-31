@@ -397,7 +397,7 @@ void run(Device &device) {
     guard_sink(device);
 }
 } // namespace literal_transfer
-namespace runtime_retention {
+namespace flow_fixture {
 template <class T> T get(std::expected<T, Error> v) {
     if (!v) throw std::runtime_error(v.error().describe());
     return std::move(*v);
@@ -408,10 +408,10 @@ void get(std::expected<void, Error> v) {
 void check(bool ok, const char *text) {
     if (!ok) throw std::runtime_error(text);
 }
-struct F {
+struct Fixture {
     ir::Function f;
     ir::Type u = ir::type_of<std::uint32_t>(), b = ir::type_of<bool>(), fp = ir::type_of<float>();
-    F() {
+    Fixture() {
         f.blocks.push_back({.id = 0});
         f.parameters = {{"immutable", ir::ParameterKind::buffer, u, ir::Access::read},
                         {"mutable", ir::ParameterKind::buffer, u, ir::Access::read_write},
@@ -467,6 +467,58 @@ struct F {
     }
 };
 const std::array facts{ir::ImmutableBufferFacts{0, ir::type_of<std::uint32_t>(), 3, {1, 0x00800000u, 17}}};
+std::vector<std::uint32_t> execute(const Device &d, std::shared_ptr<const ir::Function> f, unsigned input = 41u) {
+    auto table = get(d.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
+    auto memory = get(d.create_buffer<std::uint32_t>(std::array{input}));
+    auto out = d.create_buffer<std::uint32_t>(3);
+    auto p = get(d.implementation()->compile(f, {.optimize_ir = false}));
+    detail::CommandList commands;
+    commands.commands.push_back(
+        detail::DispatchCommand{p, {table.binding(), memory.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
+    auto stream = get(d.implementation()->default_stream());
+    get(get(detail::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
+    return get(out.download());
+}
+// A standalone flow pass can leave dead private-read nodes for the following
+// production CFG/DCE pass. Remove only unreachable expression nodes here; do
+// not perform any value folding, statement deletion or branch simplification.
+void remove_dead_nodes(ir::Function &f) {
+    std::vector<bool> live(f.nodes.size());
+    std::vector<ir::NodeId> work;
+    for (auto &b : f.blocks)
+        for (auto &s : b.statements)
+            for (auto id : s.operands)
+                if (id != ir::invalid_node) work.push_back(id);
+    while (!work.empty()) {
+        auto id = work.back();
+        work.pop_back();
+        if (live[id]) continue;
+        live[id] = true;
+        for (auto a : f.node(id).operands)
+            if (a != ir::invalid_node) work.push_back(a);
+    }
+    std::vector<ir::NodeId> map(f.nodes.size(), ir::invalid_node);
+    std::vector<ir::Node> nodes;
+    for (auto n : f.nodes)
+        if (live[n.id]) {
+            map[n.id] = static_cast<ir::NodeId>(nodes.size());
+            n.id = map[n.id];
+            nodes.push_back(n);
+        }
+    for (auto &n : nodes)
+        for (auto &a : n.operands)
+            if (a != ir::invalid_node) a = map[a];
+    for (auto &b : f.blocks)
+        for (auto &s : b.statements)
+            for (auto &a : s.operands)
+                if (a != ir::invalid_node) a = map[a];
+    f.nodes = std::move(nodes);
+}
+} // namespace flow_fixture
+
+namespace runtime_retention {
+using namespace flow_fixture;
+using F = Fixture;
 F fixture(unsigned mode) {
     F x;
     auto tag = x.read(0, 0), bits = x.read(0, 1), zero = x.c(0);
@@ -576,53 +628,6 @@ F fixture(unsigned mode) {
     }
     return x;
 }
-std::vector<std::uint32_t> execute(const Device &d, std::shared_ptr<const ir::Function> f) {
-    auto table = get(d.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
-    auto memory = get(d.create_buffer<std::uint32_t>(std::array{41u}));
-    auto out = d.create_buffer<std::uint32_t>(3);
-    auto p = get(d.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(
-        detail::DispatchCommand{p, {table.binding(), memory.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
-    auto stream = get(d.implementation()->default_stream());
-    get(get(detail::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
-    return get(out.download());
-}
-// A standalone flow pass can leave dead private-read nodes for the following
-// production CFG/DCE pass. Remove only unreachable expression nodes here; do
-// not perform any value folding, statement deletion or branch simplification.
-void remove_dead_nodes(ir::Function &f) {
-    std::vector<bool> live(f.nodes.size());
-    std::vector<ir::NodeId> work;
-    for (auto &b : f.blocks)
-        for (auto &s : b.statements)
-            for (auto id : s.operands)
-                if (id != ir::invalid_node) work.push_back(id);
-    while (!work.empty()) {
-        auto id = work.back();
-        work.pop_back();
-        if (live[id]) continue;
-        live[id] = true;
-        for (auto a : f.node(id).operands)
-            if (a != ir::invalid_node) work.push_back(a);
-    }
-    std::vector<ir::NodeId> map(f.nodes.size(), ir::invalid_node);
-    std::vector<ir::Node> nodes;
-    for (auto n : f.nodes)
-        if (live[n.id]) {
-            map[n.id] = static_cast<ir::NodeId>(nodes.size());
-            n.id = map[n.id];
-            nodes.push_back(n);
-        }
-    for (auto &n : nodes)
-        for (auto &a : n.operands)
-            if (a != ir::invalid_node) a = map[a];
-    for (auto &b : f.blocks)
-        for (auto &s : b.statements)
-            for (auto &a : s.operands)
-                if (a != ir::invalid_node) a = map[a];
-    f.nodes = std::move(nodes);
-}
 void run(Device &d) {
     for (unsigned mode = 0; mode < 12; ++mode) {
         auto x = fixture(mode);
@@ -662,117 +667,10 @@ void run(Device &d) {
 // Same-backend raw-word oracle, with independent observable counter and early-exit checks.
 // Modes 4 and 8 reproduce the original nested and single-level continue exposure regression.
 namespace nested_exposure {
-template <class T> T get(std::expected<T, Error> v) {
-    if (!v) throw std::runtime_error(v.error().describe());
-    return std::move(*v);
-}
-void get(std::expected<void, Error> v) {
-    if (!v) throw std::runtime_error(v.error().describe());
-}
-void check(bool ok, const char *text) {
-    if (!ok) throw std::runtime_error(text);
-}
-struct F {
-    ir::Function f;
+using namespace flow_fixture;
+struct F : Fixture {
     ir::NodeId tracked_initial = ir::invalid_node;
-    ir::Type u = ir::type_of<std::uint32_t>(), b = ir::type_of<bool>(), fp = ir::type_of<float>();
-    F() {
-        f.blocks.push_back({.id = 0});
-        f.parameters = {{"immutable", ir::ParameterKind::buffer, u, ir::Access::read},
-                        {"mutable", ir::ParameterKind::buffer, u, ir::Access::read_write},
-                        {"out", ir::ParameterKind::buffer, u, ir::Access::write}};
-    }
-    ir::NodeId n(ir::Node x) {
-        x.id = static_cast<ir::NodeId>(f.nodes.size());
-        f.nodes.push_back(x);
-        return x.id;
-    }
-    ir::NodeId c(unsigned w, ir::Type t = {ir::ScalarKind::u32}) {
-        return n({.kind = ir::NodeKind::constant, .type = t, .immediate = {w}});
-    }
-    ir::BlockId block() {
-        auto id = static_cast<ir::BlockId>(f.blocks.size());
-        f.blocks.push_back({.id = id});
-        return id;
-    }
-    void s(ir::Statement x, ir::BlockId block = 0) { f.block(block).statements.push_back(x); }
-    ir::NodeId local(ir::NodeId v, ir::BlockId block = 0) {
-        auto id = n({.kind = ir::NodeKind::local, .type = f.node(v).type});
-        s({.kind = ir::StatementKind::declare_local, .operands = {id, v, ir::invalid_node, ir::invalid_node}}, block);
-        return id;
-    }
-    ir::NodeId read(unsigned parameter, unsigned index) {
-        return local(n({.kind = ir::NodeKind::buffer_read,
-                        .type = u,
-                        .operands = {c(index), ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                        .index = parameter}));
-    }
-    ir::NodeId op(ir::BinaryOp op, ir::NodeId a, ir::NodeId rhs, ir::Type t = {ir::ScalarKind::u32}) {
-        return n({.kind = ir::NodeKind::binary,
-                  .type = t,
-                  .operands = {a, rhs, ir::invalid_node, ir::invalid_node},
-                  .binary = op});
-    }
-    ir::NodeId cast(ir::NodeId id, ir::Type t, bool bits = true) {
-        return n({.kind = bits ? ir::NodeKind::bitcast : ir::NodeKind::cast,
-                  .type = t,
-                  .operands = {id, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
-    }
-    void write(unsigned slot, ir::NodeId v, ir::BlockId block = 0, unsigned parameter = 2) {
-        s({.kind = ir::StatementKind::buffer_write,
-           .operands = {c(slot), v, ir::invalid_node, ir::invalid_node},
-           .index = parameter},
-          block);
-    }
 };
-const std::array facts{ir::ImmutableBufferFacts{0, ir::type_of<std::uint32_t>(), 3, {1, 0x00800000u, 17}}};
-std::vector<std::uint32_t> execute(const Device &d, std::shared_ptr<const ir::Function> f) {
-    auto table = get(d.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
-    auto memory = get(d.create_buffer<std::uint32_t>(std::array{41u}));
-    auto out = d.create_buffer<std::uint32_t>(3);
-    auto p = get(d.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(
-        detail::DispatchCommand{p, {table.binding(), memory.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
-    auto stream = get(d.implementation()->default_stream());
-    get(get(detail::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
-    return get(out.download());
-}
-// A standalone flow pass can leave dead private-read nodes for the following
-// production CFG/DCE pass. Remove only unreachable expression nodes here; do
-// not perform any value folding, statement deletion or branch simplification.
-void remove_dead_nodes(ir::Function &f) {
-    std::vector<bool> live(f.nodes.size());
-    std::vector<ir::NodeId> work;
-    for (auto &b : f.blocks)
-        for (auto &s : b.statements)
-            for (auto id : s.operands)
-                if (id != ir::invalid_node) work.push_back(id);
-    while (!work.empty()) {
-        auto id = work.back();
-        work.pop_back();
-        if (live[id]) continue;
-        live[id] = true;
-        for (auto a : f.node(id).operands)
-            if (a != ir::invalid_node) work.push_back(a);
-    }
-    std::vector<ir::NodeId> map(f.nodes.size(), ir::invalid_node);
-    std::vector<ir::Node> nodes;
-    for (auto n : f.nodes)
-        if (live[n.id]) {
-            map[n.id] = static_cast<ir::NodeId>(nodes.size());
-            n.id = map[n.id];
-            nodes.push_back(n);
-        }
-    for (auto &n : nodes)
-        for (auto &a : n.operands)
-            if (a != ir::invalid_node) a = map[a];
-    for (auto &b : f.blocks)
-        for (auto &s : b.statements)
-            for (auto &a : s.operands)
-                if (a != ir::invalid_node) a = map[a];
-    f.nodes = std::move(nodes);
-}
 F make(unsigned mode) {
     const bool single = mode >= 8;
     if (single) mode -= 4;
@@ -928,7 +826,8 @@ void run(Device &d) {
 }
 } // namespace nested_exposure
 namespace exit_transfer {
-using namespace nested_exposure;
+using namespace flow_fixture;
+using F = Fixture;
 F fixture(unsigned mode) {
     F x;
     const auto zero = x.c(0), one = x.c(1);
@@ -1056,18 +955,6 @@ F fixture(unsigned mode) {
     x.write(1, count);
     return x;
 }
-std::vector<std::uint32_t> execute_case(const Device &d, std::shared_ptr<const ir::Function> f, unsigned input) {
-    auto table = get(d.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
-    auto memory = get(d.create_buffer<std::uint32_t>(std::array{input}));
-    auto output = d.create_buffer<std::uint32_t>(3);
-    auto pipeline = get(d.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {table.binding(), memory.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
-    auto stream = get(d.implementation()->default_stream());
-    get(get(detail::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
-    return get(output.download());
-}
 void run(Device &device, bool interpreter) {
     for (unsigned mode = 0; mode < (interpreter ? 8u : 7u); ++mode) {
         auto x = fixture(mode);
@@ -1088,9 +975,9 @@ void run(Device &device, bool interpreter) {
             check(exhausted(stats) && exhausted(prepared.diagnostics.optimizations), "exit-arm budget did not exhaust");
         }
         for (auto input : {0u, 3u}) {
-            auto raw = execute_case(device, original, input);
-            check(raw == execute_case(device, direct, input), "direct exit transfer changed raw words");
-            check(raw == execute_case(device, prepared.function, input), "full preparation changed raw words");
+            auto raw = execute(device, original, input);
+            check(raw == execute(device, direct, input), "direct exit transfer changed raw words");
+            check(raw == execute(device, prepared.function, input), "full preparation changed raw words");
             const unsigned expected_count = mode == 0                ? 22
                                             : mode == 1              ? (input ? 4 : 0)
                                             : mode == 2 || mode == 3 ? 8
@@ -1126,7 +1013,8 @@ void run(Device &device, bool interpreter) {
 } // namespace exit_transfer
 
 namespace edge_counter {
-using namespace nested_exposure;
+using namespace flow_fixture;
+using F = Fixture;
 F make(unsigned mode) {
     F x;
     auto zero = x.c(0), one = x.c(1), count = x.local(zero), steps = x.local(zero);
@@ -1178,18 +1066,6 @@ F make(unsigned mode) {
     x.write(2, count);
     return x;
 }
-std::vector<std::uint32_t> execute_case(const Device &device, std::shared_ptr<const ir::Function> f, unsigned input) {
-    auto table = get(device.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
-    auto memory = get(device.create_buffer<std::uint32_t>(std::array{input}));
-    auto output = device.create_buffer<std::uint32_t>(3);
-    auto pipeline = get(device.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {table.binding(), memory.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
-    auto stream = get(device.implementation()->default_stream());
-    get(get(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
-    return get(output.download());
-}
 void run(Device &device, bool require_bounded_analysis) {
     for (unsigned mode = 0; mode < 4; ++mode) {
         auto x = make(mode);
@@ -1210,9 +1086,9 @@ void run(Device &device, bool require_bounded_analysis) {
             check(!exhausted(stats) && !exhausted(prepared.diagnostics.optimizations),
                   "bounded counter replay exhausted work");
         for (unsigned input : {0u, 1u}) {
-            auto raw = execute_case(device, original, input);
-            check(raw == execute_case(device, direct, input), "snapshot edge changed direct raw output");
-            check(raw == execute_case(device, prepared.function, input), "snapshot edge changed prepared raw output");
+            auto raw = execute(device, original, input);
+            check(raw == execute(device, direct, input), "snapshot edge changed direct raw output");
+            check(raw == execute(device, prepared.function, input), "snapshot edge changed prepared raw output");
             const unsigned steps = mode == 1 ? 9 : mode == 2 ? 3 : mode == 3 && !input ? 0 : 4;
             check(raw[1] == steps && raw[2] == steps + (mode == 1 || mode == 2),
                   "independent loop count oracle failed");
