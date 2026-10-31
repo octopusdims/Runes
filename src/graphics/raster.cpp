@@ -85,10 +85,6 @@ namespace {
 
 std::expected<void, Error> RenderEncoder::begin_pass(RenderTarget &target, RenderPassDesc descriptor,
                                                      DepthTarget *depth) {
-    if (_finished) {
-        return std::unexpected(
-            Error{.code = ErrorCode::invalid_control_flow, .message = "render encoder was already submitted"});
-    }
     if (_target != nullptr) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_control_flow, .message = "a render pass is already active"});
@@ -232,11 +228,12 @@ std::expected<void, Error> Device::append(CommandEncoder &commands, RenderEncode
     if (!_impl) {
         return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid graphics device"});
     }
-    if (encoder._target != nullptr || encoder._commands.empty() || encoder._finished) {
+    if (encoder._target != nullptr || encoder._commands.empty()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "render encoder must contain commands and have no active pass"});
     }
     std::vector<std::shared_ptr<runes::detail::ExtensionCommand>> encoded;
+    encoded.reserve(encoder._commands.size());
     for (auto &draw : encoder._commands) {
         auto command = _impl->encode(std::move(draw));
         if (!command) {

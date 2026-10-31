@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -23,7 +22,6 @@ private:
     Viewport _viewport{};
     ScissorRect _scissor{};
     bool _first_in_pass{true};
-    bool _finished{false};
     friend class Device;
 
 public:
