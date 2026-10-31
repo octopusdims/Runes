@@ -4,6 +4,10 @@ target_compile_features(runes-type-layout-tests PRIVATE cxx_std_23)
 target_compile_options(runes-type-layout-tests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>")
 add_test(NAME runes.type_layout COMMAND runes-type-layout-tests)
 
+add_executable(runes-data-io-tests data_io_tests.cpp)
+target_link_libraries(runes-data-io-tests PRIVATE Runes::Core)
+add_test(NAME runes.data_io COMMAND runes-data-io-tests)
+
 add_executable(runes-host-math-tests host_math_tests.cpp)
 target_include_directories(runes-host-math-tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(runes-host-math-tests PRIVATE cxx_std_23)

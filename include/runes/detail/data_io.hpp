@@ -55,6 +55,12 @@ template <DataType T> void unpack_data(T &value, std::span<const std::byte> byte
 template <DataType T> [[nodiscard]] std::vector<std::byte> pack_storage(std::span<const T> values) {
     if (values.size() > std::vector<std::byte>{}.max_size() / storage_stride<T>)
         throw std::length_error{"buffer allocation size exceeds the storage limit"};
+    if constexpr (DslPrimitive<T> && data_layout<T>().kind != DataKind::boolean &&
+                  sizeof(T) == data_layout<T>().scalar_count * sizeof(std::uint32_t)) {
+        // Packed primitives already have the canonical storage representation.
+        const auto bytes = std::as_bytes(values);
+        return {bytes.begin(), bytes.end()};
+    }
     std::vector<std::byte> result(values.size() * storage_stride<T>, std::byte{0});
     for (std::size_t i = 0; i < values.size(); ++i) {
         auto *destination = result.data() + i * storage_stride<T>;
@@ -77,13 +83,11 @@ template <DataType T> [[nodiscard]] std::vector<std::byte> pack_storage(std::spa
 template <DataType T> void unpack_storage(std::span<const std::byte> bytes, std::span<T> values) {
     if (values.size() > bytes.size() / storage_stride<T> || bytes.size() != values.size() * storage_stride<T>)
         throw std::length_error{"download size does not match the data layout"};
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        auto source = bytes.subspan(i * storage_stride<T>, storage_stride<T>);
-        if constexpr (DslPrimitive<T>) {
-            std::memcpy(&values[i], source.data(), sizeof(T));
-        } else {
-            unpack_data(values[i], source);
-        }
+    if constexpr (DslPrimitive<T>) {
+        if (!bytes.empty()) std::memcpy(values.data(), bytes.data(), bytes.size());
+    } else {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            unpack_data(values[i], bytes.subspan(i * storage_stride<T>, storage_stride<T>));
     }
 }
 
