@@ -156,16 +156,12 @@ inline constexpr bool has_color0_v =
                      IOSemantic::color, 0u>::value_type,
                  float4>;
 
-} // namespace detail
-
-using EmptyIO = StageIO<>;
-
-template<typename Inputs>
-class VertexInput {
+class StageIOProxy {
 private:
     dsl::detail::FunctionBuilder *_builder;
     std::weak_ptr<const ir::Function> _context;
 
+protected:
     [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
         auto *current = dsl::detail::FunctionBuilder::try_current();
         auto context = _context.lock();
@@ -179,8 +175,18 @@ private:
         return *_builder;
     }
 
+    explicit StageIOProxy(dsl::detail::FunctionBuilder &builder)
+        : _builder{&builder}, _context{builder.function_ptr()} {}
+};
+
+} // namespace detail
+
+using EmptyIO = StageIO<>;
+
+template<typename Inputs>
+class VertexInput : private detail::StageIOProxy {
 public:
-    explicit VertexInput(dsl::detail::FunctionBuilder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
+    explicit VertexInput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
 
     template<std::uint32_t Location>
     [[nodiscard]] auto get(
@@ -191,46 +197,32 @@ public:
                       "vertex attribute is not declared in the input contract");
         using T = typename field::value_type;
         const auto location = SourceLocation::current(where);
-        return dsl::detail::materialize<T>(builder(),
-            builder().stage_input(Location, ir::type_of<T>(), location), location);
+        auto &context = builder();
+        return dsl::detail::materialize<T>(context,
+            context.stage_input(Location, ir::type_of<T>(), location), location);
     }
 
     [[nodiscard]] dsl::Value<std::uint32_t> vertex_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        return dsl::detail::materialize<std::uint32_t>(builder(),
-            builder().builtin(ir::NodeKind::vertex_id, 0u, location), location);
+        auto &context = builder();
+        return dsl::detail::materialize<std::uint32_t>(context,
+            context.builtin(ir::NodeKind::vertex_id, 0u, location), location);
     }
 
     [[nodiscard]] dsl::Value<std::uint32_t> instance_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        return dsl::detail::materialize<std::uint32_t>(builder(),
-            builder().builtin(ir::NodeKind::instance_id, 0u, location), location);
+        auto &context = builder();
+        return dsl::detail::materialize<std::uint32_t>(context,
+            context.builtin(ir::NodeKind::instance_id, 0u, location), location);
     }
 };
 
 template<typename Outputs>
-class VertexOutput {
-private:
-    dsl::detail::FunctionBuilder *_builder;
-    std::weak_ptr<const ir::Function> _context;
-
-    [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
-        auto *current = dsl::detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw dsl::detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "stage I/O proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
-    }
-
+class VertexOutput : private detail::StageIOProxy {
 public:
-    explicit VertexOutput(dsl::detail::FunctionBuilder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
+    explicit VertexOutput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
 
     template<typename V>
         requires(dsl::detail::is_value_v<V> || std::convertible_to<V, float4>)
@@ -258,26 +250,9 @@ public:
 };
 
 template<typename Inputs>
-class FragmentInput {
-private:
-    dsl::detail::FunctionBuilder *_builder;
-    std::weak_ptr<const ir::Function> _context;
-
-    [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
-        auto *current = dsl::detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw dsl::detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "stage I/O proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
-    }
-
+class FragmentInput : private detail::StageIOProxy {
 public:
-    explicit FragmentInput(dsl::detail::FunctionBuilder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
+    explicit FragmentInput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
 
     template<std::uint32_t Location>
     [[nodiscard]] auto get(
@@ -288,32 +263,16 @@ public:
                       "varying is not declared in the fragment input contract");
         using T = typename field::value_type;
         const auto location = SourceLocation::current(where);
-        return dsl::detail::materialize<T>(builder(),
-            builder().stage_input(Location, ir::type_of<T>(), location), location);
+        auto &context = builder();
+        return dsl::detail::materialize<T>(context,
+            context.stage_input(Location, ir::type_of<T>(), location), location);
     }
 };
 
 template<typename Outputs>
-class FragmentOutput {
-private:
-    dsl::detail::FunctionBuilder *_builder;
-    std::weak_ptr<const ir::Function> _context;
-
-    [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
-        auto *current = dsl::detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw dsl::detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "stage I/O proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
-    }
-
+class FragmentOutput : private detail::StageIOProxy {
 public:
-    explicit FragmentOutput(dsl::detail::FunctionBuilder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
+    explicit FragmentOutput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
 
     template<std::uint32_t Attachment = 0u, typename V>
     void color(V &&value,

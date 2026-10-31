@@ -22,12 +22,12 @@ struct Resource {
 
 namespace detail {
 
-template<typename... Slots>
-[[nodiscard]] consteval bool unique_resource_names() {
-    if constexpr (sizeof...(Slots) == 0u) {
+template<typename... Named>
+[[nodiscard]] consteval bool unique_names() {
+    if constexpr (sizeof...(Named) == 0u) {
         return true;
     } else {
-        constexpr std::array names{Slots::name.view()...};
+        constexpr std::array names{Named::name.view()...};
         for (std::size_t i = 0; i < names.size(); ++i) {
             for (std::size_t j = i + 1u; j < names.size(); ++j) {
                 if (names[i] == names[j]) { return false; }
@@ -65,7 +65,7 @@ struct resource_contract_traits;
 
 template<typename... Slots>
 struct ResourceContract {
-    static_assert(detail::unique_resource_names<Slots...>(),
+    static_assert(detail::unique_names<Slots...>(),
                   "graphics resource names must be unique");
     using slots = std::tuple<Slots...>;
     static constexpr std::size_t size = sizeof...(Slots);
@@ -123,44 +123,6 @@ template<FixedString Name, typename RuntimeResource>
     return {&resource};
 }
 
-namespace detail {
-
-template<FixedString Name, typename... Bindings>
-struct find_named_binding;
-
-template<FixedString Name>
-struct find_named_binding<Name> {
-    static constexpr std::size_t index = static_cast<std::size_t>(-1);
-};
-
-template<FixedString Name, typename First, typename... Rest>
-struct find_named_binding<Name, First, Rest...> {
-private:
-    using tail = find_named_binding<Name, Rest...>;
-    static constexpr bool matches = First::name.view() == Name.view();
-
-public:
-    static constexpr std::size_t index = matches ? 0u :
-        (tail::index == static_cast<std::size_t>(-1) ? tail::index : tail::index + 1u);
-};
-
-template<typename... Bindings>
-[[nodiscard]] consteval bool unique_binding_names() {
-    if constexpr (sizeof...(Bindings) == 0u) {
-        return true;
-    } else {
-        constexpr std::array names{Bindings::name.view()...};
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            for (std::size_t j = i + 1u; j < names.size(); ++j) {
-                if (names[i] == names[j]) { return false; }
-            }
-        }
-        return true;
-    }
-}
-
-} // namespace detail
-
 template<typename Contract>
 class ResourceSet {
 private:
@@ -181,14 +143,14 @@ template<typename Contract, typename... Bindings>
 [[nodiscard]] auto bind_resources(Bindings &&...bindings) {
     static_assert(sizeof...(Bindings) == Contract::size,
                   "every graphics resource must be bound exactly once");
-    static_assert(detail::unique_binding_names<std::remove_cvref_t<Bindings>...>(),
+    static_assert(detail::unique_names<std::remove_cvref_t<Bindings>...>(),
                   "graphics resource binding names must be unique");
     auto tuple = std::forward_as_tuple(std::forward<Bindings>(bindings)...);
     std::vector<runes::detail::ResourceBinding> ordered;
     ordered.reserve(Contract::size);
     [&]<typename... Slots>(std::type_identity<ResourceContract<Slots...>>) {
         ([&] {
-            constexpr auto index = detail::find_named_binding<
+            constexpr auto index = detail::find_resource_slot<
                 Slots::name, std::remove_cvref_t<Bindings>...>::index;
             static_assert(index != static_cast<std::size_t>(-1),
                           "a named graphics resource is missing");

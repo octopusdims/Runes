@@ -17,13 +17,7 @@ class AccelRef;
 }
 namespace detail {
 
-template <typename T> struct is_runtime_buffer : std::false_type {};
-
 template <typename Parameter, typename Argument> struct binding_compatible : std::false_type {};
-
-template <DataType T> struct is_runtime_buffer<Buffer<T>> : std::true_type {
-    using element_type = T;
-};
 
 template <typename T, ir::Access A, typename U>
 struct binding_compatible<dsl::BufferArg<T, A>, Buffer<U>> : std::bool_constant<std::same_as<T, U>> {};
