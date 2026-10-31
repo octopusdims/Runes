@@ -92,8 +92,9 @@ class ObjectCache final : public llvm::ObjectCache {
     }
     // The compiler performs the only lookup before running the optimizer.
     std::unique_ptr<llvm::MemoryBuffer> getObject(const llvm::Module *) override { return {}; }
-    void source(std::string value, LoweringResult lowering) {
-        generated_source = std::move(value);
+    void source(const std::string &value, LoweringResult lowering) {
+        if (directory.empty()) return;
+        generated_source = value;
         layout = lowering;
     }
     void notifyObjectCompiled(const llvm::Module *module, llvm::MemoryBufferRef object) override {

@@ -390,7 +390,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     out << codegen::detail::msl_private_declarations(vertex, 1u);
     vertex_generator.emit_block(vertex.entry_block, 1u);
     out << vertex_generator.declarations(1u) << codegen::detail::msl_private_initialization(vertex, 1u)
-        << vertex_body.str();
+        << vertex_body.view();
     out << "    return runes_out;\n}\n\n"
            "fragment float4 runes_fragment_main(\n"
            "    RunesRasterOut runes_in [[stage_in]],\n";
@@ -403,13 +403,13 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     out << codegen::detail::msl_private_declarations(fragment, 1u);
     fragment_generator.emit_block(fragment.entry_block, 1u);
     out << fragment_generator.declarations(1u) << codegen::detail::msl_private_initialization(fragment, 1u)
-        << fragment_body.str();
+        << fragment_body.view();
     out << "    return runes_color;\n}\n";
     if (error) {
-        error->generated_source = out.str();
+        error->generated_source = std::move(out).str();
         return std::unexpected(*error);
     }
-    return GraphicsMslArtifact{out.str(), std::move(*vertex_bindings), std::move(*fragment_bindings)};
+    return GraphicsMslArtifact{std::move(out).str(), std::move(*vertex_bindings), std::move(*fragment_bindings)};
 }
 
 std::expected<std::string, Error> generate_graphics_msl(const ir::Function &vertex, const ir::Function &fragment,

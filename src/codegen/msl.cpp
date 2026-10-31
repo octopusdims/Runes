@@ -86,7 +86,8 @@ class Generator {
             result += "__attribute__((noinline)) void runes_loop_" + std::to_string(outline.index) + "(" +
                       loop_arguments(outline, true) + ") {\n";
             result += helper._locals.declarations(1u) + helper._expressions.declarations(1u);
-            result += helper._out.str() + "}\n\n";
+            result.append(helper._out.view());
+            result += "}\n\n";
         }
         return result;
     }
@@ -140,7 +141,7 @@ class Generator {
         for (const auto id : _closest_traces) {
             out << "    RunesTraceResult runes_trace" << id << ";\n";
         }
-        return out.str();
+        return std::move(out).str();
     }
 
     void emit_tile_dot(const ir::Statement &statement, std::size_t depth) {
@@ -466,7 +467,7 @@ class Generator {
                     "    threadgroup float runes_tile_output["
                  << _matrices.output << "];\n";
         }
-        auto prefix = _out.str();
+        auto prefix = std::move(_out).str();
         _out.str({});
         _out.clear();
         emit_block(_function.entry_block, 1u);
@@ -497,8 +498,13 @@ class Generator {
             const auto entry = prefix.find("kernel void ");
             prefix.insert(entry, helpers);
         }
-        return prelude + prefix + _locals.declarations(1u) + trace_declarations() + _expressions.declarations(1u) +
-               detail::msl_private_initialization(_function, 1u) + _out.str();
+        prelude += prefix;
+        prelude += _locals.declarations(1u);
+        prelude += trace_declarations();
+        prelude += _expressions.declarations(1u);
+        prelude += detail::msl_private_initialization(_function, 1u);
+        prelude.append(_out.view());
+        return prelude;
     }
 };
 

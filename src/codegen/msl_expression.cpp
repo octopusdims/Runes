@@ -95,7 +95,7 @@ std::string msl_private_declarations(const ir::Function &function, std::size_t d
         out << indent << "thread " << msl_type(allocation.element_type) << " private" << i << '[' << allocation.count
             << "];\n";
     }
-    return out.str();
+    return std::move(out).str();
 }
 
 std::string msl_private_initialization(const ir::Function &function, std::size_t depth) {
@@ -113,7 +113,7 @@ std::string msl_private_initialization(const ir::Function &function, std::size_t
             << indent << "    private" << i << '[' << index << "] = " << msl_type(allocation.element_type) << "{};\n"
             << indent << "}\n";
     }
-    return out.str();
+    return std::move(out).str();
 }
 
 namespace {
@@ -248,7 +248,7 @@ std::string MslExpressions::constant(const ir::Node &node) {
             value << "0";
             break;
         }
-        return value.str();
+        return std::move(value).str();
     };
     if (node.type.lanes == 1u) {
         return scalar(node.immediate[0]);
@@ -262,7 +262,7 @@ std::string MslExpressions::constant(const ir::Node &node) {
         value << scalar(node.immediate[i]);
     }
     value << ')';
-    return value.str();
+    return std::move(value).str();
 }
 
 std::string MslExpressions::emit_node(ir::NodeId id) {
@@ -328,7 +328,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             value << reference(node.operands[i]);
         }
         value << ')';
-        return value.str();
+        return std::move(value).str();
     }
     case ir::NodeKind::extract:
         if (_function.node(node.operands[0]).type.is_matrix()) {
@@ -533,11 +533,17 @@ std::string MslExpressions::expression(ir::NodeId id) {
     _clauses.str({});
     _clauses.clear();
     auto result = reference(id);
-    auto clauses = _clauses.str();
+    const auto clauses = _clauses.view();
     if (clauses.empty()) {
         return result;
     }
-    return '(' + clauses + result + ')';
+    std::string expression;
+    expression.reserve(clauses.size() + result.size() + 2u);
+    expression += '(';
+    expression.append(clauses);
+    expression += result;
+    expression += ')';
+    return expression;
 }
 
 std::string MslExpressions::declarations(std::size_t depth) const {
@@ -546,7 +552,7 @@ std::string MslExpressions::declarations(std::size_t depth) const {
         out << std::string(depth * 4, ' ') << (materialized ? "volatile " : "") << msl_type(type) << ' ' << name
             << ";\n";
     }
-    return out.str();
+    return std::move(out).str();
 }
 
 } // namespace runes::codegen::detail

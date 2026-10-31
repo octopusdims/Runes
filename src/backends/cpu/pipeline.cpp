@@ -205,7 +205,7 @@ make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<
     pipeline->device_id = owner->device_id();
     pipeline->backend = owner->kind();
     pipeline->function = std::move(function);
-    pipeline->generated_source = program->generated_source;
+    pipeline->generated_source = std::move(program->generated_source);
     pipeline->program = std::move(*program);
     return pipeline;
 }
