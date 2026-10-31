@@ -507,8 +507,6 @@ bool valid_layout(const DataLayout &layout, unsigned depth) noexcept {
         if (!local_reference(f, statement.operands[0]) || operand_type(0u) != operand_type(1u)) {
             return fail(ErrorCode::type_mismatch, "local assignment types do not match", statement.operands[1]);
         }
-        if (f.node(statement.operands[0]).immutable)
-            return fail(ErrorCode::invalid_program, "cannot assign an immutable definition", statement.operands[0]);
         break;
     case StatementKind::buffer_write:
         if (statement.index < f.parameters.size() && f.parameters[statement.index].kind == ParameterKind::buffer &&

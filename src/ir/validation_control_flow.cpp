@@ -45,15 +45,6 @@ namespace runes::ir::validation {
             active[id] = false;
             return result;
         }
-        if ((stmt.kind == StatementKind::if_ || stmt.kind == StatementKind::while_) &&
-            (stmt.operands[0] == invalid_node || !f.node(stmt.operands[0]).type.is_bool() ||
-             !f.node(stmt.operands[0]).type.is_scalar())) {
-            active[id] = false;
-            return std::unexpected(Error{.code = ErrorCode::type_mismatch,
-                                         .message = "control-flow condition must be bool",
-                                         .location = stmt.location,
-                                         .node_id = stmt.operands[0]});
-        }
         if ((stmt.kind == StatementKind::break_ || stmt.kind == StatementKind::continue_) && loop_depth == 0u) {
             active[id] = false;
             return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
@@ -78,21 +69,6 @@ namespace runes::ir::validation {
             return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                          .message = "fragment output used outside a fragment entry",
                                          .location = stmt.location});
-        }
-        if (stmt.kind == StatementKind::set_position && f.node(stmt.operands[0]).type != type_of<float4>()) {
-            active[id] = false;
-            return std::unexpected(Error{.code = ErrorCode::type_mismatch,
-                                         .message = "vertex position must be float4",
-                                         .location = stmt.location,
-                                         .node_id = stmt.operands[0]});
-        }
-        if (stmt.kind == StatementKind::set_color &&
-            (stmt.index != 0u || f.node(stmt.operands[0]).type != type_of<float4>())) {
-            active[id] = false;
-            return std::unexpected(Error{.code = ErrorCode::type_mismatch,
-                                         .message = "v0.1 supports one float4 color attachment",
-                                         .location = stmt.location,
-                                         .node_id = stmt.operands[0]});
         }
         if (auto result = validate_statement_resources(f, stmt); !result) {
             active[id] = false;

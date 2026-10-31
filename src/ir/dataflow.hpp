@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <array>
@@ -51,6 +52,11 @@ class StructuredDataflow {
         const std::vector<std::uint32_t> *integers{};
     };
     static_assert(std::is_trivially_copyable_v<Lane>);
+    static std::span<const std::uint32_t> integer_domain(const Lane &lane) {
+        if (lane.word) return {&*lane.word, 1};
+        if (lane.integers) return *lane.integers;
+        return {};
+    }
     using Value = std::array<Lane, 4>;
     // Integer domains are immutable and cannot escape a preparation pass.
     // Stable arena storage avoids shared ownership on every lane copy.
@@ -488,10 +494,11 @@ class StructuredDataflow {
     Lane binary_lane(BinaryOp op, const Lane &a, const Lane &b, ScalarKind input, ScalarKind output) const {
         Lane result;
         if (input == ScalarKind::u32 || input == ScalarKind::i32 || input == ScalarKind::bool_) {
-            const auto lhs = a.word ? std::vector<std::uint32_t>{*a.word}
-                                    : (a.integers ? *a.integers : std::vector<std::uint32_t>{});
-            const auto rhs = b.word ? std::vector<std::uint32_t>{*b.word}
-                                    : (b.integers ? *b.integers : std::vector<std::uint32_t>{});
+            if (a.word && b.word) {
+                const auto value = integer_binary_word(op, input, *a.word, *b.word);
+                return value ? literal(*value, output) : Lane{};
+            }
+            const auto lhs = integer_domain(a), rhs = integer_domain(b);
             if (lhs.empty() || rhs.empty() || lhs.size() * rhs.size() > 256) return result;
             std::vector<std::uint32_t> outputs;
             for (auto x : lhs)
@@ -1335,13 +1342,13 @@ class StructuredDataflow {
         if (!eligible || (!beneficial && trips)) return false;
         const auto node_cost = (nodes.size() + 1) * trips, statement_cost = statements * trips;
         if (!growth_allowed(node_cost, statement_cost)) return false;
+        std::vector<NodeId> ordered_locals(locals.begin(), locals.end());
+        std::sort(ordered_locals.begin(), ordered_locals.end());
         for (std::uint64_t iteration = 0; iteration < trips; ++iteration) {
             std::unordered_map<NodeId, NodeId> remap;
             remap[loop.operands[0]] =
                 constant(type_of<std::uint32_t>(), {static_cast<std::uint32_t>(*begin + iteration * *step), 0, 0, 0},
                          loop.location);
-            std::vector<NodeId> ordered_locals(locals.begin(), locals.end());
-            std::sort(ordered_locals.begin(), ordered_locals.end());
             for (auto local : ordered_locals) {
                 auto copy = inspect_node(local);
                 copy.id = invalid_node;
@@ -1389,14 +1396,11 @@ class StructuredDataflow {
         }
         Lane result;
         if (a.ordered && b.ordered) result = interval(std::min(a.lower, b.lower), std::max(a.upper, b.upper));
-        const auto left = a.word       ? std::vector<std::uint32_t>{*a.word}
-                          : a.integers ? *a.integers
-                                       : std::vector<std::uint32_t>{};
-        const auto right = b.word       ? std::vector<std::uint32_t>{*b.word}
-                           : b.integers ? *b.integers
-                                        : std::vector<std::uint32_t>{};
+        const auto left = integer_domain(a), right = integer_domain(b);
         if (!left.empty() && !right.empty()) {
-            auto combined = left;
+            std::vector<std::uint32_t> combined;
+            combined.reserve(left.size() + right.size());
+            combined.insert(combined.end(), left.begin(), left.end());
             combined.insert(combined.end(), right.begin(), right.end());
             std::sort(combined.begin(), combined.end());
             combined.erase(std::unique(combined.begin(), combined.end()), combined.end());
@@ -1574,9 +1578,8 @@ class StructuredDataflow {
                 auto copied = *entry;
                 auto updated = facts(copied);
                 const auto original = updated[0];
-                auto domain = original.word       ? std::vector<std::uint32_t>{*original.word}
-                              : original.integers ? *original.integers
-                                                  : std::vector<std::uint32_t>{};
+                const auto values = integer_domain(original);
+                std::vector<std::uint32_t> domain(values.begin(), values.end());
                 if (!domain.empty()) {
                     std::erase_if(domain,
                                   [&](auto word) { return compare(word, *bound, type.scalar, n.binary) != truth; });
