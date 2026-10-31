@@ -23,11 +23,9 @@ class DispatchCandidates {
 
   public:
     DispatchCandidates() = default;
-    explicit DispatchCandidates(std::span<const std::uint32_t> tags) : _all{false} {
-        for (auto tag : tags) {
-            const auto found = std::lower_bound(_tags.begin(), _tags.end(), tag);
-            if (found == _tags.end() || *found != tag) _tags.insert(found, tag);
-        }
+    explicit DispatchCandidates(std::span<const std::uint32_t> tags) : _all{false}, _tags{tags.begin(), tags.end()} {
+        std::sort(_tags.begin(), _tags.end());
+        _tags.erase(std::unique(_tags.begin(), _tags.end()), _tags.end());
     }
     [[nodiscard]] bool contains(std::uint32_t tag) const noexcept {
         return _all || std::binary_search(_tags.begin(), _tags.end(), tag);

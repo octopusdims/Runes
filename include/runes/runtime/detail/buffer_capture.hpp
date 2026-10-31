@@ -29,7 +29,7 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
     template <ir::Access Mode> auto access(SourceLocation location) const {
         auto &builder = dsl::detail::FunctionBuilder::current();
         const auto context = _context.lock();
-        if (!context || context.get() != builder.function_ptr().get())
+        if (!context || context.get() != &builder.function())
             throw dsl::detail::BuildFailure{
                 Error{.code = ErrorCode::invalid_program,
                       .message = "captured storage reference belongs to a different or expired recording context"}};

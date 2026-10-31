@@ -23,14 +23,9 @@ private:
     std::weak_ptr<const ir::Function> _context;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (current != _builder || !context || !current ||
-            context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
-                .message = "array belongs to a different or expired recording context"}};
-        }
-        return *current;
+        return detail::require_recording_context(
+            _builder, _context,
+            "array belongs to a different or expired recording context");
     }
 
 public:

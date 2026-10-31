@@ -163,16 +163,9 @@ private:
 
 protected:
     [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
-        auto *current = dsl::detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw dsl::detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "stage I/O proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
+        return dsl::detail::require_recording_context(
+            _builder, _context,
+            "stage I/O proxy belongs to a different or expired recording context");
     }
 
     explicit StageIOProxy(dsl::detail::FunctionBuilder &builder)

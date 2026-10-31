@@ -16,14 +16,9 @@ class AccelRef {
     AccelRef(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        const auto context = _context.lock();
-        if (!current || current != _builder || !context || context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{
-                Error{.code = ErrorCode::invalid_program,
-                      .message = "acceleration structure proxy belongs to a different or expired recording context"}};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _builder, _context,
+            "acceleration structure proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -35,8 +30,8 @@ class AccelRef {
     [[nodiscard]] Hit trace_closest(const Ray &ray, M &&mask = 0xffu,
                                     const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        const auto result = detail::record_trace(builder(), _parameter, ray, std::forward<M>(mask), true, location);
         auto &owner = builder();
+        const auto result = detail::record_trace(owner, _parameter, ray, std::forward<M>(mask), true, location);
         return Hit{
             detail::adopt_value<bool>(owner, result),
             detail::adopt_value<float>(owner, owner.trace_result(result, ir::TraceResultKind::distance, location)),
@@ -50,8 +45,9 @@ class AccelRef {
     [[nodiscard]] Bool occluded(const Ray &ray, M &&mask = 0xffu,
                                 const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        const auto result = detail::record_trace(builder(), _parameter, ray, std::forward<M>(mask), false, location);
-        return detail::materialize<bool>(builder(), result, location);
+        auto &owner = builder();
+        const auto result = detail::record_trace(owner, _parameter, ray, std::forward<M>(mask), false, location);
+        return detail::materialize<bool>(owner, result, location);
     }
 };
 

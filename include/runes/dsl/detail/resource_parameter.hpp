@@ -25,50 +25,22 @@ template <DataType T> struct is_uniform_arg<Uniform<T>> : std::true_type {};
 
 template <typename Arg> [[nodiscard]] Arg make_placeholder(FunctionBuilder &builder, std::uint32_t index) {
     using A = std::remove_cvref_t<Arg>;
-    if constexpr (is_buffer_arg<A>::value) {
-        using T = typename A::element_type;
-        builder.function().parameters.emplace_back(ir::Parameter{
-            .name = "arg" + std::to_string(index),
-            .kind = ir::ParameterKind::buffer,
-            .element_type = ir::type_of<T>(),
-            .access = A::access,
-        });
-        return A{builder, index, std::in_place};
-    } else if constexpr (is_uniform_arg<A>::value) {
-        using T = typename A::element_type;
-        builder.function().parameters.emplace_back(ir::Parameter{
-            .name = "arg" + std::to_string(index),
-            .kind = ir::ParameterKind::uniform,
-            .element_type = ir::type_of<T>(),
-            .access = ir::Access::read,
-        });
-        return A{builder, index, std::in_place};
-    } else if constexpr (is_texture_arg<A>::value) {
-        using T = typename A::element_type;
-        builder.function().parameters.emplace_back(ir::Parameter{
-            .name = "arg" + std::to_string(index),
-            .kind = ir::ParameterKind::texture,
-            .element_type = ir::type_of<T>(),
-            .access = A::access,
-        });
-        return A{builder, index, std::in_place};
+    ir::Parameter parameter{.name = "arg" + std::to_string(index), .access = ir::Access::read};
+    if constexpr (is_buffer_arg<A>::value || is_uniform_arg<A>::value || is_texture_arg<A>::value) {
+        parameter.kind = is_buffer_arg<A>::value    ? ir::ParameterKind::buffer
+                         : is_uniform_arg<A>::value ? ir::ParameterKind::uniform
+                                                    : ir::ParameterKind::texture;
+        parameter.element_type = ir::type_of<typename A::element_type>();
+        parameter.access = A::access;
     } else if constexpr (std::same_as<A, AccelRef>) {
-        builder.function().parameters.emplace_back(ir::Parameter{.name = "arg" + std::to_string(index),
-                                                                 .kind = ir::ParameterKind::acceleration_structure,
-                                                                 .element_type = {},
-                                                                 .access = ir::Access::read});
-        return A{builder, index, std::in_place};
+        parameter.kind = ir::ParameterKind::acceleration_structure;
     } else if constexpr (std::same_as<A, SamplerRef>) {
-        builder.function().parameters.emplace_back(ir::Parameter{
-            .name = "arg" + std::to_string(index),
-            .kind = ir::ParameterKind::sampler,
-            .element_type = {},
-            .access = ir::Access::read,
-        });
-        return A{builder, index, std::in_place};
+        parameter.kind = ir::ParameterKind::sampler;
     } else {
         static_assert(std::is_void_v<A>, "kernel parameters must be Runes resource proxy types");
     }
+    builder.function().parameters.emplace_back(std::move(parameter));
+    return A{builder, index, std::in_place};
 }
 
 template <typename Definition, typename Tuple, std::size_t... I>

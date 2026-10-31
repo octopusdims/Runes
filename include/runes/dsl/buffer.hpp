@@ -21,10 +21,6 @@ template <typename T, ir::Access Access> class BufferArg {
     std::uint32_t _parameter{0};
     std::weak_ptr<const ir::Function> _context;
 
-    friend struct detail::function_traits<void>;
-    BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter) noexcept
-        : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
-
   public:
     using element_type = T;
     static constexpr ir::Access access = Access;
@@ -32,15 +28,9 @@ template <typename T, ir::Access Access> class BufferArg {
     BufferArg() = delete;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context || context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "resource proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _builder, _context,
+            "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -61,7 +51,8 @@ template <typename T, ir::Access Access> class BufferArg {
 
     [[nodiscard]] Value<std::uint32_t> size(const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        return detail::materialize<std::uint32_t>(builder(), builder().buffer_size(_parameter, location), location);
+        auto &owner = builder();
+        return detail::materialize<std::uint32_t>(owner, owner.buffer_size(_parameter, location), location);
     }
 
     template <detail::ResourceIndexArgument I>
@@ -112,15 +103,9 @@ template <DataType T> class Uniform {
     Uniform() = delete;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context || context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "resource proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _builder, _context,
+            "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();

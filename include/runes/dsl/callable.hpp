@@ -53,7 +53,7 @@ template <typename R, typename Value> void record_callable_return(FunctionBuilde
 }
 
 struct CallablePlaceholder {
-    std::vector<ir::NodeId> nodes;
+    ir::NodeId node{ir::invalid_node};
     std::uint32_t resource{0};
     std::shared_ptr<void> reference_proxy;
 };
@@ -109,7 +109,7 @@ template <typename Formal, typename Declared> CallablePlaceholder callable_place
                       "Callable reference definitions require mutable Var<T>& parameters");
         static_assert(reference || is_value_v<D>, "Callable value definitions require immutable Value<T> parameters");
         auto node = builder.add_value_parameter(ir::type_of<T>(), reference);
-        placeholder.nodes.push_back(node);
+        placeholder.node = node;
         if constexpr (std::is_lvalue_reference_v<Declared>) {
             if constexpr (is_var_v<D>) {
                 placeholder.reference_proxy = std::make_shared<Var<T>>(adopt_var<T>(builder, node));
@@ -130,7 +130,7 @@ decltype(auto) callable_definition_argument(FunctionBuilder &builder, CallablePl
     } else if constexpr (std::is_lvalue_reference_v<Declared>) {
         return *static_cast<D *>(placeholder.reference_proxy.get());
     } else if constexpr (is_value_v<D>) {
-        return adopt_value<T>(builder, placeholder.nodes[0]);
+        return adopt_value<T>(builder, placeholder.node);
     } else {
         static_assert(is_value_v<D>, "value formals must be Value<T>");
     }
@@ -265,6 +265,7 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         }
         auto &builder = detail::FunctionBuilder::current();
         std::vector<ir::CallArgument> arguments;
+        arguments.reserve(sizeof...(Args));
         (detail::callable_argument<Args>(builder, arguments, std::forward<Actual>(actual)), ...);
         auto results = builder.call(_recorded, std::move(arguments), SourceLocation::current(where));
         using T = detail::native_callable_type_t<R>;

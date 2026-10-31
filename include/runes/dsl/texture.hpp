@@ -23,15 +23,9 @@ class SamplerRef {
     SamplerRef() = delete;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context || context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "resource proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _builder, _context,
+            "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -57,15 +51,9 @@ template <typename T, ir::Access Access> class TextureArg {
     TextureArg() = delete;
 
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        auto context = _context.lock();
-        if (_builder == nullptr || current != _builder || !context || context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{Error{
-                .code = ErrorCode::invalid_program,
-                .message = "resource proxy belongs to a different or expired recording context",
-            }};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _builder, _context,
+            "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -78,10 +66,11 @@ template <typename T, ir::Access Access> class TextureArg {
 
     [[nodiscard]] BuiltinUInt3 size(const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
+        auto &owner = builder();
         return BuiltinUInt3{
-            .x = detail::materialize<std::uint32_t>(builder(), builder().texture_size(_parameter, 0u, location),
+            .x = detail::materialize<std::uint32_t>(owner, owner.texture_size(_parameter, 0u, location),
                                                     location),
-            .y = detail::materialize<std::uint32_t>(builder(), builder().texture_size(_parameter, 1u, location),
+            .y = detail::materialize<std::uint32_t>(owner, owner.texture_size(_parameter, 1u, location),
                                                     location),
             .z = detail::literal_value<std::uint32_t>(1u, location),
         };

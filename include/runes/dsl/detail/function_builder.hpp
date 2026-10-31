@@ -126,6 +126,15 @@ class FunctionBuilder {
     static void set_current(FunctionBuilder *builder) noexcept;
 };
 
+[[nodiscard]] inline FunctionBuilder &require_recording_context(
+    FunctionBuilder *owner, const std::weak_ptr<const ir::Function> &recording, const char *message) {
+    auto *current = FunctionBuilder::try_current();
+    const auto context = recording.lock();
+    if (!current || current != owner || !context || context.get() != &current->function())
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message}};
+    return *current;
+}
+
 class BuilderScope {
   private:
     FunctionBuilder *_previous;
@@ -181,12 +190,8 @@ template <typename R, typename... Args> struct function_traits<R (*)(Args...)> {
 template <typename R, typename... Args>
 struct function_traits<R (*)(Args...) noexcept> : function_traits<R (*)(Args...)> {};
 
-template <typename C, typename R, typename... Args> struct function_traits<R (C::*)(Args...) const> {
-    using return_type = R;
-    using args_tuple = std::tuple<std::remove_cvref_t<Args>...>;
-    using declared_args_tuple = std::tuple<Args...>;
-    static constexpr std::size_t arity = sizeof...(Args);
-};
+template <typename C, typename R, typename... Args>
+struct function_traits<R (C::*)(Args...) const> : function_traits<R (*)(Args...)> {};
 
 template <typename C, typename R, typename... Args>
 struct function_traits<R (C::*)(Args...)> : function_traits<R (C::*)(Args...) const> {};

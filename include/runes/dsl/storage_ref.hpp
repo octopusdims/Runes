@@ -27,13 +27,9 @@ template <StorageKind Kind, ir::Access Mode> class StorageAccess {
     ir::NodeId _index;
 
     [[nodiscard]] FunctionBuilder &builder() const {
-        const auto current = FunctionBuilder::try_current();
-        const auto context = _context.lock();
-        if (!current || current != _builder || !context || context.get() != current->function_ptr().get())
-            throw BuildFailure{
-                Error{.code = ErrorCode::invalid_program,
-                      .message = "storage reference belongs to a different or expired recording context"}};
-        return *current;
+        return require_recording_context(
+            _builder, _context,
+            "storage reference belongs to a different or expired recording context");
     }
 
   public:

@@ -70,15 +70,9 @@ template <DataType T> class Var : public detail::named_fields<T, Var> {
         requires(detail::aggregate_initializable<T, U...>())
     explicit Var(U &&...fields) : Var{Value<T>{std::forward<U>(fields)...}} {}
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        const auto context = _context.lock();
-        if (!_builder || _node == ir::invalid_node || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{
-                Error{.code = ErrorCode::invalid_program,
-                      .message = "variable belongs to a different or expired recording context"}};
-        }
-        return *current;
+        return detail::require_recording_context(
+            _node == ir::invalid_node ? nullptr : _builder, _context,
+            "variable belongs to a different or expired recording context");
     }
     [[nodiscard]] ir::NodeId node() const {
         (void)builder();

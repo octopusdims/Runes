@@ -36,7 +36,7 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
     using args_tuple = typename traits::args_tuple;
     static constexpr unsigned dimensions = Dimensions;
 
-    explicit KernelDefinition(Definition definition) : _function{std::make_shared<ir::Function>()} {
+    explicit KernelDefinition(Definition definition) {
         auto body = std::make_shared<ir::Function>();
         body->dimensions = static_cast<std::uint8_t>(Dimensions);
         body->blocks.push_back(ir::Block{.id = 0});

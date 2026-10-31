@@ -110,15 +110,9 @@ template <DataType T> class Value : public detail::named_fields<T, Value> {
     Value &operator=(const Value &) = delete;
     Value &operator=(Value &&) = delete;
     [[nodiscard]] detail::FunctionBuilder &builder() const {
-        auto *current = detail::FunctionBuilder::try_current();
-        const auto context = _context.lock();
-        if (!_builder || _node == ir::invalid_node || current != _builder || !context ||
-            context.get() != current->function_ptr().get()) {
-            throw detail::BuildFailure{
-                Error{.code = ErrorCode::invalid_program,
-                      .message = "value is invalid or belongs to a different recording context"}};
-        }
-        return *_builder;
+        return detail::require_recording_context(
+            _node == ir::invalid_node ? nullptr : _builder, _context,
+            "value is invalid or belongs to a different recording context");
     }
     [[nodiscard]] ir::NodeId node() const {
         (void)builder();
