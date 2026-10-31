@@ -145,6 +145,7 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     m->native = std::move(native);
     m->artifact = std::move(artifact);
     std::vector<VkDescriptorSetLayoutBinding> bindings;
+    bindings.reserve(m->artifact.parameters.size() + 2);
     const auto stage = m->artifact.entry == ir::EntryKind::compute  ? VK_SHADER_STAGE_COMPUTE_BIT
                        : m->artifact.entry == ir::EntryKind::vertex ? VK_SHADER_STAGE_VERTEX_BIT
                                                                     : VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -156,6 +157,8 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     if (m->artifact.vertices_binding) append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     std::map<VkDescriptorType, unsigned> counts;
     for (const auto &b : bindings) ++counts[b.descriptorType];
+    m->descriptor_sizes.reserve(counts.size());
+    for (const auto &[type, count] : counts) m->descriptor_sizes.push_back({type, count});
     const auto &limits = m->native->properties.limits;
     for (const auto &b : m->artifact.parameters) {
         const bool writable = b.access != ir::Access::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||

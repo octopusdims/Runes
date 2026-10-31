@@ -122,6 +122,7 @@ struct ShaderModule {
     VkShaderModule module{};
     VkDescriptorSetLayout set_layout{};
     codegen::SpirvArtifact artifact;
+    std::vector<VkDescriptorPoolSize> descriptor_sizes;
     ~ShaderModule();
 };
 std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact);

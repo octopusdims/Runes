@@ -190,16 +190,7 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
                                            std::shared_ptr<detail::BufferState> vertices) {
     if (resources.size() != shader.artifact.parameters.size())
         throw Failure{error("SPIR-V binding count mismatch", ErrorCode::invalid_binding)};
-    std::map<VkDescriptorType, std::uint32_t> counts;
-    for (auto &b : shader.artifact.parameters)
-        ++counts[descriptor_type(b.kind)];
-    ++counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER];
-    if (shader.artifact.vertices_binding)
-        ++counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER];
-    std::vector<VkDescriptorPoolSize> sizes;
-    for (auto [t, count] : counts)
-        sizes.push_back({t, count});
-    VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, sizes);
+    VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, shader.descriptor_sizes);
     const auto count = resources.size() + 2;
     std::vector<VkWriteDescriptorSet> writes;
     writes.reserve(count);
