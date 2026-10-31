@@ -71,25 +71,7 @@ namespace runes::interpreter::internal {
         std::memcpy(texture.storage.data() + offset, value->words.data(), sizeof(float4));
         return Signal::none;
     }
-    case ir::StatementKind::private_write: {
-        auto index_value = evaluate(statement.operands[0], context);
-        if (!index_value) {
-            return std::unexpected(index_value.error());
-        }
-        auto value = evaluate(statement.operands[1], context);
-        if (!value) {
-            return std::unexpected(value.error());
-        }
-        const auto index = static_cast<std::size_t>(as_u32(*index_value));
-        auto &allocation = context.private_memory.at(statement.index);
-        if (index >= allocation.size()) {
-            return std::unexpected(Error{.code = ErrorCode::out_of_bounds,
-                                         .message = "private array write is out of bounds",
-                                         .location = statement.location});
-        }
-        allocation[index] = *value;
-        return Signal::none;
-    }
+    case ir::StatementKind::private_write:
     case ir::StatementKind::shared_write: {
         auto index_value = evaluate(statement.operands[0], context);
         if (!index_value) {
@@ -100,10 +82,13 @@ namespace runes::interpreter::internal {
             return std::unexpected(value.error());
         }
         const auto index = static_cast<std::size_t>(as_u32(*index_value));
-        auto &allocation = context.shared->allocations.at(statement.index);
+        const bool shared = statement.kind == ir::StatementKind::shared_write;
+        auto &allocation = shared ? context.shared->allocations.at(statement.index)
+                                  : context.private_memory.at(statement.index);
         if (index >= allocation.size()) {
             return std::unexpected(Error{.code = ErrorCode::out_of_bounds,
-                                         .message = "threadgroup array write is out of bounds",
+                                         .message = shared ? "threadgroup array write is out of bounds"
+                                                           : "private array write is out of bounds",
                                          .location = statement.location});
         }
         allocation[index] = *value;
@@ -162,35 +147,18 @@ namespace runes::interpreter::internal {
         }
         return Signal::none;
     }
-    case ir::StatementKind::while_: {
-        while (true) {
-            auto condition = evaluate(statement.operands[0], context);
-            if (!condition) {
-                return std::unexpected(condition.error());
-            }
-            if (!as_bool(*condition)) {
-                break;
-            }
-            if (++context.loop_iterations > 1'000'000u) {
-                return std::unexpected(Error{.code = ErrorCode::execution_failed,
-                                             .message = "interpreter loop iteration limit exceeded",
-                                             .location = statement.location});
-            }
-            auto signal = execute_block(statement.body, context);
-            if (!signal) {
-                return std::unexpected(signal.error());
-            }
-            if (*signal == Signal::break_) {
-                break;
-            }
-            if (*signal == Signal::return_) {
-                return Signal::return_;
-            }
-        }
-        return Signal::none;
-    }
+    case ir::StatementKind::while_:
     case ir::StatementKind::loop: {
         while (true) {
+            if (statement.kind == ir::StatementKind::while_) {
+                auto condition = evaluate(statement.operands[0], context);
+                if (!condition) {
+                    return std::unexpected(condition.error());
+                }
+                if (!as_bool(*condition)) {
+                    break;
+                }
+            }
             if (++context.loop_iterations > 1'000'000u) {
                 return std::unexpected(Error{.code = ErrorCode::execution_failed,
                                              .message = "interpreter loop iteration limit exceeded",

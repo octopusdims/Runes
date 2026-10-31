@@ -357,28 +357,20 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         }
         return result;
     }
-    case ir::NodeKind::private_read: {
-        auto index_value = evaluate(node.operands[0], context);
-        if (!index_value) {
-            return std::unexpected(index_value.error());
-        }
-        const auto index = static_cast<std::size_t>(as_u32(*index_value));
-        const auto &allocation = context.private_memory.at(node.index);
-        if (index >= allocation.size()) {
-            return std::unexpected(node_error(ErrorCode::out_of_bounds, "private array read is out of bounds", node));
-        }
-        return allocation[index];
-    }
+    case ir::NodeKind::private_read:
     case ir::NodeKind::shared_read: {
         auto index_value = evaluate(node.operands[0], context);
         if (!index_value) {
             return std::unexpected(index_value.error());
         }
         const auto index = static_cast<std::size_t>(as_u32(*index_value));
-        const auto &allocation = context.shared->allocations.at(node.index);
+        const bool shared = node.kind == ir::NodeKind::shared_read;
+        const auto &allocation = shared ? context.shared->allocations.at(node.index)
+                                        : context.private_memory.at(node.index);
         if (index >= allocation.size()) {
             return std::unexpected(
-                node_error(ErrorCode::out_of_bounds, "threadgroup array read is out of bounds", node));
+                node_error(ErrorCode::out_of_bounds, shared ? "threadgroup array read is out of bounds"
+                                                          : "private array read is out of bounds", node));
         }
         return allocation[index];
     }
