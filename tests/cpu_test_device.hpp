@@ -1,5 +1,5 @@
 #pragma once
-#include <runes/cpu.hpp>
+#include <runes/backends/cpu.hpp>
 #include "../src/backends/cpu/device.hpp"
 
 namespace runes::tests {

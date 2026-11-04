@@ -1,8 +1,9 @@
+#include <runes/runtime/diagnostics.hpp>
 #include <runes/dsl.hpp>
 #include <runes/codegen/spirv.hpp>
 #include <runes/raytracing/detail/capture.hpp>
 #ifdef RUNES_TEST_VULKAN
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #endif
 
 #include <array>
@@ -303,7 +304,7 @@ void native_parity() {
         const unsigned width = fixture ? 2u : 14u;
         std::array<std::vector<std::uint32_t>, 2> outputs, memories;
         std::array<std::shared_ptr<detail::PipelineImpl>, 2> pipelines;
-        std::array<ir::CompilationDiagnostics, 2> diagnostics;
+        std::array<CompilationDiagnostics, 2> diagnostics;
         for (unsigned variant = 0; variant < 2; ++variant) {
             pipelines[variant] =
                 require(device.implementation()->compile(source, {.fast_math = false,
@@ -350,7 +351,7 @@ void native_parity() {
                     check(memories[variant][i] == initial[i] + 4u, "atomic effect count changed");
                 }
             }
-            ir::CompilationDiagnostics hit;
+            CompilationDiagnostics hit;
             const auto cached =
                 require(device.implementation()->compile(source, {.fast_math = false,
                                                                   .initial_threadgroup = {16, 1, 1},

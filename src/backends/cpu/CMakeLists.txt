@@ -44,3 +44,8 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 set_target_properties(runes_cpu PROPERTIES OUTPUT_NAME runes-cpu EXPORT_NAME CPU)
 runes_register_component(runes_cpu)
+
+set_property(TARGET runes_cpu PROPERTY RUNES_EXTERNAL_DEPENDENCIES LLVM)
+if(RUNES_ENABLE_RAYTRACING)
+    set_property(TARGET runes_cpu APPEND PROPERTY RUNES_EXTERNAL_DEPENDENCIES embree)
+endif()

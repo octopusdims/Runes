@@ -1,5 +1,5 @@
 #include <runes/ir/pipeline.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <algorithm>
 #include <array>
 #include <bit>

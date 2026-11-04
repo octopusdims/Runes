@@ -1,4 +1,4 @@
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include "../src/backends/interpreter/command.hpp"
 #include "../src/backends/interpreter/evaluation.hpp"
 #include "../src/backends/interpreter/workspace.hpp"

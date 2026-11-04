@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "backend_device.hpp"
 #include <algorithm>
 #include <array>
@@ -50,7 +51,7 @@ void strict_snapshots(const Device &device) {
                                  bitcast<unsigned>(repeated), bitcast<unsigned>(changed)));
     };
     std::array<std::vector<uint4>, 2> results;
-    ir::CompilationDiagnostics diagnostics;
+    CompilationDiagnostics diagnostics;
     for (unsigned mode = 0; mode < 2; ++mode) {
         const auto pipeline = require(
             device.compile(kernel, {.fast_math = false, .optimize_ir = mode != 0u, .diagnostics = &diagnostics}));
@@ -78,7 +79,7 @@ void immutable_reads(const Device &device) {
         out.write(id, make_uint4(a, b, c, 0u));
     };
     std::array<std::vector<uint4>, 2> results;
-    ir::CompilationDiagnostics diagnostics;
+    CompilationDiagnostics diagnostics;
     for (unsigned mode = 0; mode < 2; ++mode) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = mode != 0u, .diagnostics = &diagnostics}));
         if (mode && diagnostics.preparation.optimizations.immutable_reads_reused == 0) {
@@ -140,7 +141,7 @@ void ordinary_reads(const Device &device) {
         const auto second = data.read(snapshot.load());
         out.write(id, make_uint4(first, second, 0u, 0u));
     };
-    ir::CompilationDiagnostics diagnostics;
+    CompilationDiagnostics diagnostics;
     for (bool optimized : {false, true}) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized, .diagnostics = &diagnostics}));
         run(device, pipeline(data, output), 2u);
@@ -181,7 +182,7 @@ void protected_runtime_reuse(const Device &device) {
         out.write(id, make_uint4(bitcast<unsigned>(first * 0x1p100f), bitcast<unsigned>(repeated * 0x1p100f), 0u, 0u));
     };
     std::array<std::vector<uint4>, 2> results;
-    ir::CompilationDiagnostics diagnostics;
+    CompilationDiagnostics diagnostics;
     for (unsigned mode = 0; mode < 2; ++mode) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = mode != 0u, .diagnostics = &diagnostics}));
         run(device, pipeline(output), 2u);

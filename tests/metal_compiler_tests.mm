@@ -1,4 +1,4 @@
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #include "../src/backends/metal/metal_device.hpp"
 #include <iostream>
 #include <stdexcept>

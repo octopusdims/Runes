@@ -1,7 +1,7 @@
 #include "normalized.hpp"
 #include <runes/ir/aggregate.hpp>
-#include "../ir/integer_folding.hpp"
-#include "../ir/validation_detail.hpp"
+#include "ir/integer_folding.hpp"
+#include "ir/validation_detail.hpp"
 
 #include <algorithm>
 #include <cassert>

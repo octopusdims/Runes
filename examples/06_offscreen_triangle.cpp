@@ -1,6 +1,10 @@
 #include "common/graphics_workloads.hpp"
+#include <runes/runtime/context.hpp>
+#ifdef RUNES_EXAMPLE_METAL
+#include <runes/backends/metal.hpp>
+#endif
 #ifdef RUNES_EXAMPLE_VULKAN
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #endif
 
 #include <algorithm>
@@ -15,13 +19,18 @@ using namespace runes;
 using namespace runes::graphics;
 
 int main(int argc, char **argv) {
-    auto device_result = graphics::create_device();
+    Context context;
+    std::string_view backend = "vulkan";
 #ifdef RUNES_EXAMPLE_VULKAN
-    if (argc > 1 && std::string_view{argv[1]} == "vulkan") {
-        auto compute = vulkan::create_device();
-        device_result = compute ? graphics::create_device(*compute) : std::expected<graphics::Device, Error>{std::unexpected(compute.error())};
-    }
+    if (!context.register_backend("vulkan", [] { return vulkan::create_device(); })) return 1;
 #endif
+#ifdef RUNES_EXAMPLE_METAL
+    if (!context.register_backend("metal", [] { return metal::create_device(); })) return 1;
+    backend = "metal";
+#endif
+    auto compute = context.create_device(argc > 1 ? argv[1] : backend);
+    auto device_result = compute ? graphics::create_device(*compute)
+                                 : std::expected<graphics::Device, Error>{std::unexpected(compute.error())};
     if (!device_result) {
         std::cerr << device_result.error().describe() << '\n';
         return 1;

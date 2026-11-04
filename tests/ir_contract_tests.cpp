@@ -1,3 +1,4 @@
+#include <runes/codegen/msl_graphics.hpp>
 #include "backend_device.hpp"
 #include "../src/ir/evaluation_cache.hpp"
 #include <runes/codegen/msl.hpp>
@@ -220,8 +221,8 @@ void raster_expressions() {
     using Colors = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<Empty, Colors>(
         [](FragmentInput<Empty>, FragmentOutput<Colors> output) { output.color(float4{1, 0, 0, 1}); });
-    auto msl = require(graphics::detail::compile_graphics_msl(
-        vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    auto msl = require(
+        codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
     check(msl.source.size() < 20000, "raster MSL expanded a shared DAG exponentially");
 }
 #endif

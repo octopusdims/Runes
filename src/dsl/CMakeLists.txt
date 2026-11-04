@@ -1,6 +1,12 @@
+add_library(runes_dsl builder.cpp tile.cpp)
+add_library(Runes::DSL ALIAS runes_dsl)
+target_link_libraries(runes_dsl PUBLIC Runes::IR)
+set_target_properties(runes_dsl PROPERTIES OUTPUT_NAME runes-dsl EXPORT_NAME DSL)
+runes_register_component(runes_dsl)
+
 add_library(runes_dollar_syntax INTERFACE)
 add_library(Runes::DollarSyntax ALIAS runes_dollar_syntax)
-target_link_libraries(runes_dollar_syntax INTERFACE Runes::Core)
+target_link_libraries(runes_dollar_syntax INTERFACE Runes::DSL)
 check_cxx_source_compiles([=[
 int main() {
     int $runes_value = 0;
@@ -18,7 +24,7 @@ if(MSVC)
 endif()
 if(NOT RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
     message(STATUS
-        "Compiler rejects '$' identifiers; Runes::Core remains available, "
+        "Compiler rejects '$' identifiers; Runes::DSL remains available, "
         "but <runes/dsl/sugar.hpp> will issue a targeted diagnostic")
 endif()
 set_target_properties(runes_dollar_syntax PROPERTIES EXPORT_NAME DollarSyntax)

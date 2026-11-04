@@ -1,5 +1,5 @@
 #include "pipeline.hpp"
-#include <runes/cpu/options.hpp>
+#include <runes/backends/cpu_options.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"

@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_NATIVE_INTEROP
@@ -131,7 +132,7 @@ void captures_and_cache(const Device &device) {
     auto ka = record(a), kb = record(b);
     check(ka.captures().size() == 1 && ka.captures()[0].descriptor.access == ir::Access::read,
           "immutable capture is not read-only");
-    ir::CompilationDiagnostics first, repeated, changed, policy;
+    CompilationDiagnostics first, repeated, changed, policy;
     auto pa = require(device.compile(ka, {.diagnostics = &first}));
     auto repeat = require(device.compile(ka, {.diagnostics = &repeated}));
     auto pb = require(device.compile(kb, {.diagnostics = &changed}));
@@ -146,7 +147,7 @@ void captures_and_cache(const Device &device) {
               "CPU immutable object-cache content/policy identity is incorrect");
     }
     // Equal prepared IR must still use distinct preparation-policy keys.
-    ir::CompilationDiagnostics region_policy, repeated_region_policy;
+    CompilationDiagnostics region_policy, repeated_region_policy;
     auto one_body = require(device.compile(ka, {.max_specializations_per_region = 1, .diagnostics = &region_policy}));
     auto repeat_one_body =
         require(device.compile(ka, {.max_specializations_per_region = 1, .diagnostics = &repeated_region_policy}));
@@ -239,7 +240,7 @@ void storage_policy(const Device &device) {
         out.write(0u, make_uint4(large->read(0u), large->read((1u << 20) - 1u), opaque->read(0u), opaque->read(1u)));
     };
     for (const bool optimized : {false, true}) {
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized, .diagnostics = &diagnostics}));
         run(device, pipeline(output));
         check(require(output.download_at(0)) == uint4{words.front(), words.back(), small_words[0], small_words[1]},
@@ -254,7 +255,7 @@ void storage_policy(const Device &device) {
     };
     const std::array other_words{11u, 19u};
     const auto other = require(device.create_immutable_buffer<unsigned>(other_words, ImmutableBufferPolicy::opaque));
-    ir::CompilationDiagnostics first_diagnostics, next_diagnostics;
+    CompilationDiagnostics first_diagnostics, next_diagnostics;
     const auto first = require(device.compile(record(opaque), {.diagnostics = &first_diagnostics}));
     const auto next = require(device.compile(record(other), {.diagnostics = &next_diagnostics}));
     run(device, first(output));

@@ -4,7 +4,7 @@
 #include <optional>
 #include <sstream>
 #include <runes/ir.hpp>
-#include "../ir/evaluation_cache.hpp"
+#include "ir/evaluation_cache.hpp"
 
 namespace runes::codegen::detail {
 

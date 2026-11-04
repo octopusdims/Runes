@@ -1,7 +1,7 @@
 #include "../examples/fractal/fractal.hpp"
 #include "backend_device.hpp"
 #ifdef RUNES_TEST_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 #include <array>
 #include <cmath>

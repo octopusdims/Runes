@@ -11,7 +11,7 @@ Enable `RUNES_ENABLE_AUTODIFF=ON` when building Runes. Consumers include
 backend. Installed consumers can request `find_package(Runes CONFIG REQUIRED
 COMPONENTS Autodiff Interpreter)` and link `Runes::Autodiff` and
 `Runes::Interpreter`. The component defaults to off and depends only on
-`Runes::Core`; ordinary kernel compilation does not invoke the AD transform.
+`Runes::DSL`; ordinary kernel compilation does not invoke the AD transform.
 
 ## Public interface
 
@@ -222,7 +222,7 @@ product identity, and covers mutable snapshots, nested calls, branches,
 unrolled loops, repeated vector lanes, inactive singular lanes, diagnostics,
 budgets, provenance, recording contexts, and retained generated recordings.
 The suite runs on enabled execution backends; installed consumers also exercise
-JVP/VJP/grad and verify that Autodiff imports Core without unrelated backends.
+JVP/VJP/grad and verify that Autodiff imports DSL and IR without unrelated backends.
 Machine-specific acceptance and timing records remain under the ignored `out/`
 directory, separately from this API contract.
 

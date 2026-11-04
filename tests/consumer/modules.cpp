@@ -8,9 +8,9 @@
 #include <runes/runtime/surface.hpp>
 #include <runes/runtime/swapchain.hpp>
 #include <runes/dsl/callable.hpp>
-#include <runes/compute/kernel.hpp>
+#include <runes/dsl/kernel.hpp>
 #include <runes/runtime/pipeline.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 
 int main() {
     using namespace runes;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <runes/codegen/diagnostics.hpp>
+
 #include <string>
 #include <array>
 #include <optional>
@@ -59,7 +61,7 @@ struct SpirvArtifact {
     std::uint32_t metadata_binding{0};
     std::optional<std::uint32_t> vertices_binding;
     std::array<std::uint32_t, 3> local_size_specialization_ids{0, 1, 2};
-    ir::LocalStorageDiagnostics local_storage;
+    codegen::LocalStorageDiagnostics local_storage;
     // StorageBuffer FP32 atomic add requires the corresponding device feature.
     bool uses_float_atomic_add{false};
     bool uses_tile_matmul{false};

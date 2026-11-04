@@ -1,6 +1,6 @@
 #include <runes/dsl.hpp>
 #include <runes/raytracing/detail/capture.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>

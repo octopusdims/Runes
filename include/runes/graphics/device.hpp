@@ -168,7 +168,6 @@ class Device {
     [[nodiscard]] std::expected<void, Error> append(CommandEncoder &commands, RenderEncoder encoder) const;
 };
 
-[[nodiscard]] std::expected<Device, Error> create_device();
 [[nodiscard]] std::expected<Device, Error> create_device(const runes::Device &device);
 
 } // namespace runes::graphics

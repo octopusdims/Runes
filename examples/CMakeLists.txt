@@ -3,8 +3,10 @@ function(runes_add_example name source)
     target_link_libraries(${name} PRIVATE Runes::Interpreter)
 endfunction()
 
-runes_add_example(runes-recording 01_recording.cpp)
-target_link_libraries(runes-recording PRIVATE Runes::CodegenMSL)
+if(TARGET Runes::CodegenMSL)
+    runes_add_example(runes-recording 01_recording.cpp)
+    target_link_libraries(runes-recording PRIVATE Runes::CodegenMSL)
+endif()
 runes_add_example(runes-simt 03_simt.cpp)
 runes_add_example(runes-command-system 05_command_system.cpp)
 runes_add_example(runes-streams 07_streams.cpp)
@@ -130,10 +132,14 @@ if(TARGET Runes::Graphics)
         target_compile_definitions(runes-offscreen-triangle PRIVATE RUNES_EXAMPLE_VULKAN=1)
     endif()
 
-    if(APPLE AND RUNES_BUILD_WINDOW_EXAMPLE)
+    if(TARGET Runes::Metal)
+        target_link_libraries(runes-offscreen-triangle PRIVATE Runes::Metal)
+        target_compile_definitions(runes-offscreen-triangle PRIVATE RUNES_EXAMPLE_METAL=1)
+    endif()
+    if(TARGET Runes::Metal AND RUNES_BUILD_WINDOW_EXAMPLE)
         add_executable(runes-cametal-layer 06_cametal_layer.mm)
         target_link_libraries(runes-cametal-layer PRIVATE
-            Runes::Graphics
+            Runes::Graphics Runes::Metal
             "-framework AppKit"
             "-framework QuartzCore"
             "-framework Metal")

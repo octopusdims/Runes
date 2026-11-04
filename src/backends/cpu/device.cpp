@@ -3,7 +3,7 @@
 #include "pipeline.hpp"
 #include "stream.hpp"
 #include "swapchain.hpp"
-#include <runes/cpu.hpp>
+#include <runes/backends/cpu.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"
 #include "embree.hpp"

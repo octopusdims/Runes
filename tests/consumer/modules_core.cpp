@@ -1,4 +1,4 @@
-#include <runes/compute/kernel.hpp>
+#include <runes/dsl/kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/buffer.hpp>
 #include <runes/dsl/texture.hpp>

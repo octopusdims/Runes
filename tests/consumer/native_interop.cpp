@@ -2,12 +2,12 @@
 #include <runes/runtime.hpp>
 #ifdef RUNES_CONSUMER_VULKAN
 #include <runes/interop/vulkan.hpp>
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 namespace native = runes::vulkan::interop;
 static_assert(std::is_pointer_v<decltype(&vkCreateBuffer)>);
 #else
 #include <runes/interop/metal.hpp>
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 namespace native = runes::metal::interop;
 #endif
 #include <array>

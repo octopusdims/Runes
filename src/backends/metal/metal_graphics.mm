@@ -1,8 +1,9 @@
+#include <runes/codegen/msl_graphics.hpp>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
 #include <runes/graphics.hpp>
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #include "metal_resource.hpp"
 #include "metal_compile_options.hpp"
 
@@ -48,6 +49,8 @@ namespace {
 
 class MetalRenderPipeline final : public detail::RenderPipelineImpl {
   public:
+    codegen::BindingLayout vertex_bindings;
+    codegen::BindingLayout fragment_bindings;
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLRenderPipelineState> state{nil};
     __strong id<MTLDepthStencilState> depth_state{nil};
@@ -312,7 +315,7 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
                 }
             }
 
-            auto artifact = detail::compile_graphics_msl(*vertex, *fragment, layout);
+            auto artifact = codegen::compile_graphics_msl(*vertex, *fragment, layout);
             if (!artifact) {
                 return std::unexpected(artifact.error());
             }

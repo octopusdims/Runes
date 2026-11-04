@@ -1,7 +1,7 @@
 #include "spirv_generator.hpp"
 #include "texture_usage.hpp"
-#include "../ir/reachable_blocks.hpp"
-#include "../ir/uniformity.hpp"
+#include "ir/reachable_blocks.hpp"
+#include "ir/uniformity.hpp"
 #include <algorithm>
 #include <bit>
 #include <iomanip>

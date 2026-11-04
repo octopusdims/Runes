@@ -77,7 +77,7 @@ last reference is released on its own worker thread.
 
 ## LLVM CPU backend
 
-Link `Runes::CPU` and include `<runes/cpu.hpp>`.
+Link `Runes::CPU` and include `<runes/backends/cpu.hpp>`.
 See [LLVM build requirements](build.md#llvm-cpu-dependencies).
 
 ```cpp
@@ -278,7 +278,7 @@ compilation, encoding, submission, and presentation. See
 ### Vulkan device creation
 
 ```cpp
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 
 runes::Context context;
 auto registered = context.register_backend("vulkan", [] {
@@ -446,9 +446,7 @@ and device loss rejects subsequent work rather than creating unsignaled wait poi
 Link `Runes::Graphics` and call `graphics::create_device(compute_device)` to obtain a
 view sharing the Vulkan device through its named raster extension. The native
 implementation lives in `src/backends/vulkan/vulkan_graphics.cpp`. Applications
-with an explicit Vulkan device can instead link GraphicsCore and Vulkan; only the
-no-argument factory requires the Graphics facade. The default graphics factory selects Vulkan on
-Windows/Linux when built. Indexed/instanced triangles support depth, alpha blending,
+link Graphics and Vulkan explicitly. Indexed/instanced triangles support depth, alpha blending,
 culling, viewport and scissor. Vertex pulling and a negative-height viewport retain
 the existing host layouts, clip-space winding and top-left framebuffer convention.
 
@@ -553,7 +551,7 @@ A Graphics extension implements `GraphicsDeviceImpl` and returns extension
 commands sharing the same compute device. Override `DeviceImpl::extension` for
 `GraphicsDeviceImpl::extension_name` (`runes.graphics.raster`). The public factory
 queries this interface and verifies its type and device identity, without switching
-on `BackendKind`. Link the backend to GraphicsCore and keep native raster sources
+on `BackendKind`. Link the backend to Graphics and keep native raster sources
 under `src/backends/<backend>/`. Extensions may own their device; the device must
 not keep an owning reference back to such an extension. `runes.extensions` provides
 a minimal custom backend and verifies this lifetime contract.

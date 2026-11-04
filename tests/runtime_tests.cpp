@@ -2,7 +2,7 @@
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/completion_source.hpp>
 #ifdef RUNES_TEST_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 
 #include <array>

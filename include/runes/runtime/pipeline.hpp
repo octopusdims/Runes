@@ -6,8 +6,8 @@
 #include <tuple>
 #include <utility>
 #include <vector>
-#include <runes/compute/kernel.hpp>
-#include <runes/compute/recorded_kernel.hpp>
+#include <runes/dsl/kernel.hpp>
+#include <runes/runtime/recorded_kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/runtime/detail/binding.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>

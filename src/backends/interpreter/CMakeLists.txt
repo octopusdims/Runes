@@ -1,12 +1,12 @@
 add_library(runes_interpreter
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/control_flow.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/dispatch.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/evaluation.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/value.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/command.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/device.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/resource.cpp
-    ${PROJECT_SOURCE_DIR}/src/backends/interpreter/stream.cpp)
+    control_flow.cpp
+    dispatch.cpp
+    evaluation.cpp
+    value.cpp
+    command.cpp
+    device.cpp
+    resource.cpp
+    stream.cpp)
 add_library(Runes::Interpreter ALIAS runes_interpreter)
 target_link_libraries(runes_interpreter PUBLIC Runes::Runtime)
 target_compile_features(runes_interpreter PUBLIC cxx_std_23)

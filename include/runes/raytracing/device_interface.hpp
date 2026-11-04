@@ -6,7 +6,7 @@
 
 namespace runes::raytracing::detail {
 class RayTracingDeviceImpl : public runes::detail::DeviceExtension {
-public:
+  public:
     static constexpr std::string_view extension_name = "runes.raytracing";
     virtual std::expected<std::shared_ptr<runes::detail::AccelerationStructureState>, Error>
     create_mesh(const std::shared_ptr<runes::detail::BufferState> &vertices,

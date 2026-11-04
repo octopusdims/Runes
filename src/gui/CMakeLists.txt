@@ -20,3 +20,5 @@ if(APPLE)
     set_target_properties(runes_gui PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
 endif()
 runes_register_component(runes_gui)
+
+set_property(TARGET runes_gui PROPERTY RUNES_EXTERNAL_DEPENDENCIES glfw3 Threads)

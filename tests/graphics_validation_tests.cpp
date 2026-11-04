@@ -1,5 +1,6 @@
+#include <runes/codegen/msl_graphics.hpp>
 #include <runes/graphics.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 
 #include <algorithm>
@@ -177,8 +178,8 @@ void branch_condition_codegen() {
             const auto value = cast<float>(record(resources.template get<"data">()));
             output.color(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
         });
-    const auto msl = require(graphics::detail::compile_graphics_msl(
-        vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    const auto msl = require(
+        codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
     const auto fragment_start = msl.source.find("fragment float4 runes_fragment_main(");
     if (fragment_start == std::string::npos) { throw std::runtime_error{"missing MSL fragment stage"}; }
     const std::string_view source{msl.source};
@@ -203,7 +204,7 @@ void texture_access_codegen() {
     const auto fragment = make_fragment_shader<EmptyIO, Colors, Textures>(
         [read](FragmentInput<EmptyIO>, FragmentOutput<Colors> out, auto resources) { out.color(read(resources)); });
     const auto compile = [](const ir::Function &v, const ir::Function &f) {
-        return graphics::detail::compile_graphics_msl(v, f, VertexLayout{sizeof(float4)});
+        return codegen::compile_graphics_msl(v, f, VertexLayout{sizeof(float4)});
     };
     const auto artifact = require(compile(vertex.ir_function(), fragment.ir_function()));
     const std::string_view source{artifact.source};

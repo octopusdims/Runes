@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/raytracing/detail/device_interface.hpp>
+#include <runes/raytracing/device_interface.hpp>
 #include <runes/runtime/device.hpp>
 
 namespace runes::raytracing {

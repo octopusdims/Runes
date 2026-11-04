@@ -1,13 +1,14 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "artifact_snapshot.hpp"
 #include <runes/ir/pipeline.hpp>
 #include <runes/ir/recorded_function.hpp>
 #include <runes/codegen/msl.hpp>
 #include <runes/dsl.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/math.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #endif
 
 #include <algorithm>
@@ -372,7 +373,7 @@ void recorded_stages() {
 
 #ifdef RUNES_TEST_VULKAN
 void native_parity() {
-    const ir::CompilationDiagnostics unreported;
+    const CompilationDiagnostics unreported;
     check(!unreported.spirv_codegen_and_validation_ms && !unreported.native_pipeline_creation_ms &&
               !unreported.specialization_cache_hit,
           "unreported stages must not default to zero or cache miss");
@@ -381,7 +382,7 @@ void native_parity() {
     const auto source = std::make_shared<ir::Function>(ordered_fixture());
     std::array<std::shared_ptr<detail::PipelineImpl>, 2> pipelines;
     std::array<std::vector<std::uint32_t>, 2> output, memory;
-    std::array<ir::CompilationDiagnostics, 2> reports;
+    std::array<CompilationDiagnostics, 2> reports;
     for (unsigned variant = 0; variant < 2; ++variant) {
         pipelines[variant] = require(device.implementation()->compile(source, {.fast_math = false,
                                                                                .initial_threadgroup = {16, 1, 1},
@@ -424,7 +425,7 @@ void native_parity() {
     check(output[0] == output[1] && memory[0] == memory[1], "optimized/unoptimized Vulkan raw words differ");
     check(reports[1].preparation.optimized.nodes < reports[1].preparation.expanded.nodes,
           "native optimization did not reduce IR");
-    ir::CompilationDiagnostics hit;
+    CompilationDiagnostics hit;
     // Reuse a sink containing earlier completed-call timings. Device::compile
     // must clear it before reporting the cache hit, rather than retain them.
     hit.spirv_codegen_and_validation_ms = 13.;
@@ -438,7 +439,7 @@ void native_parity() {
               !hit.native_pipeline_creation_ms,
           "cache hit incorrectly reused historical compilation timing");
     // A shader-object hit can still require an unseen threadgroup variant.
-    ir::CompilationDiagnostics new_group;
+    CompilationDiagnostics new_group;
     const auto specialized = require(device.implementation()->compile(
         source,
         {.fast_math = false, .initial_threadgroup = {8, 1, 1}, .optimize_ir = true, .diagnostics = &new_group}));
@@ -447,7 +448,7 @@ void native_parity() {
               std::isfinite(*new_group.native_pipeline_creation_ms) && *new_group.native_pipeline_creation_ms >= 0. &&
               *new_group.native_pipeline_creation_ms <= new_group.backend_lowering_ms + 1e-6,
           "shader-cache hit with a new threadgroup did not report native-only creation");
-    ir::CompilationDiagnostics group_hit;
+    CompilationDiagnostics group_hit;
     const auto specialized_again = require(device.implementation()->compile(
         source,
         {.fast_math = false, .initial_threadgroup = {8, 1, 1}, .optimize_ir = true, .diagnostics = &group_hit}));

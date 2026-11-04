@@ -1,6 +1,6 @@
 #include "lowering.hpp"
 #include "compiler.hpp"
-#include "../../ir/uniformity.hpp"
+#include "ir/uniformity.hpp"
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/GlobalVariable.h>

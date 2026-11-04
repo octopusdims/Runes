@@ -1,6 +1,6 @@
 #include <runes/interop/metal.hpp>
-#include <runes/metal.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/metal.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/compute.hpp>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

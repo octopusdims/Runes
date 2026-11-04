@@ -1,3 +1,4 @@
+#include <runes/codegen/msl_graphics.hpp>
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -157,8 +158,7 @@ void texture_semantics(const Device &compute, bool native) {
           "textured example did not capture image, sampler, and tint through Callable");
     require(ir::validate(vertex.ir_function())); require(ir::validate(fragment.ir_function()));
     const auto layout = textured_vertex_layout();
-    const auto msl = require(graphics::detail::compile_graphics_msl(
-        vertex.ir_function(), fragment.ir_function(), layout));
+    const auto msl = require(codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), layout));
     check(!msl.source.empty(), "textured example graphics MSL generation returned empty code");
 #ifdef RUNES_TEST_VULKAN
     codegen::SpirvOptions vertex_options;

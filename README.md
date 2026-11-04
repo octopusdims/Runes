@@ -34,7 +34,7 @@ shares resources and command submission with compute.
 - Optional indexed raster drawing, typed stage I/O, named resource contracts,
   compute/render resource sharing, and runtime swapchain presentation.
 
-The current version is **0.1.1**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
+The current version is **0.2.0**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
 Language and backend limits are documented in the [developer manual](docs/README.md).
 
 ## Build and test
@@ -75,7 +75,7 @@ Save it as `main.cpp` in a separate application directory, such as
 `../runes-app` relative to the Runes source directory.
 
 ```cpp
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 
 #include <array>
 #include <iostream>
@@ -137,7 +137,7 @@ Place this `CMakeLists.txt` beside the example's `main.cpp`:
 cmake_minimum_required(VERSION 3.25)
 project(RunesExample LANGUAGES CXX)
 
-find_package(Runes 0.1 REQUIRED COMPONENTS Interpreter)
+find_package(Runes 0.2 REQUIRED COMPONENTS Interpreter)
 add_executable(runes-example main.cpp)
 target_link_libraries(runes-example PRIVATE Runes::Interpreter)
 ```
@@ -152,9 +152,9 @@ cmake --build ../runes-app/build --parallel
 ```
 
 The program prints `2 4 6 8` and exits successfully. Exported targets carry the
-C++23 requirement and their dependencies. Other targets include `Runes::Core`,
-`Runes::Runtime`, `Runes::CodegenMSL`, `Runes::CodegenSPIRV`, `Runes::Metal`,
-`Runes::CPU`, `Runes::Vulkan`, `Runes::GraphicsCore`, `Runes::Graphics`, `Runes::Autodiff`, and
+C++23 requirement and their dependencies. Other targets include `Runes::DSL`,
+`Runes::Core`, `Runes::IR`, `Runes::Runtime`, `Runes::CodegenMSL`, `Runes::CodegenSPIRV`, `Runes::Metal`,
+`Runes::CPU`, `Runes::Vulkan`, `Runes::Graphics`, `Runes::CodegenMSLGraphics`, `Runes::Autodiff`, and
 `Runes::DollarSyntax`; optional targets must be enabled in the installed build.
 
 ## Documentation

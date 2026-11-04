@@ -1,6 +1,6 @@
 #include "backend_device.hpp"
 #include "msl_local_cases.hpp"
-#include <runes/compute/recorded_kernel.hpp>
+#include <runes/runtime/recorded_kernel.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif

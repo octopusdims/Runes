@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "cpu_test_device.hpp"
 #include "artifact_snapshot.hpp"
 #include "../src/backends/cpu/compiler.hpp"
@@ -8,8 +9,8 @@
 #include <iostream>
 #include <limits>
 #include <runes/compute.hpp>
-#include <runes/cpu.hpp>
-#include <runes/interpreter.hpp>
+#include <runes/backends/cpu.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/math.hpp>
 #include <stdexcept>
 #include <type_traits>
@@ -206,7 +207,7 @@ void compilation_cache() {
         auto device = check(runes::tests::create_cpu_device(
             {.worker_threads = 2, .cache_directory = directory, .statistics = statistics}, width));
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
         require(diagnostics.cpu_object_cache_hit == expect_cached &&
                     diagnostics.llvm_lowering_ms.has_value() != expect_cached &&
@@ -258,7 +259,7 @@ void compilation_cache() {
         auto input = device.create_buffer<float>(1);
         check(input.upload(std::vector<float>{value}));
         Kernel1D kernel = [input](BufferWrite<float> out) { out.write(0u, input->read(0u)); };
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         const auto pipeline = check(device.compile(kernel, {.diagnostics = &diagnostics}));
         require(diagnostics.cpu_object_cache_hit == expect_cached,
                 "CPU object cache ignored captured data or failed to reuse matching data");
@@ -292,7 +293,7 @@ void compilation_cache() {
             });
             output.write(lane, scratch.read(lane % 3u) + sum.load() + input->read(0u));
         };
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.optimize_ir = false, .diagnostics = &diagnostics}));
         require(diagnostics.cpu_object_cache_hit == cached && diagnostics.llvm_lowering_ms.has_value() != cached &&
                     diagnostics.cpu_effective_vector_width == 1u,
@@ -428,7 +429,7 @@ void captured_padding() {
         Kernel1D kernel = [input](BufferWrite<float3> out) {
             out.write(dispatch_id().x, input->read(dispatch_id().x));
         };
-        ir::CompilationDiagnostics diagnostics;
+        CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.diagnostics = &diagnostics}));
         require(diagnostics.cpu_object_cache_hit == (padding == 0x79u),
                 "CPU capture cache identity included unobservable vector padding");
@@ -661,7 +662,7 @@ int main(int argc, char **argv) {
         snapshot_lowering();
         auto reference = interpreter::create_device();
         auto cpu = check(runes::tests::create_cpu_device({.worker_threads = 4}, width));
-        ir::CompilationDiagnostics width_diagnostics;
+        CompilationDiagnostics width_diagnostics;
         Kernel1D width_kernel = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
         check(cpu.compile(width_kernel, {.diagnostics = &width_diagnostics}));
         require(width_diagnostics.cpu_selected_vector_width.has_value() &&

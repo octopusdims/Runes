@@ -38,6 +38,30 @@ install(FILES
     docs/examples.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes/docs)
 
+# Build and installed consumers share the same component dependency graph.
+set(RUNES_COMPONENT_METADATA "")
+foreach(target IN LISTS _runes_install_targets)
+    get_target_property(component ${target} EXPORT_NAME)
+    set(dependencies)
+    foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+        get_target_property(links ${target} ${property})
+        foreach(link IN LISTS links)
+            string(REGEX MATCHALL "Runes::[A-Za-z0-9_]+" references "${link}")
+            foreach(reference IN LISTS references)
+                string(REPLACE "Runes::" "" dependency "${reference}")
+                list(APPEND dependencies ${dependency})
+            endforeach()
+        endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES dependencies)
+    get_target_property(external ${target} RUNES_EXTERNAL_DEPENDENCIES)
+    if(NOT external)
+        set(external "")
+    endif()
+    string(APPEND RUNES_COMPONENT_METADATA "set(_runes_deps_${component} ${dependencies})\n")
+    string(APPEND RUNES_COMPONENT_METADATA "set(_runes_external_${component} ${external})\n")
+endforeach()
+
 configure_package_config_file(
     cmake/RunesConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfig.cmake
@@ -45,7 +69,7 @@ configure_package_config_file(
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion)
+    COMPATIBILITY SameMinorVersion)
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/RunesConfigVersion.cmake

@@ -1,7 +1,7 @@
 #include "../src/ir/dataflow.hpp"
 #include "backend_device.hpp"
 #include <runes/dsl.hpp>
-#include <runes/ir/tile.hpp>
+#include <runes/dsl/tile.hpp>
 #include <array>
 #include <bit>
 #include <iostream>

@@ -1,3 +1,5 @@
+#include <runes/codegen/msl_graphics.hpp>
+#include <runes/runtime/diagnostics.hpp>
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -240,7 +242,7 @@ void immutable_fields(Device &device) {
     changed[3].code = -5;
     auto b = require(device.create_immutable_buffer<Record>(changed));
     auto output = device.create_buffer<float>(source.size());
-    ir::CompilationDiagnostics first, repeat, different;
+    CompilationDiagnostics first, repeat, different;
     auto pa = require(device.compile(record(a), {.diagnostics = &first}));
     auto again = require(device.compile(record(same_data), {.diagnostics = &repeat}));
     auto pb = require(device.compile(record(b), {.diagnostics = &different}));
@@ -449,7 +451,7 @@ void padding_and_policy(Device &device) {
             output.write(i, input->at(i).tag.load());
         }};
     };
-    ir::CompilationDiagnostics da, db, dc, limited, opaque_diagnostics, mutable_diagnostics;
+    CompilationDiagnostics da, db, dc, limited, opaque_diagnostics, mutable_diagnostics;
     auto pa = require(device.compile(record(first), {.diagnostics = &da}));
     auto pb = require(device.compile(record(same_contents), {.diagnostics = &db}));
     auto pc = require(device.compile(record(changed), {.diagnostics = &dc}));
@@ -517,7 +519,7 @@ void indirect_records(Device &device) {
     require(codegen::compile_msl(*kernel.recorded_ir().body));
     for (bool optimize : {false, true}) {
         for (bool facts : {false, true}) {
-            ir::CompilationDiagnostics diagnostics;
+            CompilationDiagnostics diagnostics;
             auto pipeline =
                 require(device.compile(kernel, {.optimize_ir = optimize,
                                                 .immutable_fact_bytes = facts ? immutable_buffer_fact_limit : 0u,
@@ -533,7 +535,7 @@ void indirect_records(Device &device) {
     // pipeline alive while asking for an equivalent capture.
     auto retained = require(device.compile(kernel));
     verify(retained, expected);
-    ir::CompilationDiagnostics repeat, changed;
+    CompilationDiagnostics repeat, changed;
     auto same = require(device.compile(record(indices, equal), {.diagnostics = &repeat}));
     if (repeat.backend_cache_lookup) check(repeat.backend_cache_hit, "equal indirect table missed the cache");
     verify(same, expected);
@@ -547,7 +549,7 @@ void indirect_records(Device &device) {
     verify(updated, revised);
     auto hidden_indices = require(device.create_immutable_buffer<Indirect>(rows, ImmutableBufferPolicy::opaque));
     auto hidden_values = require(device.create_immutable_buffer<Entry>(entries, ImmutableBufferPolicy::opaque));
-    ir::CompilationDiagnostics hidden;
+    CompilationDiagnostics hidden;
     auto opaque = require(device.compile(record(hidden_indices, hidden_values), {.diagnostics = &hidden}));
     check(hidden.preparation.optimizations.fact_bytes == 0, "opaque indirect records exposed contents");
     verify(opaque, revised);
@@ -606,8 +608,8 @@ void raster_codegen() {
             Value<Record> record{Record{}};
             output.color(make_float4(record.gain, 0.f, 0.f, 1.f));
         });
-    require(runes::graphics::detail::compile_graphics_msl(*vertex.recorded_ir().body, *fragment.recorded_ir().body,
-                                                          VertexLayout{4}));
+    require(runes::codegen::compile_graphics_msl(*vertex.recorded_ir().body, *fragment.recorded_ir().body,
+                                                 VertexLayout{4}));
 }
 #endif
 } // namespace

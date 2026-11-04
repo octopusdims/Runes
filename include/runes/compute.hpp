@@ -1,9 +1,9 @@
 #pragma once
 
-#include <runes/compute/kernel.hpp>
+#include <runes/dsl/kernel.hpp>
 #include <runes/runtime/pipeline.hpp>
-#include <runes/compute/builtin.hpp>
-#include <runes/compute/shared.hpp>
+#include <runes/dsl/builtin.hpp>
+#include <runes/dsl/shared.hpp>
 
 namespace runes {
 using dsl::Kernel1D;

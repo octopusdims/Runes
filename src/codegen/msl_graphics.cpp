@@ -1,7 +1,8 @@
-#include <runes/graphics.hpp>
+#include <runes/codegen/msl_graphics.hpp>
+#include <runes/graphics/device_interface.hpp>
 #include <runes/ir/aggregate.hpp>
-#include "../codegen/msl_expression.hpp"
-#include "../codegen/texture_usage.hpp"
+#include "msl_expression.hpp"
+#include "texture_usage.hpp"
 
 #include <cmath>
 #include <limits>
@@ -10,8 +11,9 @@
 #include <span>
 #include <sstream>
 
-namespace runes::graphics {
-namespace detail {
+namespace runes::codegen {
+using graphics::VertexLayout;
+using graphics::VertexAttributeDesc;
 namespace {
 
 using codegen::detail::msl_type;
@@ -256,61 +258,9 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
 
 } // namespace
 
-std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex, const ir::Function &fragment,
-                                                      const VertexLayout &layout) {
-    if (vertex.entry != ir::EntryKind::vertex || fragment.entry != ir::EntryKind::fragment)
-        return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                     .message = "graphics pipeline requires vertex and fragment entries"});
-    if (auto r = ir::validate(vertex); !r) return r;
-    if (auto r = ir::validate(fragment); !r) return r;
-    if (!layout.stride())
-        return std::unexpected(
-            Error{.code = ErrorCode::invalid_binding, .message = "vertex layout stride must be positive"});
-    std::map<unsigned, ir::Type> varyings;
-    bool position = false, color = false;
-    visit_statements(vertex, vertex.entry_block, [&](const auto &s) {
-        position |= s.kind == ir::StatementKind::set_position;
-        if (s.kind == ir::StatementKind::set_varying) varyings[s.index] = vertex.node(s.operands[0]).type;
-    });
-    visit_statements(fragment, fragment.entry_block,
-                     [&](const auto &s) { color |= s.kind == ir::StatementKind::set_color && s.index == 0; });
-    if (!position || !color)
-        return std::unexpected(Error{.code = ErrorCode::invalid_program,
-                                     .message = "graphics stages must write Position and color attachment 0"});
-    std::map<unsigned, VertexAttributeDesc> attributes;
-    for (auto &a : layout.attributes()) {
-        if (!attributes.emplace(a.location, a).second)
-            return std::unexpected(
-                Error{.code = ErrorCode::invalid_binding, .message = "vertex layout contains a duplicate location"});
-    }
-    for (auto &n : vertex.nodes)
-        if (n.kind == ir::NodeKind::stage_input) {
-            auto a = attributes.find(n.index);
-            if (a == attributes.end() || a->second.type != n.type)
-                return std::unexpected(Error{.code = ErrorCode::type_mismatch,
-                                             .message = "vertex attribute location/type mismatch",
-                                             .location = n.location});
-            const auto host_size = n.type.storage_scalar_count() * (n.type.is_bool() ? 1u : 4u);
-            if (a->second.offset > layout.stride() || host_size > layout.stride() - a->second.offset)
-                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "vertex attribute exceeds the declared stride",
-                                             .location = n.location});
-        }
-    for (auto &n : fragment.nodes)
-        if (n.kind == ir::NodeKind::stage_input) {
-            auto v = varyings.find(n.index);
-            if (v == varyings.end() || v->second != n.type)
-                return std::unexpected(
-                    Error{.code = ErrorCode::type_mismatch,
-                          .message = "fragment varying is not produced with the same type by the vertex stage",
-                          .location = n.location});
-        }
-    return {};
-}
-
 std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Function &vertex, const ir::Function &fragment,
                                                                const VertexLayout &layout) {
-    if (auto valid = validate_graphics_pipeline(vertex, fragment, layout); !valid)
+    if (auto valid = graphics::detail::validate_graphics_pipeline(vertex, fragment, layout); !valid)
         return std::unexpected(valid.error());
     if (ir::has_aggregate_values(vertex) || ir::has_aggregate_values(fragment)) {
         const auto lowered_vertex = ir::lower_aggregates(std::make_shared<const ir::Function>(vertex));
@@ -421,5 +371,4 @@ std::expected<std::string, Error> generate_graphics_msl(const ir::Function &vert
     return std::move(artifact->source);
 }
 
-} // namespace detail
-} // namespace runes::graphics
+} // namespace runes::codegen

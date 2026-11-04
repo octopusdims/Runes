@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include <runes/ir/aggregate.hpp>
 #include "backend_device.hpp"
 #include <runes/codegen/msl.hpp>
@@ -346,7 +347,7 @@ void specialize_recorded_calls(Device &device) {
     Kernel1D from_table = [tags, select](BufferWrite<std::uint32_t> out) {
         out.write(dispatch_id().x, select(tags->read(dispatch_id().x) != 0u));
     };
-    ir::CompilationDiagnostics table_report;
+    CompilationDiagnostics table_report;
     auto table_pipeline = require(device.compile(from_table, {.diagnostics = &table_report}));
     check(table_report.preparation.expanded.private_allocations == 0,
           "immutable argument facts arrived only after unreachable call expansion");
@@ -358,7 +359,7 @@ void specialize_recorded_calls(Device &device) {
     require(require(device.submit(std::move(table_commands))).wait());
     check(require(table_output.download()) == std::vector<std::uint32_t>{19u, 19u},
           "immutable argument propagation changed dynamic index results");
-    ir::CompilationDiagnostics generic_report;
+    CompilationDiagnostics generic_report;
     (void)require(device.compile(from_table, {.optimize_ir = false, .diagnostics = &generic_report}));
     check(generic_report.preparation.expanded.private_allocations == 1,
           "disabled optimization did not retain generic recorded calls");
@@ -374,7 +375,7 @@ void specialize_recorded_calls(Device &device) {
             dispatch_case(5u, [] { return UInt{15u}; }), dispatch_case(8u, [&] { return expensive(); }));
         out.write(index, result + sum.load() - 120u);
     };
-    ir::CompilationDiagnostics finite_report, finite_generic_report;
+    CompilationDiagnostics finite_report, finite_generic_report;
     const auto finite_pipeline = require(device.compile(finite_dispatch, {.diagnostics = &finite_report}));
     const auto finite_generic =
         require(device.compile(finite_dispatch, {.optimize_ir = false, .diagnostics = &finite_generic_report}));
@@ -400,7 +401,7 @@ void specialize_recorded_calls(Device &device) {
         const auto record = records->read(index);
         out.write(index, select((extract<3>(record) & 1u) == 0u));
     };
-    ir::CompilationDiagnostics masked_report, masked_generic_report;
+    CompilationDiagnostics masked_report, masked_generic_report;
     const auto masked_pipeline = require(device.compile(masked, {.diagnostics = &masked_report}));
     const auto masked_generic =
         require(device.compile(masked, {.optimize_ir = false, .diagnostics = &masked_generic_report}));
@@ -435,7 +436,7 @@ void specialize_recorded_calls(Device &device) {
                       tag, [] { return UInt{99u}; }, dispatch_case(7u, [] { return UInt{12u}; }),
                       dispatch_case(0u, [] { return UInt{15u}; }), dispatch_case(8u, [&] { return expensive(); })));
     };
-    ir::CompilationDiagnostics computed_report;
+    CompilationDiagnostics computed_report;
     const auto computed_pipeline = require(device.compile(computed_dispatch, {.diagnostics = &computed_report}));
     check(computed_report.preparation.expanded.private_allocations == 0,
           "computed integer alternatives did not prune an absent call candidate");
@@ -476,7 +477,7 @@ void specialize_recorded_calls(Device &device) {
             const auto b = right->read(dispatch_id().y);
             if_(a + b == 5000u, [&] { out.write(0u, expensive()); });
         };
-        ir::CompilationDiagnostics budget_report;
+        CompilationDiagnostics budget_report;
         (void)require(device.compile(pair_budget, {.diagnostics = &budget_report}));
         check(budget_report.preparation.expanded.private_allocations == (count == 17u ? 1u : 0u),
               "pre-expansion integer propagation did not respect its operand-pair budget");
@@ -489,7 +490,7 @@ void specialize_recorded_calls(Device &device) {
         Kernel1D tail = [bounded, expensive](BufferWrite<std::uint32_t> out) {
             if_(bounded->read(dispatch_id().x) == 64u, [&] { out.write(0u, expensive()); });
         };
-        ir::CompilationDiagnostics tail_report;
+        CompilationDiagnostics tail_report;
         (void)require(device.compile(tail, {.diagnostics = &tail_report}));
         check(tail_report.preparation.expanded.private_allocations == (count == 65u ? 1u : 0u),
               "integer-domain cap discarded a reachable tail candidate");
@@ -500,7 +501,7 @@ void specialize_recorded_calls(Device &device) {
         const auto tag = cast<std::uint32_t>(floats->read(dispatch_id().x));
         if_(tag == 4u, [&] { out.write(0u, expensive()); });
     };
-    ir::CompilationDiagnostics float_conversion_report;
+    CompilationDiagnostics float_conversion_report;
     (void)require(device.compile(float_conversion, {.diagnostics = &float_conversion_report}));
     check(float_conversion_report.preparation.expanded.private_allocations == 1,
           "integer-only pre-expansion propagation inferred a floating conversion");
@@ -732,7 +733,7 @@ void lazy_compilation(Device &device) {
               kernel.captures().size() == 1,
           "recording expanded calls or lost transitive captures");
     auto output = device.create_buffer<unsigned>(1);
-    ir::CompilationDiagnostics report;
+    CompilationDiagnostics report;
     const auto pipeline = require(device.compile(kernel, {.diagnostics = &report}));
     check(kernel.preparation_diagnostics().expanded.nodes == 0 && report.preparation.expanded.nodes > 0,
           "compilation requested the separate generic inspection expansion");

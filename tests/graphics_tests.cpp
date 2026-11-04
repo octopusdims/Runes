@@ -110,8 +110,12 @@ auto control_flow_color() {
 
 int main(int argc, char **argv) {
     auto make_device = [&]() -> std::expected<graphics::Device, Error> {
-        if (argc == 1) return graphics::create_device();
-        auto compute = tests::create_device(argv[1]);
+#if defined(RUNES_TEST_METAL)
+        constexpr auto default_backend = "--metal";
+#else
+        constexpr auto default_backend = "--vulkan";
+#endif
+        auto compute = tests::create_device(argc > 1 ? argv[1] : default_backend);
         if (!compute) return std::unexpected(compute.error());
         return graphics::create_device(*compute);
     };

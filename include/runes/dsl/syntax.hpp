@@ -2,16 +2,16 @@
 
 #include <runes/dsl/detail/resource_parameter.hpp>
 #include <runes/dsl/buffer.hpp>
-#include <runes/compute/builtin.hpp>
+#include <runes/dsl/builtin.hpp>
 #include <runes/dsl/value.hpp>
-#include <runes/compute/kernel.hpp>
+#include <runes/dsl/kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
 #include <runes/dsl/dispatch.hpp>
 #include <runes/math.hpp>
 #include <runes/dsl/operators.hpp>
 #include <runes/dsl/texture.hpp>
-#include <runes/compute/shared.hpp>
+#include <runes/dsl/shared.hpp>
 #include <runes/dsl/stmt.hpp>
 #include <runes/dsl/struct.hpp>
 #include <runes/dsl/var.hpp>

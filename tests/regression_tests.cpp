@@ -1,8 +1,9 @@
+#include <runes/codegen/msl_graphics.hpp>
 #include <runes/codegen/msl.hpp>
 #include "backend_device.hpp"
 
 #ifdef RUNES_TEST_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 #ifdef RUNES_TEST_GRAPHICS
 #include <runes/graphics.hpp>
@@ -357,8 +358,8 @@ void graphics_matrix_columns() {
         [](FragmentInput<EmptyIO>, FragmentOutput<Colors> out) {
             out.color(float4{1.0f, 0.0f, 0.0f, 1.0f});
         });
-    const auto source = require(runes::graphics::detail::generate_graphics_msl(
-        vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    const auto source = require(runes::codegen::generate_graphics_msl(vertex.ir_function(), fragment.ir_function(),
+                                                                      VertexLayout{sizeof(float4)}));
     check(source.find("[1]") != std::string::npos,
           "graphics MSL indexes matrix columns instead of using vector swizzles");
 }

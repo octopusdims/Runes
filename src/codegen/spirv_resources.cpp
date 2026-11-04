@@ -1,5 +1,5 @@
 #include "spirv_generator.hpp"
-#include "../ir/uniformity.hpp"
+#include "ir/uniformity.hpp"
 #include <algorithm>
 #include <bit>
 #include <iomanip>

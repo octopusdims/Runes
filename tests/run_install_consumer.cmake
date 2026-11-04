@@ -92,6 +92,7 @@ function(runes_test_consumer name source)
 endfunction()
 
 runes_test_consumer(standard "${RUNES_SOURCE_DIR}/tests/consumer")
+runes_test_consumer(codegen "${RUNES_SOURCE_DIR}/tests/consumer/codegen")
 runes_test_consumer(isolation "${RUNES_SOURCE_DIR}/tests/consumer/isolation")
 if(RUNES_TEST_WINDOW)
     runes_test_consumer(window "${RUNES_SOURCE_DIR}/tests/consumer/window")

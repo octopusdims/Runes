@@ -1,7 +1,7 @@
 #include "backend_device.hpp"
 #include <runes/runtime/rhi/completion_source.hpp>
 #ifdef RUNES_TEST_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 
 #include <atomic>

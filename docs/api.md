@@ -10,26 +10,29 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 
 | Include | Exposes | Link target for implementation |
 | --- | --- | --- |
-| `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::Core` |
-| `runes/struct.hpp` | `RUNES_STRUCT`, pure data descriptions and canonical layouts; [structure contracts](structs.md) | Header-only for descriptions; `Runes::Core` for DSL recording |
+| `runes/core.hpp` | Host types, layouts, math and errors | `Runes::Core` |
+| `runes/ir.hpp` | Structured IR, validation and hashing | `Runes::IR` |
+| `runes/codegen/msl_graphics.hpp` | Offline graphics MSL | `Runes::CodegenMSLGraphics` |
+| `runes/dsl.hpp`, `runes/dsl/syntax.hpp` | Recording DSL without `$` macros | `Runes::DSL` |
+| `runes/struct.hpp` | `RUNES_STRUCT`, pure data descriptions and canonical layouts; [structure contracts](structs.md) | Header-only for descriptions; `Runes::DSL` for DSL recording |
 | `runes/math/host.hpp` | Immediate vector/matrix math without recording or runtime dependencies; [contracts](dsl.md#standalone-host-math) | Header-only |
-| `runes/math.hpp` | Host math and mathematical DSL helpers | `Runes::Core` for recording |
+| `runes/math.hpp` | Host math and mathematical DSL helpers | `Runes::DSL` for recording |
 | `runes/algorithms/host.hpp` | Multi-input/output `algorithms::host_map` over spans | Header-only |
 | `runes/algorithms.hpp` | Explicit prepared map/gather/reductions, AoS/SoA views; [contracts](algorithms.md) | Optional `Runes::Algorithms` plus the execution backend |
 | `runes/autodiff.hpp` | `ad::jvp`, `ad::vjp`, `ad::grad`, retained derivative Callables and transform reports; [contracts](autodiff.md) | Optional `Runes::Autodiff` |
 | `runes/interop/common.hpp`, `runes/interop/metal.hpp`, `runes/interop/vulkan.hpp` | Exact-device buffer/signal leases, native compute recording and acquire; [contracts](native-interop.md) | Optional `Runes::NativeInterop`, `Runes::MetalInterop`, `Runes::VulkanInterop` |
-| `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::Core` for recording; `Runes::Runtime` plus the execution backend for pipelines |
-| `runes/runtime/buffer.hpp`, `runes/runtime/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; `runes/dsl/buffer.hpp` and `runes/dsl/texture.hpp` only use `Runes::Core` |
+| `runes/compute.hpp` | Compute kernels, pipelines, builtins and workgroup memory | `Runes::DSL` for recording; `Runes::Runtime` plus the execution backend for pipelines |
+| `runes/runtime/buffer.hpp`, `runes/runtime/texture.hpp` | Buffer/uniform and texture/sampler handles with DSL access | `Runes::Runtime` plus the backend used; `runes/dsl/buffer.hpp` and `runes/dsl/texture.hpp` only use `Runes::DSL` |
 | `runes/runtime/swapchain.hpp` | Native surfaces and swapchains | `Runes::Runtime` plus the backend used |
 | `runes/gui/window.hpp` | Portable windows, input and native surfaces; [contracts](runtime.md#portable-windows) | `Runes::GUI` |
 | `runes/runtime.hpp` | Devices, resources, commands, streams, events, readback, completion, surfaces and swapchains | `Runes::Runtime` plus the backend used |
-| `runes/cpu.hpp` | `cpu::create_device(CpuOptions = {})`; [LLVM CPU backend](backends.md#llvm-cpu-backend) | `Runes::CPU` |
-| `runes/interpreter.hpp` | Runtime and Interpreter device factory | `Runes::Interpreter` |
-| `runes/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
-| `runes/vulkan.hpp` | `vulkan::create_device(DeviceOptions = {})`; GPU index and validation options | `Runes::Vulkan` |
+| `runes/backends/cpu.hpp` | `cpu::create_device(CpuOptions = {})`; [LLVM CPU backend](backends.md#llvm-cpu-backend) | `Runes::CPU` |
+| `runes/backends/interpreter.hpp` | Runtime and Interpreter device factory | `Runes::Interpreter` |
+| `runes/backends/metal.hpp` | Runtime and Metal device factory | `Runes::Metal` |
+| `runes/backends/vulkan.hpp` | `vulkan::create_device(DeviceOptions = {})`; GPU index and validation options | `Runes::Vulkan` |
 | `runes/codegen/spirv.hpp` | `compile_spirv`, `SpirvArtifact`, descriptor/host layout and specialization reflection | `Runes::CodegenSPIRV` |
 | `runes/codegen.hpp`, `runes/codegen/msl.hpp` | Compute MSL generation and reflection | `Runes::CodegenMSL` |
-| `runes/graphics.hpp` | Raster contracts, shaders, pipelines, encoders and device extensions | `Runes::GraphicsCore`; `Runes::Graphics` also supplies default-device selection |
+| `runes/graphics.hpp` | Raster contracts, shaders, pipelines, encoders and device extensions | `Runes::Graphics` plus an explicitly chosen backend |
 | `runes/raytracing.hpp` | Static triangle meshes, instances and ray-query resource handles | `Runes::RayTracing` plus the native backend; [contracts](runtime.md#native-ray-tracing) |
 | `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
 | `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
@@ -49,7 +52,7 @@ headers can be included independently; standard umbrellas do not include the sug
 | --- | --- | --- |
 | `runes/math/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
 | `runes/error.hpp` | `ErrorCode`, `SourceLocation`, `Error::describe` | [Errors](runtime.md#errors-and-diagnostics) |
-| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.1.1 |
+| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.2.0 |
 
 ## DSL
 
@@ -59,7 +62,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 
 | Header | Symbols | Contract |
 | --- | --- | --- |
-| `runes/compute/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
+| `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment and expression reads, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, constrained compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
@@ -68,8 +71,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
 | `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
-| `runes/compute/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
-| `runes/dsl/local.hpp`, `runes/compute/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
+| `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
+| `runes/dsl/local.hpp`, `runes/dsl/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
 | `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
 
@@ -145,7 +148,7 @@ Avoid using them for ordinary application resource access.
 | `runes/runtime/rhi/command.hpp`, `stream_interface.hpp` | `CommandList`, resource usage/dependencies, validation, `StreamImpl`, `ExtensionCommand`, `NativeCommandContext` | [Commands and extensions](backends.md#commands-and-extensions) |
 | `runes/runtime/rhi/completion.hpp` | `Completion`, `ReadbackState` | [Completion and threading](backends.md#completion-and-threading) |
 | `runes/runtime/rhi/swapchain_interface.hpp` | `SwapchainImpl` | [Presentation contracts](backends.md#commands-and-extensions) |
-| `runes/graphics/detail/device_interface.hpp` | `GraphicsDeviceImpl`, draw/pipeline states, `GraphicsMslArtifact`, `compile_graphics_msl`, `generate_graphics_msl` | [Graphics implementation boundary](graphics.md#limits) |
+| `runes/graphics/device_interface.hpp` | `GraphicsDeviceImpl`, draw/pipeline states, `GraphicsMslArtifact`, `compile_graphics_msl`, `generate_graphics_msl` | [Graphics implementation boundary](graphics.md#limits) |
 
 Native Objective-C++ implementation headers remain under `src/backends/metal`
 and are not installed.

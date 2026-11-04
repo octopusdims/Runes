@@ -1,6 +1,6 @@
 #include <iostream>
 #include <runes/compute.hpp>
-#include <runes/cpu.hpp>
+#include <runes/backends/cpu.hpp>
 
 int main() {
     using namespace runes;

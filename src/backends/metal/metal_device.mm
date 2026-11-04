@@ -1,6 +1,6 @@
 #include "metal_device.hpp"
 #include "metal_stream.hpp"
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/runtime/detail/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
@@ -8,7 +8,7 @@
 #endif
 
 #ifdef RUNES_BACKEND_GRAPHICS
-#include <runes/graphics/detail/device_interface.hpp>
+#include <runes/graphics/device_interface.hpp>
 namespace runes::graphics {
 std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
 create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);

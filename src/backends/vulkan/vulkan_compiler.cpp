@@ -1,3 +1,4 @@
+#include <runes/runtime/diagnostics.hpp>
 #include "vulkan_common.hpp"
 #include <algorithm>
 #include <chrono>
@@ -191,7 +192,7 @@ VulkanPipeline::~VulkanPipeline() {
     for (auto &[key, p] : variants) shader->native->vk.vkDestroyPipeline(shader->native->device, p, nullptr);
     if (layout) shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
 }
-VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics) {
+VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnostics *diagnostics) {
     std::scoped_lock lock{mutex};
     std::array<std::uint32_t, 3> key{group.x, group.y, group.z};
     if (auto it = variants.find(key); it != variants.end()) {

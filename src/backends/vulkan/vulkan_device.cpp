@@ -7,7 +7,7 @@
 #include <numeric>
 
 #ifdef RUNES_BACKEND_GRAPHICS
-#include <runes/graphics/detail/device_interface.hpp>
+#include <runes/graphics/device_interface.hpp>
 namespace runes::graphics {
 std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
 create_vulkan_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);

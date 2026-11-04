@@ -17,56 +17,48 @@ component list, including optional extensions, is in [the build manual](build.md
 
 | Layer | Responsibility | Source locations |
 | --- | --- | --- |
-| Core / DSL | Types, function recording, common inlining, structured IR, diagnostics, validation, hash | `include/runes/dsl`, `include/runes/ir.hpp`, `include/runes/ir/recorded_function.hpp`, `src/dsl/builder.cpp`, `src/ir` |
-| Runtime | Device identity, resource ownership, command validation, dependencies, streams, completion, presentation | `include/runes/runtime`, `src/runtime` |
-| GUI | Native windows, events, bounded frame handoff, scaling and native software painting | `include/runes/gui`, `src/gui` |
-| CodegenMSL | Shared MSL expressions, compute lowering and physical binding reflection | `include/runes/codegen`, `src/codegen/msl.cpp`, `src/codegen/msl_expression.*` |
-| CodegenSPIRV | Native compute/vertex/fragment SPIR-V, validation and reflection | `src/codegen/spirv.cpp`, `src/codegen/spirv_*.cpp` |
-| Interpreter | Host storage and deterministic compute execution | `src/backends/interpreter`, `src/execution` |
-| CPU | Device, storage, compilation, pipeline dispatch, ordered command queues and Runtime presentation handoff | `src/backends/cpu` |
-| Metal | Native allocation, compile, encoding, queue/synchronization, swapchains | `src/backends/metal` |
-| Vulkan | Native allocation, specialization, Synchronization2, timelines and swapchains | `src/backends/vulkan` |
-| GraphicsCore | Raster contracts, stage code generation, draw recording and extension discovery | `include/runes/graphics`, `src/graphics/raster.cpp`, `src/graphics/raster_msl.cpp` |
-| Graphics | Default native device selection and compatibility facade | `src/graphics/device.cpp` |
+| Core | Host types, layouts, math, error formatting and version | `include/runes/core.hpp`, `src/core` |
+| IR | Representation, validation, recorded graph expansion and optimization | `include/runes/ir.hpp`, `include/runes/ir`, `src/ir` |
+| DSL | C++ recording, builder and Tile lowering | `include/runes/dsl`, `src/dsl` |
+| Runtime | Resources, compilation, diagnostics, commands, streams and completion | `include/runes/runtime`, `src/runtime` |
+| CodegenMSL / CodegenSPIRV | Offline generation, validation and reflection | `include/runes/codegen`, `src/codegen` |
+| Graphics | Portable raster recording, validation and extension interfaces | `include/runes/graphics`, `src/graphics` |
+| CodegenMSLGraphics | Graphics MSL generation and binding reflection | `src/codegen/msl_graphics.cpp` |
+| Interpreter / CPU / Metal / Vulkan | Backend resources, compilation and execution | `src/backends/<backend>` |
+| RayTracing / Interop / GUI / Autodiff | Optional extension contracts and implementations | Corresponding source modules |
 
-Core has no dependency on Runtime, Metal or Graphics. Runtime depends on Core
-and Threads and expresses backend interfaces without native graphics types.
-Metal depends on Runtime and MSL lowering, independently of Interpreter.
-Vulkan depends on Runtime and SPIR-V lowering, independently of Interpreter.
-GraphicsCore depends on Runtime and MSL lowering, with no native backend dependency.
-When graphics is enabled, each native backend implements its raster extension in
-its own source directory and links GraphicsCore. Graphics adds default-device
-selection and links the enabled native backends. Existing Graphics consumers keep
-the same API; custom backends and offline tools can link GraphicsCore directly.
-Presentation is implemented under Runtime/backend contracts and can operate
-with Graphics disabled.
+Each main source module owns its CMake targets and dependencies. Files within IR,
+Codegen and each backend are flat; prefixes identify specialized implementations.
+Runtime RHI is a distinct interface boundary. Public template implementation
+headers retain `detail` directories where needed. Private cross-module headers
+use the build-only source include root and are never installed.
 
 ```mermaid
 graph TD
-    Graphics --> GraphicsCore
-    Graphics --> Metal
-    Graphics --> Vulkan
-    Metal --> GraphicsCore
-    Vulkan --> GraphicsCore
-    GraphicsCore --> Runtime
-    GraphicsCore --> CodegenMSL
+    IR --> Core
+    DSL --> IR
+    Runtime --> DSL
+    Runtime --> Threads
+    CodegenMSL --> IR
+    CodegenSPIRV --> IR
+    CodegenSPIRV --> SPIRVTools[SPIRV-Tools]
+    Graphics --> Runtime
+    CodegenMSLGraphics --> Graphics
+    CodegenMSLGraphics --> CodegenMSL
+    Interpreter --> Runtime
+    CPU --> Runtime
     Metal --> Runtime
     Metal --> CodegenMSL
+    Metal --> CodegenMSLGraphics
     Vulkan --> Runtime
     Vulkan --> CodegenSPIRV
-    CPU --> Runtime
-    CPU --> LLVM
-    GUI --> Runtime
-    GUI --> GLFW
-    Interpreter --> Runtime
-    Runtime --> Core
-    CodegenMSL --> Core
-    CodegenSPIRV --> Core
+    Vulkan --> Graphics
 ```
 
-The native-backend edges to GraphicsCore exist only with graphics enabled.
-Named device extensions expose optional capabilities through the runtime interfaces.
-Runes uses explicit CMake linking and a shared structured IR.
+Graphics and RayTracing extensions are attached to enabled backend targets.
+Graphics has no native backend or generator dependency; callers supply an existing
+compute device to `graphics::create_device(compute_device)`. Context keeps explicit
+backend registration. Presentation also works with Graphics disabled.
 
 ### Private implementation boundaries
 
@@ -75,7 +67,7 @@ source directories and CMake components. These declarations are not installed
 under `include/runes` and do not introduce additional components.
 
 - `src/ir/type.cpp` implements type formatting and sizes; `ir.cpp` implements
-  diagnostics, dumps and structural hashing. `aggregate.cpp` lowers
+  dumps and structural hashing. Core owns error formatting. `aggregate.cpp` lowers
   registered structures and tuples before call expansion. `validation.cpp` keeps
   the validation entry point and recorded-IR
   wrappers; `validation_resources.cpp`, `validation_types.cpp`,
@@ -92,8 +84,8 @@ under `include/runes` and do not introduce additional components.
   returns segment, persistent-storage and continuation metadata through the
   private `lowering.hpp` interface.
 - `src/graphics/raster.cpp` owns encoder recording, resource validation and usage
-  tracking. `raster_msl.cpp` owns stage validation and MSL generation, retaining
-  the existing internal graphics function signatures.
+  tracking. `validation.cpp` validates stage contracts; `src/codegen/msl_graphics.cpp`
+  owns offline graphics MSL generation.
 
 ### Interpreter implementation
 
@@ -102,10 +94,10 @@ are organized by responsibility, with no additional installed API:
 
 | Source | Responsibility |
 | --- | --- |
-| `src/execution/value.*` | Typed evaluation values, numeric operations and source-located errors |
-| `src/execution/evaluation.*`, `memory.hpp` | Expression traversal, storage access, sampling and bounds checks |
-| `src/execution/control_flow.*` | Statement effects, branches, loops and exits |
-| `src/execution/dispatch.*`, `program.hpp` | Deterministic group/lane traversal and immutable statement ranges |
+| `src/backends/interpreter/value.*` | Typed evaluation values, numeric operations and source-located errors |
+| `src/backends/interpreter/evaluation.*`, `memory.hpp` | Expression traversal, storage access, sampling and bounds checks |
+| `src/backends/interpreter/control_flow.*` | Statement effects, branches, loops and exits |
+| `src/backends/interpreter/dispatch.*`, `program.hpp` | Deterministic group/lane traversal and immutable statement ranges |
 | `src/backends/interpreter/context.hpp`, `workspace.hpp`, `bindings.hpp` | Per-dispatch storage, per-lane state and borrowed CPU binding views |
 | `src/backends/interpreter/resource.*` | CPU allocations, concrete resource checks and binding-view construction |
 | `src/backends/interpreter/command.*` | Runtime command translation and transfers |
@@ -231,7 +223,7 @@ requiring an SSA rewrite. Constraints on a table row can refine other columns
 read at the same index; different indices do not share those constraints.
 
 Runtime provides normalized semantic words for explicit `ImmutableBuffer`
-captures. Core receives plain typed facts and never reads device memory.
+captures. IR receives plain typed facts and never reads device memory.
 Ordinary buffers and uniforms remain dynamic. A captured mutable buffer's CPU
 snapshot validation and fallback remain separate from immutable facts.
 
@@ -290,7 +282,7 @@ buffer/texture/sampler slot numbers or native resource handles.
 The recorded body can contain call/return anchors that are not executable entry
 IR. Do not pass `recorded_ir().body` directly to a backend or code generator.
 Use an entry's `ir_function()`/`ir_ptr()`, or call `ir::finalize_entry` on a
-recorded entry and retain both parts of `PreparedEntry`. Core holds capture
+recorded entry and retain both parts of `PreparedEntry`. IR holds capture
 ownership through an opaque forward-declared resource state; allocation,
 device validation and binding remain Runtime responsibilities.
 
@@ -480,7 +472,7 @@ or use write/read-write access in the same entry. Constant LOD zero is checked
 before native compilation; device support for argument buffers is checked by
 the Metal compiler.
 
-Graphics lowering in `src/graphics/raster_msl.cpp` emits one source with vertex and
+Graphics lowering in `src/codegen/msl_graphics.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its
 internal `GraphicsMslArtifact` contains both layouts. Vertex geometry and
 metadata reserve slots; the generator validates resource counts and stage

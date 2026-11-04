@@ -7,4 +7,3 @@ namespace runes::interpreter {
 [[nodiscard]] Device create_device();
 
 } // namespace runes::interpreter
-

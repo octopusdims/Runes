@@ -1,5 +1,7 @@
 #pragma once
 
+#include <runes/runtime/diagnostics.hpp>
+
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -16,7 +18,7 @@
 #ifdef Bool
 #undef Bool
 #endif
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/codegen/spirv.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
@@ -134,7 +136,7 @@ struct VulkanPipeline final : detail::PipelineImpl {
     std::mutex mutex;
     std::uint32_t matrix_subgroup_size{};
     ~VulkanPipeline() override;
-    VkPipeline specialize(ThreadgroupSize group, ir::CompilationDiagnostics *diagnostics = nullptr);
+    VkPipeline specialize(ThreadgroupSize group, CompilationDiagnostics *diagnostics = nullptr);
 };
 
 struct RasterOptions {

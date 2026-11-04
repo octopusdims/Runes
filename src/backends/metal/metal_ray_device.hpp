@@ -1,7 +1,7 @@
 #pragma once
 
 #include "metal_device.hpp"
-#include <runes/raytracing/detail/device_interface.hpp>
+#include <runes/raytracing/device_interface.hpp>
 
 namespace runes::metal {
 

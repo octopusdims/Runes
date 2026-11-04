@@ -3,6 +3,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <runes/graphics.hpp>
+#include <runes/backends/metal.hpp>
 
 #include <algorithm>
 #include <array>
@@ -47,7 +48,9 @@ std::expected<std::vector<float4>, Error> render_triangle(std::uint32_t size) {
         [](FragmentInput<FIn> input, FragmentOutput<FOut> output) {
             output.color(input.get<0u>());
         });
-    auto maybe_device = graphics::create_device();
+    auto compute = metal::create_device();
+    if (!compute) return std::unexpected(compute.error());
+    auto maybe_device = graphics::create_device(*compute);
     if (!maybe_device) { return std::unexpected(maybe_device.error()); }
     auto graphics_device = std::move(*maybe_device);
     VertexLayout layout{sizeof(Vertex)};

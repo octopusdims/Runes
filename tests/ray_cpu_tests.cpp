@@ -1,5 +1,5 @@
 #include "cpu_test_device.hpp"
-#include <runes/cpu.hpp>
+#include <runes/backends/cpu.hpp>
 #include "ray_test_cases.hpp"
 #include "../src/backends/cpu/raytracing.hpp"
 #include "../src/backends/cpu/embree.hpp"

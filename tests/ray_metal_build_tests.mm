@@ -1,4 +1,4 @@
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #include <runes/raytracing.hpp>
 #include "../src/backends/metal/metal_ray_device.hpp"
 #include "../src/backends/metal/metal_ray_limits.hpp"

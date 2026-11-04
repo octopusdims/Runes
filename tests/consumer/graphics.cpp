@@ -1,3 +1,8 @@
+#if defined(RUNES_CONSUMER_METAL)
+#include <runes/backends/metal.hpp>
+#elif defined(RUNES_CONSUMER_VULKAN)
+#include <runes/backends/vulkan.hpp>
+#endif
 #include <runes/graphics.hpp>
 
 #include <cstddef>
@@ -24,10 +29,20 @@ int main() {
         [](FragmentInput<EmptyIO>, FragmentOutput<FOut> output) {
             output.color(float4{0.2f, 0.4f, 0.8f, 1.0f});
         });
-    auto device = graphics::create_device();
+#if defined(RUNES_CONSUMER_METAL)
+    auto compute = metal::create_device();
+#elif defined(RUNES_CONSUMER_VULKAN)
+    auto compute = vulkan::create_device();
+#else
+    return 77;
+#endif
+#if defined(RUNES_CONSUMER_METAL) || defined(RUNES_CONSUMER_VULKAN)
+    if (!compute) return 77;
+    auto device = graphics::create_device(*compute);
     if (!device) { return 77; }
     VertexLayout layout{sizeof(Vertex)};
     layout.attribute<float2>(0u, offsetof(Vertex, position));
     auto pipeline = device->compile<Vertex>(vertex, fragment, layout);
     return pipeline ? 0 : 1;
+#endif
 }

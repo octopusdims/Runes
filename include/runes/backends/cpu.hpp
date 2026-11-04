@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/cpu/options.hpp>
+#include <runes/backends/cpu_options.hpp>
 #include <runes/runtime.hpp>
 
 namespace runes::cpu {

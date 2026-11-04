@@ -1,7 +1,7 @@
 #pragma once
 
 #include "vulkan_common.hpp"
-#include <runes/raytracing/detail/device_interface.hpp>
+#include <runes/raytracing/device_interface.hpp>
 namespace runes::vulkan::rt {
 
 using AS = detail::AccelerationStructureState;

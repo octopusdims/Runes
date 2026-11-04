@@ -13,7 +13,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SHA256.h>
-#include <runes/cpu/options.hpp>
+#include <runes/backends/cpu_options.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX

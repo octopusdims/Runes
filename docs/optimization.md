@@ -94,7 +94,7 @@ unused effects.
 
 Runtime supplies `ImmutableBufferFacts` only for resources whose storage cannot
 be changed. The representation contains semantic 32-bit lanes with no vector ABI
-padding, and Core does not read device resources itself.
+padding, and IR does not read device resources itself.
 
 Analysis propagates constants, finite floating ranges, and bounded integer
 alternatives through vector construction/extraction and immutable snapshots.

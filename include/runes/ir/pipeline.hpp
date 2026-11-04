@@ -52,39 +52,9 @@ struct PreparationDiagnostics {
     std::vector<OptimizationPassDiagnostics> optimization_passes;
     std::vector<ExpansionContribution> expansion_sources;
 };
-// Backend-local storage decisions, separate from logical IR private arrays.
-struct LocalStorageDiagnostics {
-    bool supported{}, enabled{}, control_flow_fallback{};
-    std::size_t eligible{}, lowered{}, retained{}, mutable_locals{}, function_variables{};
-};
-struct CompilationDiagnostics {
-    PreparationDiagnostics preparation;
-    // Inclusive compile_impl wall time: backend codegen, driver compilation,
-    // pipeline specialization and cache lookup. It is not shader-only timing.
-    double backend_lowering_ms{};
-    // Per-request Vulkan compute stages; null means not reported/executed.
-    // Codegen includes IR validation, assembly, SPIR-V validation and text.
-    std::optional<double> spirv_codegen_and_validation_ms;
-    // Inclusive synchronous vkCreateComputePipelines wall time, not a
-    // driver-internal compiler-only metric. No timer is reused on cache hits.
-    std::optional<double> native_pipeline_creation_ms;
-    // Runes's in-process threadgroup variant lookup; not a driver cache hit.
-    std::optional<bool> specialization_cache_hit;
-    // CPU LLVM stages. Lowering and optimization are absent when a verified
-    // native object is reused; lookup includes the semantic key and checksums.
-    std::optional<double> llvm_lowering_ms, llvm_optimization_ms, native_codegen_and_link_ms;
-    std::optional<double> cpu_object_cache_lookup_ms;
-    std::optional<bool> cpu_object_cache_hit;
-    // Selected packet width and effective width after scalar fallback.
-    std::optional<unsigned> cpu_selected_vector_width, cpu_effective_vector_width;
-    bool backend_cache_hit{};
-    // True for backends that report an in-process pipeline cache lookup.
-    bool backend_cache_lookup{};
-    LocalStorageDiagnostics local_storage;
-};
 // Runtime supplies these facts only for storage that cannot be mutated. Words
 // contain count rows of type.scalar_count() semantic lanes, without ABI padding.
-// Core never reads a device allocation or depends on a Runtime resource type.
+// IR never reads a device allocation or depends on a Runtime resource type.
 struct ImmutableBufferFacts {
     std::uint32_t parameter_index{};
     Type type{};

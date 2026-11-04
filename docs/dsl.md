@@ -2,7 +2,7 @@
 
 [Manual index](README.md) · [API index](api.md#dsl)
 
-Include `runes/dsl.hpp` or `runes/dsl/syntax.hpp` and link `Runes::Core` for
+Include `runes/dsl.hpp` or `runes/dsl/syntax.hpp` and link `Runes::DSL` for
 recording. Backend entry headers also expose the DSL needed to construct and
 execute kernels.
 

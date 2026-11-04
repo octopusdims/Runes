@@ -14,8 +14,7 @@ either native backend. See [Vulkan raster and layouts](backends.md#vulkan-submis
 `expected<graphics::Device, Error>` and shares that exact compute device.
 `graphics_device.compute_device()` returns a handle to it. This overload discovers
 the compute device's raster extension and also supports custom backends. It can
-be linked through GraphicsCore and the chosen backend directly. The no-argument
-factory in Graphics creates Metal on Apple or Vulkan on Windows/Linux when enabled.
+be linked through Graphics and the chosen backend directly.
 Devices without a raster extension return an error.
 
 Allocate geometry, render targets and shader resources through the same device:
@@ -222,11 +221,8 @@ sampled texture parameter cannot also use direct read/write access; sampled
 textures must have read-only access. Compute threadgroup memory/barriers and
 compute dispatch builtins are not raster-stage operations.
 
-Offline graphics emission is currently an implementation interface:
-`graphics::detail::compile_graphics_msl` returns source plus independent vertex
-and fragment binding layouts. It requires `Runes::GraphicsCore` (also linked by
-`Runes::Graphics`), but not a running
-Metal device. Its declaration is in
-`include/runes/graphics/detail/device_interface.hpp`; it carries the same
-internal compatibility boundary as other `detail` APIs. Public consumers
-normally obtain MSL through a compiled pipeline.
+Offline graphics emission is available through `runes/codegen/msl_graphics.hpp`.
+`codegen::compile_graphics_msl` returns source plus independent vertex and fragment
+binding layouts. Link `Runes::CodegenMSLGraphics`; a Metal device is not required.
+Portable validation remains in Graphics, and native MSL binding state belongs to
+the Metal render pipeline.

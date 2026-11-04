@@ -1,10 +1,10 @@
 #include "compiler.hpp"
 #include "lowering.hpp"
-#include "../../ir/uniformity.hpp"
-#include "../../ir/semantic_encoding.hpp"
+#include "ir/uniformity.hpp"
+#include "ir/semantic_encoding.hpp"
 #include <runes/ir/collective.hpp>
 #include "object_cache.hpp"
-#include <runes/cpu/options.hpp>
+#include <runes/backends/cpu_options.hpp>
 
 #include <llvm/Config/llvm-config.h>
 #include <llvm/ExecutionEngine/Orc/CompileUtils.h>

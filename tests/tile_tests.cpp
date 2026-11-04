@@ -1,6 +1,6 @@
 #include "backend_device.hpp"
-#include <runes/compute/recorded_kernel.hpp>
-#include <runes/ir/tile.hpp>
+#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/dsl/tile.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>

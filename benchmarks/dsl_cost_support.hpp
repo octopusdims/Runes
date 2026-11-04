@@ -1,7 +1,9 @@
 #pragma once
 
+#include <runes/codegen/msl_graphics.hpp>
+
 #include "dsl_cost_report.hpp"
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_BENCH_SPIRV
 #include <runes/codegen/spirv.hpp>
@@ -10,10 +12,10 @@
 #include <runes/graphics.hpp>
 #endif
 #ifdef RUNES_BENCH_VULKAN
-#include <runes/vulkan.hpp>
+#include <runes/backends/vulkan.hpp>
 #endif
 #ifdef RUNES_BENCH_METAL
-#include <runes/metal.hpp>
+#include <runes/backends/metal.hpp>
 #endif
 #include <chrono>
 #include <functional>
@@ -153,8 +155,7 @@ inline std::vector<ir::PreparedEntry> finalize(const Program &program) {
 inline std::string msl(const Program &program) {
 #ifdef RUNES_BENCH_GRAPHICS
     if (program.layout) {
-        return require(graphics::detail::compile_graphics_msl(
-            *program.flat[0], *program.flat[1], *program.layout)).source;
+        return require(codegen::compile_graphics_msl(*program.flat[0], *program.flat[1], *program.layout)).source;
     }
 #endif
     return require(codegen::compile_msl(*program.flat[0])).source;

@@ -1,9 +1,9 @@
-#include <runes/interpreter.hpp>
+#include <runes/backends/interpreter.hpp>
 #include "pipeline.hpp"
 #include "resource.hpp"
 #include "stream.hpp"
 #include "value.hpp"
-#include "../../ir/uniformity.hpp"
+#include "ir/uniformity.hpp"
 #include <limits>
 
 namespace runes::interpreter::internal {

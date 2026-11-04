@@ -1,5 +1,4 @@
 #pragma once
-#include <runes/codegen/binding_layout.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -54,8 +53,6 @@ struct RenderPipelineImpl {
     VertexLayout layout{0u};
     PipelineDesc descriptor{};
     std::string generated_source;
-    codegen::BindingLayout vertex_bindings;
-    codegen::BindingLayout fragment_bindings;
     virtual ~RenderPipelineImpl() = default;
 };
 
@@ -77,14 +74,13 @@ struct DrawCommand {
 };
 
 class GraphicsDeviceImpl : public runes::detail::DeviceExtension {
-public:
+  public:
     static constexpr std::string_view extension_name = "runes.graphics.raster";
     virtual ~GraphicsDeviceImpl() = default;
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual std::shared_ptr<runes::detail::DeviceImpl> device() const = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex,
-            std::shared_ptr<const ir::Function> fragment,
+    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
             VertexLayout layout, PipelineDesc descriptor) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<runes::detail::ExtensionCommand>, Error>
     encode(DrawCommand command) = 0;
@@ -92,22 +88,8 @@ public:
 
 [[nodiscard]] std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand &command);
 
-[[nodiscard]] std::expected<void, Error> validate_graphics_pipeline(
-    const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);
-
-struct GraphicsMslArtifact {
-    std::string source;
-    codegen::BindingLayout vertex_bindings;
-    codegen::BindingLayout fragment_bindings;
-};
-
-[[nodiscard]] std::expected<GraphicsMslArtifact, Error>
-compile_graphics_msl(const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);
-
-[[nodiscard]] std::expected<std::string, Error>
-generate_graphics_msl(const ir::Function &vertex,
-                      const ir::Function &fragment,
-                      const VertexLayout &layout);
+[[nodiscard]] std::expected<void, Error>
+validate_graphics_pipeline(const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);
 
 } // namespace detail
 

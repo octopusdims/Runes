@@ -97,7 +97,7 @@ building Vulkan presentation and the fractal window.
 ## LLVM CPU dependencies
 
 Configure with `RUNES_ENABLE_CPU=ON` and `LLVM_DIR` pointing to the CMake
-package directory of LLVM 22.x. Link `Runes::CPU` and include `<runes/cpu.hpp>`.
+package directory of LLVM 22.x. Link `Runes::CPU` and include `<runes/backends/cpu.hpp>`.
 The backend is independent of Vulkan, Metal, graphics, and the Interpreter.
 
 On Windows, use the same MSVC runtime as the LLVM distribution. The official
@@ -138,7 +138,7 @@ These are the project-defined build options:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `RUNES_ENABLE_CPU` | `OFF` | Build the LLVM 22 JIT backend; requires `LLVM_DIR` |
-| `RUNES_ENABLE_AUTODIFF` | `OFF` | Build pure Callable JVP, VJP and gradient transforms over Core |
+| `RUNES_ENABLE_AUTODIFF` | `OFF` | Build pure Callable JVP, VJP and gradient transforms over DSL |
 | `RUNES_ENABLE_ALGORITHMS` | `OFF` | Export explicit prepared batch map, gather and reductions over Runtime |
 | `RUNES_ENABLE_NATIVE_INTEROP` | `OFF` | Build common native buffer contracts and adapters for enabled Metal/Vulkan backends |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
@@ -186,27 +186,37 @@ with `find_package`. The matching build option controls optional components.
 
 | Component | Header entry | Library dependencies and purpose |
 | --- | --- | --- |
-| `Core` | `runes/dsl.hpp`, `runes/ir.hpp` | DSL recording, IR, diagnostics, validation and hashing |
-| `Autodiff` | `runes/autodiff.hpp` | Core only; optional first-order transforms for pure scalar/vector Callables; see [contracts and limits](autodiff.md) |
-| `Algorithms` | `runes/algorithms.hpp` | Runtime; optional prepared map/gather and float/u32 reductions with explicit commands and caller workspace; see [contracts](algorithms.md) |
-| `NativeInterop` | `runes/interop/common.hpp` | Runtime; common buffer-use and external producer status contracts |
-| `MetalInterop` / `VulkanInterop` | `runes/interop/metal.hpp` / `runes/interop/vulkan.hpp` | Matching backend plus NativeInterop; Vulkan's opt-in header also requires VulkanHeaders |
-| `Runtime` | `runes/runtime.hpp` | Core and Threads; resources, submission and backend contracts |
-| `GUI` | `runes/gui/window.hpp` | Runtime and GLFW; optional native windows, events and software presentation |
-| `CodegenMSL` | `runes/codegen/msl.hpp` | Core; MSL source and binding reflection |
-| `CodegenSPIRV` | `runes/codegen/spirv.hpp` | Core and SPIRV-Tools; native binary, disassembly and reflection |
-| `CPU` | `runes/cpu.hpp` | Runtime and LLVM 22; native host execution with an optional object cache |
-| `Interpreter` | `runes/interpreter.hpp` | Runtime; CPU execution |
-| `Metal` | `runes/metal.hpp` | Runtime; internally CodegenMSL, Apple frameworks, GraphicsCore and RayTracing when their modules are built |
-| `Vulkan` | `runes/vulkan.hpp` | Runtime; internally CodegenSPIRV, volk, VMA, GraphicsCore and RayTracing when their modules are built |
-| `GraphicsCore` | `runes/graphics.hpp` | Runtime and CodegenMSL; portable raster contracts, recording and device extension discovery |
-| `Graphics` | `runes/graphics.hpp` | GraphicsCore and enabled native backends; also supplies the default graphics device factory |
-| `RayTracing` | `runes/raytracing.hpp` | Runtime; immutable triangle meshes and instance structures on an existing device |
-| `DollarSyntax` | `runes/dsl/sugar.hpp` | Interface target over Core; enables optional `$` macros |
+| `Core` | `runes/core.hpp`, `runes/struct.hpp`, `runes/math/host.hpp` | Host types/layouts/math, errors and version |
+| `IR` | `runes/ir.hpp` | Core; validation, graph expansion, optimization and hashing |
+| `DSL` | `runes/dsl.hpp` | IR; C++ recording and Tile lowering |
+| `Runtime` | `runes/runtime.hpp` | DSL, IR and Threads; resources, compilation and submission |
+| `CodegenMSL` | `runes/codegen/msl.hpp` | IR; offline MSL generation |
+| `CodegenSPIRV` | `runes/codegen/spirv.hpp` | IR and SPIRV-Tools; offline SPIR-V generation |
+| `Graphics` | `runes/graphics.hpp` | Runtime; portable raster recording, validation and extension discovery |
+| `CodegenMSLGraphics` | `runes/codegen/msl_graphics.hpp` | Graphics and CodegenMSL; offline graphics MSL |
+| `Interpreter` | `runes/backends/interpreter.hpp` | Runtime; deterministic execution |
+| `CPU` | `runes/backends/cpu.hpp` | Runtime and LLVM 22; optional Embree ray tracing |
+| `Metal` | `runes/backends/metal.hpp` | Runtime, CodegenMSL, Apple frameworks; optional Graphics/CodegenMSLGraphics and RayTracing |
+| `Vulkan` | `runes/backends/vulkan.hpp` | Runtime, CodegenSPIRV, volk and VMA; optional Graphics and RayTracing |
+| `Autodiff` | `runes/autodiff.hpp` | DSL; optional first-order transforms for pure Callables |
+| `Algorithms` | `runes/algorithms.hpp` | Runtime; optional batch algorithms |
+| `NativeInterop` | `runes/interop/common.hpp` | Runtime; common native buffer contracts |
+| `MetalInterop` / `VulkanInterop` | `runes/interop/metal.hpp` / `runes/interop/vulkan.hpp` | Matching backend and NativeInterop; VulkanHeaders for VulkanInterop |
+| `GUI` | `runes/gui/window.hpp` | Runtime and GLFW |
+| `RayTracing` | `runes/raytracing.hpp` | Runtime; meshes and instances on an existing compute device |
+| `DollarSyntax` | `runes/dsl/sugar.hpp` | DSL; optional `$` macros |
+
+`RUNES_ENABLE_CODEGEN_MSL` defaults to ON. `RUNES_ENABLE_CODEGEN_SPIRV`
+defaults to the Vulkan option when first configured. Metal requires MSL and
+Vulkan requires SPIR-V; explicitly disabling a required generator is a configuration
+error. SPIR-V can be built with Vulkan disabled, without VulkanHeaders, volk or VMA.
+The recording conformance suites that assert MSL output require CodegenMSL;
+independent IR, Runtime, public-header, compile-fail and package checks remain
+available when it is disabled.
 
 Linking Metal does not link Interpreter. Standard DSL and runtime entry points
 do not include the sugar header. C++23 and public include directories propagate
-from the exported targets. `Runes::Core` is not a header-only implementation.
+from Core through the exported targets. Core, IR and DSL are independent libraries.
 For an in-tree dependency, `add_subdirectory` exposes the same target names.
 
 Private source splits do not add components or change their dependencies.
@@ -244,7 +254,7 @@ The [project README](../README.md#install-and-integrate) provides a complete
 Interpreter consumer. A Metal consumer uses:
 
 ```cmake
-find_package(Runes 0.1 REQUIRED COMPONENTS Metal)
+find_package(Runes 0.2 REQUIRED COMPONENTS Metal)
 target_link_libraries(app PRIVATE Runes::Metal)
 ```
 
@@ -256,18 +266,17 @@ include `runes/dsl/sugar.hpp`.
 
 `RunesConfig.cmake` imports one export file per requested component, followed by
 its transitive dependencies. `COMPONENTS Core` does not discover Threads or GPU
-packages, even when the installation includes Vulkan. Interpreter and GraphicsCore
+packages, even when the installation includes Vulkan. Interpreter and Graphics
 also work without a GPU SDK. Use `OPTIONAL_COMPONENTS Vulkan` to probe native support
 without failing an otherwise usable portable package. Omitting the component list
 preserves the original behavior of requesting every installed component.
 
-For a custom graphics backend, request GraphicsCore and the backend's own target,
-then call `graphics::create_device(compute_device)`. The no-argument overload needs
-Graphics because that facade supplies default-backend selection.
+For a custom graphics backend, request Graphics and the backend's own target,
+then call `graphics::create_device(compute_device)`. Graphics never chooses or links
+a native backend implicitly.
 
-Version
-compatibility follows CMake's `SameMajorVersion` rule for the package version
-0.1.1. This package lookup rule does not establish a stable RHI plugin ABI.
+Version compatibility follows CMake's `SameMinorVersion` rule for version 0.2.0.
+The package rejects requests for 0.1.x.
 
 ## Verification
 
@@ -285,7 +294,7 @@ The suite covers the following contracts:
 | `runes.callable`, `runes.capture`, backend variants | Independent function recording, scoped returns, value/reference arguments and captured resource ownership/binding |
 | `runes.resource_arguments`, backend variants | Resource argument acceptance, checked host indices, literal lowering, saved reads and atomic effects |
 | `runes.ir_contracts`, backend variants | Lexical scope and cycle rejection, shared DAG growth, saved reads and loop predicate recomputation |
-| `runes.extensions` | Custom backend raster discovery, device identity and extension lifetime through GraphicsCore alone |
+| `runes.extensions` | Custom backend raster discovery, device identity and extension lifetime through Graphics alone |
 | `runes.runtime`, `runes.submission`, `runes.presentation` | Ownership, dependencies, transfers, completion, timing and mock presentation |
 | `runes.metal`, `.metal` variants, `runes.graphics` | Native compute, runtime/completion behavior and raster execution |
 | `runes.compile_fail.*` | Programs that must fail to compile with the expected diagnostic |
