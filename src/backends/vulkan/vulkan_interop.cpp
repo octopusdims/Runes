@@ -4,7 +4,7 @@
 #include "vulkan_command_encoder.hpp"
 #include <runes/interop/vulkan.hpp>
 #include <runes/interop/detail/access.hpp>
-#include <runes/interop/detail/registry.hpp>
+#include "interop/registry.hpp"
 
 #include <algorithm>
 #include <limits>

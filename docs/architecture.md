@@ -31,7 +31,9 @@ Each main source module owns its CMake targets and dependencies. Files within IR
 Codegen and each backend are flat; prefixes identify specialized implementations.
 Runtime RHI is a distinct interface boundary. Public template implementation
 headers retain `detail` directories where needed. Private cross-module headers
-use the build-only source include root and are never installed.
+use the build-only source include root and are never installed. Interop registry
+helpers live in `src/interop/registry.hpp`; only the access seam required by
+public resource templates remains in `include/runes/interop/detail`.
 
 ```mermaid
 graph TD

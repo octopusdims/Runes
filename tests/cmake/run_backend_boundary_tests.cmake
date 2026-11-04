@@ -24,6 +24,10 @@ foreach(directory src/ir/recording src/ir/optimization src/ir/validation
     endif()
 endforeach()
 
+if(EXISTS "${RUNES_SOURCE_DIR}/include/runes/interop/detail/registry.hpp")
+    message(FATAL_ERROR "Private interop registry helpers must not be installed")
+endif()
+
 file(GLOB_RECURSE rhi_headers "${RUNES_SOURCE_DIR}/include/runes/runtime/rhi/*.hpp")
 foreach(source IN LISTS rhi_headers)
     file(READ "${source}" content)
