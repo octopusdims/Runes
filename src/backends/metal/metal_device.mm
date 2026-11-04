@@ -2,7 +2,7 @@
 #include "metal_stream.hpp"
 #include <runes/backends/metal.hpp>
 #include <runes/runtime/compute_features.hpp>
-#include <runes/runtime/detail/cooperative_matmul.hpp>
+#include <runes/runtime/rhi/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "metal_ray_device.hpp"
 #endif

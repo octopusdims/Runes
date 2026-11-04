@@ -1,7 +1,7 @@
 #include "metal_device.hpp"
 #include "metal_compile_options.hpp"
 #include "metal_resource.hpp"
-#include <runes/runtime/detail/cooperative_matmul.hpp>
+#include <runes/runtime/rhi/cooperative_matmul.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/runtime/device.hpp>
 #include <sstream>

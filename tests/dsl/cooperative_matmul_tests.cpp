@@ -1,5 +1,5 @@
 #include <runes/runtime/cooperative_matmul.hpp>
-#include <runes/runtime/detail/cooperative_matmul.hpp>
+#include <runes/runtime/rhi/cooperative_matmul.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/math/precision.hpp>
 #include "../common/backend_device.hpp"

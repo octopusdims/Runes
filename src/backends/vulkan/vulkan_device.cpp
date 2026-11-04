@@ -1,7 +1,7 @@
 #include "vulkan_device.hpp"
 #include "vulkan_stream.hpp"
 #include "vulkan_loader.hpp"
-#include <runes/runtime/detail/cooperative_matmul.hpp>
+#include <runes/runtime/rhi/cooperative_matmul.hpp>
 #include <algorithm>
 #include <cstring>
 #include <iostream>
