@@ -1,5 +1,5 @@
-#include "build.hpp"
-#include "device.hpp"
+#include "metal_ray_build.hpp"
+#include "metal_ray_device.hpp"
 #include <algorithm>
 
 namespace runes::metal::rt {

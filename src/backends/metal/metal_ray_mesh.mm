@@ -1,6 +1,6 @@
-#include "device.hpp"
-#include "build.hpp"
-#include "limits.hpp"
+#include "metal_ray_device.hpp"
+#include "metal_ray_build.hpp"
+#include "metal_ray_limits.hpp"
 #include <limits>
 
 namespace runes::metal::rt {

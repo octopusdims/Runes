@@ -1,7 +1,7 @@
 #include "metal_command_encoder.hpp"
 #include "metal_compiler.hpp"
 #ifdef RUNES_BACKEND_RAYTRACING
-#include "raytracing/resource.hpp"
+#include "metal_ray_resource.hpp"
 #endif
 #include <algorithm>
 #include <cstring>

@@ -1,5 +1,5 @@
-#include "device.hpp"
-#include "build.hpp"
+#include "vulkan_ray_device.hpp"
+#include "vulkan_ray_build.hpp"
 #include <cmath>
 #include <cstring>
 #include <limits>

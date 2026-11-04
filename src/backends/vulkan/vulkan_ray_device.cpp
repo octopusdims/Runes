@@ -1,4 +1,4 @@
-#include "device.hpp"
+#include "vulkan_ray_device.hpp"
 
 namespace runes::vulkan {
 

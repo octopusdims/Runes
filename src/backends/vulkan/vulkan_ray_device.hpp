@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../vulkan_common.hpp"
+#include "vulkan_common.hpp"
 #include <runes/raytracing/detail/device_interface.hpp>
 namespace runes::vulkan::rt {
 

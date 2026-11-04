@@ -1,5 +1,5 @@
 #include "vulkan_common.hpp"
-#include "raytracing/resource.hpp"
+#include "vulkan_ray_resource.hpp"
 #include <cstring>
 #include <limits>
 

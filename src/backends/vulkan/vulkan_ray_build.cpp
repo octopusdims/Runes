@@ -1,5 +1,5 @@
-#include "build.hpp"
-#include "device.hpp"
+#include "vulkan_ray_build.hpp"
+#include "vulkan_ray_device.hpp"
 #include <limits>
 namespace runes::vulkan::rt {
 namespace {

@@ -1,8 +1,8 @@
 #include <runes/metal.hpp>
 #include <runes/raytracing.hpp>
-#include "../src/backends/metal/raytracing/device.hpp"
-#include "../src/backends/metal/raytracing/limits.hpp"
-#include "../src/backends/metal/raytracing/resource.hpp"
+#include "../src/backends/metal/metal_ray_device.hpp"
+#include "../src/backends/metal/metal_ray_limits.hpp"
+#include "../src/backends/metal/metal_ray_resource.hpp"
 #include <array>
 #include <cmath>
 #include <iostream>

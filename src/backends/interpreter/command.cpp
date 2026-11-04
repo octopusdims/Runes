@@ -1,7 +1,7 @@
 #include "command.hpp"
 #include "resource.hpp"
 #include "pipeline.hpp"
-#include "../../execution/dispatch.hpp"
+#include "dispatch.hpp"
 #include <cstring>
 
 namespace runes::interpreter::internal {

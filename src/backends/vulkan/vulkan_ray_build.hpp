@@ -1,6 +1,6 @@
 #pragma once
 
-#include "resource.hpp"
+#include "vulkan_ray_resource.hpp"
 namespace runes::vulkan::rt {
 
 VkDeviceAddress address(const VulkanBuffer &buffer);

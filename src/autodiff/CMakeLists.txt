@@ -1,0 +1,7 @@
+if(RUNES_ENABLE_AUTODIFF)
+    add_library(runes_autodiff ${PROJECT_SOURCE_DIR}/src/autodiff/normalize.cpp ${PROJECT_SOURCE_DIR}/src/autodiff/transform.cpp)
+    add_library(Runes::Autodiff ALIAS runes_autodiff)
+    target_link_libraries(runes_autodiff PUBLIC Runes::Core)
+    set_target_properties(runes_autodiff PROPERTIES OUTPUT_NAME runes-autodiff EXPORT_NAME Autodiff)
+    runes_register_component(runes_autodiff)
+endif()

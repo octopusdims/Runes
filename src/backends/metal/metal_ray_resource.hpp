@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../metal_resource.hpp"
+#include "metal_resource.hpp"
 
 namespace runes::metal {
 

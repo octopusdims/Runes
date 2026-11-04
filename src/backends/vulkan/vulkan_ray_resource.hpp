@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../vulkan_common.hpp"
+#include "vulkan_common.hpp"
 
 namespace runes::vulkan {
 

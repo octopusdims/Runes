@@ -389,7 +389,7 @@ if(TARGET Runes::Vulkan)
     add_executable(runes-vulkan-tests vulkan_tests.cpp)
     target_link_libraries(runes-vulkan-tests PRIVATE Runes::Vulkan Runes::CodegenSPIRV Runes::Interpreter volk::volk GPUOpen::VulkanMemoryAllocator)
     target_compile_definitions(runes-vulkan-tests PRIVATE RUNES_TEST_VULKAN=1 $<TARGET_PROPERTY:runes_vulkan,COMPILE_DEFINITIONS>)
-    target_include_directories(runes-vulkan-tests PRIVATE ${RUNES_X11_INCLUDE_DIRS} ${RUNES_WAYLAND_INCLUDE_DIRS})
+    target_include_directories(runes-vulkan-tests PRIVATE $<TARGET_PROPERTY:runes_vulkan,INCLUDE_DIRECTORIES>)
     add_test(NAME runes.native.vulkan COMMAND runes-vulkan-tests)
     set_tests_properties(runes.native.vulkan PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 

@@ -1,7 +1,7 @@
 #include <runes/interpreter.hpp>
 #include "../src/backends/interpreter/command.hpp"
-#include "../src/execution/evaluation.hpp"
-#include "../src/execution/workspace.hpp"
+#include "../src/backends/interpreter/evaluation.hpp"
+#include "../src/backends/interpreter/workspace.hpp"
 #include <array>
 #include <iostream>
 #include <limits>

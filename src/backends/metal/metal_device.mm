@@ -4,7 +4,7 @@
 #include <runes/runtime/compute_features.hpp>
 #include <runes/runtime/detail/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
-#include "raytracing/device.hpp"
+#include "metal_ray_device.hpp"
 #endif
 
 #ifdef RUNES_BACKEND_GRAPHICS

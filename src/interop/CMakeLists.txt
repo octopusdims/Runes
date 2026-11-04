@@ -1,0 +1,7 @@
+if(RUNES_ENABLE_NATIVE_INTEROP)
+    add_library(runes_native_interop ${PROJECT_SOURCE_DIR}/src/interop/common.cpp)
+    add_library(Runes::NativeInterop ALIAS runes_native_interop)
+    target_link_libraries(runes_native_interop PUBLIC Runes::Runtime)
+    set_target_properties(runes_native_interop PROPERTIES OUTPUT_NAME runes-native-interop EXPORT_NAME NativeInterop)
+    runes_register_component(runes_native_interop)
+endif()

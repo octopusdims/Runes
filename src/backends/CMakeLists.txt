@@ -1,0 +1,6 @@
+add_subdirectory(interpreter)
+if(RUNES_ENABLE_CPU)
+    add_subdirectory(cpu)
+endif()
+add_subdirectory(vulkan)
+add_subdirectory(metal)

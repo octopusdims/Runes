@@ -1,0 +1,7 @@
+if(RUNES_ENABLE_ALGORITHMS)
+    add_library(runes_algorithms INTERFACE)
+    add_library(Runes::Algorithms ALIAS runes_algorithms)
+    target_link_libraries(runes_algorithms INTERFACE Runes::Runtime)
+    set_target_properties(runes_algorithms PROPERTIES EXPORT_NAME Algorithms)
+    runes_register_component(runes_algorithms)
+endif()

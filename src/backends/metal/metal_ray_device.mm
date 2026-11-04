@@ -1,4 +1,4 @@
-#include "device.hpp"
+#include "metal_ray_device.hpp"
 
 namespace runes::metal {
 

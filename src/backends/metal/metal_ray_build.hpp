@@ -1,6 +1,6 @@
 #pragma once
 
-#include "resource.hpp"
+#include "metal_ray_resource.hpp"
 #include <runes/runtime/rhi/command.hpp>
 
 namespace runes::metal::rt {

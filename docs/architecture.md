@@ -106,7 +106,7 @@ are organized by responsibility, with no additional installed API:
 | `src/execution/evaluation.*`, `memory.hpp` | Expression traversal, storage access, sampling and bounds checks |
 | `src/execution/control_flow.*` | Statement effects, branches, loops and exits |
 | `src/execution/dispatch.*`, `program.hpp` | Deterministic group/lane traversal and immutable statement ranges |
-| `src/execution/context.hpp`, `workspace.hpp`, `bindings.hpp` | Per-dispatch storage, per-lane state and borrowed CPU binding views |
+| `src/backends/interpreter/context.hpp`, `workspace.hpp`, `bindings.hpp` | Per-dispatch storage, per-lane state and borrowed CPU binding views |
 | `src/backends/interpreter/resource.*` | CPU allocations, concrete resource checks and binding-view construction |
 | `src/backends/interpreter/command.*` | Runtime command translation and transfers |
 | `src/backends/interpreter/stream.*` | Worker queue, dependencies, completion and retained command ownership |
