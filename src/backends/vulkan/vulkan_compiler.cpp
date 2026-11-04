@@ -1,5 +1,6 @@
 #include <runes/runtime/diagnostics.hpp>
-#include "vulkan_common.hpp"
+#include "vulkan_device.hpp"
+#include "vulkan_compiler.hpp"
 #include <algorithm>
 #include <chrono>
 

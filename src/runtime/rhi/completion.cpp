@@ -20,8 +20,7 @@ void Completion::publish(std::expected<void, Error> result, std::optional<double
         std::scoped_lock lock{_callback_mutex};
         if (result) {
             _result = SubmissionProfile{
-                std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - _start}.count(),
-                gpu_ms};
+                std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - _start}.count(), gpu_ms};
         } else {
             _result = std::unexpected(result.error());
         }

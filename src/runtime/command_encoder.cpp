@@ -1,8 +1,8 @@
-#include <runes/runtime.hpp>
+#include <runes/runtime/command_encoder.hpp>
+#include <runes/runtime/event.hpp>
 #include <algorithm>
 
 namespace runes {
-
 std::expected<void, Error> CommandEncoder::wait(const Event &event) {
     if (_finished) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
@@ -17,9 +17,7 @@ std::expected<void, Error> CommandEncoder::wait(const Event &event) {
     return {};
 }
 
-void CommandEncoder::record(detail::RecordedCommand command) {
-    _list.commands.emplace_back(std::move(command));
-}
+void CommandEncoder::record(detail::RecordedCommand command) { _list.commands.emplace_back(std::move(command)); }
 
 std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, DispatchSize size, ThreadgroupSize group) {
     if (_finished) {
@@ -107,103 +105,6 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
         .threadgroup = group,
     });
     return {};
-}
-
-std::expected<void, Error> Submission::wait() const {
-    if (!_state) {
-        return std::unexpected(
-            Error{.code = ErrorCode::execution_failed, .message = "cannot wait on an empty submission"});
-    }
-    return _state->wait();
-}
-
-std::expected<SubmissionProfile, Error> Submission::profile() const {
-    if (!_state) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "empty submission"});
-    }
-    return _state->profile();
-}
-
-std::expected<void, Error> Submission::on_complete(CompletionCallback callback) const {
-    if (!_state || !callback) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                     .message = "completion requires a valid submission and callback"});
-    }
-    _state->on_complete(std::move(callback));
-    return {};
-}
-
-std::expected<Submission, Error> Device::submit(CommandEncoder encoder) const {
-    auto stream = default_stream();
-    if (!stream) {
-        return std::unexpected(stream.error());
-    }
-    return stream->submit(std::move(encoder));
-}
-
-std::expected<Stream, Error> Device::create_stream() const {
-    if (!_impl) {
-        return std::unexpected(
-            Error{.code = ErrorCode::backend_unavailable, .message = "cannot create a stream on an invalid device"});
-    }
-    auto stream = _impl->create_stream();
-    if (!stream) {
-        return std::unexpected(stream.error());
-    }
-    return Stream{_impl, std::move(*stream)};
-}
-
-std::expected<Stream, Error> Device::default_stream() const {
-    if (!_impl) {
-        return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid device"});
-    }
-    auto stream = _impl->default_stream();
-    if (!stream) {
-        return std::unexpected(stream.error());
-    }
-    return Stream{_impl, std::move(*stream)};
-}
-
-std::expected<Submission, Error> Stream::submit(CommandEncoder encoder) const {
-    if (encoder._finished || encoder.empty()) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
-                                     .message = "cannot submit an empty or finished command encoder"});
-    }
-    encoder._finished = true;
-    auto completion = detail::submit_commands(_device, _impl, std::move(encoder._list));
-    if (!completion) {
-        return std::unexpected(completion.error());
-    }
-    return Submission{std::move(*completion)};
-}
-
-std::expected<Event, Error> Stream::signal() const {
-    auto completion = detail::submit_commands(_device, _impl, {});
-    if (!completion) {
-        return std::unexpected(completion.error());
-    }
-    return Event{std::move(*completion)};
-}
-
-std::expected<Submission, Error> Stream::wait(const Event &event) const {
-    if (!event.valid()) {
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "cannot enqueue an empty event"});
-    }
-    detail::CommandList list;
-    list.waits.push_back(event._state);
-    auto completion = detail::submit_commands(_device, _impl, std::move(list));
-    if (!completion) {
-        return std::unexpected(completion.error());
-    }
-    return Submission{std::move(*completion)};
-}
-
-std::expected<void, Error> Stream::synchronize() const {
-    auto event = signal();
-    if (!event) {
-        return std::unexpected(event.error());
-    }
-    return event->wait();
 }
 
 } // namespace runes

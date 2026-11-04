@@ -1,4 +1,7 @@
-#include "vulkan_common.hpp"
+#include "vulkan_resource.hpp"
+#include "vulkan_compiler.hpp"
+#include "vulkan_submission.hpp"
+#include "vulkan_command_encoder.hpp"
 #include "vulkan_ray_resource.hpp"
 #include <cstring>
 #include <limits>

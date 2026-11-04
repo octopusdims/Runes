@@ -1,4 +1,5 @@
 #include "vulkan_ray_build.hpp"
+#include "vulkan_command_encoder.hpp"
 #include "vulkan_ray_device.hpp"
 #include <limits>
 namespace runes::vulkan::rt {

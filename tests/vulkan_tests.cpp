@@ -1,5 +1,9 @@
 #include "backend_device.hpp"
-#include "../src/backends/vulkan/vulkan_common.hpp"
+#include "../src/backends/vulkan/vulkan_device.hpp"
+#include "../src/backends/vulkan/vulkan_resource.hpp"
+#include "../src/backends/vulkan/vulkan_compiler.hpp"
+#include "../src/backends/vulkan/vulkan_submission.hpp"
+#include "../src/backends/vulkan/vulkan_command_encoder.hpp"
 #include <runes/graphics/raster_shader.hpp>
 #include <atomic>
 #include <bit>

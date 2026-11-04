@@ -1,4 +1,5 @@
-#include "vulkan_common.hpp"
+#include "vulkan_device.hpp"
+#include "vulkan_resource.hpp"
 
 namespace runes::vulkan {
 namespace {

@@ -1,7 +1,9 @@
 #define VMA_IMPLEMENTATION
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
-#include "vulkan_common.hpp"
+#include "vulkan_device.hpp"
+#include "vulkan_resource.hpp"
+#include "vulkan_submission.hpp"
 #include <algorithm>
 #include <cstring>
 #include <limits>
