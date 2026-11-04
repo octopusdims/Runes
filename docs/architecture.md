@@ -51,10 +51,10 @@ graph TD
     CPU --> Runtime
     Metal --> Runtime
     Metal --> CodegenMSL
-    Metal --> CodegenMSLGraphics
+    Metal -. Graphics enabled .-> CodegenMSLGraphics
     Vulkan --> Runtime
     Vulkan --> CodegenSPIRV
-    Vulkan --> Graphics
+    Vulkan -. Graphics enabled .-> Graphics
 ```
 
 Graphics and RayTracing extensions are attached to enabled backend targets.
@@ -492,7 +492,7 @@ the Metal compiler.
 
 Graphics lowering in `src/codegen/msl_graphics.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its
-internal `GraphicsMslArtifact` contains both layouts. Vertex geometry and
+public `codegen::GraphicsMslArtifact` contains both layouts. Vertex geometry and
 metadata reserve slots; the generator validates resource counts and stage
 interfaces. Compute and graphics retain separate statement generators for their
 stage structure, while both use
