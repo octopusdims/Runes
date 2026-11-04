@@ -1,7 +1,5 @@
 #pragma once
 
-#include <runes/codegen/msl_graphics.hpp>
-
 #include "dsl_cost_report.hpp"
 #include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
@@ -9,6 +7,7 @@
 #include <runes/codegen/spirv.hpp>
 #endif
 #ifdef RUNES_BENCH_GRAPHICS
+#include <runes/codegen/msl_graphics.hpp>
 #include <runes/graphics.hpp>
 #endif
 #ifdef RUNES_BENCH_VULKAN

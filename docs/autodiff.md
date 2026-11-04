@@ -216,7 +216,7 @@ compilation.
 
 ## Validation and remaining M7 work
 
-`tests/autodiff_tests.cpp` compares analytic FP64 derivatives and independent
+`tests/autodiff/autodiff_tests.cpp` compares analytic FP64 derivatives and independent
 FP64 finite differences with JVP/VJP/grad results, checks the JVP/VJP inner
 product identity, and covers mutable snapshots, nested calls, branches,
 unrolled loops, repeated vector lanes, inactive singular lanes, diagnostics,

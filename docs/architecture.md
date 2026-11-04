@@ -73,6 +73,17 @@ under `include/runes` and do not introduce additional components.
   wrappers; `validation_resources.cpp`, `validation_types.cpp`,
   `validation_control_flow.cpp` and `validation_uniformity.cpp` implement the
   existing checks declared in `validation_stages.hpp`.
+- `recorded_function.cpp` describes and dumps recorded entries;
+  `recorded_validation.cpp` checks the graph and scopes;
+  `recorded_expansion.cpp` expands calls. `recorded_sites.hpp` shares site indexing
+  and failure representation. Dataflow retains one pass state and work budget in
+  `dataflow.hpp`, with methods in `dataflow.cpp`, `dataflow_facts.cpp`,
+  `dataflow_exposure.cpp` and `dataflow_specialization.cpp`.
+- Runtime's `device.cpp`, `stream.cpp`, `command_encoder.cpp` and `submission.cpp`
+  implement their typed interfaces. `rhi/` owns device identity, command checks,
+  dependency construction, submission ordering, resource transfers and completion.
+  Vulkan's private headers follow the existing device, resource, compiler,
+  command encoder, submission and stream class boundaries.
 - `src/codegen/spirv.cpp` keeps `compile_spirv` and the SPIRV-Tools handoff.
   `spirv_generator.hpp` declares one generator whose methods are implemented in
   `spirv_types.cpp`, `spirv_expression.cpp`, `spirv_control_flow.cpp`,
@@ -86,6 +97,11 @@ under `include/runes` and do not introduce additional components.
 - `src/graphics/raster.cpp` owns encoder recording, resource validation and usage
   tracking. `validation.cpp` validates stage contracts; `src/codegen/msl_graphics.cpp`
   owns offline graphics MSL generation.
+
+Tests use one-level topic directories. All backend-specific cases share
+`tests/backends`; installed consumers retain separate CMake projects under
+`tests/consumer`. `cmake/RunesTests.cmake` applies labels and Vulkan validation
+failure detection when each test is registered, including examples and benchmarks.
 
 ### Interpreter implementation
 

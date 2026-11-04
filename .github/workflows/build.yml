@@ -52,3 +52,56 @@ jobs:
           path: |
             build/*/CMakeFiles/CMakeConfigureLog.yaml
             build/*/Testing/Temporary/*
+
+  portable-components:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core-runtime
+            msl: 'OFF'
+            spirv: 'OFF'
+            optional: 'OFF'
+          - name: msl
+            msl: 'ON'
+            spirv: 'OFF'
+            optional: 'ON'
+          - name: spirv
+            msl: 'OFF'
+            spirv: 'ON'
+            optional: 'ON'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 ninja-build
+      # GCC 14.2 ICEs in the existing autodiff Callable constraint tests.
+      # The same failure is reproducible before the component refactor.
+      - name: Configure independent components
+        env:
+          CC: gcc-14
+          CXX: g++-14
+        run: >-
+          cmake -S . -B build/components -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DRUNES_ENABLE_CPU=OFF -DRUNES_ENABLE_VULKAN=OFF -DRUNES_ENABLE_METAL=OFF
+          -DRUNES_ENABLE_GUI=OFF -DRUNES_BUILD_BENCHMARKS=ON
+          -DRUNES_ENABLE_CODEGEN_MSL=${{ matrix.msl }}
+          -DRUNES_ENABLE_CODEGEN_SPIRV=${{ matrix.spirv }}
+          -DRUNES_ENABLE_GRAPHICS=${{ matrix.optional }}
+          -DRUNES_ENABLE_RAYTRACING=${{ matrix.optional }}
+          -DRUNES_ENABLE_AUTODIFF=OFF
+          -DRUNES_ENABLE_ALGORITHMS=${{ matrix.optional }}
+          -DRUNES_ENABLE_NATIVE_INTEROP=${{ matrix.optional }}
+      - name: Build
+        run: cmake --build build/components --parallel 4
+      - name: Public headers, compile-fail, component isolation and execution
+        run: ctest --test-dir build/components --output-on-failure -j 4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-components-${{ matrix.name }}
+          path: |
+            build/components/CMakeFiles/CMakeConfigureLog.yaml
+            build/components/Testing/Temporary/*

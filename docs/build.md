@@ -142,9 +142,11 @@ These are the project-defined build options:
 | `RUNES_ENABLE_ALGORITHMS` | `OFF` | Export explicit prepared batch map, gather and reductions over Runtime |
 | `RUNES_ENABLE_NATIVE_INTEROP` | `OFF` | Build common native buffer contracts and adapters for enabled Metal/Vulkan backends |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
-| `RUNES_ENABLE_GRAPHICS` | `ON` | Build raster interfaces and code generation; native execution needs Metal or Vulkan |
+| `RUNES_ENABLE_GRAPHICS` | `ON` | Build portable raster interfaces; native execution needs Metal or Vulkan |
 | `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
-| `RUNES_ENABLE_VULKAN` | `OFF` | Build native SPIR-V generation and the Windows/Linux Vulkan 1.3 backend |
+| `RUNES_ENABLE_VULKAN` | `OFF` | Build the Windows/Linux Vulkan 1.3 backend; requires CodegenSPIRV |
+| `RUNES_ENABLE_CODEGEN_MSL` | `ON` | Build offline MSL generation and, with Graphics enabled, graphics MSL generation |
+| `RUNES_ENABLE_CODEGEN_SPIRV` | Initial Vulkan option | Build offline SPIR-V generation; requires SPIRV-Tools, independently of Vulkan SDK packages |
 | `RUNES_ENABLE_GUI` | `OFF` | Build the portable GUI component with GLFW 3.4, independently of examples and backends |
 | `RUNES_FETCH_DEPENDENCIES` | `ON` | Download pinned missing optional dependencies |
 | `RUNES_BUILD_TESTS` | `ON` | Register the library's CTest suite |
@@ -368,7 +370,7 @@ CPU Swapchain integration, initial Wayland mapping and retained resize frames.
 To validate Linux without a GPU, install Xvfb and Weston and run:
 
 ```sh
-python3 tests/software_window_linux.py --window-test build/tests/runes-window-tests \
+python3 tests/gui/software_window_linux.py --window-test build/tests/runes-window-tests \
   --cpu-test build/tests/runes-cpu-window-tests \
   --log-directory out/software-window
 ```

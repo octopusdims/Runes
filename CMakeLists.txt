@@ -54,6 +54,7 @@ set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)
 add_subdirectory(src)
 
 if(RUNES_BUILD_TESTS)
+    include(cmake/RunesTests.cmake)
     enable_testing()
     add_subdirectory(tests)
 endif()
