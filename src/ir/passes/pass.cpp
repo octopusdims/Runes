@@ -55,6 +55,8 @@ OptimizationOptions PassContext::remaining_options() const {
     remaining.max_added_nodes = node_budget - std::min(node_budget, statistics.specialization_nodes_added);
     remaining.max_added_statements =
         statement_budget - std::min(statement_budget, statistics.specialization_statements_added);
+    remaining.max_added_nodes -= std::min(remaining.max_added_nodes, statistics.expression_nodes_added);
+    remaining.max_added_statements -= std::min(remaining.max_added_statements, statistics.expression_statements_added);
     remaining.max_growth_percent = 100;
     return remaining;
 }
@@ -107,6 +109,7 @@ bool PassPipeline::run(Pass pass, unsigned iteration) {
     report.private_reads_forwarded = current.private_reads_forwarded - prior.private_reads_forwarded;
     report.immutable_reads_reused = current.immutable_reads_reused - prior.immutable_reads_reused;
     report.private_writes_removed = current.private_writes_removed - prior.private_writes_removed;
+    report.regional_expressions_reused = current.regional_expressions_reused - prior.regional_expressions_reused;
     _diagnostics.optimization_passes.push_back(std::move(report));
     if (result.changed) _context.analyses.invalidate(pass.preserved);
     return result.changed;

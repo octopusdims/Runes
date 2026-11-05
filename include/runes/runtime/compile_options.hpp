@@ -11,6 +11,7 @@ struct CompileOptions {
     bool optimize_ir{true};
     // Experimental structured optimization; disabled by default.
     bool eliminate_dead_private_writes{false};
+    bool reuse_region_expressions{false};
     // Vulkan-only lowering; other backends retain their existing local storage.
     bool spirv_immutable_locals{true};
     std::size_t immutable_fact_bytes{64 * 1024};

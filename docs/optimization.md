@@ -317,3 +317,22 @@ whose value is an existing atomic, collective or trace anchor are retained.
 Analysis shares the preparation work budget and commits no partial edits if
 that budget or its traversal depth limit is reached. `private_writes_removed`
 counts eliminated assignments and private-array writes.
+
+## Optional region expression reuse
+
+`reuse_region_expressions` enables `region-expression-reuse` after the optional
+private-store pass. It is disabled by default pending rendering qualification.
+The pass gives pure expressions canonical identities without reassociating
+operations or changing their operand order. Repeated statement operands share an
+immutable snapshot at their first dominating use. Branch-local computations do
+not escape their branch; mutable-local writes and synchronization invalidate
+availability, and loops start a fresh region on each iteration.
+
+Memory reads, anchored effects, integer division and float-to-integer conversions
+are excluded, including expressions containing them. No potentially failing
+computation moves to an earlier statement. New snapshots consume the same node
+and statement growth allowance as dataflow specialization, across every fixed
+point iteration. Analysis also shares the work budget and applies no edits after
+an incomplete proof. `regional_expressions_reused` counts uses served by these
+snapshots; `expression_nodes_added` and `expression_statements_added` track their
+growth separately from specialization.

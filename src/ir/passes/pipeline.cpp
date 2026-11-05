@@ -51,11 +51,14 @@ std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Fu
         detail::PassPipeline pipeline{context, result.diagnostics};
         // Literal-only pruning precedes flow environments and FP preflight.
         pipeline.run({"initial-constant-cfg-dce", detail::cleanup}, 0);
-        std::array<detail::Pass, 3> iteration{};
+        std::array<detail::Pass, 4> iteration{};
         std::size_t pass_count{};
         iteration[pass_count++] = {"structured-dataflow", detail::structured_dataflow};
         if (options.eliminate_dead_private_writes)
             iteration[pass_count++] = {"private-store-dce", detail::private_store_dce,
+                                      detail::PreservedAnalyses::reachability};
+        if (options.reuse_region_expressions)
+            iteration[pass_count++] = {"region-expression-reuse", detail::reuse_expressions,
                                       detail::PreservedAnalyses::reachability};
         iteration[pass_count++] = {"constant-cfg-dce", detail::cleanup};
         pipeline.fixed_point(std::span{iteration.data(), pass_count}, 4);
@@ -102,6 +105,7 @@ std::string dump_diagnostics(const OptimizationDiagnostics &d) {
         << " dataflow_iterations=" << d.optimizations.dataflow_iterations
         << " private_reads=" << d.optimizations.private_reads_forwarded
         << " private_writes_removed=" << d.optimizations.private_writes_removed
+        << " region_expressions_reused=" << d.optimizations.regional_expressions_reused
         << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
     for (const auto &pass : d.optimization_passes)
         out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms

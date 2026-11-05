@@ -49,8 +49,9 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
             options.preparation_identity *= 0x100000001b3ull;
         }
     };
-    mix(9); // Shared preparation policy: structured private-store elimination.
+    mix(10); // Shared preparation policy: structured region expression reuse.
     mix(options.eliminate_dead_private_writes);
+    mix(options.reuse_region_expressions);
     mix(options.immutable_fact_bytes);
     mix(options.max_specializations_per_region);
     mix(options.max_added_nodes);
@@ -98,6 +99,7 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
     auto prepared = ir::prepare_function(std::move(function),
                                          {.enabled = options.optimize_ir,
                                           .eliminate_dead_private_writes = options.eliminate_dead_private_writes,
+                                          .reuse_region_expressions = options.reuse_region_expressions,
                                           .immutable_buffers = immutable_buffers,
                                           .immutable_fact_bytes = options.immutable_fact_bytes,
                                           .max_specializations_per_region = options.max_specializations_per_region,

@@ -57,4 +57,5 @@ class PassPipeline {
 PassResult cleanup(PassContext &);
 PassResult structured_dataflow(PassContext &);
 PassResult private_store_dce(PassContext &);
+PassResult reuse_expressions(PassContext &);
 } // namespace runes::ir::detail
