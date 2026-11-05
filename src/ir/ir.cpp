@@ -1,5 +1,5 @@
 #include <runes/ir.hpp>
-#include "semantic_encoding.hpp"
+#include "core/program_encoding.hpp"
 
 #include <bit>
 #include <functional>
@@ -316,7 +316,7 @@ std::string dump(const Function &f) {
 
 std::uint64_t stable_hash(const Function &f) {
     std::uint64_t hash = 14695981039346656037ull;
-    detail::encode_semantics(f, [&](std::uint8_t value) {
+    runes::detail::encode_semantics(f, [&](std::uint8_t value) {
         hash ^= value;
         hash *= 1099511628211ull;
     });

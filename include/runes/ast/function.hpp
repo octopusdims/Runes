@@ -185,5 +185,6 @@ struct Function {
 };
 
 [[nodiscard]] std::expected<void, Error> validate(const Function &function);
+[[nodiscard]] std::uint64_t stable_hash(const Function &function);
 
 } // namespace runes::ast

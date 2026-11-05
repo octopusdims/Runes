@@ -38,6 +38,14 @@ void calls_and_returns() {
     check(entry->block(0).statements[0].kind == ast::StatementKind::call, "call has no explicit statement");
     check(pair->block(0).statements.back().kind == ast::StatementKind::return_values,
           "multiple return has no explicit statement");
+    const auto hash = ast::stable_hash(*entry);
+    auto relocated = *entry;
+    relocated.nodes[0].location.file = "another/source.cpp";
+    relocated.calls[0].location.line = 400;
+    relocated.calls[0].callee = std::make_shared<ast::Function>(*pair);
+    check(ast::stable_hash(relocated) == hash, "AST hash contains addresses or source locations");
+    relocated.calls[0].arguments[0].node = first[1];
+    check(ast::stable_hash(relocated) != hash, "AST hash omitted call operands");
     auto malformed = *entry;
     malformed.block(0).statements[0].index = 99;
     check(!ast::validate(malformed), "invalid call payload was accepted");

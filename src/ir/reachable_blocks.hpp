@@ -10,7 +10,8 @@ namespace runes::ir {
 // A constant-false branch and statements after return remain reachable with
 // their block. The walk is iterative so a cyclic body link cannot recurse
 // without bound; callers that already validated see no such cycle.
-[[nodiscard]] inline std::vector<bool> structurally_reachable_blocks(const Function &function) {
+template <typename Program>
+[[nodiscard]] inline std::vector<bool> structurally_reachable_blocks(const Program &function) {
     std::vector<bool> reachable(function.blocks.size());
     if (function.blocks.empty() || function.entry_block >= function.blocks.size()) return reachable;
     std::vector<BlockId> pending;

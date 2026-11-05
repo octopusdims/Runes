@@ -1,7 +1,7 @@
 #include "compiler.hpp"
 #include "lowering.hpp"
 #include "ir/uniformity.hpp"
-#include "ir/semantic_encoding.hpp"
+#include "core/program_encoding.hpp"
 #include <runes/ir/collective.hpp>
 #include "object_cache.hpp"
 #include <runes/backends/cpu_options.hpp>
@@ -62,7 +62,7 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
     integer(options.initial_threadgroup.x);
     integer(options.initial_threadgroup.y);
     integer(options.initial_threadgroup.z);
-    ir::detail::encode_semantics(source, [&](std::uint8_t value) { bytes.push_back(static_cast<char>(value)); });
+    runes::detail::encode_semantics(source, [&](std::uint8_t value) { bytes.push_back(static_cast<char>(value)); });
     integer(frozen.size());
     for (const auto &buffer : frozen) {
         const auto type = source.parameters.at(buffer.binding).element_type;

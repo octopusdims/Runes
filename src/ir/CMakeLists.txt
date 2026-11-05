@@ -8,3 +8,5 @@ add_library(Runes::IR ALIAS runes_ir)
 target_link_libraries(runes_ir PUBLIC Runes::Core)
 set_target_properties(runes_ir PROPERTIES OUTPUT_NAME runes-ir EXPORT_NAME IR)
 runes_register_component(runes_ir)
+
+add_subdirectory(translators)
