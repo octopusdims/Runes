@@ -168,7 +168,7 @@ void invalid_resources(Device &device, const raytracing::Accel &accel) {
     auto oversized_indices = std::make_shared<metal::MetalBuffer>();
     oversized_indices->owner = device.implementation();
     oversized_indices->device_id = device.id();
-    oversized_indices->type = ir::type_of<std::uint32_t>();
+    oversized_indices->type = runes::type_of<std::uint32_t>();
     oversized_indices->element_size = sizeof(std::uint32_t);
     oversized_indices->count = (metal::rt::max_triangle_count + 1) * 3;
     oversized_indices->usage = BufferUsage::acceleration_build_input;

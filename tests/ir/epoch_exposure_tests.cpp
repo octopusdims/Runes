@@ -27,15 +27,16 @@ struct Fixture {
         return f.nodes.back().id;
     }
     ir::NodeId constant(std::uint32_t word) {
-        return node({.kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(), .immediate = {word}});
+        return node({.kind = ir::NodeKind::constant, .type = runes::type_of<std::uint32_t>(), .immediate = {word}});
     }
-    ir::NodeId binary(ir::BinaryOp op, ir::NodeId a, ir::NodeId b, ir::Type type = ir::type_of<std::uint32_t>()) {
+    ir::NodeId binary(runes::BinaryOp op, ir::NodeId a, ir::NodeId b,
+                      runes::Type type = runes::type_of<std::uint32_t>()) {
         return node({.kind = ir::NodeKind::binary,
                      .type = type,
                      .operands = {a, b, ir::invalid_node, ir::invalid_node},
                      .binary = op});
     }
-    ir::NodeId cast_bits(ir::NodeId input, ir::Type type) {
+    ir::NodeId cast_bits(ir::NodeId input, runes::Type type) {
         return node({.kind = ir::NodeKind::bitcast,
                      .type = type,
                      .operands = {input, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
@@ -67,10 +68,10 @@ std::uint32_t oracle(std::uint32_t input) {
 
 Fixture make_fixture() {
     Fixture x;
-    const auto u32 = ir::type_of<std::uint32_t>(), f32 = ir::type_of<float>();
-    x.f.parameters = {{"input", ir::ParameterKind::buffer, u32, ir::Access::read},
-                      {"table", ir::ParameterKind::buffer, f32, ir::Access::read},
-                      {"output", ir::ParameterKind::buffer, u32, ir::Access::write}};
+    const auto u32 = runes::type_of<std::uint32_t>(), f32 = runes::type_of<float>();
+    x.f.parameters = {{"input", runes::ParameterKind::buffer, u32, runes::ResourceAccess::read},
+                      {"table", runes::ParameterKind::buffer, f32, runes::ResourceAccess::read},
+                      {"output", runes::ParameterKind::buffer, u32, runes::ResourceAccess::write}};
     const auto zero = x.constant(0), one = x.constant(1), factor = x.constant(multiplier);
     const auto input = x.local(x.node({.kind = ir::NodeKind::buffer_read,
                                        .type = u32,
@@ -78,25 +79,26 @@ Fixture make_fixture() {
                                        .index = 0}));
     std::vector<ir::NodeId> level;
     for (unsigned i = 0; i < leaves; ++i)
-        level.push_back(x.binary(ir::BinaryOp::multiply, x.binary(ir::BinaryOp::add, input, x.constant(i)), factor));
+        level.push_back(
+            x.binary(runes::BinaryOp::multiply, x.binary(runes::BinaryOp::add, input, x.constant(i)), factor));
     while (level.size() > 1) {
         std::vector<ir::NodeId> next;
         for (std::size_t i = 0; i < level.size(); i += 2)
-            next.push_back(x.binary(ir::BinaryOp::bit_xor, level[i], level[i + 1]));
+            next.push_back(x.binary(runes::BinaryOp::bit_xor, level[i], level[i + 1]));
         level = std::move(next);
     }
     // Unknown f32 conversion requests a complete origin walk. Both bitcasts
     // preserve the value; no arithmetic denormal/NaN policy is under test.
     const auto roundtrip = x.cast_bits(x.cast_bits(level.front(), f32), u32);
     const auto condition =
-        x.binary(ir::BinaryOp::equal, x.binary(ir::BinaryOp::bit_and, input, one), zero, ir::type_of<bool>());
+        x.binary(runes::BinaryOp::equal, x.binary(runes::BinaryOp::bit_and, input, one), zero, runes::type_of<bool>());
     for (unsigned i = 0; i < branches; ++i) {
         const auto yes = static_cast<ir::BlockId>(x.f.blocks.size()), no = yes + 1;
         x.f.blocks.push_back({.id = yes});
         x.f.blocks.push_back({.id = no});
         const auto output_index = x.constant(i);
-        x.write(output_index, x.binary(ir::BinaryOp::bit_xor, roundtrip, x.constant(0x13579bdfu ^ i)), yes);
-        x.write(output_index, x.binary(ir::BinaryOp::bit_xor, roundtrip, x.constant(0x2468ace0u ^ i)), no);
+        x.write(output_index, x.binary(runes::BinaryOp::bit_xor, roundtrip, x.constant(0x13579bdfu ^ i)), yes);
+        x.write(output_index, x.binary(runes::BinaryOp::bit_xor, roundtrip, x.constant(0x2468ace0u ^ i)), no);
         x.f.block(0).statements.push_back(
             {.kind = ir::StatementKind::if_,
              .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
@@ -139,7 +141,7 @@ int main() {
         // origin tree in child environments, exceeding 1,048,576 records.
         check(ir::measure(x.f).statements < 4096, "fixture exhausted the wrong statement budget");
         const auto original = std::make_shared<const ir::Function>(std::move(x.f));
-        const std::array facts{ir::ImmutableBufferFacts{1u, ir::type_of<float>(), 1, {0x00800000u}}};
+        const std::array facts{ir::ImmutableBufferFacts{1u, runes::type_of<float>(), 1, {0x00800000u}}};
         const auto prepared = require(ir::prepare_function(original, {.immutable_buffers = facts}));
         std::size_t exhausted = 0;
         for (const auto &reason : prepared.diagnostics.optimizations.fallbacks)

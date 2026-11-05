@@ -69,7 +69,7 @@ void collective_diagnostic_order() {
     check_error(ir::validate(*body), "collective result requires one anchored expression statement", true);
     check_error(ir::validate_recorded(recorded), "collective result requires one anchored expression statement", false);
     // Existing type errors must still precede orphan-anchor detection.
-    body->nodes[sums[0]].type = ir::type_of<std::uint32_t>();
+    body->nodes[sums[0]].type = runes::type_of<std::uint32_t>();
     const auto ordinary_type = ir::validate(*body);
     const auto recorded_type = ir::validate_recorded(recorded);
     check(!ordinary_type && !recorded_type && ordinary_type.error().code == ErrorCode::type_mismatch &&
@@ -136,9 +136,9 @@ void validation() {
     auto optimized = take(ir::prepare_function(unused.ir_ptr()));
     check(ir::has_collectives(*optimized.function), "unused collective was treated as pure math");
     auto raw = *optimized.function;
-    raw.entry = ir::EntryKind::vertex;
+    raw.entry = runes::EntryKind::vertex;
     check(!ir::validate(raw), "collective accepted in a raster stage");
-    raw.entry = ir::EntryKind::compute;
+    raw.entry = runes::EntryKind::compute;
     raw.blocks[raw.entry_block].statements.clear();
     const auto sum = std::find_if(raw.nodes.begin(), raw.nodes.end(), [](const auto &node) {
                          return ir::is_collective(node.kind);
@@ -154,7 +154,7 @@ void validation() {
     raw.blocks[raw.entry_block].statements.push_back(
         {.kind = ir::StatementKind::expression,
          .operands = {sum, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
-    raw.nodes[sum].type = ir::type_of<std::uint32_t>();
+    raw.nodes[sum].type = runes::type_of<std::uint32_t>();
     check(!ir::validate(raw), "malformed collective type accepted");
 #ifdef RUNES_TEST_VULKAN
     auto spirv = take(codegen::compile_spirv(*prepared.function));

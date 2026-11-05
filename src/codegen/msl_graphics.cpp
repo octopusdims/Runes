@@ -58,7 +58,7 @@ class StageGenerator {
     }
 
     [[nodiscard]] std::string stage_input(const ir::Node &node) {
-        if (_function.entry == ir::EntryKind::fragment) {
+        if (_function.entry == runes::EntryKind::fragment) {
             return "runes_in.varying" + std::to_string(node.index);
         }
         const auto attribute = find_attribute(_layout, node.index);
@@ -77,7 +77,7 @@ class StageGenerator {
     void emit_atomic(const ir::Node &node, std::size_t depth) {
         _locals.add(node.id);
         indent(depth);
-        const auto type = node.type.scalar == ir::ScalarKind::i32 ? "atomic_int" : "atomic_uint";
+        const auto type = node.type.scalar == runes::ScalarKind::i32 ? "atomic_int" : "atomic_uint";
         _out << "v" << node.id << " = atomic_fetch_add_explicit((device " << type << " *)(arg" << node.index << " + "
              << expression(node.operands[0]) << "), " << expression(node.operands[1]) << ", memory_order_relaxed);\n";
     }
@@ -124,7 +124,7 @@ class StageGenerator {
                 indent(depth);
                 const auto type = _function.node(statement.operands[1]).type;
                 auto value = expression(statement.operands[1]);
-                if (type.is_bool()) value = msl_type({ir::ScalarKind::u32, type.lanes}) + '(' + value + ')';
+                if (type.is_bool()) value = msl_type({runes::ScalarKind::u32, type.lanes}) + '(' + value + ')';
                 _out << codegen::detail::msl_storage_reference(
                             _function, statement.index, expression(statement.operands[0]), type, statement.byte_offset)
                      << " = " << value << ";\n";
@@ -200,7 +200,7 @@ class StageGenerator {
                 break;
             case ir::StatementKind::return_:
                 indent(depth);
-                _out << (_function.entry == ir::EntryKind::vertex ? "return runes_out;\n" : "return runes_color;\n");
+                _out << (_function.entry == runes::EntryKind::vertex ? "return runes_out;\n" : "return runes_color;\n");
                 break;
             case ir::StatementKind::expression: {
                 const auto &node = _function.node(statement.operands[0]);
@@ -228,28 +228,28 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         const auto &parameter = function.parameters[i];
         switch (parameter.kind) {
-        case ir::ParameterKind::buffer:
+        case runes::ParameterKind::buffer:
             out << "    device ";
-            if (parameter.access == ir::Access::read) {
+            if (parameter.access == runes::ResourceAccess::read) {
                 out << "const ";
             }
             out << msl_storage_type(parameter.element_type) << " *arg" << i << " [[buffer("
                 << bindings.parameters[i].slot << ")]],\n";
             break;
-        case ir::ParameterKind::uniform:
+        case runes::ParameterKind::uniform:
             out << "    constant " << msl_storage_type(parameter.element_type)
                 << (parameter.element_type.is_aggregate() ? " *arg" : " &arg") << i << " [[buffer("
                 << bindings.parameters[i].slot << ")]],\n";
             break;
-        case ir::ParameterKind::texture: {
+        case runes::ParameterKind::texture: {
             out << "    texture2d<float, access::" << msl_texture_access_name(parameter.access, textures[i].sampled)
                 << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
             break;
         }
-        case ir::ParameterKind::sampler:
+        case runes::ParameterKind::sampler:
             out << "    sampler arg" << i << " [[sampler(" << bindings.parameters[i].slot << ")]],\n";
             break;
-        case ir::ParameterKind::acceleration_structure:
+        case runes::ParameterKind::acceleration_structure:
             // Shared IR validation and msl_binding_layout reject compute-only resources.
             break;
         }
@@ -285,10 +285,11 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
         std::size_t sampler_count = 0u;
         for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
             const auto &argument = function.parameters[parameter];
-            buffer_count += argument.kind == ir::ParameterKind::buffer || argument.kind == ir::ParameterKind::uniform;
-            texture_count += argument.kind == ir::ParameterKind::texture;
-            sampler_count += argument.kind == ir::ParameterKind::sampler;
-            if (argument.kind != ir::ParameterKind::texture) {
+            buffer_count +=
+                argument.kind == runes::ParameterKind::buffer || argument.kind == runes::ParameterKind::uniform;
+            texture_count += argument.kind == runes::ParameterKind::texture;
+            sampler_count += argument.kind == runes::ParameterKind::sampler;
+            if (argument.kind != runes::ParameterKind::texture) {
                 continue;
             }
             if (textures[parameter].conflicts(argument.access)) {
@@ -312,7 +313,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
         return std::unexpected(result.error());
     }
 
-    std::map<std::uint32_t, ir::Type> varyings;
+    std::map<std::uint32_t, runes::Type> varyings;
     visit_statements(vertex, vertex.entry_block, [&](const ir::Statement &statement) {
         if (statement.kind == ir::StatementKind::set_varying)
             varyings[statement.index] = vertex.node(statement.operands[0]).type;

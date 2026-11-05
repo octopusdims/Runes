@@ -54,7 +54,7 @@ enum class PipelineStage : std::uint8_t { transfer, compute, graphics, accelerat
 
 struct ResourceUsage {
     std::shared_ptr<ResourceState> resource;
-    ir::Access access{ir::Access::read};
+    runes::ResourceAccess access{runes::ResourceAccess::read};
     PipelineStage stage{PipelineStage::compute};
 };
 
@@ -62,8 +62,8 @@ struct ResourceDependency {
     std::size_t before{0};
     std::size_t after{0};
     std::shared_ptr<ResourceState> resource;
-    ir::Access source_access{ir::Access::read};
-    ir::Access target_access{ir::Access::read};
+    runes::ResourceAccess source_access{runes::ResourceAccess::read};
+    runes::ResourceAccess target_access{runes::ResourceAccess::read};
     PipelineStage source_stage{PipelineStage::compute};
     PipelineStage target_stage{PipelineStage::compute};
 };

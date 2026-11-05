@@ -48,14 +48,13 @@ public:
 template<runes::interop::BufferElement T> class BufferLease;
 namespace detail {
 [[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
-import_buffer_state(const Context&, const NativeDeviceLease&, VkBuffer, std::size_t,
-                    VkDeviceSize, VkBufferUsageFlags, VkBufferCreateFlags, VkSharingMode,
-                    std::span<const std::uint32_t> queue_families, std::uint32_t current_family,
-                    const std::shared_ptr<void>& allocation_owner, ir::Type);
+import_buffer_state(const Context &, const NativeDeviceLease &, VkBuffer, std::size_t, VkDeviceSize, VkBufferUsageFlags,
+                    VkBufferCreateFlags, VkSharingMode, std::span<const std::uint32_t> queue_families,
+                    std::uint32_t current_family, const std::shared_ptr<void> &allocation_owner, runes::Type);
 [[nodiscard]] std::expected<std::shared_ptr<const BufferLeaseState>, Error>
-export_buffer_state(const Context&, const std::shared_ptr<runes::detail::BufferState>&, ir::Type);
+export_buffer_state(const Context &, const std::shared_ptr<runes::detail::BufferState> &, runes::Type);
 [[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
-reimport_buffer_state(const Context&, const std::shared_ptr<const BufferLeaseState>&, ir::Type);
+reimport_buffer_state(const Context &, const std::shared_ptr<const BufferLeaseState> &, runes::Type);
 [[nodiscard]] VkBuffer lease_buffer(const std::shared_ptr<const BufferLeaseState>&) noexcept;
 [[nodiscard]] std::size_t lease_count(const std::shared_ptr<const BufferLeaseState>&) noexcept;
 [[nodiscard]] VkDeviceSize lease_byte_extent(const std::shared_ptr<const BufferLeaseState>&) noexcept;
@@ -94,13 +93,13 @@ namespace detail {
 struct LeaseAccess {
     template<runes::interop::BufferElement T>
     static std::expected<BufferLease<T>, Error> export_(const Context& context, const Buffer<T>& buffer) {
-        auto state = export_buffer_state(context, buffer.state(), ir::type_of<T>());
+        auto state = export_buffer_state(context, buffer.state(), runes::type_of<T>());
         if (!state) return std::unexpected(state.error());
         return BufferLease<T>{std::move(*state)};
     }
     template<runes::interop::BufferElement T>
     static std::expected<Buffer<T>, Error> reimport_(const Context& context, const BufferLease<T>& lease) {
-        auto state = reimport_buffer_state(context, lease._state, ir::type_of<T>());
+        auto state = reimport_buffer_state(context, lease._state, runes::type_of<T>());
         if (!state) return std::unexpected(state.error());
         return runes::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
     }
@@ -143,10 +142,9 @@ using ComputeCallback = std::function<std::expected<void, Error>(const ComputeCo
 [[nodiscard]] std::expected<NativeDeviceLease, Error> native_device(const Context&);
 template<runes::interop::BufferElement T>
 [[nodiscard]] std::expected<Buffer<T>, Error> import_buffer(const Context& context, const BufferImport<T>& desc) {
-    auto state = detail::import_buffer_state(context, desc.device, desc.buffer, desc.count,
-                                             desc.byte_extent, desc.usage, desc.flags, desc.sharing,
-                                             desc.queue_families, desc.current_family,
-                                             desc.allocation_owner, ir::type_of<T>());
+    auto state = detail::import_buffer_state(context, desc.device, desc.buffer, desc.count, desc.byte_extent,
+                                             desc.usage, desc.flags, desc.sharing, desc.queue_families,
+                                             desc.current_family, desc.allocation_owner, runes::type_of<T>());
     if (!state) return std::unexpected(state.error());
     return runes::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
 }

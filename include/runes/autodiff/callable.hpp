@@ -140,7 +140,7 @@ struct CallableAccess {
         constexpr auto mode = Wrapper::mode;
         if (source.build_error()) return std::unexpected{*source.build_error()};
         auto product = transform_recorded(
-            source.recorded_ir_ptr(), TransformRequest{mode, options, ir::type_of<typename Wrapper::result_type>()});
+            source.recorded_ir_ptr(), TransformRequest{mode, options, runes::type_of<typename Wrapper::result_type>()});
         if (!product) return std::unexpected{product.error()};
         dsl::Callable<typename Wrapper::signature> callable;
         callable._recorded = std::move(product->recorded);

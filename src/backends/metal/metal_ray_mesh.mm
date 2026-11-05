@@ -24,11 +24,10 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_mesh(
                     .message = "mesh buffers require acceleration_build_input usage"});
             }
             constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
-            if (vertex_buffer->type != ir::type_of<float3>() || vertex_buffer->element_size != sizeof(float3) ||
-                index_buffer->type != ir::type_of<std::uint32_t>() ||
-                index_buffer->element_size != sizeof(std::uint32_t) ||
-                vertex_buffer->count == 0 || vertex_buffer->count > maximum ||
-                index_buffer->count == 0 || index_buffer->count % 3 != 0 ||
+            if (vertex_buffer->type != runes::type_of<float3>() || vertex_buffer->element_size != sizeof(float3) ||
+                index_buffer->type != runes::type_of<std::uint32_t>() ||
+                index_buffer->element_size != sizeof(std::uint32_t) || vertex_buffer->count == 0 ||
+                vertex_buffer->count > maximum || index_buffer->count == 0 || index_buffer->count % 3 != 0 ||
                 index_buffer->count / 3 > max_triangle_count) {
                 return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                     .message = "mesh requires nonempty float3 vertices and flat u32 triangle indices within device limits"});

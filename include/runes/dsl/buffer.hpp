@@ -13,9 +13,9 @@
 
 namespace runes::dsl {
 
-template <typename T, ir::Access Access> class BufferArg {
+template <typename T, runes::ResourceAccess Access> class BufferArg {
   private:
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "bool buffer elements are not supported in Runes v0.1");
     detail::FunctionBuilder *_builder{nullptr};
     std::uint32_t _parameter{0};
@@ -23,7 +23,7 @@ template <typename T, ir::Access Access> class BufferArg {
 
   public:
     using element_type = T;
-    static constexpr ir::Access access = Access;
+    static constexpr runes::ResourceAccess access = Access;
 
     BufferArg() = delete;
 
@@ -56,20 +56,20 @@ template <typename T, ir::Access Access> class BufferArg {
     }
 
     template <detail::ResourceIndexArgument I>
-        requires(Access != ir::Access::write)
+        requires(Access != runes::ResourceAccess::write)
     [[nodiscard]] Value<T> read(I &&index, const std::source_location &where = std::source_location::current()) const {
         return at(std::forward<I>(index), where).load(where);
     }
 
     template <detail::ResourceIndexArgument I, typename V>
-        requires(Access != ir::Access::read && detail::field_initializable<T, V>())
+        requires(Access != runes::ResourceAccess::read && detail::field_initializable<T, V>())
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         at(std::forward<I>(index), where).store(std::forward<V>(value), where);
     }
 
     template <detail::ResourceIndexArgument I, typename V>
         requires((std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> || std::same_as<T, float>) &&
-                 Access == ir::Access::read_write && detail::field_initializable<T, V>())
+                 Access == runes::ResourceAccess::read_write && detail::field_initializable<T, V>())
     [[nodiscard]] Value<T> atomic_fetch_add(I &&index, V &&value,
                                             const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
@@ -77,7 +77,7 @@ template <typename T, ir::Access Access> class BufferArg {
         auto offset = detail::resource_index(std::forward<I>(index), location);
         auto expression = detail::as_value<T>(std::forward<V>(value));
         return detail::materialize<T>(
-            owner, owner.atomic_fetch_add(_parameter, offset.node(), expression.node(), ir::type_of<T>(), location),
+            owner, owner.atomic_fetch_add(_parameter, offset.node(), expression.node(), runes::type_of<T>(), location),
             location);
     }
 
@@ -86,9 +86,9 @@ template <typename T, ir::Access Access> class BufferArg {
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
-template <typename T> using BufferRead = BufferArg<T, ir::Access::read>;
-template <typename T> using BufferWrite = BufferArg<T, ir::Access::write>;
-template <typename T> using BufferReadWrite = BufferArg<T, ir::Access::read_write>;
+template <typename T> using BufferRead = BufferArg<T, runes::ResourceAccess::read>;
+template <typename T> using BufferWrite = BufferArg<T, runes::ResourceAccess::write>;
+template <typename T> using BufferReadWrite = BufferArg<T, runes::ResourceAccess::read_write>;
 
 template <DataType T> class Uniform {
   private:
@@ -98,7 +98,7 @@ template <DataType T> class Uniform {
 
   public:
     using element_type = T;
-    static constexpr ir::Access access = ir::Access::read;
+    static constexpr runes::ResourceAccess access = runes::ResourceAccess::read;
 
     Uniform() = delete;
 
@@ -117,7 +117,7 @@ template <DataType T> class Uniform {
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] auto ref() const {
-        using View = detail::StorageAccess<detail::StorageKind::uniform, ir::Access::read>;
+        using View = detail::StorageAccess<detail::StorageKind::uniform, runes::ResourceAccess::read>;
         return StorageRef<T, View>{View{builder(), _parameter}};
     }
 

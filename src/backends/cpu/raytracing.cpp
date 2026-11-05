@@ -40,8 +40,8 @@ class RayDevice final : public raytracing::detail::RayTracingDeviceImpl {
         try {
             if (!v || !i || v->device_id != device->device_id() || i->device_id != device->device_id() ||
                 v->usage != BufferUsage::acceleration_build_input ||
-                i->usage != BufferUsage::acceleration_build_input || v->type != ir::type_of<float3>() ||
-                i->type != ir::type_of<std::uint32_t>() || v->element_size != sizeof(float3) ||
+                i->usage != BufferUsage::acceleration_build_input || v->type != runes::type_of<float3>() ||
+                i->type != runes::type_of<std::uint32_t>() || v->element_size != sizeof(float3) ||
                 i->element_size != sizeof(std::uint32_t) || !v->count || !i->count || i->count % 3 ||
                 v->count > UINT32_MAX || i->count / 3 >= RTC_INVALID_GEOMETRY_ID)
                 return std::unexpected(

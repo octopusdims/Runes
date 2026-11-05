@@ -454,17 +454,17 @@ std::shared_ptr<const ir::RecordedFunction> raw_versioned_source() {
     body->name = "raw_return_and_epochs";
     const SourceLocation location{
         .file = "autodiff_raw_fixture", .line = 123, .column = 7, .function = "raw_versioned_source"};
-    body->nodes = {{.id = 0, .kind = ir::NodeKind::local, .type = ir::type_of<float>(), .location = location},
-                   {.id = 1, .kind = ir::NodeKind::local, .type = ir::type_of<float>(), .location = location},
+    body->nodes = {{.id = 0, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+                   {.id = 1, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
                    {.id = 2,
                     .kind = ir::NodeKind::binary,
-                    .type = ir::type_of<float>(),
+                    .type = runes::type_of<float>(),
                     .operands = {1, 0, ir::invalid_node, ir::invalid_node},
-                    .binary = ir::BinaryOp::multiply,
+                    .binary = runes::BinaryOp::multiply,
                     .location = location},
                    {.id = 3,
                     .kind = ir::NodeKind::constant,
-                    .type = ir::type_of<float>(),
+                    .type = runes::type_of<float>(),
                     .immediate = {std::bit_cast<std::uint32_t>(1.f)},
                     .location = location}};
     body->blocks = {{0,
@@ -481,8 +481,8 @@ std::shared_ptr<const ir::RecordedFunction> raw_versioned_source() {
     auto recorded = std::make_shared<ir::RecordedFunction>();
     recorded->body = body;
     recorded->callable = true;
-    recorded->formals = {{ir::PassingMode::value, ir::type_of<float>(), 0, 0}};
-    recorded->return_types = {ir::type_of<float>()};
+    recorded->formals = {{ir::PassingMode::value, runes::type_of<float>(), 0, 0}};
+    recorded->return_types = {runes::type_of<float>()};
     recorded->returns = {{0, 3, {2}, location}};
     take(ir::validate_recorded(*recorded));
     return recorded;
@@ -494,47 +494,51 @@ std::shared_ptr<const ir::RecordedFunction> raw_mutable_loop_bound(bool expressi
     const SourceLocation location{
         .file = "autodiff_raw_loop_fixture", .line = 211, .column = 3, .function = "raw_mutable_loop_bound"};
     body->nodes = {
-        {.id = 0, .kind = ir::NodeKind::local, .type = ir::type_of<float>(), .location = location},
-        {.id = 1, .kind = ir::NodeKind::local, .type = ir::type_of<float>(), .location = location},
-        {.id = 2, .kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>(), .location = location},
-        {.id = 3, .kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>(), .location = location},
+        {.id = 0, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+        {.id = 1, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+        {.id = 2, .kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
+        {.id = 3, .kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
         {.id = 4,
          .kind = ir::NodeKind::constant,
-         .type = ir::type_of<std::uint32_t>(),
+         .type = runes::type_of<std::uint32_t>(),
          .immediate = {0},
          .location = location},
         {.id = 5,
          .kind = ir::NodeKind::constant,
-         .type = ir::type_of<std::uint32_t>(),
+         .type = runes::type_of<std::uint32_t>(),
          .immediate = {1},
          .location = location},
         {.id = 6,
          .kind = ir::NodeKind::constant,
-         .type = ir::type_of<std::uint32_t>(),
+         .type = runes::type_of<std::uint32_t>(),
          .immediate = {3},
          .location = location},
-        {.id = 7, .kind = ir::NodeKind::constant, .type = ir::type_of<float>(), .immediate = {0}, .location = location},
+        {.id = 7,
+         .kind = ir::NodeKind::constant,
+         .type = runes::type_of<float>(),
+         .immediate = {0},
+         .location = location},
         {.id = 8,
          .kind = ir::NodeKind::binary,
-         .type = ir::type_of<float>(),
+         .type = runes::type_of<float>(),
          .operands = {1, 0, ir::invalid_node, ir::invalid_node},
-         .binary = ir::BinaryOp::add,
+         .binary = runes::BinaryOp::add,
          .location = location},
         {.id = 9,
          .kind = ir::NodeKind::binary,
-         .type = ir::type_of<std::uint32_t>(),
+         .type = runes::type_of<std::uint32_t>(),
          .operands = {2, 5, ir::invalid_node, ir::invalid_node},
-         .binary = ir::BinaryOp::subtract,
+         .binary = runes::BinaryOp::subtract,
          .location = location},
         {.id = 10,
          .kind = ir::NodeKind::binary,
-         .type = ir::type_of<std::uint32_t>(),
+         .type = runes::type_of<std::uint32_t>(),
          .operands = {2, 4, ir::invalid_node, ir::invalid_node},
-         .binary = ir::BinaryOp::add,
+         .binary = runes::BinaryOp::add,
          .location = location},
         {.id = 11,
          .kind = ir::NodeKind::constant,
-         .type = ir::type_of<bool>(),
+         .type = runes::type_of<bool>(),
          .immediate = {1},
          .location = location}};
     const auto limit_node = immutable_bound ? 6u : expression_bound ? 10u : 2u;
@@ -564,8 +568,8 @@ std::shared_ptr<const ir::RecordedFunction> raw_mutable_loop_bound(bool expressi
     auto recorded = std::make_shared<ir::RecordedFunction>();
     recorded->body = body;
     recorded->callable = true;
-    recorded->formals = {{ir::PassingMode::value, ir::type_of<float>(), 0, 0}};
-    recorded->return_types = {ir::type_of<float>()};
+    recorded->formals = {{ir::PassingMode::value, runes::type_of<float>(), 0, 0}};
+    recorded->return_types = {runes::type_of<float>()};
     recorded->returns = {{0, 3, {1}, location}};
     take(ir::validate_recorded(*recorded));
     return recorded;
@@ -640,13 +644,13 @@ void malformed_operation_codes() {
             auto body = std::make_shared<ir::Function>(*original->body);
             ir::Node malformed{.id = 4,
                                .kind = binary ? ir::NodeKind::binary : ir::NodeKind::unary,
-                               .type = ir::type_of<float>(),
+                               .type = runes::type_of<float>(),
                                .operands = {3, binary ? 3u : ir::invalid_node, ir::invalid_node, ir::invalid_node},
                                .location = location};
             if (binary)
-                malformed.binary = static_cast<ir::BinaryOp>(255);
+                malformed.binary = static_cast<runes::BinaryOp>(255);
             else
-                malformed.unary = static_cast<ir::UnaryOp>(255);
+                malformed.unary = static_cast<runes::UnaryOp>(255);
             body->nodes.push_back(malformed);
             auto source = std::make_shared<ir::RecordedFunction>(*original);
             source->body = body;
@@ -669,12 +673,12 @@ void malformed_operation_codes() {
         ad::detail::NormalizedFunction source;
         source.statistics.source_functions = 1;
         source.origins.push_back({location, 4, 0, ad::detail::invalid_value});
-        source.values = {{ir::ScalarKind::f32, ad::detail::invalid_region, 0},
-                         {ir::ScalarKind::f32, 0, 0},
-                         {ir::ScalarKind::f32, 0, 0}};
+        source.values = {{runes::ScalarKind::f32, ad::detail::invalid_region, 0},
+                         {runes::ScalarKind::f32, 0, 0},
+                         {runes::ScalarKind::f32, 0, 0}};
         source.inputs = {0};
         source.outputs = {0};
-        source.input_leaves = {{ir::type_of<float>(), 0, 1}};
+        source.input_leaves = {{runes::type_of<float>(), 0, 1}};
         source.output_leaves = source.input_leaves;
         source.entry = 0;
         ad::detail::Evaluate constant{.result = 1, .immediate = {std::bit_cast<std::uint32_t>(1.f)}};
@@ -683,9 +687,9 @@ void malformed_operation_codes() {
                                        .operands = {1, binary ? 1u : ad::detail::invalid_value,
                                                     ad::detail::invalid_value, ad::detail::invalid_value}};
         if (binary)
-            malformed.binary = static_cast<ir::BinaryOp>(255);
+            malformed.binary = static_cast<runes::BinaryOp>(255);
         else
-            malformed.unary = static_cast<ir::UnaryOp>(255);
+            malformed.unary = static_cast<runes::UnaryOp>(255);
         source.regions.push_back({{constant, malformed}});
         rejected(ad::detail::validate_normalized(source));
         rejected(ad::detail::differentiate_and_lower(source, {.mode = ad::Mode::jvp}));

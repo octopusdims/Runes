@@ -5,7 +5,7 @@
 #include <string>
 #include <runes/struct.hpp>
 
-namespace runes::ir {
+namespace runes {
 
 enum class ScalarKind : std::uint8_t { void_, bool_, i32, u32, f32 };
 
@@ -57,7 +57,7 @@ template <typename T> [[nodiscard]] consteval Type type_of() {
     if constexpr (std::is_void_v<U>)
         return {};
     else {
-        static_assert(DataType<U>, "Type is not representable in Runes IR");
+        static_assert(DataType<U>, "Type is not representable in Runes");
         return type_from_layout(data_layout<U>());
     }
 }
@@ -106,4 +106,4 @@ struct ScalarLayout {
     return {};
 }
 
-} // namespace runes::ir
+} // namespace runes

@@ -81,24 +81,24 @@ void contracts() {
     auto different = f;
     for (auto &node : different.nodes) {
         if (node.kind == ir::NodeKind::trace_result &&
-            node.index == static_cast<std::uint32_t>(ir::TraceResultKind::instance_id)) {
-            node.index = static_cast<std::uint32_t>(ir::TraceResultKind::primitive_id);
+            node.index == static_cast<std::uint32_t>(runes::TraceResultKind::instance_id)) {
+            node.index = static_cast<std::uint32_t>(runes::TraceResultKind::primitive_id);
         }
     }
     require(ir::validate(different));
     check(ir::stable_hash(f) != ir::stable_hash(different), "trace field omitted from hash");
     auto invalid = f;
-    invalid.entry = ir::EntryKind::vertex;
+    invalid.entry = runes::EntryKind::vertex;
     invalid.dimensions = 0;
     check(!ir::validate(invalid), "acceleration structure accepted by a raster entry");
     invalid = f;
     invalid.node(trace).index = 1u;
     check(!ir::validate(invalid), "trace accepted a buffer as its acceleration structure");
     invalid = f;
-    invalid.parameters[0].element_type = ir::type_of<float>();
+    invalid.parameters[0].element_type = runes::type_of<float>();
     check(!ir::validate(invalid), "acceleration structure accepted a value element type");
     invalid = f;
-    invalid.parameters[0].access = ir::Access::read_write;
+    invalid.parameters[0].access = runes::ResourceAccess::read_write;
     check(!ir::validate(invalid), "acceleration structure accepted write access");
     invalid = f;
     invalid.node(trace).operands[2] = f.node(trace).operands[0];
@@ -113,13 +113,13 @@ void contracts() {
     invalid.node(projection).index = 100u;
     check(!ir::validate(invalid), "unknown trace result field accepted");
     invalid = f;
-    invalid.node(projection).type = ir::type_of<std::uint32_t>();
+    invalid.node(projection).type = runes::type_of<std::uint32_t>();
     check(!ir::validate(invalid), "trace field accepted a wrong result type");
     invalid = f;
     const auto cyclic_origin = static_cast<ir::NodeId>(invalid.nodes.size());
     invalid.nodes.push_back(ir::Node{.id = cyclic_origin,
                                      .kind = ir::NodeKind::construct,
-                                     .type = ir::type_of<float4>(),
+                                     .type = runes::type_of<float4>(),
                                      .operands = {projection, projection, projection, projection},
                                      .immediate = {4u}});
     invalid.node(trace).operands[0] = cyclic_origin;
@@ -146,7 +146,7 @@ void contracts() {
     recorded.body = std::move(recorded_body);
     check(!ir::validate_recorded(recorded), "recorded graph accepted an unanchored trace");
     const auto msl = require(codegen::compile_msl(f));
-    check(msl.bindings.parameters[0].kind == ir::ParameterKind::acceleration_structure &&
+    check(msl.bindings.parameters[0].kind == runes::ParameterKind::acceleration_structure &&
               msl.bindings.parameters[0].slot == 0u && msl.bindings.parameters[1].slot == 1u &&
               msl.bindings.metadata_buffer_slot == 2u,
           "MSL acceleration structure buffer binding is incorrect");
@@ -209,8 +209,9 @@ void contracts() {
     check(unused_spv.assembly.find("OpRayQueryInitializeKHR") == std::string::npos,
           "unreferenced trace executed without a statement anchor");
 #endif
-    unreferenced.parameters[0] = ir::Parameter{
-        .kind = ir::ParameterKind::buffer, .element_type = ir::type_of<float>(), .access = ir::Access::read};
+    unreferenced.parameters[0] = runes::Parameter{.kind = runes::ParameterKind::buffer,
+                                                  .element_type = runes::type_of<float>(),
+                                                  .access = runes::ResourceAccess::read};
     check(!ir::validate(unreferenced) && !codegen::compile_msl(unreferenced),
           "unreferenced trace accepted a missing acceleration structure resource");
 #ifdef RUNES_TEST_SPIRV
@@ -287,7 +288,7 @@ void capture_contracts() {
     state->kind = detail::AccelerationStructureState::Kind::instances;
     state->owner = device.implementation();
     state->device_id = device.id();
-    const detail::ResourceBinding binding{.kind = ir::ParameterKind::acceleration_structure,
+    const detail::ResourceBinding binding{.kind = runes::ParameterKind::acceleration_structure,
                                           .acceleration_structure = state};
     const detail::CapturedAccel accel{binding};
     Callable<Hit(Ray)> closest = [accel](Ray value) { return accel->trace_closest(value); };
@@ -298,7 +299,7 @@ void capture_contracts() {
     };
     check(!kernel.build_error() && kernel.captures().size() == 1u, "acceleration capture did not deduplicate");
     check(kernel.captures()[0].parameter_index == 1u &&
-              kernel.ir_function().parameters[1].kind == ir::ParameterKind::acceleration_structure,
+              kernel.ir_function().parameters[1].kind == runes::ParameterKind::acceleration_structure,
           "captured acceleration parameter remapping failed");
     const auto msl = require(codegen::compile_msl(kernel.ir_function()));
     check(msl.source.find("instance_acceleration_structure arg1 [[buffer(1)]]") != std::string::npos,
@@ -310,7 +311,7 @@ void capture_contracts() {
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(kernel.ir_function()));
 #endif
-    const detail::CapturedAccel empty{detail::ResourceBinding{.kind = ir::ParameterKind::acceleration_structure}};
+    const detail::CapturedAccel empty{detail::ResourceBinding{.kind = runes::ParameterKind::acceleration_structure}};
     Kernel1D invalid = [empty] { (void)empty->occluded(ray()); };
     check(invalid.build_error().has_value(), "empty acceleration capture accepted");
     state->kind = detail::AccelerationStructureState::Kind::triangles;
@@ -326,8 +327,8 @@ void argument_buffer_acceleration() {
     auto function = kernel.ir_function();
     for (unsigned i = 2u; i < 32u; ++i) {
         function.parameters.push_back({.name = "arg" + std::to_string(i),
-                                       .kind = ir::ParameterKind::uniform,
-                                       .element_type = ir::type_of<float>()});
+                                       .kind = runes::ParameterKind::uniform,
+                                       .element_type = runes::type_of<float>()});
     }
     const auto msl = require(codegen::compile_msl(function));
     check(msl.bindings.uses_argument_buffer && msl.bindings.metadata_buffer_slot == 1u &&

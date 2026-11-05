@@ -33,7 +33,7 @@ void Generator::classify_locals() {
     // top-level barriers. Lexical IR scope alone does not prove dominance
     // between these generated regions; retain storage for the whole entry.
     metrics.control_flow_fallback =
-        f.entry == ir::EntryKind::compute &&
+        f.entry == runes::EntryKind::compute &&
         std::any_of(f.block(f.entry_block).statements.begin(), f.block(f.entry_block).statements.end(),
                     [](const auto &s) { return s.kind == ir::StatementKind::barrier; });
 
@@ -71,7 +71,7 @@ Generator::Generator(const ir::Function &function, const SpirvOptions &o) : f{fu
 SpirvArtifact Generator::generate() {
     artifact.entry = f.entry;
     uses_ray_query = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &parameter) {
-        return parameter.kind == ir::ParameterKind::acceleration_structure;
+        return parameter.kind == runes::ParameterKind::acceleration_structure;
     });
     if (uses_ray_query) {
         declarations << "%accel_type = OpTypeAccelerationStructureKHR\n%ray_query_type = OpTypeRayQueryKHR\n";
@@ -91,20 +91,20 @@ SpirvArtifact Generator::generate() {
                        "OpMemberDecorate %floats_block 0 Offset 0\n"
                        "OpDecorate %floats_block Block\n";
     }
-    artifact.descriptor_set = f.entry == ir::EntryKind::fragment ? 1 : 0;
+    artifact.descriptor_set = f.entry == runes::EntryKind::fragment ? 1 : 0;
     const bool writable_buffers = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
-        return p.kind == ir::ParameterKind::buffer && p.access != ir::Access::read;
+        return p.kind == runes::ParameterKind::buffer && p.access != runes::ResourceAccess::read;
     });
     const bool writable_textures = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
-        return p.kind == ir::ParameterKind::texture && p.access != ir::Access::read;
+        return p.kind == runes::ParameterKind::texture && p.access != runes::ResourceAccess::read;
     });
     const auto textures = detail::texture_usage(f);
     for (unsigned k = 0; k < f.parameters.size(); ++k) {
         auto &p = f.parameters[k];
         auto kind = SpirvResourceKind::storage_buffer;
-        if (p.kind == ir::ParameterKind::sampler) kind = SpirvResourceKind::sampler;
-        if (p.kind == ir::ParameterKind::acceleration_structure) kind = SpirvResourceKind::acceleration_structure;
-        if (p.kind == ir::ParameterKind::texture) {
+        if (p.kind == runes::ParameterKind::sampler) kind = SpirvResourceKind::sampler;
+        if (p.kind == runes::ParameterKind::acceleration_structure) kind = SpirvResourceKind::acceleration_structure;
+        if (p.kind == runes::ParameterKind::texture) {
             if (textures[k].conflicts(p.access))
                 throw std::runtime_error{"a sampled texture cannot also use direct read/write access"};
             kind = textures[k].sampled ? SpirvResourceKind::sampled_image : SpirvResourceKind::storage_image;
@@ -113,7 +113,7 @@ SpirvArtifact Generator::generate() {
         resource(n, kind, k, float_atomic_buffers[k]);
         // Runtime bindings may use the same allocation for different parameters.
         // GLSL450 otherwise permits the consumer to assume distinct storage.
-        if (p.kind == ir::ParameterKind::buffer || p.kind == ir::ParameterKind::texture)
+        if (p.kind == runes::ParameterKind::buffer || p.kind == runes::ParameterKind::texture)
             annotations << "OpDecorate " << n << " Aliased\n";
         args.push_back(n);
         image_types.push_back(kind == SpirvResourceKind::sampled_image ? "%texture_sampled" : "%texture_storage");
@@ -124,17 +124,17 @@ SpirvArtifact Generator::generate() {
         // NonWritable describes the backing memory for the whole module,
         // not just stores through this parameter. A write via an alias
         // invalidates it. Uniforms and metadata have separate allocations.
-        const bool readonly_memory =
-            p.kind == ir::ParameterKind::uniform ||
-            (p.access == ir::Access::read && ((p.kind == ir::ParameterKind::buffer && !writable_buffers) ||
-                                              (p.kind == ir::ParameterKind::texture && !writable_textures)));
+        const bool readonly_memory = p.kind == runes::ParameterKind::uniform ||
+                                     (p.access == runes::ResourceAccess::read &&
+                                      ((p.kind == runes::ParameterKind::buffer && !writable_buffers) ||
+                                       (p.kind == runes::ParameterKind::texture && !writable_textures)));
         if ((kind == SpirvResourceKind::storage_buffer || kind == SpirvResourceKind::storage_image) && readonly_memory)
             annotations << "OpDecorate " << n << " NonWritable\n";
     }
     artifact.metadata_binding = static_cast<std::uint32_t>(f.parameters.size());
     resource("%metadata", SpirvResourceKind::storage_buffer, artifact.metadata_binding);
     annotations << "OpDecorate %metadata NonWritable\n";
-    if (f.entry == ir::EntryKind::compute) {
+    if (f.entry == runes::EntryKind::compute) {
         global_id = builtin({S::u32, 3}, "GlobalInvocationId");
         local_id = builtin({S::u32, 3}, "LocalInvocationId");
         group_id = builtin({S::u32, 3}, "WorkgroupId");
@@ -149,7 +149,7 @@ SpirvArtifact Generator::generate() {
             annotations << "OpDecorate %local" << k << " SpecId " << k << '\n';
         }
     } else {
-        if (f.entry == ir::EntryKind::vertex) {
+        if (f.entry == runes::EntryKind::vertex) {
             vertex_id = builtin(i32, "VertexIndex");
             instance_id = builtin(i32, "InstanceIndex");
             position = global(type({S::f32, 4}), "Output");
@@ -162,7 +162,7 @@ SpirvArtifact Generator::generate() {
             annotations << "OpDecorate " << color << " Location 0\n";
         }
         for (auto &v : options.varyings) {
-            auto n = global(type(io_type(v.type)), f.entry == ir::EntryKind::vertex ? "Output" : "Input");
+            auto n = global(type(io_type(v.type)), f.entry == runes::EntryKind::vertex ? "Output" : "Input");
             varyings[v.logical_location] = n;
             annotations << "OpDecorate " << n << " Location " << v.location << '\n';
             if (v.type.scalar != S::f32) annotations << "OpDecorate " << n << " Flat\n";
@@ -232,14 +232,14 @@ SpirvArtifact Generator::generate() {
     }
     if (!position.empty()) store(position, zero(type({S::f32, 4})));
     if (!color.empty()) store(color, zero(type({S::f32, 4})));
-    if (f.entry == ir::EntryKind::vertex)
+    if (f.entry == runes::EntryKind::vertex)
         for (auto &v : options.varyings) store(varyings.at(v.logical_location), zero(type(io_type(v.type))));
-    if (f.entry == ir::EntryKind::compute && ir::detail::requires_full_threadgroups(f)) {
+    if (f.entry == runes::EntryKind::compute && ir::detail::requires_full_threadgroups(f)) {
         // Runtime enforces full groups for this execution model. Wrapping
         // nested barriers in a lane-dependent active selection would
         // invalidate uniform control flow, even when every lane is active.
         block(f.entry_block);
-    } else if (f.entry == ir::EntryKind::compute) {
+    } else if (f.entry == runes::EntryKind::compute) {
         auto gid = load({S::u32, 3}, global_id);
         active = constant(1, boolean);
         for (unsigned k = 0; k < 3; ++k) {
@@ -283,14 +283,14 @@ SpirvArtifact Generator::generate() {
     }
     module << (matrices.used() ? "OpMemoryModel Logical Vulkan\n" : "OpMemoryModel Logical GLSL450\n")
            << "OpEntryPoint "
-           << (f.entry == ir::EntryKind::compute  ? "GLCompute"
-               : f.entry == ir::EntryKind::vertex ? "Vertex"
-                                                  : "Fragment")
+           << (f.entry == runes::EntryKind::compute  ? "GLCompute"
+               : f.entry == runes::EntryKind::vertex ? "Vertex"
+                                                     : "Fragment")
            << " %main \"main\"";
     for (auto &v : interfaces) module << ' ' << v;
     module << '\n';
-    if (f.entry == ir::EntryKind::compute) module << "OpExecutionModeId %main LocalSizeId %local0 %local1 %local2\n";
-    if (f.entry == ir::EntryKind::fragment) module << "OpExecutionMode %main OriginUpperLeft\n";
+    if (f.entry == runes::EntryKind::compute) module << "OpExecutionModeId %main LocalSizeId %local0 %local1 %local2\n";
+    if (f.entry == runes::EntryKind::fragment) module << "OpExecutionMode %main OriginUpperLeft\n";
     if (artifact.uses_strict_float32) module << "OpExecutionMode %main SignedZeroInfNanPreserve 32\n";
     module << annotations.view() << declarations.view() << body.view();
     artifact.assembly = std::move(module).str();

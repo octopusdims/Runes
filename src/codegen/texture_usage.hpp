@@ -10,8 +10,8 @@ struct TextureUsage {
     bool sampled{};
     bool directly_read{};
 
-    [[nodiscard]] bool conflicts(ir::Access access) const {
-        return sampled && (directly_read || access != ir::Access::read);
+    [[nodiscard]] bool conflicts(runes::ResourceAccess access) const {
+        return sampled && (directly_read || access != runes::ResourceAccess::read);
     }
 };
 
@@ -19,7 +19,7 @@ struct TextureUsage {
 // and declarations. Unused nodes still contribute, as in the original scans.
 inline std::vector<TextureUsage> texture_usage(const ir::Function &function) {
     if (std::none_of(function.parameters.begin(), function.parameters.end(),
-                     [](const auto &p) { return p.kind == ir::ParameterKind::texture; }))
+                     [](const auto &p) { return p.kind == runes::ParameterKind::texture; }))
         return {};
     std::vector<TextureUsage> result(function.parameters.size());
     for (const auto &node : function.nodes) {

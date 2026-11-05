@@ -18,8 +18,8 @@ concept BufferElement = std::same_as<T, float> || std::same_as<T, std::uint32_t>
 
 class BufferUse {
     std::shared_ptr<runes::detail::BufferState> _buffer;
-    ir::Access _access{ir::Access::read};
-    BufferUse(std::shared_ptr<runes::detail::BufferState> buffer, ir::Access access)
+    runes::ResourceAccess _access{runes::ResourceAccess::read};
+    BufferUse(std::shared_ptr<runes::detail::BufferState> buffer, runes::ResourceAccess access)
         : _buffer{std::move(buffer)}, _access{access} {}
     friend struct runes::detail::InteropAccess;
 
@@ -27,17 +27,17 @@ class BufferUse {
     BufferUse() = default;
     [[nodiscard]] bool valid() const noexcept { return bool(_buffer); }
     [[nodiscard]] DeviceId device_id() const noexcept { return _buffer ? _buffer->device_id : 0; }
-    [[nodiscard]] ir::Access access() const noexcept { return _access; }
+    [[nodiscard]] runes::ResourceAccess access() const noexcept { return _access; }
 };
 
 namespace detail {
-[[nodiscard]] std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState>, ir::Type,
-                                                              ir::Access);
+[[nodiscard]] std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState>, runes::Type,
+                                                              runes::ResourceAccess);
 }
 
 template <BufferElement T>
-[[nodiscard]] std::expected<BufferUse, Error> use(const Buffer<T> &buffer, ir::Access access) {
-    return detail::make_buffer_use(buffer.state(), ir::type_of<T>(), access);
+[[nodiscard]] std::expected<BufferUse, Error> use(const Buffer<T> &buffer, runes::ResourceAccess access) {
+    return detail::make_buffer_use(buffer.state(), runes::type_of<T>(), access);
 }
 
 // Shared, single-assignment terminal status. Complete only after foreign GPU

@@ -14,12 +14,12 @@ FunctionBuilder::FunctionBuilder(std::shared_ptr<ir::Function> function)
     _recorded->body = _function;
 }
 
-void FunctionBuilder::set_callable(std::vector<ir::Type> returns) {
+void FunctionBuilder::set_callable(std::vector<runes::Type> returns) {
     _recorded->callable = true;
     _recorded->return_types = std::move(returns);
 }
 
-ir::NodeId FunctionBuilder::add_value_parameter(ir::Type type, bool reference, SourceLocation location) {
+ir::NodeId FunctionBuilder::add_value_parameter(runes::Type type, bool reference, SourceLocation location) {
     auto node = append_node(ir::Node{.kind = ir::NodeKind::local, .type = type, .location = std::move(location)});
     _function->node(node).immutable = !reference;
     _recorded->formals.push_back({reference ? ir::PassingMode::reference : ir::PassingMode::value, type, node, 0});
@@ -72,7 +72,8 @@ void FunctionBuilder::return_values(std::vector<ir::NodeId> values, SourceLocati
     append_statement(ir::Statement{.kind = ir::StatementKind::expression, .location = std::move(location)});
 }
 
-std::uint32_t FunctionBuilder::capture_resource(ir::ParameterKind kind, ir::Type type, ir::Access access,
+std::uint32_t FunctionBuilder::capture_resource(runes::ParameterKind kind, runes::Type type,
+                                                runes::ResourceAccess access,
                                                 std::shared_ptr<runes::detail::ResourceState> resource,
                                                 std::uint64_t device_id, SourceLocation location) {
     if (!resource) {
@@ -91,16 +92,16 @@ std::uint32_t FunctionBuilder::capture_resource(ir::ParameterKind kind, ir::Type
                                      .location = std::move(location)}};
         }
         if (capture.descriptor.access != access) {
-            capture.descriptor.access = ir::Access::read_write;
+            capture.descriptor.access = runes::ResourceAccess::read_write;
         }
         _function->parameters[capture.parameter_index].access = capture.descriptor.access;
         return capture.parameter_index;
     }
     const auto index = static_cast<std::uint32_t>(_function->parameters.size());
-    ir::Parameter descriptor{.name = "capture" + std::to_string(_recorded->captures.size()),
-                             .kind = kind,
-                             .element_type = type,
-                             .access = access};
+    runes::Parameter descriptor{.name = "capture" + std::to_string(_recorded->captures.size()),
+                                .kind = kind,
+                                .element_type = type,
+                                .access = access};
     _function->parameters.push_back(descriptor);
     _recorded->captures.push_back({std::move(resource), std::move(descriptor), device_id, index});
     return index;
@@ -139,12 +140,12 @@ void FunctionBuilder::pop_block() {
     _block_stack.pop_back();
 }
 
-ir::NodeId FunctionBuilder::literal(ir::Type type, std::array<std::uint32_t, 4> words, SourceLocation location) {
+ir::NodeId FunctionBuilder::literal(runes::Type type, std::array<std::uint32_t, 4> words, SourceLocation location) {
     return append_node(
         ir::Node{.kind = ir::NodeKind::constant, .type = type, .immediate = words, .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::local(ir::Type type, std::optional<ir::NodeId> initial, SourceLocation location) {
+ir::NodeId FunctionBuilder::local(runes::Type type, std::optional<ir::NodeId> initial, SourceLocation location) {
     const auto id = append_node(ir::Node{.kind = ir::NodeKind::local, .type = type, .location = location});
     append_statement(ir::Statement{
         .kind = ir::StatementKind::declare_local,
@@ -154,7 +155,7 @@ ir::NodeId FunctionBuilder::local(ir::Type type, std::optional<ir::NodeId> initi
     return id;
 }
 
-ir::NodeId FunctionBuilder::definition(ir::Type type, ir::NodeId initial, SourceLocation location) {
+ir::NodeId FunctionBuilder::definition(runes::Type type, ir::NodeId initial, SourceLocation location) {
     if (initial == ir::invalid_node)
         throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                  .message = "immutable definitions require an initializer",
@@ -164,7 +165,7 @@ ir::NodeId FunctionBuilder::definition(ir::Type type, ir::NodeId initial, Source
     return id;
 }
 
-ir::NodeId FunctionBuilder::unary(ir::UnaryOp op, ir::NodeId value, ir::Type type, SourceLocation location) {
+ir::NodeId FunctionBuilder::unary(runes::UnaryOp op, ir::NodeId value, runes::Type type, SourceLocation location) {
     if (location.file.empty() && value < _function->nodes.size()) {
         location = _function->node(value).location;
     }
@@ -175,7 +176,7 @@ ir::NodeId FunctionBuilder::unary(ir::UnaryOp op, ir::NodeId value, ir::Type typ
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::binary(ir::BinaryOp op, ir::NodeId lhs, ir::NodeId rhs, ir::Type type,
+ir::NodeId FunctionBuilder::binary(runes::BinaryOp op, ir::NodeId lhs, ir::NodeId rhs, runes::Type type,
                                    SourceLocation location) {
     if (location.file.empty() && lhs < _function->nodes.size()) {
         location = _function->node(lhs).location;
@@ -190,7 +191,7 @@ ir::NodeId FunctionBuilder::binary(ir::BinaryOp op, ir::NodeId lhs, ir::NodeId r
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::intrinsic(ir::IntrinsicOp op, std::array<ir::NodeId, 4> operands, ir::Type type,
+ir::NodeId FunctionBuilder::intrinsic(runes::IntrinsicOp op, std::array<ir::NodeId, 4> operands, runes::Type type,
                                       SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::intrinsic,
                                 .type = type,
@@ -203,7 +204,7 @@ ir::NodeId FunctionBuilder::trace(std::uint32_t parameter, ir::NodeId origin_tmi
                                   ir::NodeId mask, bool closest, SourceLocation location) {
     const auto result =
         append_node(ir::Node{.kind = closest ? ir::NodeKind::trace_closest : ir::NodeKind::trace_occluded,
-                             .type = ir::type_of<bool>(),
+                             .type = runes::type_of<bool>(),
                              .operands = {origin_tmin, direction_tmax, mask, ir::invalid_node},
                              .index = parameter,
                              .location = location});
@@ -213,10 +214,10 @@ ir::NodeId FunctionBuilder::trace(std::uint32_t parameter, ir::NodeId origin_tmi
     return result;
 }
 
-ir::NodeId FunctionBuilder::trace_result(ir::NodeId trace, ir::TraceResultKind field, SourceLocation location) {
-    const auto type = field == ir::TraceResultKind::distance      ? ir::type_of<float>()
-                      : field == ir::TraceResultKind::barycentric ? ir::type_of<float2>()
-                                                                  : ir::type_of<std::uint32_t>();
+ir::NodeId FunctionBuilder::trace_result(ir::NodeId trace, runes::TraceResultKind field, SourceLocation location) {
+    const auto type = field == runes::TraceResultKind::distance      ? runes::type_of<float>()
+                      : field == runes::TraceResultKind::barycentric ? runes::type_of<float2>()
+                                                                     : runes::type_of<std::uint32_t>();
     return append_node(ir::Node{.kind = ir::NodeKind::trace_result,
                                 .type = type,
                                 .operands = {trace, ir::invalid_node, ir::invalid_node, ir::invalid_node},
@@ -224,14 +225,14 @@ ir::NodeId FunctionBuilder::trace_result(ir::NodeId trace, ir::TraceResultKind f
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::bitcast(ir::NodeId value, ir::Type type, SourceLocation location) {
+ir::NodeId FunctionBuilder::bitcast(ir::NodeId value, runes::Type type, SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::bitcast,
                                 .type = type,
                                 .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::cast(ir::NodeId value, ir::Type type, SourceLocation location) {
+ir::NodeId FunctionBuilder::cast(ir::NodeId value, runes::Type type, SourceLocation location) {
     if (location.file.empty() && value < _function->nodes.size()) {
         location = _function->node(value).location;
     }
@@ -241,7 +242,7 @@ ir::NodeId FunctionBuilder::cast(ir::NodeId value, ir::Type type, SourceLocation
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::construct(ir::Type type, std::array<ir::NodeId, 4> components, std::uint32_t count,
+ir::NodeId FunctionBuilder::construct(runes::Type type, std::array<ir::NodeId, 4> components, std::uint32_t count,
                                       SourceLocation location) {
     if (location.file.empty()) {
         for (std::uint32_t i = 0u; i < count && i < components.size(); ++i) {
@@ -257,7 +258,7 @@ ir::NodeId FunctionBuilder::construct(ir::Type type, std::array<ir::NodeId, 4> c
     return append_node(std::move(node));
 }
 
-ir::NodeId FunctionBuilder::extract(ir::NodeId vector, std::uint32_t component, ir::Type type,
+ir::NodeId FunctionBuilder::extract(ir::NodeId vector, std::uint32_t component, runes::Type type,
                                     SourceLocation location) {
     if (location.file.empty() && vector < _function->nodes.size()) {
         location = _function->node(vector).location;
@@ -276,7 +277,7 @@ ir::NodeId FunctionBuilder::field(ir::NodeId value, std::size_t member, SourceLo
                                  .message = "structure or array field index is out of bounds",
                                  .location = std::move(location)}};
     return append_node(ir::Node{.kind = ir::NodeKind::aggregate_extract,
-                                .type = ir::type_from_layout(type.aggregate->member_type(member)),
+                                .type = runes::type_from_layout(type.aggregate->member_type(member)),
                                 .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                                 .index = static_cast<std::uint32_t>(member),
                                 .location = std::move(location)});
@@ -293,25 +294,25 @@ ir::NodeId FunctionBuilder::insert_field(ir::NodeId value, std::size_t member, i
 
 ir::NodeId FunctionBuilder::builtin(ir::NodeKind kind, std::uint32_t component, SourceLocation location) {
     return append_node(ir::Node{
-        .kind = kind, .type = ir::type_of<std::uint32_t>(), .index = component, .location = std::move(location)});
+        .kind = kind, .type = runes::type_of<std::uint32_t>(), .index = component, .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::stage_input(std::uint32_t location, ir::Type type, SourceLocation source_location) {
+ir::NodeId FunctionBuilder::stage_input(std::uint32_t location, runes::Type type, SourceLocation source_location) {
     return append_node(ir::Node{
         .kind = ir::NodeKind::stage_input, .type = type, .index = location, .location = std::move(source_location)});
 }
 
 ir::NodeId FunctionBuilder::buffer_size(std::uint32_t parameter, SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::buffer_size,
-                                .type = ir::type_of<std::uint32_t>(),
+                                .type = runes::type_of<std::uint32_t>(),
                                 .index = parameter,
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::buffer_read(std::uint32_t parameter, ir::NodeId index, ir::Type type,
+ir::NodeId FunctionBuilder::buffer_read(std::uint32_t parameter, ir::NodeId index, runes::Type type,
                                         SourceLocation location, std::uint32_t byte_offset) {
     const auto root = function().parameters.at(parameter).element_type;
-    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
+    const auto component = runes::storage_component(root, type, byte_offset).value_or(0);
     return append_node(ir::Node{.kind = ir::NodeKind::buffer_read,
                                 .type = type,
                                 .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node},
@@ -321,10 +322,10 @@ ir::NodeId FunctionBuilder::buffer_read(std::uint32_t parameter, ir::NodeId inde
                                 .location = std::move(location)});
 }
 
-ir::NodeId FunctionBuilder::uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location,
+ir::NodeId FunctionBuilder::uniform_read(std::uint32_t parameter, runes::Type type, SourceLocation location,
                                          std::uint32_t byte_offset) {
     const auto root = function().parameters.at(parameter).element_type;
-    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
+    const auto component = runes::storage_component(root, type, byte_offset).value_or(0);
     return append_node(ir::Node{.kind = ir::NodeKind::uniform_read,
                                 .type = type,
                                 .immediate = {byte_offset, static_cast<std::uint32_t>(component),
@@ -344,8 +345,8 @@ void FunctionBuilder::buffer_write(std::uint32_t parameter, ir::NodeId index, ir
     });
 }
 
-ir::NodeId FunctionBuilder::atomic_fetch_add(std::uint32_t parameter, ir::NodeId index, ir::NodeId value, ir::Type type,
-                                             SourceLocation location) {
+ir::NodeId FunctionBuilder::atomic_fetch_add(std::uint32_t parameter, ir::NodeId index, ir::NodeId value,
+                                             runes::Type type, SourceLocation location) {
     const auto id = append_node(ir::Node{.kind = ir::NodeKind::atomic_fetch_add,
                                          .type = type,
                                          .operands = {index, value, ir::invalid_node, ir::invalid_node},
@@ -361,14 +362,14 @@ ir::NodeId FunctionBuilder::atomic_fetch_add(std::uint32_t parameter, ir::NodeId
 
 ir::NodeId FunctionBuilder::texture_size(std::uint32_t parameter, std::uint32_t component, SourceLocation location) {
     ir::Node node{.kind = ir::NodeKind::texture_size,
-                  .type = ir::type_of<std::uint32_t>(),
+                  .type = runes::type_of<std::uint32_t>(),
                   .index = parameter,
                   .location = std::move(location)};
     node.immediate[0] = component;
     return append_node(std::move(node));
 }
 
-ir::NodeId FunctionBuilder::texture_read(std::uint32_t parameter, ir::NodeId coordinate, ir::Type type,
+ir::NodeId FunctionBuilder::texture_read(std::uint32_t parameter, ir::NodeId coordinate, runes::Type type,
                                          SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::texture_read,
                                 .type = type,
@@ -378,7 +379,7 @@ ir::NodeId FunctionBuilder::texture_read(std::uint32_t parameter, ir::NodeId coo
 }
 
 ir::NodeId FunctionBuilder::texture_sample_level(std::uint32_t texture_parameter, std::uint32_t sampler_parameter,
-                                                 ir::NodeId uv, ir::NodeId lod, ir::Type type,
+                                                 ir::NodeId uv, ir::NodeId lod, runes::Type type,
                                                  SourceLocation location) {
     ir::Node node{.kind = ir::NodeKind::texture_sample_level,
                   .type = type,
@@ -399,9 +400,9 @@ void FunctionBuilder::texture_write(std::uint32_t parameter, ir::NodeId coordina
     });
 }
 
-std::uint32_t FunctionBuilder::add_private(ir::Type type, std::uint32_t count, std::string name) {
+std::uint32_t FunctionBuilder::add_private(runes::Type type, std::uint32_t count, std::string name) {
     const auto index = static_cast<std::uint32_t>(_function->private_allocations.size());
-    _function->private_allocations.emplace_back(ir::SharedAllocation{
+    _function->private_allocations.emplace_back(runes::SharedAllocation{
         .element_type = type,
         .count = count,
         .name = std::move(name),
@@ -409,10 +410,10 @@ std::uint32_t FunctionBuilder::add_private(ir::Type type, std::uint32_t count, s
     return index;
 }
 
-ir::NodeId FunctionBuilder::private_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
+ir::NodeId FunctionBuilder::private_read(std::uint32_t allocation, ir::NodeId index, runes::Type type,
                                          SourceLocation location, std::uint32_t byte_offset) {
     const auto root = function().private_allocations.at(allocation).element_type;
-    const auto component = ir::storage_component(root, type, byte_offset).value_or(0);
+    const auto component = runes::storage_component(root, type, byte_offset).value_or(0);
     return append_node(ir::Node{.kind = ir::NodeKind::private_read,
                                 .type = type,
                                 .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node},
@@ -459,9 +460,9 @@ void FunctionBuilder::set_color(std::uint32_t attachment, ir::NodeId value, Sour
     });
 }
 
-std::uint32_t FunctionBuilder::add_shared(ir::Type type, std::uint32_t count, std::string name) {
+std::uint32_t FunctionBuilder::add_shared(runes::Type type, std::uint32_t count, std::string name) {
     const auto index = static_cast<std::uint32_t>(_function->shared_allocations.size());
-    _function->shared_allocations.emplace_back(ir::SharedAllocation{
+    _function->shared_allocations.emplace_back(runes::SharedAllocation{
         .element_type = type,
         .count = count,
         .name = std::move(name),
@@ -469,7 +470,7 @@ std::uint32_t FunctionBuilder::add_shared(ir::Type type, std::uint32_t count, st
     return index;
 }
 
-ir::NodeId FunctionBuilder::shared_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
+ir::NodeId FunctionBuilder::shared_read(std::uint32_t allocation, ir::NodeId index, runes::Type type,
                                         SourceLocation location) {
     return append_node(ir::Node{.kind = ir::NodeKind::shared_read,
                                 .type = type,

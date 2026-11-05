@@ -20,13 +20,13 @@ template <DataType T> struct variable_fields {
 };
 template <DataType T> ir::NodeId default_variable(FunctionBuilder &b, const SourceLocation &where) {
     if constexpr (AggregateType<T>)
-        return b.local(ir::type_of<T>(), value_literal_node(b, T{}, where), where);
+        return b.local(runes::type_of<T>(), value_literal_node(b, T{}, where), where);
     else
-        return b.local(ir::type_of<T>(), std::nullopt, where);
+        return b.local(runes::type_of<T>(), std::nullopt, where);
 }
 template <DataType T, typename U> ir::NodeId initialized_variable(U &&initial, const SourceLocation &where) {
     auto value = as_value<T>(std::forward<U>(initial));
-    return value.builder().local(ir::type_of<T>(), value.node(), where);
+    return value.builder().local(runes::type_of<T>(), value.node(), where);
 }
 } // namespace detail
 // Noncopyable position handle. Move construction transfers the handle;
@@ -124,24 +124,24 @@ concept BinaryOperands =
     (is_dsl_value_v<R> || std::convertible_to<R, binary_value_t<L, R>>);
 template <typename L, typename R>
     requires BinaryOperands<L, R>
-[[nodiscard]] auto arithmetic(ir::BinaryOp op, L &&lhs, R &&rhs) {
+[[nodiscard]] auto arithmetic(runes::BinaryOp op, L &&lhs, R &&rhs) {
     using T = binary_value_t<L, R>;
     if constexpr (is_dsl_value_v<L> && is_dsl_value_v<R>)
         static_assert(std::same_as<dsl_value_type_t<L>, dsl_value_type_t<R>>, "Runes operands must have the same type");
     auto l = as_value<T>(std::forward<L>(lhs));
     auto r = as_value<T>(std::forward<R>(rhs));
     auto &builder = l.builder();
-    return materialize<T>(builder, builder.binary(op, l.node(), r.node(), ir::type_of<T>()));
+    return materialize<T>(builder, builder.binary(op, l.node(), r.node(), runes::type_of<T>()));
 }
 template <typename L, typename R>
     requires BinaryOperands<L, R>
-[[nodiscard]] auto comparison(ir::BinaryOp op, L &&lhs, R &&rhs) {
+[[nodiscard]] auto comparison(runes::BinaryOp op, L &&lhs, R &&rhs) {
     using T = binary_value_t<L, R>;
     static_assert(!is_vec_v<T> && !is_float_matrix_v<T>, "aggregate comparisons are not part of Runes v0.1");
     auto l = as_value<T>(std::forward<L>(lhs));
     auto r = as_value<T>(std::forward<R>(rhs));
     auto &builder = l.builder();
-    return materialize<bool>(builder, builder.binary(op, l.node(), r.node(), ir::type_of<bool>()));
+    return materialize<bool>(builder, builder.binary(op, l.node(), r.node(), runes::type_of<bool>()));
 }
 } // namespace detail
 template <typename U>

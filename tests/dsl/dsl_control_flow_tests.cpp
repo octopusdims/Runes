@@ -74,9 +74,10 @@ void raw_for_values(Device &device) {
     for (const bool barriers : {false, true}) {
         auto function = std::make_shared<ir::Function>();
         function->blocks.push_back({.id = 0});
-        function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+        function->parameters = {
+            {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
         dsl::detail::FunctionBuilder b{function};
-        const auto type = ir::type_of<std::uint32_t>();
+        const auto type = runes::type_of<std::uint32_t>();
         auto literal = [&](unsigned value) { return b.literal(type, {value, 0, 0, 0}); };
         for (unsigned test = 0; test != 2; ++test) {
             const auto end = b.local(type, literal(test == 0 ? 3 : 5), {});
@@ -87,14 +88,15 @@ void raw_for_values(Device &device) {
                                 .operands = {counter, literal(0), end, literal(1)}, .body = body});
             b.push_block(body);
             if (barriers) b.barrier({});
-            b.assign(count, b.binary(ir::BinaryOp::add, count, literal(1), type), {});
-            if (test == 0) b.assign(end, b.binary(ir::BinaryOp::subtract, end, literal(1), type), {});
-            if (test == 1) b.assign(counter, b.binary(ir::BinaryOp::add, counter, literal(1), type), {});
+            b.assign(count, b.binary(runes::BinaryOp::add, count, literal(1), type), {});
+            if (test == 0) b.assign(end, b.binary(runes::BinaryOp::subtract, end, literal(1), type), {});
+            if (test == 1) b.assign(counter, b.binary(runes::BinaryOp::add, counter, literal(1), type), {});
             // Continue must still evaluate the current induction and step.
             b.append_statement({.kind = ir::StatementKind::continue_});
             b.pop_block();
-            b.buffer_write(0, b.binary(ir::BinaryOp::add, b.builtin(ir::NodeKind::dispatch_id, 0),
-                                      literal(test * 4), type), count, {});
+            b.buffer_write(
+                0, b.binary(runes::BinaryOp::add, b.builtin(ir::NodeKind::dispatch_id, 0), literal(test * 4), type),
+                count, {});
         }
         const auto kernel = require(RecordedKernel::create(b.recorded_function()));
         for (const bool optimized : {false, true}) {

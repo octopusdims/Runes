@@ -13,9 +13,9 @@ Value<T> horner_expression(const Value<T> &x, const std::array<T, N> &coefficien
         auto tail = horner_expression<I + 1>(x, coefficients);
         auto coefficient = literal_value<T>(coefficients[I]);
         auto &builder = x.builder();
-        auto product = builder.binary(ir::BinaryOp::multiply, x.node(), tail.node(), ir::type_of<T>());
+        auto product = builder.binary(runes::BinaryOp::multiply, x.node(), tail.node(), runes::type_of<T>());
         return adopt_value<T>(builder,
-                              builder.binary(ir::BinaryOp::add, coefficient.node(), product, ir::type_of<T>()));
+                              builder.binary(runes::BinaryOp::add, coefficient.node(), product, runes::type_of<T>()));
     }
 }
 } // namespace detail

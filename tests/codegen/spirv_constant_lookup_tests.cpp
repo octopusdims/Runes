@@ -49,9 +49,9 @@ struct CountingIndex {
 };
 
 void bounded_queries() {
-    using S = ir::ScalarKind;
-    constexpr std::array types{ir::Type{S::f32}, ir::Type{S::u32}, ir::Type{S::i32}, ir::Type{S::f32, 4},
-                               ir::Type{S::f32, 3, 3}};
+    using S = runes::ScalarKind;
+    constexpr std::array types{runes::Type{S::f32}, runes::Type{S::u32}, runes::Type{S::i32}, runes::Type{S::f32, 4},
+                               runes::Type{S::f32, 3, 3}};
     constexpr std::array<std::uint32_t, 12> words{0u,          0x80000000u, 1u,          0x80000001u,
                                                   0x00800000u, 0x3f800000u, 0xbf800000u, 0x7f800000u,
                                                   0xff800000u, 0x7fc12345u, 0xffc12345u, 0x7f800001u};
@@ -70,7 +70,7 @@ void bounded_queries() {
             for (auto word : words) special_names.push_back(add({type, word}));
         for (unsigned i = 0; i < pool_size; ++i) add({types[0], 0x40000000u + i});
 
-        const auto query = [&](ir::Type type, const std::string &x, const std::string &y) {
+        const auto query = [&](runes::Type type, const std::string &x, const std::string &y) {
             // Independent oracle: the original ordered map scan. In particular,
             // this does not sort the operand names or repeat the new lookup logic.
             std::vector<Entry> expected;
@@ -113,25 +113,26 @@ void typed_interning() {
     // Decode only the standard SPIR-V type/constant records needed by this
     // assertion, without fixing result IDs, declaration order, or whole binaries.
     constexpr std::uint16_t type_int = 21, type_float = 22, constant = 43;
-    std::map<std::uint32_t, ir::ScalarKind> types;
+    std::map<std::uint32_t, runes::ScalarKind> types;
     std::map<std::pair<std::uint32_t, std::uint32_t>, unsigned> constants;
     for (std::size_t offset = 5; offset < artifact.words.size();) {
         const auto header = artifact.words[offset], size = header >> 16;
         const auto opcode = static_cast<std::uint16_t>(header);
         check(size && offset + size <= artifact.words.size(), "Malformed instruction extent");
         if (opcode == type_float && size == 3 && artifact.words[offset + 2] == 32)
-            types[artifact.words[offset + 1]] = ir::ScalarKind::f32;
+            types[artifact.words[offset + 1]] = runes::ScalarKind::f32;
         if (opcode == type_int && size == 4 && artifact.words[offset + 2] == 32)
-            types[artifact.words[offset + 1]] = artifact.words[offset + 3] ? ir::ScalarKind::i32 : ir::ScalarKind::u32;
+            types[artifact.words[offset + 1]] =
+                artifact.words[offset + 3] ? runes::ScalarKind::i32 : runes::ScalarKind::u32;
         if (opcode == constant && size == 4) ++constants[{artifact.words[offset + 1], artifact.words[offset + 3]}];
         offset += size;
     }
-    std::set<ir::ScalarKind> matching_types;
+    std::set<runes::ScalarKind> matching_types;
     for (const auto &[key, count] : constants) {
         check(count == 1, "Repeated typed constants were emitted more than once");
         if (key.second == 0x3f800000u && types.contains(key.first)) matching_types.insert(types.at(key.first));
     }
-    check(matching_types == std::set{ir::ScalarKind::f32, ir::ScalarKind::u32, ir::ScalarKind::i32},
+    check(matching_types == std::set{runes::ScalarKind::f32, runes::ScalarKind::u32, runes::ScalarKind::i32},
           "Equal raw words in different scalar types were conflated");
 }
 
@@ -233,7 +234,7 @@ void live_large_pool() {
     const auto function = kernel.ir_function();
     std::size_t comparisons = 0, stores = 0;
     for (const auto &node : function.nodes)
-        comparisons += node.kind == ir::NodeKind::binary && node.binary == ir::BinaryOp::less;
+        comparisons += node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::less;
     for (const auto &block : function.blocks)
         for (const auto &statement : block.statements) stores += statement.kind == ir::StatementKind::buffer_write;
     check(comparisons == count && stores == count, "Large pool lost observable comparisons or stores");

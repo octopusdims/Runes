@@ -75,8 +75,8 @@ void msl_expression_evaluation_scope() {
     using namespace ir;
     const auto type = type_of<std::uint32_t>();
     Function function;
-    function.parameters = {{"input", ParameterKind::buffer, type, Access::read},
-                           {"output", ParameterKind::buffer, type, Access::write}};
+    function.parameters = {{"input", ParameterKind::buffer, type, ResourceAccess::read},
+                           {"output", ParameterKind::buffer, type, ResourceAccess::write}};
     function.nodes = {
         {.id = 0, .kind = NodeKind::constant, .type = type, .immediate = {0}},
         {.id = 1, .kind = NodeKind::constant, .type = type, .immediate = {1}},

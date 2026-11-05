@@ -77,14 +77,14 @@ void contracts() {
     Callable<EventData(EventData)> identity = [](Value<EventData> value) { return value; };
     check(!identity.build_error(), "nested record callable failed recording");
     const auto &graph = identity.recorded_ir();
-    check(graph.formals.size() == 1 && graph.formals[0].type == ir::type_of<EventData>() &&
-              graph.return_types == std::vector<ir::Type>{ir::type_of<EventData>()},
+    check(graph.formals.size() == 1 && graph.formals[0].type == runes::type_of<EventData>() &&
+              graph.return_types == std::vector<runes::Type>{runes::type_of<EventData>()},
           "record layout lost a nested field, vector or matrix");
     Callable<Struct<EventData, float>(EventData)> anonymous = [](Value<EventData> value) {
         return make_struct(value, value.evaluation.pdf);
     };
     check(!anonymous.build_error() && anonymous.recorded_ir().return_types ==
-                                          std::vector<ir::Type>{ir::type_of<std::tuple<EventData, float>>()},
+                                          std::vector<runes::Type>{runes::type_of<std::tuple<EventData, float>>()},
           "anonymous and named records do not share their flattened layout");
     std::optional<Value<PairData>> escaped;
     Kernel1D owner = [&] { escaped.emplace(1.f, 2.f); };

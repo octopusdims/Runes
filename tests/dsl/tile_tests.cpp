@@ -21,25 +21,27 @@ void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
 using Builder = dsl::detail::FunctionBuilder;
-ir::NodeId u32(Builder &b, std::uint32_t value) { return b.literal(ir::type_of<std::uint32_t>(), {value, 0, 0, 0}); }
+ir::NodeId u32(Builder &b, std::uint32_t value) { return b.literal(runes::type_of<std::uint32_t>(), {value, 0, 0, 0}); }
 
 void dynamic_signature(const Device &device) {
     auto function = std::make_shared<ir::Function>();
     function->blocks.push_back({.id = 0});
     Builder b{function};
     for (unsigned i = 0; i < 16; ++i)
-        function->parameters.push_back({"input", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::read});
-    function->parameters.push_back({"output", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::write});
+        function->parameters.push_back(
+            {"input", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read});
+    function->parameters.push_back(
+        {"output", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write});
     auto index = b.builtin(ir::NodeKind::dispatch_id, 0);
     auto block = b.create_block();
     b.append_statement({.kind = ir::StatementKind::if_,
-                        .operands = {b.binary(ir::BinaryOp::less, index, u32(b, 9), ir::type_of<bool>())},
+                        .operands = {b.binary(runes::BinaryOp::less, index, u32(b, 9), runes::type_of<bool>())},
                         .body = block});
     b.push_block(block);
-    auto result = b.literal(ir::type_of<float>(), {});
+    auto result = b.literal(runes::type_of<float>(), {});
     for (unsigned i = 0; i < 16; ++i)
-        result = b.binary(ir::BinaryOp::add, result, b.buffer_read(i, index, ir::type_of<float>(), {}),
-                          ir::type_of<float>());
+        result = b.binary(runes::BinaryOp::add, result, b.buffer_read(i, index, runes::type_of<float>(), {}),
+                          runes::type_of<float>());
     b.buffer_write(16, index, result, {});
     b.pop_block();
     auto kernel = require(RecordedKernel::create(b.recorded_function()));
@@ -65,20 +67,21 @@ void dynamic_signature(const Device &device) {
 void tile_dot(const Device &device) {
     auto function = std::make_shared<ir::Function>();
     function->blocks.push_back({.id = 0});
-    function->parameters = {{"a", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::read},
-                            {"b", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::read},
-                            {"out", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::write}};
+    function->parameters = {
+        {"a", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
+        {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
+        {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
     Builder b{function};
     tile::Lowering t{b, 32};
-    auto mask = t.splat(b.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {});
+    auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto ai = t.reshape(t.arange(0, 12), {3, 4}), bi = t.reshape(t.arange(0, 20), {4, 5});
-    auto zero = b.literal(ir::type_of<float>(), {});
+    auto zero = b.literal(runes::type_of<float>(), {});
     auto av = t.load(
-        ai, mask, zero, ir::type_of<float>(), [&](auto i) { return b.buffer_read(0, i, ir::type_of<float>(), {}); }, 0,
-        true);
+        ai, mask, zero, runes::type_of<float>(),
+        [&](auto i) { return b.buffer_read(0, i, runes::type_of<float>(), {}); }, 0, true);
     auto bv = t.load(
-        bi, mask, zero, ir::type_of<float>(), [&](auto i) { return b.buffer_read(1, i, ir::type_of<float>(), {}); }, 1,
-        true);
+        bi, mask, zero, runes::type_of<float>(),
+        [&](auto i) { return b.buffer_read(1, i, runes::type_of<float>(), {}); }, 1, true);
     auto result = t.local(t.dot(av, bv));
     auto offsets = t.reshape(t.arange(0, 15), {3, 5});
     t.store(offsets, result, mask, [&](auto i, auto v) { b.buffer_write(2, i, v, {}); }, 2);
@@ -146,7 +149,7 @@ void tile_dot(const Device &device) {
             check(values[m * 5 + n] == expected, "blocked dot differs from independent reference");
         }
     check(t.ir_function().dump().find("tile.dot") != std::string::npos, "tile dump omitted dot");
-    check(ir::type_of<float4>().lanes == 4, "tile lowering changed scalar/vector type contract");
+    check(runes::type_of<float4>().lanes == 4, "tile lowering changed scalar/vector type contract");
 }
 void failed_event_dependency(const Device &device) {
     auto data = device.create_buffer<float>(1);
@@ -167,10 +170,11 @@ void failed_event_dependency(const Device &device) {
 void reshape_storage(const Device &device) {
     auto function = std::make_shared<ir::Function>();
     function->blocks.push_back({.id = 0});
-    function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+    function->parameters = {
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
     Builder b{function};
     tile::Lowering t{b, 4};
-    const auto mask = t.splat(b.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {});
+    const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     const auto local = t.local(t.arange(0, 4));
     const auto alias = t.reshape(local, {2, 2});
     auto store = [&](unsigned offset, tile::ValueId value) {
@@ -183,9 +187,9 @@ void reshape_storage(const Device &device) {
     store(0, t.reduce(alias, 1, false));
     t.assign(local, t.splat(u32(b, 10), {4}));
     store(2, t.reduce(alias, 1, false));
-    store(4, t.binary(ir::BinaryOp::add, alias, t.splat(u32(b, 0), {2, 2})));
+    store(4, t.binary(runes::BinaryOp::add, alias, t.splat(u32(b, 0), {2, 2})));
     // Re-entering a collective must read the current allocation on every iteration.
-    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
     b.append_statement({.kind = ir::StatementKind::for_,
                         .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
@@ -207,24 +211,29 @@ void reshape_storage(const Device &device) {
 void first_collective_in_loop(const Device &device) {
     auto function = std::make_shared<ir::Function>();
     function->blocks.push_back({.id = 0});
-    function->parameters = {{"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write}};
+    function->parameters = {
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
     Builder b{function};
     tile::Lowering t{b, 4};
     // Full-shape operands add no broadcast barriers that could hide a missing
     // read/write barrier at the first lexical collective in this loop.
-    const auto mask = t.splat(b.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
+    const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
     const auto source = t.local(t.reshape(t.arange(0, 4), {2, 2}));
-    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
     b.append_statement({.kind = ir::StatementKind::for_,
                         .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
     b.push_block(body);
     const auto transposed = t.transpose(source);
-    t.store(t.reshape(t.arange(0, 4), {2, 2}), transposed, mask, [&](auto i, auto value) {
-        const auto offset = b.binary(ir::BinaryOp::multiply, counter, u32(b, 4), ir::type_of<std::uint32_t>());
-        b.buffer_write(0, b.binary(ir::BinaryOp::add, i, offset, ir::type_of<std::uint32_t>()), value, {});
-    }, 0);
-    t.assign(source, t.binary(ir::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
+    t.store(
+        t.reshape(t.arange(0, 4), {2, 2}), transposed, mask,
+        [&](auto i, auto value) {
+            const auto offset =
+                b.binary(runes::BinaryOp::multiply, counter, u32(b, 4), runes::type_of<std::uint32_t>());
+            b.buffer_write(0, b.binary(runes::BinaryOp::add, i, offset, runes::type_of<std::uint32_t>()), value, {});
+        },
+        0);
+    t.assign(source, t.binary(runes::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
     b.pop_block();
     auto output = device.create_buffer<std::uint32_t>(8);
     auto pipeline = require(device.compile(require(RecordedKernel::create(b.recorded_function())),

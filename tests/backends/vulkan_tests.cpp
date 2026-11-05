@@ -511,7 +511,7 @@ void constants_and_layout(Device device) {
         for (unsigned i = 0; i < bits.size(); ++i) out.write(def(i), std::bit_cast<float>(bits[i]));
     };
     auto artifact = require(codegen::compile_spirv(constants.ir_function()));
-    check(artifact.entry == ir::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
+    check(artifact.entry == runes::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
               artifact.assembly.find("LocalSizeId") != std::string::npos,
           "missing SPIR-V reflection");
     auto buffer = device.create_buffer<float>(bits.size());

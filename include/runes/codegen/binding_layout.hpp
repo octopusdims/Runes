@@ -8,7 +8,7 @@
 namespace runes::codegen {
 
 struct ParameterBinding {
-    ir::ParameterKind kind{};
+    runes::ParameterKind kind{};
     std::uint32_t slot{0};
 };
 

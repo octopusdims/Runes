@@ -11,7 +11,7 @@ namespace runes::graphics {
 
 struct VertexAttributeDesc {
     std::uint32_t location{0};
-    ir::Type type{};
+    runes::Type type{};
     std::size_t offset{0};
 };
 
@@ -25,8 +25,7 @@ public:
 
     template<DslPrimitive T>
     VertexLayout &attribute(std::uint32_t location, std::size_t offset) {
-        _attributes.push_back(VertexAttributeDesc{
-            .location = location, .type = ir::type_of<T>(), .offset = offset});
+        _attributes.push_back(VertexAttributeDesc{.location = location, .type = runes::type_of<T>(), .offset = offset});
         return *this;
     }
 

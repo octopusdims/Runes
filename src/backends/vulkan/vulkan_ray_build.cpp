@@ -17,12 +17,12 @@ VkDeviceAddress address(const VulkanBuffer &buffer) {
 
 std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
     std::vector<detail::ResourceUsage> usages{
-        {target, ir::Access::write, detail::PipelineStage::acceleration_build},
-        {scratch, ir::Access::read_write, detail::PipelineStage::acceleration_build}};
+        {target, runes::ResourceAccess::write, detail::PipelineStage::acceleration_build},
+        {scratch, runes::ResourceAccess::read_write, detail::PipelineStage::acceleration_build}};
     for (const auto &input : inputs)
-        usages.push_back({input, ir::Access::read, detail::PipelineStage::acceleration_build});
+        usages.push_back({input, runes::ResourceAccess::read, detail::PipelineStage::acceleration_build});
     for (const auto &child : target->children)
-        usages.push_back({child, ir::Access::read, detail::PipelineStage::acceleration_build});
+        usages.push_back({child, runes::ResourceAccess::read, detail::PipelineStage::acceleration_build});
     return usages;
 }
 

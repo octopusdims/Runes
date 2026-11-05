@@ -11,8 +11,8 @@
 #include <utility>
 
 namespace runes::codegen::spirv {
-using T = ir::Type;
-using S = ir::ScalarKind;
+using T = runes::Type;
+using S = runes::ScalarKind;
 constexpr T u32{S::u32}, i32{S::i32}, f32{S::f32}, boolean{S::bool_};
 
 // Reverse lookup is separate from declaration interning: IDs and declaration order
@@ -92,7 +92,7 @@ class Generator {
     std::string global(const std::string &tid, const std::string &storage, const std::string &name = {});
     std::string builtin(T t, const char *semantic);
     std::string cast(T from, T to, const std::string &v);
-    std::string strict_float_compare(ir::BinaryOp op, T t, const std::string &x, const std::string &y);
+    std::string strict_float_compare(runes::BinaryOp op, T t, const std::string &x, const std::string &y);
     std::string word_pointer(const std::string &buffer, const std::string &index);
     std::string float_pointer(const std::string &buffer, const std::string &index);
     std::string word(const std::string &buffer, const std::string &index);
@@ -103,7 +103,7 @@ class Generator {
     std::string array_type(const std::string &tid, std::uint32_t count);
     std::string array_type(T t, std::uint32_t count);
     std::string array_pointer(bool shared, unsigned index, const std::string &element);
-    std::string binary(ir::BinaryOp op, T a, T b, T out, std::string x, std::string y);
+    std::string binary(runes::BinaryOp op, T a, T b, T out, std::string x, std::string y);
     const SpirvVarying &varying(unsigned index) const;
     static T io_type(T t);
     std::string accurate_acos(T t, const std::string &x);

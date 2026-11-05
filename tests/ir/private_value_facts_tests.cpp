@@ -24,20 +24,22 @@ struct Fixture {
     ir::Function f;
     Fixture() {
         f.blocks.push_back({.id = 0});
-        f.parameters = {{"input", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::read},
-                        {"output", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::read_write}};
+        f.parameters = {
+            {"input", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::read},
+            {"output", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(),
+             runes::ResourceAccess::read_write}};
     }
     ir::NodeId node(ir::Node n) {
         n.id = static_cast<ir::NodeId>(f.nodes.size());
         f.nodes.push_back(std::move(n));
         return f.nodes.back().id;
     }
-    ir::NodeId constant(std::uint32_t word, ir::Type type = ir::type_of<std::uint32_t>()) {
+    ir::NodeId constant(std::uint32_t word, runes::Type type = runes::type_of<std::uint32_t>()) {
         return node({.kind = ir::NodeKind::constant, .type = type, .immediate = {word, word, word, word}});
     }
-    ir::NodeId binary(ir::BinaryOp op, ir::NodeId a, ir::NodeId b, bool boolean = false) {
+    ir::NodeId binary(runes::BinaryOp op, ir::NodeId a, ir::NodeId b, bool boolean = false) {
         return node({.kind = ir::NodeKind::binary,
-                     .type = boolean ? ir::type_of<bool>() : f.node(a).type,
+                     .type = boolean ? runes::type_of<bool>() : f.node(a).type,
                      .operands = {a, b, ir::invalid_node, ir::invalid_node},
                      .binary = op});
     }
@@ -56,7 +58,7 @@ struct Fixture {
     }
     ir::NodeId input(unsigned i, ir::BlockId b = 0) {
         return local(node({.kind = ir::NodeKind::buffer_read,
-                           .type = ir::type_of<std::uint32_t>(),
+                           .type = runes::type_of<std::uint32_t>(),
                            .operands = {constant(i), ir::invalid_node, ir::invalid_node, ir::invalid_node},
                            .index = 0}),
                      b);
@@ -81,9 +83,9 @@ struct Fixture {
                           .type = {type.scalar, 1, 1},
                           .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                           .index = lane});
-        if (type.scalar == ir::ScalarKind::u32) return value;
-        return node({.kind = type.scalar == ir::ScalarKind::bool_ ? ir::NodeKind::cast : ir::NodeKind::bitcast,
-                     .type = ir::type_of<std::uint32_t>(),
+        if (type.scalar == runes::ScalarKind::u32) return value;
+        return node({.kind = type.scalar == runes::ScalarKind::bool_ ? ir::NodeKind::cast : ir::NodeKind::bitcast,
+                     .type = runes::type_of<std::uint32_t>(),
                      .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     }
     void output(unsigned i, ir::NodeId value, ir::BlockId b = 0) {
@@ -97,7 +99,7 @@ struct Fixture {
         output(i, constant(17), yes);
         output(i, constant(99), no);
         statement({.kind = ir::StatementKind::if_,
-                   .operands = {binary(ir::BinaryOp::equal, word(value), constant(0), true), ir::invalid_node,
+                   .operands = {binary(runes::BinaryOp::equal, word(value), constant(0), true), ir::invalid_node,
                                 ir::invalid_node, ir::invalid_node},
                    .body = yes,
                    .else_body = no});
@@ -129,7 +131,7 @@ unsigned branches(const ir::Function &f) {
         for (const auto &s : b.statements) count += s.kind == ir::StatementKind::if_;
     return count;
 }
-Fixture zero_fixture(ir::Type type, bool writes) {
+Fixture zero_fixture(runes::Type type, bool writes) {
     Fixture x;
     x.f.private_allocations.push_back({type, 4, "zeros"});
     auto index = x.input(0), flag = x.input(1), limit = x.input(2), zero = x.constant(0, type);
@@ -137,11 +139,12 @@ Fixture zero_fixture(ir::Type type, bool writes) {
         auto arm = x.block();
         x.write(index, zero, arm);
         x.statement({.kind = ir::StatementKind::if_,
-                     .operands = {x.binary(ir::BinaryOp::not_equal, flag, x.constant(0), true), ir::invalid_node,
+                     .operands = {x.binary(runes::BinaryOp::not_equal, flag, x.constant(0), true), ir::invalid_node,
                                   ir::invalid_node, ir::invalid_node},
                      .body = arm});
-        auto body = x.block(), induction = x.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
-        auto slot = x.binary(ir::BinaryOp::modulo, x.binary(ir::BinaryOp::add, induction, index), x.constant(4));
+        auto body = x.block(),
+             induction = x.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+        auto slot = x.binary(runes::BinaryOp::modulo, x.binary(runes::BinaryOp::add, induction, index), x.constant(4));
         x.write(slot, zero, body);
         x.statement({.kind = ir::StatementKind::for_,
                      .operands = {induction, x.constant(0), limit, x.constant(1)},
@@ -154,7 +157,7 @@ Fixture zero_fixture(ir::Type type, bool writes) {
 }
 void zeros(Device &device) {
     unsigned cases = 0;
-    for (auto scalar : {ir::ScalarKind::u32, ir::ScalarKind::i32, ir::ScalarKind::bool_})
+    for (auto scalar : {runes::ScalarKind::u32, runes::ScalarKind::i32, runes::ScalarKind::bool_})
         for (unsigned lanes : {1u, 3u, 4u})
             for (bool writes : {false, true}) {
                 auto x = zero_fixture({scalar, static_cast<std::uint8_t>(lanes), 1}, writes);
@@ -183,7 +186,7 @@ void zeros(Device &device) {
 void reject_and_snapshots(Device &device) {
     for (unsigned mode = 0; mode < 5; ++mode) {
         Fixture x;
-        x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 4, "reject"});
+        x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 4, "reject"});
         auto index = x.input(0), flag = x.input(1), unknown = x.input(3);
         auto saved = x.read(index);
         x.output(0, saved);
@@ -193,7 +196,7 @@ void reject_and_snapshots(Device &device) {
             auto arm = x.block();
             x.write(index, x.constant(9), arm);
             x.statement({.kind = ir::StatementKind::if_,
-                         .operands = {x.binary(ir::BinaryOp::not_equal, flag, x.constant(0), true), ir::invalid_node,
+                         .operands = {x.binary(runes::BinaryOp::not_equal, flag, x.constant(0), true), ir::invalid_node,
                                       ir::invalid_node, ir::invalid_node},
                          .body = arm});
         }
@@ -205,7 +208,7 @@ void reject_and_snapshots(Device &device) {
         }
         if (mode == 4) {
             auto body = x.block(),
-                 induction = x.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+                 induction = x.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
             x.write(index, unknown, body);
             x.statement({.kind = ir::StatementKind::for_,
                          .operands = {induction, x.constant(0), flag, x.constant(1)},
@@ -236,7 +239,7 @@ void faults() {
     auto device = interpreter::create_device();
     for (bool write : {false, true}) {
         Fixture x;
-        x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 4, "fault"});
+        x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 4, "fault"});
         auto index = x.input(0);
         x.output(0, x.constant(7));
         if (write)
@@ -255,20 +258,20 @@ void faults() {
 void exits(Device &device) {
     for (auto exit : {ir::StatementKind::break_, ir::StatementKind::continue_, ir::StatementKind::return_}) {
         Fixture x;
-        x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 4, "exit"});
+        x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 4, "exit"});
         auto index = x.input(0), count = x.local(x.constant(0)), body = x.block(), arm = x.block();
-        auto induction = x.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+        auto induction = x.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
         x.output(0, x.constant(31));
         x.write(index, x.constant(0), body);
         x.statement({.kind = ir::StatementKind::assign_local,
-                     .operands = {count, x.binary(ir::BinaryOp::add, count, x.constant(1)), ir::invalid_node,
+                     .operands = {count, x.binary(runes::BinaryOp::add, count, x.constant(1)), ir::invalid_node,
                                   ir::invalid_node}},
                     body);
         auto saved = x.read(index, body);
         x.statement({.kind = exit}, arm);
         x.output(0, x.constant(999), arm);
         x.statement({.kind = ir::StatementKind::if_,
-                     .operands = {x.binary(ir::BinaryOp::equal, saved, x.constant(0), true), ir::invalid_node,
+                     .operands = {x.binary(runes::BinaryOp::equal, saved, x.constant(0), true), ir::invalid_node,
                                   ir::invalid_node, ir::invalid_node},
                      .body = arm},
                     body);
@@ -345,22 +348,22 @@ void float_paths(Device &device) {
 }
 void index_tree_protection(Device &device) {
     Fixture x;
-    x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 4, "source_zero"});
-    x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 2, "index_target"});
+    x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 4, "source_zero"});
+    x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 2, "index_target"});
     auto source = x.read(x.input(0));
     auto as_float = x.node({.kind = ir::NodeKind::bitcast,
-                            .type = ir::type_of<float>(),
-                            .operands = {x.binary(ir::BinaryOp::add, source, x.constant(0x00800000u)), ir::invalid_node,
-                                         ir::invalid_node, ir::invalid_node}});
-    auto half = x.binary(ir::BinaryOp::multiply, as_float, x.constant(0x3f000000u, ir::type_of<float>()));
-    auto scaled = x.binary(ir::BinaryOp::multiply, half, x.constant(0x7f000000u, ir::type_of<float>()));
+                            .type = runes::type_of<float>(),
+                            .operands = {x.binary(runes::BinaryOp::add, source, x.constant(0x00800000u)),
+                                         ir::invalid_node, ir::invalid_node, ir::invalid_node}});
+    auto half = x.binary(runes::BinaryOp::multiply, as_float, x.constant(0x3f000000u, runes::type_of<float>()));
+    auto scaled = x.binary(runes::BinaryOp::multiply, half, x.constant(0x7f000000u, runes::type_of<float>()));
     auto index = x.node({.kind = ir::NodeKind::cast,
-                         .type = ir::type_of<std::uint32_t>(),
+                         .type = runes::type_of<std::uint32_t>(),
                          .operands = {scaled, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     // Valid direct IR: no snapshot materializes this outer read or its index.
     // Both possible backend values (0/1) are in bounds; never dispatch GPU OOB.
     auto outer = x.node({.kind = ir::NodeKind::private_read,
-                         .type = ir::type_of<std::uint32_t>(),
+                         .type = runes::type_of<std::uint32_t>(),
                          .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                          .index = 1});
     x.output(0, outer);
@@ -371,14 +374,15 @@ void index_tree_protection(Device &device) {
     check(a == b && b[0] == 0, "index-tree zero read changed output");
     const auto exposed =
         std::count_if(prepared.function->nodes.begin(), prepared.function->nodes.end(), [](const auto &n) {
-            return n.kind == ir::NodeKind::constant && n.type == ir::type_of<float>() && n.immediate[0] == 0x00800000u;
+            return n.kind == ir::NodeKind::constant && n.type == runes::type_of<float>() &&
+                   n.immediate[0] == 0x00800000u;
         });
     std::cout << "index_tree_new_float_min_normal_literals=" << exposed << '\n';
     check(exposed == 0, "private zero result skipped floating consumption in its access index");
 }
 void unused_array_preflight() {
     Fixture x;
-    x.f.private_allocations.push_back({ir::type_of<std::uint32_t>(), 4, "never_read"});
+    x.f.private_allocations.push_back({runes::type_of<std::uint32_t>(), 4, "never_read"});
     // This would exhaust the minimum inspection work budget if an unread
     // allocation alone enabled the floating preflight. Writes remain observable.
     const auto zero = x.constant(0), one = x.constant(1);
@@ -399,20 +403,21 @@ void unused_array_preflight() {
 void tile_output(Device &device) {
     auto function = std::make_shared<ir::Function>();
     function->blocks.push_back({.id = 0});
-    function->parameters = {{"a", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::read},
-                            {"b", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::read},
-                            {"out", ir::ParameterKind::buffer, ir::type_of<float>(), ir::Access::write}};
+    function->parameters = {
+        {"a", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
+        {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
+        {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
     dsl::detail::FunctionBuilder builder{function};
     tile::Lowering lowering{builder, 32};
-    auto mask = lowering.splat(builder.literal(ir::type_of<bool>(), {1, 0, 0, 0}), {});
+    auto mask = lowering.splat(builder.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto offsets = lowering.reshape(lowering.arange(0, 1), {1, 1});
-    auto zero = builder.literal(ir::type_of<float>(), {});
+    auto zero = builder.literal(runes::type_of<float>(), {});
     auto a = lowering.load(
-        offsets, mask, zero, ir::type_of<float>(),
-        [&](auto i) { return builder.buffer_read(0, i, ir::type_of<float>(), {}); }, 0, true);
+        offsets, mask, zero, runes::type_of<float>(),
+        [&](auto i) { return builder.buffer_read(0, i, runes::type_of<float>(), {}); }, 0, true);
     auto b = lowering.load(
-        offsets, mask, zero, ir::type_of<float>(),
-        [&](auto i) { return builder.buffer_read(1, i, ir::type_of<float>(), {}); }, 1, true);
+        offsets, mask, zero, runes::type_of<float>(),
+        [&](auto i) { return builder.buffer_read(1, i, runes::type_of<float>(), {}); }, 1, true);
     auto result = lowering.local(lowering.dot(a, b));
     lowering.store(offsets, result, mask, [&](auto i, auto v) { builder.buffer_write(2, i, v, {}); }, 2);
     require(ir::validate(*function));

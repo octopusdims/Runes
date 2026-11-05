@@ -16,7 +16,7 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "compute compilation requires a function"});
     }
-    if (function->entry != ir::EntryKind::compute) {
+    if (function->entry != runes::EntryKind::compute) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "compute compilation requires a compute entry"});
     }
@@ -47,12 +47,12 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
     mix(options.max_added_statements);
     mix(options.max_growth_percent);
     for (const auto &capture : captures) {
-        if (capture.descriptor.kind != ir::ParameterKind::buffer) continue;
+        if (capture.descriptor.kind != runes::ParameterKind::buffer) continue;
         const auto buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
         if (!buffer || !buffer->is_immutable()) continue;
         if (capture.parameter_index >= function->parameters.size() || capture.device_id != device_id() ||
             buffer->device_id != device_id() ||
-            function->parameters[capture.parameter_index].access != ir::Access::read ||
+            function->parameters[capture.parameter_index].access != runes::ResourceAccess::read ||
             function->parameters[capture.parameter_index].element_type != buffer->type)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "immutable capture does not match a read-only parameter"});

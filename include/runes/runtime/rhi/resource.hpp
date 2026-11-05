@@ -28,7 +28,7 @@ struct ResourceState {
 };
 
 struct BufferDesc {
-    ir::Type type{};
+    runes::Type type{};
     std::size_t element_size{0};
     std::size_t count{0};
     BufferUsage usage{BufferUsage::ordinary};
@@ -53,7 +53,7 @@ struct BufferState : ResourceState {
     friend class ::runes::Device;
 
   public:
-    ir::Type type{};
+    runes::Type type{};
     std::size_t element_size{0};
     std::size_t count{0};
     BufferUsage usage{BufferUsage::ordinary};
@@ -64,7 +64,7 @@ struct BufferState : ResourceState {
 };
 
 struct TextureState : ResourceState {
-    ir::Type type{};
+    runes::Type type{};
     std::uint32_t width{0};
     std::uint32_t height{0};
     TextureFormat format{TextureFormat::rgba32float};
@@ -97,7 +97,7 @@ struct AccelerationStructureState : ResourceState {
 };
 
 struct ResourceBinding {
-    ir::ParameterKind kind{ir::ParameterKind::buffer};
+    runes::ParameterKind kind{runes::ParameterKind::buffer};
     std::shared_ptr<BufferState> buffer;
     std::shared_ptr<TextureState> texture;
     std::shared_ptr<SamplerState> sampler;

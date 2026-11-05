@@ -13,7 +13,7 @@ enum class Op : std::uint8_t { splat, arange, unary, binary, intrinsic, reshape,
 struct Node {
     Op op{};
     Shape shape;
-    ir::Type element_type;
+    runes::Type element_type;
     std::vector<ValueId> operands;
     std::string detail;
     SourceLocation location;

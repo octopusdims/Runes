@@ -45,10 +45,12 @@ template<class T> void inside_list(Device &device,VkBufferUsageFlags usage=nt::B
     CommandEncoder encoder;
     // Duplicate declarations must be merged into one canonical read/write use.
     take(vi::record_compute(context, encoder,
-        std::array{take(interop::use(buffer, ir::Access::write)), take(interop::use(buffer, ir::Access::read))},
-        [init](const vi::ComputeContext &native) {
-        init->template encode<T>(native.command_buffer, count, T{1}, initial<T>()); return std::expected<void, Error>{};
-    }));
+                            std::array{take(interop::use(buffer, runes::ResourceAccess::write)),
+                                       take(interop::use(buffer, runes::ResourceAccess::read))},
+                            [init](const vi::ComputeContext &native) {
+                                init->template encode<T>(native.command_buffer, count, T{1}, initial<T>());
+                                return std::expected<void, Error>{};
+                            }));
     auto transform = take(device.compile(Kernel1D{[](BufferReadWrite<T> values) {
         auto i = dispatch_id().x; values.write(i, values.read(i) * T{2} + T{1});
     }}));
@@ -58,10 +60,11 @@ template<class T> void inside_list(Device &device,VkBufferUsageFlags usage=nt::B
         auto i = dispatch_id().x; target.write(i, source.read(i));
     }}));
     take(encoder.dispatch(read(buffer, snapshot), count));
-    take(vi::record_compute(context, encoder,
-        std::array{take(interop::use(buffer, ir::Access::read_write))}, [update](const vi::ComputeContext &native) {
-        update->template encode<T>(native.command_buffer, count, T{3}, T{2}); return std::expected<void, Error>{};
-    }));
+    take(vi::record_compute(context, encoder, std::array{take(interop::use(buffer, runes::ResourceAccess::read_write))},
+                            [update](const vi::ComputeContext &native) {
+                                update->template encode<T>(native.command_buffer, count, T{3}, T{2});
+                                return std::expected<void, Error>{};
+                            }));
     auto result = take(encoder.download(buffer));
     auto saved = take(encoder.download(snapshot));
     check(encoder.dependency_count() == 6, "native buffer hazards or duplicate-use merging changed");
@@ -93,7 +96,7 @@ template<class T> void external_chain(Device &device, bool failure) {
     auto gate = std::make_shared<std::atomic<bool>>(false);
     auto producer = nt::submit_native(context, initialize, timeline, 1, {}, count, T{1}, initial<T>(), failure, gate);
     auto producer_signal = nt::import_job(context, *producer, 1);
-    auto uses = std::array{take(interop::use(buffer, ir::Access::read_write))};
+    auto uses = std::array{take(interop::use(buffer, runes::ResourceAccess::read_write))};
     auto transform = take(device.compile(Kernel1D{[](BufferReadWrite<T> values) {
         auto i = dispatch_id().x; values.write(i, values.read(i) * T{2} + T{1});
     }}));
@@ -182,7 +185,7 @@ void contracts(Device &device, const vulkan::DeviceOptions &options) {
     bad = desc; bad.device = take(vi::native_device(other_context));
     check(!vi::import_buffer(context, bad) && !vi::reimport_buffer(other_context, lease), "foreign VkDevice token accepted");
     check(!vi::open(Device{}) && !vi::native_device(vi::Context{}), "empty native context accepted");
-    check(!interop::use(first, static_cast<ir::Access>(255)), "unknown buffer access accepted");
+    check(!interop::use(first, static_cast<runes::ResourceAccess>(255)), "unknown buffer access accepted");
 
     auto timeline = nt::Timeline::create(api);
     auto status = take(interop::ProducerStatus::create());
@@ -190,7 +193,7 @@ void contracts(Device &device, const vulkan::DeviceOptions &options) {
     check(!status.complete(), "ProducerStatus accepted a second completion");
     auto failed_signal = take(vi::import_signal(context, {.device = api->lease, .semaphore = timeline->handle,
         .value = 1, .terminal_status = status, .external_owner = timeline}));
-    const std::array uses{take(interop::use(first, ir::Access::read_write))};
+    const std::array uses{take(interop::use(first, runes::ResourceAccess::read_write))};
     const std::array signals{failed_signal};
     CommandEncoder encoder;
     check(!vi::acquire(context, encoder, uses, signals), "ready failed acquire accepted");
@@ -212,7 +215,7 @@ void failures_and_reentry(Device &device) {
     auto buffer = device.create_buffer<std::uint32_t>(5); // Existing zero initialization is the sentinel.
     auto lease = take(vi::export_buffer(context, buffer));
     auto initialize = native_pipeline(api, lease, true);
-    const std::array uses{take(interop::use(buffer, ir::Access::read_write))};
+    const std::array uses{take(interop::use(buffer, runes::ResourceAccess::read_write))};
     CommandEncoder encoder;
     take(vi::record_compute(context, encoder, uses, [initialize](const vi::ComputeContext &native) {
         initialize->encode(native.command_buffer, 5, 1u, 99u); return std::expected<void, Error>{};
@@ -288,7 +291,8 @@ void independent_reverse_chains(Device &device) {
             {}, count, 1u, 100u + i * 1000u, false, gate);
         const auto point = nt::import_job(context, *chain.producer, 1);
         take(vi::acquire(context, chain.first,
-            std::array{take(interop::use(chain.buffer, ir::Access::read_write))}, std::array{point}));
+                         std::array{take(interop::use(chain.buffer, runes::ResourceAccess::read_write))},
+                         std::array{point}));
         take(chain.first.dispatch(transform(chain.buffer), count));
         chain.first_stream = take(device.create_stream()); chain.last_stream = take(device.create_stream());
     }
@@ -302,7 +306,8 @@ void independent_reverse_chains(Device &device) {
             std::array{point}, count, 3u, 2u);
         const auto output = nt::import_job(context, *chain.consumer, 2);
         take(vi::acquire(context, chain.last,
-            std::array{take(interop::use(chain.buffer, ir::Access::read_write))}, std::array{output}));
+                         std::array{take(interop::use(chain.buffer, runes::ResourceAccess::read_write))},
+                         std::array{output}));
         take(chain.last.dispatch(final_transform(chain.buffer), count));
         chain.result = take(chain.last.download(chain.buffer));
         chain.buffer = {}; chain.modify.reset();

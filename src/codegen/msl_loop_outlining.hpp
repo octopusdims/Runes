@@ -28,7 +28,7 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
     if (function.private_allocations.empty() || !function.shared_allocations.empty() ||
         !function.tile_dots.empty()) return {};
     for (const auto &p : function.parameters)
-        if (p.kind != ir::ParameterKind::buffer && p.kind != ir::ParameterKind::uniform) return {};
+        if (p.kind != runes::ParameterKind::buffer && p.kind != runes::ParameterKind::uniform) return {};
     for (const auto &n : function.nodes)
         if (n.kind == ir::NodeKind::atomic_fetch_add || n.kind == ir::NodeKind::trace_closest ||
             n.kind == ir::NodeKind::trace_occluded || ir::is_subgroup_node(n.kind)) return {};

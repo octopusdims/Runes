@@ -14,7 +14,7 @@ public:
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_state); }
     [[nodiscard]] const auto &state() const noexcept { return _state; }
     [[nodiscard]] runes::detail::ResourceBinding binding() const noexcept {
-        return {.kind = ir::ParameterKind::acceleration_structure, .acceleration_structure = _state};
+        return {.kind = runes::ParameterKind::acceleration_structure, .acceleration_structure = _state};
     }
     [[nodiscard]] runes::detail::CapturedAccel operator->() const {
         return runes::detail::CapturedAccel{binding()};

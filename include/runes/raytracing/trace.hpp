@@ -34,12 +34,13 @@ class AccelRef {
         const auto result = detail::record_trace(owner, _parameter, ray, std::forward<M>(mask), true, location);
         return Hit{
             detail::adopt_value<bool>(owner, result),
-            detail::adopt_value<float>(owner, owner.trace_result(result, ir::TraceResultKind::distance, location)),
-            detail::adopt_value<std::uint32_t>(owner,
-                                               owner.trace_result(result, ir::TraceResultKind::instance_id, location)),
-            detail::adopt_value<std::uint32_t>(owner,
-                                               owner.trace_result(result, ir::TraceResultKind::primitive_id, location)),
-            detail::adopt_value<float2>(owner, owner.trace_result(result, ir::TraceResultKind::barycentric, location))};
+            detail::adopt_value<float>(owner, owner.trace_result(result, runes::TraceResultKind::distance, location)),
+            detail::adopt_value<std::uint32_t>(
+                owner, owner.trace_result(result, runes::TraceResultKind::instance_id, location)),
+            detail::adopt_value<std::uint32_t>(
+                owner, owner.trace_result(result, runes::TraceResultKind::primitive_id, location)),
+            detail::adopt_value<float2>(owner,
+                                        owner.trace_result(result, runes::TraceResultKind::barycentric, location))};
     }
     template <detail::ResourceIndexArgument M = std::uint32_t>
     [[nodiscard]] Bool occluded(const Ray &ray, M &&mask = 0xffu,

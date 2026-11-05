@@ -8,11 +8,11 @@
 namespace runes::interpreter::internal {
 
 struct Value {
-    ir::Type type{};
+    runes::Type type{};
     std::array<std::uint32_t, 16> words{};
 };
 
-[[nodiscard]] inline Value zero(ir::Type type) { return Value{.type = type}; }
+[[nodiscard]] inline Value zero(runes::Type type) { return Value{.type = type}; }
 [[nodiscard]] inline bool as_bool(const Value &value) { return value.words[0] != 0u; }
 [[nodiscard]] inline std::uint32_t as_u32(const Value &value) { return value.words[0]; }
 

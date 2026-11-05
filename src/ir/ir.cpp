@@ -176,9 +176,9 @@ std::string dump(const Function &f) {
                           : f.parameters[i].kind == ParameterKind::sampler                ? "sampler"
                           : f.parameters[i].kind == ParameterKind::acceleration_structure ? "accel"
                                                                                           : "uniform";
-        const auto access = f.parameters[i].access == Access::read    ? "read"
-                            : f.parameters[i].access == Access::write ? "write"
-                                                                      : "read_write";
+        const auto access = f.parameters[i].access == ResourceAccess::read    ? "read"
+                            : f.parameters[i].access == ResourceAccess::write ? "write"
+                                                                              : "read_write";
         out << '%' << i << ": " << kind << '<' << f.parameters[i].element_type.to_string() << "," << access << '>';
     }
     out << ") {\n";

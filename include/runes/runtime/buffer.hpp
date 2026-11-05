@@ -24,7 +24,7 @@ struct InteropAccess;
 // mutable Buffer or write-capable shader argument. Copies retain the storage.
 template <DataType T> class ImmutableBuffer {
     static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_, "bool buffer elements are unsupported");
     std::shared_ptr<detail::BufferState> _state;
     explicit ImmutableBuffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
     friend class Device;
@@ -35,14 +35,14 @@ template <DataType T> class ImmutableBuffer {
     [[nodiscard]] detail::CapturedBuffer<T, false> operator->() const {
         return detail::CapturedBuffer<T, false>{binding()};
     }
-    [[nodiscard]] operator dsl::BufferArg<T, ir::Access::read>() const {
-        return detail::capture_buffer<T, ir::Access::read>(binding(), SourceLocation::current());
+    [[nodiscard]] operator dsl::BufferArg<T, runes::ResourceAccess::read>() const {
+        return detail::capture_buffer<T, runes::ResourceAccess::read>(binding(), SourceLocation::current());
     }
     [[nodiscard]] std::size_t size() const noexcept { return _state ? _state->count : 0u; }
     [[nodiscard]] bool empty() const noexcept { return size() == 0; }
     [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = ir::ParameterKind::buffer, .buffer = _state};
+        return detail::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
     }
     [[nodiscard]] std::expected<std::vector<T>, Error>
     download(const std::source_location &where = std::source_location::current()) const {
@@ -74,7 +74,7 @@ template <DataType T> class Buffer {
     static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
 
   private:
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "bool buffer elements are deferred beyond Runes v0.1");
     std::shared_ptr<detail::BufferState> _state;
 
@@ -88,7 +88,7 @@ template <DataType T> class Buffer {
     Buffer() = default;
 
     [[nodiscard]] detail::CapturedBuffer<T> operator->() const { return detail::CapturedBuffer<T>{binding()}; }
-    template <ir::Access Access> [[nodiscard]] operator dsl::BufferArg<T, Access>() const {
+    template <runes::ResourceAccess Access> [[nodiscard]] operator dsl::BufferArg<T, Access>() const {
         return detail::capture_buffer<T, Access>(binding(), SourceLocation::current());
     }
 
@@ -162,7 +162,7 @@ template <DataType T> class Buffer {
     [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
 
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = ir::ParameterKind::buffer, .buffer = _state};
+        return detail::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
     }
 };
 

@@ -207,16 +207,17 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
     metadata[0] = dispatch.x;
     metadata[1] = dispatch.y;
     metadata[2] = dispatch.z;
-    const auto stage = shader.artifact.entry == ir::EntryKind::compute ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                       : shader.artifact.entry == ir::EntryKind::vertex ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
-                                                                       : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-    auto shader_access = [](ir::Access access) -> VkAccessFlags2 {
-        return access == ir::Access::read ? VK_ACCESS_2_SHADER_READ_BIT
-               : access == ir::Access::write ? VK_ACCESS_2_SHADER_WRITE_BIT
-                                            : VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+    const auto stage = shader.artifact.entry == runes::EntryKind::compute  ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                       : shader.artifact.entry == runes::EntryKind::vertex ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
+                                                                           : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    auto shader_access = [](runes::ResourceAccess access) -> VkAccessFlags2 {
+        return access == runes::ResourceAccess::read    ? VK_ACCESS_2_SHADER_READ_BIT
+               : access == runes::ResourceAccess::write ? VK_ACCESS_2_SHADER_WRITE_BIT
+                                                        : VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
     };
-    auto write_buffer = [&](std::uint32_t slot, VulkanBuffer &b, ir::Access access = ir::Access::read,
-                            VkDeviceSize offset = 0, VkDeviceSize range = VK_WHOLE_SIZE) {
+    auto write_buffer = [&](std::uint32_t slot, VulkanBuffer &b,
+                            runes::ResourceAccess access = runes::ResourceAccess::read, VkDeviceSize offset = 0,
+                            VkDeviceSize range = VK_WHOLE_SIZE) {
         buffer(b, stage, shader_access(access));
         buffers.push_back({b.buffer, offset, range == VK_WHOLE_SIZE ? b.allocation_size : range});
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -270,7 +271,8 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
         }
     }
     auto params = parameters(std::as_bytes(std::span{metadata}));
-    write_buffer(shader.artifact.metadata_binding, *params.buffer, ir::Access::read, params.offset, params.size);
+    write_buffer(shader.artifact.metadata_binding, *params.buffer, runes::ResourceAccess::read, params.offset,
+                 params.size);
     if (shader.artifact.vertices_binding) {
         if (!vertices) {
             auto dummy = staging({});

@@ -35,7 +35,7 @@ auto kernel(unsigned regions, bool unsafe = false) {
     }};
 }
 std::vector<ir::ImmutableBufferFacts> table() {
-    return {{0, ir::type_of<float>(), 2, {0x80000000u, std::bit_cast<std::uint32_t>(.125f)}}};
+    return {{0, runes::type_of<float>(), 2, {0x80000000u, std::bit_cast<std::uint32_t>(.125f)}}};
 }
 ir::OptimizationOptions options(std::span<const ir::ImmutableBufferFacts> facts,
                                 std::size_t max_specializations_per_region) {
@@ -173,16 +173,16 @@ void all(Device &device) {
     auto deep = original;
     ir::NodeId exp_id = ir::invalid_node;
     for (const auto &n : deep.nodes)
-        if (n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::exp) exp_id = n.id;
+        if (n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp) exp_id = n.id;
     check(exp_id != ir::invalid_node, "deep test exp missing");
     auto source = deep.node(exp_id).operands[0];
     for (unsigned i = 0; i < 300; ++i) {
         const auto id = static_cast<ir::NodeId>(deep.nodes.size());
         deep.nodes.push_back({.id = id,
                               .kind = ir::NodeKind::unary,
-                              .type = ir::type_of<float>(),
+                              .type = runes::type_of<float>(),
                               .operands = {source, ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                              .unary = ir::UnaryOp::negate});
+                              .unary = runes::UnaryOp::negate});
         source = id;
     }
     deep.node(exp_id).operands[0] = source;
@@ -243,7 +243,7 @@ void scan_tests(Device &device) {
                 if_(c > 1e-8f, [&] { out.write(id, runes::exp(a * -(1.f / runes::max(c, 1e-6f)))); });
             }};
         auto facts = table();
-        facts.push_back({1, ir::type_of<float>(), 2, {std::bit_cast<std::uint32_t>(.5f), 0x3f800000u}});
+        facts.push_back({1, runes::type_of<float>(), 2, {std::bit_cast<std::uint32_t>(.5f), 0x3f800000u}});
         auto prepared = require(ir::prepare_function(correlated.ir_ptr(), options(facts, 4)));
         if (independent)
             check(prepared.diagnostics.optimizations.value_classes_specialized == 0,
@@ -257,7 +257,7 @@ void scan_tests(Device &device) {
         auto k = kernel(1);
         std::vector<std::uint32_t> words(count);
         for (unsigned i = 0; i < count; ++i) words[i] = i % 2 ? std::bit_cast<std::uint32_t>(.125f) : 0x80000000u;
-        std::vector<ir::ImmutableBufferFacts> facts{{0, ir::type_of<float>(), count, std::move(words)}};
+        std::vector<ir::ImmutableBufferFacts> facts{{0, runes::type_of<float>(), count, std::move(words)}};
         auto configured = options(facts, 4);
         auto f = *k.ir_ptr();
         ir::OptimizationStatistics stats;

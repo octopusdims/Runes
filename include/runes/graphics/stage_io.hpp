@@ -191,8 +191,8 @@ public:
         using T = typename field::value_type;
         const auto location = SourceLocation::current(where);
         auto &context = builder();
-        return dsl::detail::materialize<T>(context,
-            context.stage_input(Location, ir::type_of<T>(), location), location);
+        return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
+                                           location);
     }
 
     [[nodiscard]] dsl::Value<std::uint32_t> vertex_id(
@@ -257,8 +257,8 @@ public:
         using T = typename field::value_type;
         const auto location = SourceLocation::current(where);
         auto &context = builder();
-        return dsl::detail::materialize<T>(context,
-            context.stage_input(Location, ir::type_of<T>(), location), location);
+        return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
+                                           location);
     }
 };
 

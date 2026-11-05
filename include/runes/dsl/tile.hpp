@@ -12,7 +12,7 @@ struct Storage {
 struct Value {
     ValueId id{};
     Shape shape;
-    ir::Type type;
+    runes::Type type;
     // Reshape is a view: register contents and storage facts belong to the
     // allocation, rather than to the shape through which it is read.
     std::shared_ptr<Storage> storage;
@@ -28,7 +28,7 @@ class Lowering {
     SourceLocation _location;
     [[nodiscard]] ir::NodeId u32(std::uint32_t);
     [[nodiscard]] ir::NodeId index(std::uint32_t slot);
-    [[nodiscard]] Value allocate(Op, Shape, ir::Type, std::vector<ValueId>, std::string = {});
+    [[nodiscard]] Value allocate(Op, Shape, runes::Type, std::vector<ValueId>, std::string = {});
     void compute(const Value &, const std::function<ir::NodeId(ir::NodeId, std::uint32_t)> &);
     void share(ValueId);
     [[nodiscard]] ir::NodeId read(ValueId, ir::NodeId, std::uint32_t, const Shape &);
@@ -43,10 +43,10 @@ class Lowering {
     [[nodiscard]] const Value &value(ValueId id) const { return _values.at(id); }
     [[nodiscard]] ValueId splat(ir::NodeId, Shape);
     [[nodiscard]] ValueId arange(std::uint32_t begin, std::uint32_t end);
-    [[nodiscard]] ValueId unary(ir::UnaryOp, ValueId);
-    [[nodiscard]] ValueId binary(ir::BinaryOp, ValueId, ValueId);
-    [[nodiscard]] ValueId intrinsic(ir::IntrinsicOp, ValueId);
-    [[nodiscard]] ValueId cast(ValueId, ir::Type);
+    [[nodiscard]] ValueId unary(runes::UnaryOp, ValueId);
+    [[nodiscard]] ValueId binary(runes::BinaryOp, ValueId, ValueId);
+    [[nodiscard]] ValueId intrinsic(runes::IntrinsicOp, ValueId);
+    [[nodiscard]] ValueId cast(ValueId, runes::Type);
     [[nodiscard]] ValueId select(ValueId condition, ValueId yes, ValueId no);
     [[nodiscard]] ValueId reshape(ValueId, Shape);
     [[nodiscard]] ValueId transpose(ValueId);
@@ -54,7 +54,7 @@ class Lowering {
     [[nodiscard]] ValueId dot(ValueId, ValueId);
     [[nodiscard]] ValueId local(ValueId);
     void assign(ValueId destination, ValueId source);
-    [[nodiscard]] ValueId load(ValueId offsets, ValueId mask, ir::NodeId other, ir::Type type,
+    [[nodiscard]] ValueId load(ValueId offsets, ValueId mask, ir::NodeId other, runes::Type type,
                                const std::function<ir::NodeId(ir::NodeId)> &read, std::uint32_t parameter = ~0u,
                                bool fp16_storage = false);
     void store(ValueId offsets, ValueId values, ValueId mask, const std::function<void(ir::NodeId, ir::NodeId)> &write,

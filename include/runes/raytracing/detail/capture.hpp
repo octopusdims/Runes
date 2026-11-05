@@ -9,8 +9,8 @@ namespace runes::detail {
 // write permissions merely because the runtime handle also supports writes.
 [[nodiscard]] inline dsl::AccelRef capture_accel(
     const ResourceBinding &binding, SourceLocation location = {}) {
-    const auto parameter = capture_parameter(binding, ir::ParameterKind::acceleration_structure,
-                                              {}, ir::Access::read, std::move(location));
+    const auto parameter = capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
+                                             runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
 }
 

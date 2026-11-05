@@ -99,7 +99,7 @@ interop operations. There is no global registry or ordinary-allocation scan.
 ## Native compute inside an encoder
 
 Create resource declarations with
-`runes::interop::use(buffer, ir::Access::read/write/read_write)`, then pass their
+`runes::interop::use(buffer, runes::ResourceAccess::read/write/read_write)`, then pass their
 span and a retained callback to `record_compute(context, encoder, uses, callback)`.
 Duplicate declarations of the same resource merge into one combined access.
 Runes tracks hazards between this extension and ordinary compute/transfer work.

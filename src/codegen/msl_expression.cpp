@@ -32,21 +32,21 @@ std::string MslLocals::declarations(std::size_t depth) const {
     return out;
 }
 
-[[nodiscard]] std::string msl_type(ir::Type type) {
+[[nodiscard]] std::string msl_type(runes::Type type) {
     std::string name;
     switch (type.scalar) {
-    case ir::ScalarKind::void_:
+    case runes::ScalarKind::void_:
         return "void";
-    case ir::ScalarKind::bool_:
+    case runes::ScalarKind::bool_:
         name = "bool";
         break;
-    case ir::ScalarKind::i32:
+    case runes::ScalarKind::i32:
         name = "int";
         break;
-    case ir::ScalarKind::u32:
+    case runes::ScalarKind::u32:
         name = "uint";
         break;
-    case ir::ScalarKind::f32:
+    case runes::ScalarKind::f32:
         name = "float";
         break;
     }
@@ -59,31 +59,31 @@ std::string MslLocals::declarations(std::size_t depth) const {
     return name;
 }
 
-std::string msl_storage_type(ir::Type type) { return type.is_aggregate() ? "uchar" : msl_type(type); }
+std::string msl_storage_type(runes::Type type) { return type.is_aggregate() ? "uchar" : msl_type(type); }
 
-const char *msl_texture_access_name(ir::Access access, bool sampled) {
+const char *msl_texture_access_name(runes::ResourceAccess access, bool sampled) {
     switch (access) {
-    case ir::Access::read:
+    case runes::ResourceAccess::read:
         return sampled ? "sample" : "read";
-    case ir::Access::write:
+    case runes::ResourceAccess::write:
         return "write";
-    case ir::Access::read_write:
+    case runes::ResourceAccess::read_write:
         return "read_write";
     }
     return "";
 }
 
 std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter, const std::string &index,
-                                  ir::Type type, std::uint32_t offset) {
+                                  runes::Type type, std::uint32_t offset) {
     const auto &p = function.parameters.at(parameter);
     const auto arg = "arg" + std::to_string(parameter);
-    const bool uniform = p.kind == ir::ParameterKind::uniform;
+    const bool uniform = p.kind == runes::ParameterKind::uniform;
     if (!p.element_type.is_aggregate()) return uniform ? arg : arg + '[' + index + ']';
     const auto address = uniform ? arg + " + " + std::to_string(offset)
                                  : arg + " + (" + index + ") * " + std::to_string(p.element_type.size_bytes()) + " + " +
                                        std::to_string(offset);
-    const auto space = uniform ? "constant " : p.access == ir::Access::read ? "device const " : "device ";
-    if (type.is_bool()) type.scalar = ir::ScalarKind::u32;
+    const auto space = uniform ? "constant " : p.access == runes::ResourceAccess::read ? "device const " : "device ";
+    if (type.is_bool()) type.scalar = runes::ScalarKind::u32;
     return "(*reinterpret_cast<" + std::string{space} + msl_type(type) + " *>(" + address + "))";
 }
 
@@ -118,43 +118,43 @@ std::string msl_private_initialization(const ir::Function &function, std::size_t
 
 namespace {
 
-[[nodiscard]] std::string binary_symbol(ir::BinaryOp op) {
+[[nodiscard]] std::string binary_symbol(runes::BinaryOp op) {
     switch (op) {
-    case ir::BinaryOp::add:
+    case runes::BinaryOp::add:
         return "+";
-    case ir::BinaryOp::subtract:
+    case runes::BinaryOp::subtract:
         return "-";
-    case ir::BinaryOp::multiply:
+    case runes::BinaryOp::multiply:
         return "*";
-    case ir::BinaryOp::divide:
+    case runes::BinaryOp::divide:
         return "/";
-    case ir::BinaryOp::modulo:
+    case runes::BinaryOp::modulo:
         return "%";
-    case ir::BinaryOp::equal:
+    case runes::BinaryOp::equal:
         return "==";
-    case ir::BinaryOp::not_equal:
+    case runes::BinaryOp::not_equal:
         return "!=";
-    case ir::BinaryOp::less:
+    case runes::BinaryOp::less:
         return "<";
-    case ir::BinaryOp::less_equal:
+    case runes::BinaryOp::less_equal:
         return "<=";
-    case ir::BinaryOp::greater:
+    case runes::BinaryOp::greater:
         return ">";
-    case ir::BinaryOp::greater_equal:
+    case runes::BinaryOp::greater_equal:
         return ">=";
-    case ir::BinaryOp::bit_and:
+    case runes::BinaryOp::bit_and:
         return "&";
-    case ir::BinaryOp::bit_or:
+    case runes::BinaryOp::bit_or:
         return "|";
-    case ir::BinaryOp::bit_xor:
+    case runes::BinaryOp::bit_xor:
         return "^";
-    case ir::BinaryOp::logical_and:
+    case runes::BinaryOp::logical_and:
         return "&&";
-    case ir::BinaryOp::logical_or:
+    case runes::BinaryOp::logical_or:
         return "||";
-    case ir::BinaryOp::shift_left:
+    case runes::BinaryOp::shift_left:
         return "<<";
-    case ir::BinaryOp::shift_right:
+    case runes::BinaryOp::shift_right:
         return ">>";
     }
     return "?";
@@ -167,19 +167,19 @@ namespace {
 
 } // namespace
 
-std::string MslExpressions::temporary(ir::Type type, std::string expression, bool materialized) {
+std::string MslExpressions::temporary(runes::Type type, std::string expression, bool materialized) {
     auto name = "runes_expr" + std::to_string(_temporaries.size());
     _temporaries.push_back({type, name, materialized});
     _clauses << name << " = " << expression << ", ";
     return name;
 }
 
-std::string MslExpressions::strict_float_compare(ir::BinaryOp op, ir::Type type, std::string x, std::string y,
+std::string MslExpressions::strict_float_compare(runes::BinaryOp op, runes::Type type, std::string x, std::string y,
                                                  bool zero_left, bool zero_right) {
-    using B = ir::BinaryOp;
+    using B = runes::BinaryOp;
     auto u = type, predicate = type;
-    u.scalar = ir::ScalarKind::u32;
-    predicate.scalar = ir::ScalarKind::bool_;
+    u.scalar = runes::ScalarKind::u32;
+    predicate.scalar = runes::ScalarKind::bool_;
     const auto bits = [&](const std::string &value) {
         return temporary(u, "as_type<" + msl_type(u) + ">(" + value + ')');
     };
@@ -232,19 +232,19 @@ std::string MslExpressions::constant(const ir::Node &node) {
     auto scalar = [&](std::uint32_t word) {
         std::ostringstream value;
         switch (node.type.scalar) {
-        case ir::ScalarKind::bool_:
+        case runes::ScalarKind::bool_:
             value << (word != 0u ? "true" : "false");
             break;
-        case ir::ScalarKind::i32:
+        case runes::ScalarKind::i32:
             value << std::bit_cast<std::int32_t>(word);
             break;
-        case ir::ScalarKind::u32:
+        case runes::ScalarKind::u32:
             value << word << 'u';
             break;
-        case ir::ScalarKind::f32:
+        case runes::ScalarKind::f32:
             value << "as_type<float>(0x" << std::hex << std::setw(8) << std::setfill('0') << word << "u)";
             break;
-        case ir::ScalarKind::void_:
+        case runes::ScalarKind::void_:
             value << "0";
             break;
         }
@@ -275,13 +275,13 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::unary: {
         std::string op;
         switch (node.unary) {
-        case ir::UnaryOp::negate:
+        case runes::UnaryOp::negate:
             op = "-";
             break;
-        case ir::UnaryOp::logical_not:
+        case runes::UnaryOp::logical_not:
             op = "!";
             break;
-        case ir::UnaryOp::bit_not:
+        case runes::UnaryOp::bit_not:
             op = "~";
             break;
         }
@@ -289,7 +289,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     }
     case ir::NodeKind::binary: {
         const auto &left = _function.node(node.operands[0]);
-        if (!_fast_math && left.type.scalar == ir::ScalarKind::f32 && node.type.is_bool()) {
+        if (!_fast_math && left.type.scalar == runes::ScalarKind::f32 && node.type.is_bool()) {
             const auto is_zero = [](const ir::Node &operand) {
                 if (operand.kind != ir::NodeKind::constant) return false;
                 for (unsigned lane = 0; lane != operand.type.lanes; ++lane)
@@ -311,7 +311,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return strict_float_compare(node.binary, left.type, std::move(x), std::move(y), is_zero(left),
                                         is_zero(_function.node(node.operands[1])));
         }
-        if (node.binary == ir::BinaryOp::shift_left || node.binary == ir::BinaryOp::shift_right) {
+        if (node.binary == runes::BinaryOp::shift_left || node.binary == runes::BinaryOp::shift_right) {
             return '(' + reference(node.operands[0]) + ' ' + binary_symbol(node.binary) + " (" +
                    reference(node.operands[1]) + " & 31u))";
         }
@@ -396,8 +396,9 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::atomic_fetch_add:
         return "v" + std::to_string(node.id);
     case ir::NodeKind::cast:
-        if (!_fast_math && node.type.is_bool() && _function.node(node.operands[0]).type.scalar == ir::ScalarKind::f32)
-            return strict_float_compare(ir::BinaryOp::not_equal, _function.node(node.operands[0]).type,
+        if (!_fast_math && node.type.is_bool() &&
+            _function.node(node.operands[0]).type.scalar == runes::ScalarKind::f32)
+            return strict_float_compare(runes::BinaryOp::not_equal, _function.node(node.operands[0]).type,
                                         reference(node.operands[0]), "0.0f", false, true);
         return msl_type(node.type) + '(' + reference(node.operands[0]) + ')';
     case ir::NodeKind::trace_closest:
@@ -411,14 +412,14 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
     case ir::NodeKind::bitcast:
         return "as_type<" + msl_type(node.type) + ">(" + reference(node.operands[0]) + ')';
     case ir::NodeKind::intrinsic: {
-        if (!_fast_math && (node.intrinsic == ir::IntrinsicOp::exp || node.intrinsic == ir::IntrinsicOp::exp2 ||
-                            node.intrinsic == ir::IntrinsicOp::atan2)) {
+        if (!_fast_math && (node.intrinsic == runes::IntrinsicOp::exp || node.intrinsic == runes::IntrinsicOp::exp2 ||
+                            node.intrinsic == runes::IntrinsicOp::atan2)) {
             auto u = node.type;
-            u.scalar = ir::ScalarKind::u32;
+            u.scalar = runes::ScalarKind::u32;
             const auto uint_type = msl_type(u), float_type = msl_type(node.type);
             const auto first = reference(node.operands[0]);
             const auto bits = temporary(u, "as_type<" + uint_type + ">(" + first + ')');
-            if (node.intrinsic == ir::IntrinsicOp::atan2) {
+            if (node.intrinsic == runes::IntrinsicOp::atan2) {
                 const auto second = reference(node.operands[1]);
                 const auto second_bits = temporary(u, "as_type<" + uint_type + ">(" + second + ')');
                 const auto native = temporary(node.type, "atan2(" + first + ", " + second + ')');
@@ -429,7 +430,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
                 return "as_type<" + float_type + ">(select(as_type<" + uint_type + ">(" + native + "), " + zero_result +
                        ", ((" + bits + " | " + second_bits + ") & 0x7fffffffu) == 0u))";
             }
-            const auto name = node.intrinsic == ir::IntrinsicOp::exp ? "exp" : "exp2";
+            const auto name = node.intrinsic == runes::IntrinsicOp::exp ? "exp" : "exp2";
             const auto native = temporary(node.type, std::string{name} + '(' + first + ')');
             const auto magnitude = temporary(u, '(' + bits + " & 0x7fffffffu)");
             const auto infinity_result =
@@ -439,70 +440,70 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
             return "as_type<" + float_type + ">(select(as_type<" + uint_type + ">(" + native + "), " + exceptional +
                    ", " + magnitude + " >= 0x7f800000u))";
         }
-        if (node.intrinsic == ir::IntrinsicOp::abs || node.intrinsic == ir::IntrinsicOp::ordered_min ||
-            node.intrinsic == ir::IntrinsicOp::ordered_max) {
+        if (node.intrinsic == runes::IntrinsicOp::abs || node.intrinsic == runes::IntrinsicOp::ordered_min ||
+            node.intrinsic == runes::IntrinsicOp::ordered_max) {
             auto u = node.type;
-            u.scalar = ir::ScalarKind::u32;
+            u.scalar = runes::ScalarKind::u32;
             const auto a = "as_type<" + msl_type(u) + ">(" + reference(node.operands[0]) + ")";
             const auto am = "(" + a + " & 0x7fffffffu)";
             const auto cast = "as_type<" + msl_type(node.type) + ">";
-            if (node.intrinsic == ir::IntrinsicOp::abs) return cast + "(" + am + ")";
+            if (node.intrinsic == runes::IntrinsicOp::abs) return cast + "(" + am + ")";
             const auto b = "as_type<" + msl_type(u) + ">(" + reference(node.operands[1]) + ")";
             const auto bm = "(" + b + " & 0x7fffffffu)";
             const auto key = [](const std::string &v) {
                 return "select((" + v + " ^ 0x80000000u), ~" + v + ", (" + v + " & 0x80000000u) != 0u)";
             };
             const auto compare =
-                "(" + key(b) + (node.intrinsic == ir::IntrinsicOp::ordered_min ? " < " : " > ") + key(a) + ")";
+                "(" + key(b) + (node.intrinsic == runes::IntrinsicOp::ordered_min ? " < " : " > ") + key(a) + ")";
             const auto ordered =
                 "((" + am + " <= 0x7f800000u) & (" + bm + " <= 0x7f800000u) & ((" + am + " | " + bm + ") != 0u))";
             return cast + "(select(" + a + ", " + b + ", " + ordered + " & " + compare + "))";
         }
         std::string name;
         switch (node.intrinsic) {
-        case ir::IntrinsicOp::sqrt:
+        case runes::IntrinsicOp::sqrt:
             name = "sqrt";
             break;
-        case ir::IntrinsicOp::sin:
+        case runes::IntrinsicOp::sin:
             name = "sin";
             break;
-        case ir::IntrinsicOp::cos:
+        case runes::IntrinsicOp::cos:
             name = "cos";
             break;
-        case ir::IntrinsicOp::floor:
+        case runes::IntrinsicOp::floor:
             name = "floor";
             break;
-        case ir::IntrinsicOp::atan2:
+        case runes::IntrinsicOp::atan2:
             name = "atan2";
             break;
-        case ir::IntrinsicOp::acos:
+        case runes::IntrinsicOp::acos:
             name = "acos";
             break;
-        case ir::IntrinsicOp::exp:
+        case runes::IntrinsicOp::exp:
             name = "exp";
             break;
-        case ir::IntrinsicOp::pow:
+        case runes::IntrinsicOp::pow:
             name = "pow";
             break;
-        case ir::IntrinsicOp::exp2:
+        case runes::IntrinsicOp::exp2:
             name = "exp2";
             break;
-        case ir::IntrinsicOp::log2:
+        case runes::IntrinsicOp::log2:
             name = "log2";
             break;
-        case ir::IntrinsicOp::fma:
+        case runes::IntrinsicOp::fma:
             name = "fma";
             break;
-        case ir::IntrinsicOp::isfinite:
+        case runes::IntrinsicOp::isfinite:
             name = "isfinite";
             break;
-        case ir::IntrinsicOp::abs:
-        case ir::IntrinsicOp::ordered_min:
-        case ir::IntrinsicOp::ordered_max:
+        case runes::IntrinsicOp::abs:
+        case runes::IntrinsicOp::ordered_min:
+        case runes::IntrinsicOp::ordered_max:
             break;
         }
         auto value = name + '(' + reference(node.operands[0]);
-        for (unsigned i = 1; i < ir::intrinsic_arity(node.intrinsic); ++i) {
+        for (unsigned i = 1; i < runes::intrinsic_arity(node.intrinsic); ++i) {
             value += ", " + reference(node.operands[i]);
         }
         return value + ')';
@@ -521,7 +522,7 @@ std::string MslExpressions::reference(ir::NodeId id) {
             // Apple Metal can miscompile dynamic private float reads across complex
             // control flow, in both math modes. Materialize only this scalar load;
             // the array, index, surrounding arithmetic and shared IR stay unchanged.
-            const bool materialized = node.kind == ir::NodeKind::private_read && node.type == ir::type_of<float>() &&
+            const bool materialized = node.kind == ir::NodeKind::private_read && node.type == runes::type_of<float>() &&
                                       _function.node(node.operands[0]).kind != ir::NodeKind::constant;
             value = temporary(node.type, std::move(value), materialized);
         }

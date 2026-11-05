@@ -38,7 +38,7 @@ template <DataType T> class PrivateArray {
   public:
     explicit PrivateArray(std::size_t count, std::string name = "local_array")
         : _builder{&detail::FunctionBuilder::current()},
-          _allocation{_builder->add_private(ir::type_of<T>(), checked_count(count), std::move(name))},
+          _allocation{_builder->add_private(runes::type_of<T>(), checked_count(count), std::move(name))},
           _count{static_cast<std::uint32_t>(count)}, _context{_builder->function_ptr()} {}
 
     [[nodiscard]] std::uint32_t size() const noexcept { return _count; }
@@ -47,7 +47,7 @@ template <DataType T> class PrivateArray {
     [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
         auto &owner = builder();
         auto value = detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
-        using View = detail::StorageAccess<detail::StorageKind::private_array, ir::Access::read_write>;
+        using View = detail::StorageAccess<detail::StorageKind::private_array, runes::ResourceAccess::read_write>;
         return StorageRef<T, View>{View{owner, _allocation, value.node()}};
     }
     template <detail::ResourceIndexArgument I> [[nodiscard]] auto operator[](I &&index) const {

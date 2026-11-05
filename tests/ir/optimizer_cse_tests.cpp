@@ -189,7 +189,7 @@ void protected_runtime_reuse(const Device &device) {
         results[mode] = require(output.download());
         if (mode) {
             for (const auto &node : pipeline.prepared_ir()->nodes)
-                if (node.kind == ir::NodeKind::constant && node.type.scalar == ir::ScalarKind::f32)
+                if (node.kind == ir::NodeKind::constant && node.type.scalar == runes::ScalarKind::f32)
                     for (unsigned lane = 0; lane < node.type.lanes; ++lane)
                         check((node.immediate[lane] & 0x7fffffffu) != 0x00800000u,
                               "runtime CSE exposed an immutable normal-minimum literal before underflow");
@@ -269,7 +269,7 @@ void conditional_float_facts(const Device &device) {
             const auto pipeline = require(device.compile(guarded, {.optimize_ir = mode != 0u}));
             if (mode)
                 for (const auto &node : pipeline.prepared_ir()->nodes)
-                    check(node.kind != ir::NodeKind::constant || node.type.scalar != ir::ScalarKind::f32 ||
+                    check(node.kind != ir::NodeKind::constant || node.type.scalar != runes::ScalarKind::f32 ||
                               node.immediate[0] != 0x00800000u,
                           "an excluded nonfinite table row hid an unsafe floating literal exposure");
             run(device, pipeline(output), 2u);
@@ -325,7 +325,7 @@ void versioned_floating_consumers(const Device &device) {
             if (mode) {
                 const auto exp_count = std::count_if(
                     pipeline.prepared_ir()->nodes.begin(), pipeline.prepared_ir()->nodes.end(), [](const auto &node) {
-                        return node.kind == ir::NodeKind::intrinsic && node.intrinsic == ir::IntrinsicOp::exp;
+                        return node.kind == ir::NodeKind::intrinsic && node.intrinsic == runes::IntrinsicOp::exp;
                     });
                 check(later ? exp_count == 0 : exp_count != 0,
                       later ? "an earlier snapshot acquired a future store's floating dependencies"
@@ -358,7 +358,7 @@ void loop_origin_closure(const Device &device) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = mode != 0u}));
         if (mode)
             for (const auto &node : pipeline.prepared_ir()->nodes)
-                check(node.kind != ir::NodeKind::constant || node.type.scalar != ir::ScalarKind::f32 ||
+                check(node.kind != ir::NodeKind::constant || node.type.scalar != runes::ScalarKind::f32 ||
                           node.immediate[0] != 0x00800000u,
                       "equal loop values hid a later iteration's floating dependency");
         run(device, pipeline(output), 1u);
@@ -382,7 +382,7 @@ void unrolled_float_snapshots(const Device &device) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = mode != 0u, .max_growth_percent = 1000}));
         if (mode) {
             for (const auto &node : pipeline.prepared_ir()->nodes)
-                check(node.kind != ir::NodeKind::constant || node.type != ir::type_of<float>() ||
+                check(node.kind != ir::NodeKind::constant || node.type != runes::type_of<float>() ||
                           node.immediate[0] != 0x00800000u,
                       "unrolling a local snapshot exposed its protected floating value");
             for (const auto &block : pipeline.prepared_ir()->blocks)

@@ -166,7 +166,7 @@ void texture_semantics(const Device &compute, bool native) {
     for (const auto &attribute : layout.attributes()) {
         vertex_options.attributes.push_back({attribute.location, attribute.type, attribute.offset});
     }
-    vertex_options.varyings.push_back({0u, 0u, ir::type_of<float2>()});
+    vertex_options.varyings.push_back({0u, 0u, runes::type_of<float2>()});
     codegen::SpirvOptions fragment_options;
     fragment_options.varyings = vertex_options.varyings;
     check(!require(codegen::compile_spirv(vertex.ir_function(), vertex_options)).words.empty(),

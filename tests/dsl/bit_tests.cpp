@@ -48,21 +48,21 @@ void contracts() {
     check(!kernel.build_error(), "bit operations recording failed");
     const auto &f = kernel.ir_function();
     const auto shift = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &n) {
-        return n.kind == ir::NodeKind::binary && n.binary == ir::BinaryOp::shift_right;
-    })->id;
+                           return n.kind == ir::NodeKind::binary && n.binary == runes::BinaryOp::shift_right;
+                       })->id;
     const auto bits = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &n) {
         return n.kind == ir::NodeKind::bitcast;
     })->id;
     check(ir::dump(f).find("bitcast") != std::string::npos, "bitcast omitted from dump");
     auto changed = f;
-    changed.node(shift).binary = ir::BinaryOp::shift_left;
+    changed.node(shift).binary = runes::BinaryOp::shift_left;
     require(ir::validate(changed));
     check(ir::stable_hash(f) != ir::stable_hash(changed), "shift operation omitted from hash");
     auto invalid = f;
-    invalid.node(bits).type = ir::type_of<bool>();
+    invalid.node(bits).type = runes::type_of<bool>();
     check(!ir::validate(invalid), "bool bitcast accepted");
     invalid = f;
-    invalid.node(bits).type = ir::type_of<float3>();
+    invalid.node(bits).type = runes::type_of<float3>();
     check(!ir::validate(invalid), "bitcast shape change accepted");
     invalid = f;
     invalid.node(bits).operands[1] = f.node(bits).operands[0];
@@ -77,7 +77,9 @@ void contracts() {
     Kernel1D addition = [](BufferWrite<float> out) { out.write(0u, def(1.f) + 2.f); };
     invalid = addition.ir_function();
     for (auto &n : invalid.nodes) {
-        if (n.kind == ir::NodeKind::binary) { n.binary = ir::BinaryOp::shift_left; }
+        if (n.kind == ir::NodeKind::binary) {
+            n.binary = runes::BinaryOp::shift_left;
+        }
     }
     check(!ir::validate(invalid), "f32 shift accepted");
     Kernel1D shift_only = [](BufferWrite<std::uint32_t> out) { out.write(0u, def(1u) >> 32u); };

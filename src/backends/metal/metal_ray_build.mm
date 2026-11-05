@@ -6,11 +6,11 @@ namespace runes::metal::rt {
 
 std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
     constexpr auto stage = detail::PipelineStage::acceleration_build;
-    std::vector<detail::ResourceUsage> usages{{target, ir::Access::write, stage},
-                                             {scratch, ir::Access::read_write, stage}};
-    for (const auto &input : inputs) usages.push_back({input, ir::Access::read, stage});
+    std::vector<detail::ResourceUsage> usages{{target, runes::ResourceAccess::write, stage},
+                                              {scratch, runes::ResourceAccess::read_write, stage}};
+    for (const auto &input : inputs) usages.push_back({input, runes::ResourceAccess::read, stage});
     if (target) {
-        for (const auto &child : target->children) usages.push_back({child, ir::Access::read, stage});
+        for (const auto &child : target->children) usages.push_back({child, runes::ResourceAccess::read, stage});
     }
     return usages;
 }

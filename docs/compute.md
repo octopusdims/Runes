@@ -35,7 +35,7 @@ for control-flow, active-lane, and full-threadgroup requirements.
 
 # FP32 buffer atomic addition
 
-`BufferArg<float, ir::Access::read_write>::atomic_fetch_add(index, value)` is a
+`BufferArg<float, runes::ResourceAccess::read_write>::atomic_fetch_add(index, value)` is a
 compute operation returning a snapshot of the value before its addition. It
 extends the existing scalar integer fetch-add API and anchored effect node.
 The result is evaluated once at the recorded operation, including when it is

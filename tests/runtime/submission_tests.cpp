@@ -36,7 +36,7 @@ void resource_derivation(const Device &device) {
         std::shared_ptr<detail::BufferState> buffer;
         std::vector<detail::ResourceUsage> resource_usages() const override {
             ++enumerations;
-            return {{buffer, ir::Access::read}};
+            return {{buffer, runes::ResourceAccess::read}};
         }
         std::expected<void, Error> validate(DeviceId) const override { return {}; }
         std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }

@@ -23,9 +23,12 @@ struct Origin {
     std::uint32_t call_path{~std::uint32_t{0}};
 };
 // first_lane indexes the corresponding flattened inputs or outputs vector.
-struct LeafRange { ir::Type source_type; std::uint32_t first_lane{}, lane_count{}; };
+struct LeafRange {
+    runes::Type source_type;
+    std::uint32_t first_lane{}, lane_count{};
+};
 struct ValueInfo {
-    ir::ScalarKind scalar{ir::ScalarKind::void_};
+    runes::ScalarKind scalar{runes::ScalarKind::void_};
     RegionId defining_region{invalid_region};
     OriginId origin{invalid_origin};
 };
@@ -34,9 +37,9 @@ struct Evaluate {
     ir::NodeKind kind{ir::NodeKind::constant};
     std::array<ValueId, 4> operands{invalid_value, invalid_value, invalid_value, invalid_value};
     std::array<std::uint32_t, 4> immediate{};
-    ir::UnaryOp unary{ir::UnaryOp::negate};
-    ir::BinaryOp binary{ir::BinaryOp::add};
-    ir::IntrinsicOp intrinsic{ir::IntrinsicOp::sqrt};
+    runes::UnaryOp unary{runes::UnaryOp::negate};
+    runes::BinaryOp binary{runes::BinaryOp::add};
+    runes::IntrinsicOp intrinsic{runes::IntrinsicOp::sqrt};
 };
 struct Merge { ValueId result{invalid_value}, then_value{invalid_value}, else_value{invalid_value}; };
 struct Conditional {

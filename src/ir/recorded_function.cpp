@@ -61,8 +61,8 @@ std::expected<PreparedEntry, Error> describe_entry(const std::shared_ptr<const R
                 if (existing->device_id != capture.device_id)
                     fail("captured resource has inconsistent device identity");
                 if (existing->descriptor.access != capture.descriptor.access) {
-                    existing->descriptor.access = Access::read_write;
-                    signature->parameters[existing->parameter_index].access = Access::read_write;
+                    existing->descriptor.access = ResourceAccess::read_write;
+                    signature->parameters[existing->parameter_index].access = ResourceAccess::read_write;
                 }
             } else {
                 auto entry = capture;

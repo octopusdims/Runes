@@ -188,8 +188,8 @@ PendingChain prepare_chain(const Device& device, bool logical_failure) {
     auto incoming = require(interop::import_signal(context,
         {.device = native->lease, .shared_event = (__bridge void*)owner->event, .value = 1,
          .terminal_status = producer_status->status, .external_owner = owner}));
-    const std::array uses{require(runes::interop::use(u, ir::Access::read_write)),
-                          require(runes::interop::use(f, ir::Access::read_write))};
+    const std::array uses{require(runes::interop::use(u, runes::ResourceAccess::read_write)),
+                          require(runes::interop::use(f, runes::ResourceAccess::read_write))};
     CommandEncoder first;
     require(interop::acquire(context, first, uses, std::array{incoming}));
     auto first_pipeline = stage_one(device);
@@ -334,10 +334,11 @@ void aliases_and_preflight(const Device& device) {
     auto empty_raw = [mtl_device newBufferWithLength:1 options:MTLResourceStorageModeShared];
     auto empty = require(interop::import_buffer<float>(context, {.device = native, .buffer = (__bridge void*)empty_raw, .count = 0}));
     check(empty.empty() && require(interop::export_buffer(context, empty)).byte_extent() == 1, "empty logical native buffer changed storage");
-    check(!runes::interop::use(a, static_cast<ir::Access>(255)), "invalid declared access accepted");
+    check(!runes::interop::use(a, static_cast<runes::ResourceAccess>(255)), "invalid declared access accepted");
     CommandEncoder untouched;
     check(!interop::record_compute(context, untouched, {}, {}) && untouched.empty(), "empty callback mutated encoder");
-    const std::array wrong_use{require(runes::interop::use(foreign.create_buffer<float>(1), ir::Access::read))};
+    const std::array wrong_use{
+        require(runes::interop::use(foreign.create_buffer<float>(1), runes::ResourceAccess::read))};
     check(!interop::record_compute(context, untouched, wrong_use, [](const auto&) -> std::expected<void, Error> { return {}; }) && untouched.empty(),
           "foreign resource mutated encoder");
     check(!interop::acquire(context, untouched, {}, {}) && untouched.empty(), "signal-free acquire accepted");
@@ -444,9 +445,9 @@ void inside_list_and_errors(const Device& device) {
     auto f = device.create_buffer<float>(count);
     auto lu = require(interop::export_buffer(context, u));
     auto lf = require(interop::export_buffer(context, f));
-    const std::array declarations{
-        require(runes::interop::use(u, ir::Access::read)), require(runes::interop::use(u, ir::Access::write)),
-        require(runes::interop::use(f, ir::Access::read_write))};
+    const std::array declarations{require(runes::interop::use(u, runes::ResourceAccess::read)),
+                                  require(runes::interop::use(u, runes::ResourceAccess::write)),
+                                  require(runes::interop::use(f, runes::ResourceAccess::read_write))};
     CommandEncoder commands;
     require(interop::record_compute(context, commands, declarations,
         [native, lu, lf](const interop::ComputeContext& borrowed) -> std::expected<void, Error> {

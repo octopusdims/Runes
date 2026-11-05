@@ -63,7 +63,7 @@ void invalid_scopes() {
         require(ir::validate(valid.ir_function()));
         auto early = valid.ir_function();
         const auto addition = std::find_if(early.nodes.begin(), early.nodes.end(), [](const auto &node) {
-            return node.kind == ir::NodeKind::binary && node.binary == ir::BinaryOp::add;
+            return node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::add;
         });
         check(addition != early.nodes.end(), "source kernel did not record the addition");
         const auto addition_id = addition->id;
@@ -99,11 +99,10 @@ void entry_returns() {
     check(valued_return.build_error().has_value(), "entry accepted a return value");
     check(!codegen::compile_msl(valued_return.ir_function()),
           "MSL accepted a return value from a void entry");
-    for (const auto entry : {ir::EntryKind::compute, ir::EntryKind::vertex,
-                             ir::EntryKind::fragment}) {
+    for (const auto entry : {runes::EntryKind::compute, runes::EntryKind::vertex, runes::EntryKind::fragment}) {
         auto function = valued_return.ir_function();
         function.entry = entry;
-        function.dimensions = entry == ir::EntryKind::compute ? 1u : 0u;
+        function.dimensions = entry == runes::EntryKind::compute ? 1u : 0u;
         const auto invalid = ir::validate(function);
         check(!invalid && invalid.error().code == ErrorCode::type_mismatch,
               "entry return value escaped IR validation");

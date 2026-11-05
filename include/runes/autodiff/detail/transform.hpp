@@ -7,7 +7,7 @@ namespace runes::ad::detail {
 struct TransformRequest {
     Mode mode{Mode::jvp};
     TransformOptions options;
-    ir::Type result_type{};
+    runes::Type result_type{};
 };
 struct TransformProduct {
     std::shared_ptr<const ir::RecordedFunction> recorded;

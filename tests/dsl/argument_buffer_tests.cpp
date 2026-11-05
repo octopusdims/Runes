@@ -29,24 +29,24 @@ void require(std::expected<void, Error> value) {
     if (!value) { throw std::runtime_error{value.error().describe()}; }
 }
 
-ir::Function resources(ir::ParameterKind kind, U32 count) {
+ir::Function resources(runes::ParameterKind kind, U32 count) {
     Kernel1D empty = [] {};
     auto function = empty.ir_function();
     for (U32 i = 0; i < count; ++i) {
-        function.parameters.push_back({.name = "arg" + std::to_string(i), .kind = kind,
-            .element_type = kind == ir::ParameterKind::sampler ? ir::Type{}
-                          : kind == ir::ParameterKind::texture ? ir::type_of<float4>()
-                          : ir::type_of<U32>()});
+        function.parameters.push_back({.name = "arg" + std::to_string(i),
+                                       .kind = kind,
+                                       .element_type = kind == runes::ParameterKind::sampler ? runes::Type{}
+                                                       : kind == runes::ParameterKind::texture
+                                                           ? runes::type_of<float4>()
+                                                           : runes::type_of<U32>()});
     }
     return function;
 }
 
 void codegen_boundaries() {
-    const std::array cases{
-        std::pair{ir::ParameterKind::buffer, 29u},
-        std::pair{ir::ParameterKind::uniform, 29u},
-        std::pair{ir::ParameterKind::texture, 31u},
-        std::pair{ir::ParameterKind::sampler, 16u}};
+    const std::array cases{std::pair{runes::ParameterKind::buffer, 29u}, std::pair{runes::ParameterKind::uniform, 29u},
+                           std::pair{runes::ParameterKind::texture, 31u},
+                           std::pair{runes::ParameterKind::sampler, 16u}};
     for (const auto &[kind, limit] : cases) {
         const auto direct = require(codegen::compile_msl(resources(kind, limit)));
         check(!direct.bindings.uses_argument_buffer && direct.source.find("[[id(") == std::string::npos,
@@ -70,8 +70,8 @@ void codegen_boundaries() {
             }
         }
     }
-    auto graphics = resources(ir::ParameterKind::buffer, 31u);
-    graphics.entry = ir::EntryKind::fragment;
+    auto graphics = resources(runes::ParameterKind::buffer, 31u);
+    graphics.entry = runes::EntryKind::fragment;
     graphics.dimensions = 0;
     check(!codegen::msl_binding_layout(graphics), "graphics overflow unexpectedly changed its ABI");
     check(!codegen::msl_binding_layout(graphics, true),
@@ -94,7 +94,7 @@ void texture_access_codegen() {
     }
 
     auto writable_sample = kernel.ir_function();
-    writable_sample.parameters[0].access = ir::Access::read_write;
+    writable_sample.parameters[0].access = runes::ResourceAccess::read_write;
     auto result = codegen::compile_msl(writable_sample);
     check(!result && result.error().code == ErrorCode::unsupported &&
               result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
@@ -146,7 +146,7 @@ bool resource_decoration(const std::string &assembly, U32 binding, const char *d
 }
 
 void alias_decorations() {
-    for (const auto kind : {ir::ParameterKind::buffer, ir::ParameterKind::texture}) {
+    for (const auto kind : {runes::ParameterKind::buffer, runes::ParameterKind::texture}) {
         auto function = resources(kind, 2u);
         const auto readonly = require(codegen::compile_spirv(function));
         for (U32 i = 0; i < 2; ++i) {
@@ -154,9 +154,9 @@ void alias_decorations() {
                   resource_decoration(readonly.assembly, i, "NonWritable"),
                   "read-only resources lost their alias or read-only contract");
         }
-        function.parameters[1].access = ir::Access::read_write;
-        function.parameters.push_back({.name = "uniform", .kind = ir::ParameterKind::uniform,
-                                       .element_type = ir::type_of<U32>()});
+        function.parameters[1].access = runes::ResourceAccess::read_write;
+        function.parameters.push_back(
+            {.name = "uniform", .kind = runes::ParameterKind::uniform, .element_type = runes::type_of<U32>()});
         const auto writable = require(codegen::compile_spirv(function));
         for (U32 i = 0; i < 2; ++i) {
             check(resource_decoration(writable.assembly, i, "Aliased") &&
@@ -311,7 +311,7 @@ bool unused_arguments(Device &device) {
     // Compile and dispatch an entirely unused argument table. Function reflection
     // must retain enough layout information to encode all declared members.
     auto compiled = device.implementation()->compile(
-        std::make_shared<const ir::Function>(resources(ir::ParameterKind::buffer, 34u)), {});
+        std::make_shared<const ir::Function>(resources(runes::ParameterKind::buffer, 34u)), {});
     if (!compiled && device.implementation()->kind() == detail::BackendKind::metal &&
         compiled.error().code == ErrorCode::unsupported && compiled.error().message ==
             "Metal compute argument buffers require Tier 2 support") {
@@ -337,13 +337,16 @@ bool unused_arguments(Device &device) {
     auto sampler = device.create_sampler({});
     std::vector<detail::ResourceBinding> bindings{output.binding()};
     for (U32 i = 1u; i <= 32u; ++i) {
-        const auto kind = i == 30u ? ir::ParameterKind::uniform
-                        : i == 31u ? ir::ParameterKind::texture
-                        : i == 32u ? ir::ParameterKind::sampler : ir::ParameterKind::buffer;
-        function.parameters.push_back({.name = "arg" + std::to_string(i), .kind = kind,
-            .element_type = kind == ir::ParameterKind::sampler ? ir::Type{}
-                          : kind == ir::ParameterKind::texture ? ir::type_of<float4>()
-                          : ir::type_of<U32>()});
+        const auto kind = i == 30u   ? runes::ParameterKind::uniform
+                          : i == 31u ? runes::ParameterKind::texture
+                          : i == 32u ? runes::ParameterKind::sampler
+                                     : runes::ParameterKind::buffer;
+        function.parameters.push_back({.name = "arg" + std::to_string(i),
+                                       .kind = kind,
+                                       .element_type = kind == runes::ParameterKind::sampler ? runes::Type{}
+                                                       : kind == runes::ParameterKind::texture
+                                                           ? runes::type_of<float4>()
+                                                           : runes::type_of<U32>()});
         bindings.push_back(i == 30u ? uniform.binding() : i == 31u ? texture.binding()
                          : i == 32u ? sampler.binding() : input.binding());
     }

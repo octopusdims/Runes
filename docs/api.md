@@ -127,8 +127,8 @@ are optional and link `Runes::RayTracing`.
 
 | Header | Symbols | Contract |
 | --- | --- | --- |
-| `runes/ir.hpp` | `ir::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
-| `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `ir::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
+| `runes/ir.hpp` | `runes::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
+| `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `runes::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
 | `runes/ir/recorded_function.hpp` | `ir::RecordedFunction`, `FormalParameter`, `CallSite`, `ReturnSite`, `CapturedResource`, `PreparedEntry`, `validate_recorded`, `finalize_entry`, `dump_recorded` | [Recorded function graphs](architecture.md#ir-structure) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
 | `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |

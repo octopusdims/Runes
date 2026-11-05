@@ -29,7 +29,7 @@ template <DslPrimitive T, std::size_t N> class ThreadgroupArray {
   public:
     explicit ThreadgroupArray(std::string name = "shared")
         : _builder{&detail::FunctionBuilder::current()},
-          _allocation{_builder->add_shared(ir::type_of<T>(), static_cast<std::uint32_t>(N), std::move(name))},
+          _allocation{_builder->add_shared(runes::type_of<T>(), static_cast<std::uint32_t>(N), std::move(name))},
           _context{_builder->function_ptr()} {}
 
     template <detail::ResourceIndexArgument I>
@@ -37,8 +37,8 @@ template <DslPrimitive T, std::size_t N> class ThreadgroupArray {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto offset = detail::resource_index(std::forward<I>(index), location);
-        return detail::materialize<T>(owner, owner.shared_read(_allocation, offset.node(), ir::type_of<T>(), location),
-                                      location);
+        return detail::materialize<T>(
+            owner, owner.shared_read(_allocation, offset.node(), runes::type_of<T>(), location), location);
     }
 
     template <detail::ResourceIndexArgument I, typename V>

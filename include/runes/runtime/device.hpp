@@ -53,13 +53,13 @@ class Device {
 
     template <DataType T>
     [[nodiscard]] Buffer<T> create_buffer(std::size_t count, BufferUsage usage = BufferUsage::ordinary) const {
-        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+        static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                       "bool buffer elements are deferred beyond Runes v0.1");
         auto &impl = require_impl();
         if (count > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>) {
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         }
-        auto state = impl.create_buffer({ir::type_of<T>(), detail::storage_stride<T>, count, usage});
+        auto state = impl.create_buffer({runes::type_of<T>(), detail::storage_stride<T>, count, usage});
         return Buffer<T>{std::move(state)};
     }
 
@@ -68,11 +68,11 @@ class Device {
     template <DataType T>
     [[nodiscard]] Buffer<T> create_uninitialized_buffer(std::size_t count,
                                                         BufferUsage usage = BufferUsage::ordinary) const {
-        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+        static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_, "bool buffer elements are unsupported");
         if (count > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>)
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         auto state = require_impl().create_buffer(
-            {ir::type_of<T>(), detail::storage_stride<T>, count, usage, BufferInitialization::uninitialized});
+            {runes::type_of<T>(), detail::storage_stride<T>, count, usage, BufferInitialization::uninitialized});
         return Buffer<T>{std::move(state)};
     }
 
@@ -88,7 +88,7 @@ class Device {
     }
 
     template <DataType T> [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
-        auto state = require_impl().create_buffer({ir::type_of<T>(), detail::storage_stride<T>, 1,
+        auto state = require_impl().create_buffer({runes::type_of<T>(), detail::storage_stride<T>, 1,
                                                    BufferUsage::ordinary, BufferInitialization::uninitialized});
         auto bytes = detail::pack_storage(std::span{&value, 1});
         auto result = detail::upload_buffer(state, std::move(bytes));
@@ -123,9 +123,9 @@ class Device {
     [[nodiscard]] std::expected<ImmutableBuffer<T>, Error>
     create_immutable_buffer(std::span<const T> initial,
                             ImmutableBufferPolicy policy = ImmutableBufferPolicy::bounded_facts) const {
-        static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_, "bool buffer elements are unsupported");
+        static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_, "bool buffer elements are unsupported");
         detail::reject_host_access_during_recording("buffer");
-        constexpr auto type = ir::type_of<T>();
+        constexpr auto type = runes::type_of<T>();
         if (initial.size() > std::vector<std::byte>{}.max_size() / detail::storage_stride<T>)
             throw std::length_error{"buffer allocation size exceeds the storage limit"};
         const bool retain =

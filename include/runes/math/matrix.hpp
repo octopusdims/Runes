@@ -21,7 +21,8 @@ template <typename X>
     }(std::make_index_sequence<n>{});
     const auto m = [&](unsigned row, unsigned column) {
         auto &builder = matrix.builder();
-        return detail::materialize<float>(builder, builder.extract(columns[column].node(), row, ir::type_of<float>()));
+        return detail::materialize<float>(builder,
+                                          builder.extract(columns[column].node(), row, runes::type_of<float>()));
     };
     return runes::math_detail::determinant<n, detail::DslFma>(m);
 }

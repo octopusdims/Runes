@@ -76,7 +76,7 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
             throw std::invalid_argument("invalid frozen CPU buffer layout");
         for (std::uint64_t i = 0; i < buffer.count; ++i)
             for (std::size_t component = 0; component < type.scalar_count(); ++component) {
-                const auto offset = i * buffer.stride + ir::component_layout(type, component).offset;
+                const auto offset = i * buffer.stride + runes::component_layout(type, component).offset;
                 bytes.append(reinterpret_cast<const char *>(buffer.bytes.data() + offset), sizeof(std::uint32_t));
             }
     }
@@ -107,7 +107,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
                                          .message = "CPU JIT does not emulate native subgroup operations"});
 #ifndef RUNES_BACKEND_RAYTRACING
         for (const auto &parameter : source.parameters)
-            if (parameter.kind == ir::ParameterKind::acceleration_structure)
+            if (parameter.kind == runes::ParameterKind::acceleration_structure)
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
                                              .message = "CPU JIT does not support acceleration structures"});
 #endif

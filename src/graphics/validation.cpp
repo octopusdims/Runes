@@ -20,7 +20,7 @@ void visit_statements(const ir::Function &function, ir::BlockId block,
 } // namespace
 std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex, const ir::Function &fragment,
                                                       const VertexLayout &layout) {
-    if (vertex.entry != ir::EntryKind::vertex || fragment.entry != ir::EntryKind::fragment)
+    if (vertex.entry != runes::EntryKind::vertex || fragment.entry != runes::EntryKind::fragment)
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                      .message = "graphics pipeline requires vertex and fragment entries"});
     if (auto r = ir::validate(vertex); !r) return r;
@@ -28,7 +28,7 @@ std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex
     if (!layout.stride())
         return std::unexpected(
             Error{.code = ErrorCode::invalid_binding, .message = "vertex layout stride must be positive"});
-    std::map<unsigned, ir::Type> varyings;
+    std::map<unsigned, runes::Type> varyings;
     bool position = false, color = false;
     visit_statements(vertex, vertex.entry_block, [&](const auto &s) {
         position |= s.kind == ir::StatementKind::set_position;

@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <runes/error.hpp>
-#include <runes/ir/type.hpp>
+#include <runes/core/program.hpp>
 
 namespace runes::ir {
 
@@ -19,63 +19,6 @@ using BlockId = std::uint32_t;
 
 inline constexpr NodeId invalid_node = ~NodeId{0};
 inline constexpr BlockId invalid_block = ~BlockId{0};
-
-enum class Access : std::uint8_t { read, write, read_write };
-enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler, acceleration_structure };
-
-struct Parameter {
-    std::string name;
-    ParameterKind kind{ParameterKind::buffer};
-    Type element_type{};
-    Access access{Access::read};
-};
-
-enum class UnaryOp : std::uint8_t { negate, logical_not, bit_not };
-enum class IntrinsicOp : std::uint8_t {
-    sqrt,
-    sin,
-    cos,
-    floor,
-    atan2,
-    acos,
-    exp,
-    isfinite,
-    pow,
-    exp2,
-    log2,
-    fma,
-    ordered_min,
-    ordered_max,
-    abs
-};
-[[nodiscard]] constexpr unsigned intrinsic_arity(IntrinsicOp op) noexcept {
-    if (op > IntrinsicOp::abs) return 0u;
-    if (op == IntrinsicOp::fma) return 3u;
-    return op == IntrinsicOp::atan2 || op == IntrinsicOp::pow || op == IntrinsicOp::ordered_min ||
-                   op == IntrinsicOp::ordered_max
-               ? 2u
-               : 1u;
-}
-enum class BinaryOp : std::uint8_t {
-    add,
-    subtract,
-    multiply,
-    divide,
-    modulo,
-    equal,
-    not_equal,
-    less,
-    less_equal,
-    greater,
-    greater_equal,
-    bit_and,
-    bit_or,
-    bit_xor,
-    logical_and,
-    logical_or,
-    shift_left,
-    shift_right,
-};
 
 enum class NodeKind : std::uint8_t {
     constant,
@@ -113,8 +56,6 @@ enum class NodeKind : std::uint8_t {
     aggregate_extract,
     aggregate_insert,
 };
-
-enum class TraceResultKind : std::uint8_t { distance, instance_id, primitive_id, barycentric };
 
 struct Node {
     NodeId id{invalid_node};
@@ -171,14 +112,6 @@ struct Block {
     BlockId id{invalid_block};
     std::vector<Statement> statements;
 };
-
-struct SharedAllocation {
-    Type element_type{};
-    std::uint32_t count{0};
-    std::string name;
-};
-
-enum class EntryKind : std::uint8_t { compute, vertex, fragment };
 
 // An optional native lowering of a Tile IR dot. The statement's body retains
 // scalar FP32 accumulation for interpreters and unsupported device features.

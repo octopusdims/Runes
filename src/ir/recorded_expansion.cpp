@@ -151,7 +151,8 @@ class Inliner {
         } else if (anchored && n.kind == NodeKind::buffer_read) {
             const auto table = std::find_if(options.immutable_buffers.begin(), options.immutable_buffers.end(),
                                             [&](const auto &facts) { return facts.parameter_index == n.index; });
-            if (table == options.immutable_buffers.end() || output->parameters[n.index].access != Access::read ||
+            if (table == options.immutable_buffers.end() ||
+                output->parameters[n.index].access != ResourceAccess::read ||
                 table->type != output->parameters[n.index].element_type || !table->count ||
                 !table->type.scalar_count() || table->words.size() / table->type.scalar_count() != table->count ||
                 table->words.size() % table->type.scalar_count() != 0)
@@ -197,7 +198,8 @@ class Inliner {
         if (anchored && n.kind == NodeKind::buffer_read) {
             const auto table = std::find_if(options.immutable_buffers.begin(), options.immutable_buffers.end(),
                                             [&](const auto &facts) { return facts.parameter_index == n.index; });
-            if (table == options.immutable_buffers.end() || output->parameters[n.index].access != Access::read ||
+            if (table == options.immutable_buffers.end() ||
+                output->parameters[n.index].access != ResourceAccess::read ||
                 table->type != output->parameters[n.index].element_type || !table->count ||
                 !table->type.scalar_count() || table->words.size() / table->type.scalar_count() != table->count ||
                 table->words.size() % table->type.scalar_count() != 0)
@@ -404,8 +406,8 @@ class Inliner {
                     fail("captured resource has inconsistent device identity");
                 }
                 if (existing.descriptor.access != value.descriptor.access) {
-                    existing.descriptor.access = Access::read_write;
-                    output->parameters[existing.parameter_index].access = Access::read_write;
+                    existing.descriptor.access = ResourceAccess::read_write;
+                    output->parameters[existing.parameter_index].access = ResourceAccess::read_write;
                 }
                 return existing.parameter_index;
             }

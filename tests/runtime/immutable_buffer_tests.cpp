@@ -130,7 +130,7 @@ void captures_and_cache(const Device &device) {
         return Kernel1D{[input](BufferWrite<float> result) { result.write(0u, input->read(0u) + 2.f); }};
     };
     auto ka = record(a), kb = record(b);
-    check(ka.captures().size() == 1 && ka.captures()[0].descriptor.access == ir::Access::read,
+    check(ka.captures().size() == 1 && ka.captures()[0].descriptor.access == runes::ResourceAccess::read,
           "immutable capture is not read-only");
     CompilationDiagnostics first, repeated, changed, policy;
     auto pa = require(device.compile(ka, {.diagnostics = &first}));
@@ -320,7 +320,7 @@ class WriteExtension final : public rd::ExtensionCommand {
   public:
     explicit WriteExtension(std::shared_ptr<rd::BufferState> state) : _state{std::move(state)} {}
     std::vector<rd::ResourceUsage> resource_usages() const override {
-        return {{_state, ir::Access::read}, {_state, ir::Access::write}};
+        return {{_state, runes::ResourceAccess::read}, {_state, runes::ResourceAccess::write}};
     }
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
     std::expected<void, Error> encode(const rd::NativeCommandContext &) const override {
@@ -337,7 +337,7 @@ void write_guards(const Device &device) {
         rd::CommandList list;
         list.commands.push_back(std::move(command));
         // Supplied usage metadata cannot hide writes from validation.
-        list.usages.push_back({{fixed.state(), ir::Access::read}});
+        list.usages.push_back({{fixed.state(), runes::ResourceAccess::read}});
         return rd::submit_commands(device.implementation(), require(device.implementation()->default_stream()),
                                    std::move(list));
     };
@@ -360,31 +360,32 @@ void write_guards(const Device &device) {
     rejected(device.submit(std::move(extension)));
     bool reset_rejected = false;
     try {
-        rd::initialize_resource(*fixed.state(), {ir::type_of<float>(), sizeof(float), 1}, device.implementation());
+        rd::initialize_resource(*fixed.state(), {runes::type_of<float>(), sizeof(float), 1}, device.implementation());
     } catch (const std::logic_error &) {
         reset_rejected = true;
     }
     check(reset_rejected, "immutable resource descriptor could be reinitialized");
     check(fixed.state()->native_handle() == nullptr, "immutable storage exposed a writable native handle");
 #ifdef RUNES_TEST_NATIVE_INTEROP
-    rejected(rd::InteropAccess::make_use(fixed.state(), ir::type_of<float>(), ir::Access::read));
-    rejected(rd::InteropAccess::make_use(fixed.state(), ir::type_of<float>(), ir::Access::write));
+    rejected(rd::InteropAccess::make_use(fixed.state(), runes::type_of<float>(), runes::ResourceAccess::read));
+    rejected(rd::InteropAccess::make_use(fixed.state(), runes::type_of<float>(), runes::ResourceAccess::write));
     rejected(rd::InteropAccess::wrap_buffer<float>(fixed.state()));
 #endif
 #ifdef RUNES_TEST_VULKAN_INTEROP
     if (device.implementation()->kind() == rd::BackendKind::vulkan)
         rejected(vulkan::interop::detail::export_buffer_state(require(vulkan::interop::open(device)), fixed.state(),
-                                                              ir::type_of<float>()));
+                                                              runes::type_of<float>()));
 #endif
 #ifdef RUNES_TEST_METAL_INTEROP
     if (device.implementation()->kind() == rd::BackendKind::metal)
         rejected(metal::interop::detail::export_buffer_state(require(metal::interop::open(device)), fixed.state(),
-                                                             ir::type_of<float>()));
+                                                             runes::type_of<float>()));
 #endif
     check(require(fixed.download_at(0)) == 23.f, "a rejected operation changed immutable data");
 
     Kernel1D forged_capture = [fixed] {
-        rd::capture_buffer<float, ir::Access::write>(fixed.binding(), SourceLocation::current()).write(0u, 0.f);
+        rd::capture_buffer<float, runes::ResourceAccess::write>(fixed.binding(), SourceLocation::current())
+            .write(0u, 0.f);
     };
     check(forged_capture.build_error().has_value(), "forged writable immutable capture accepted");
 }

@@ -16,34 +16,34 @@ template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator+(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(ir::BinaryOp::add, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::add, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator-(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(ir::BinaryOp::subtract, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::subtract, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator*(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(ir::BinaryOp::multiply, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::multiply, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator/(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
     static_assert(!is_float_matrix_v<T>, "Runes v0.1 does not define matrix division");
-    return detail::arithmetic(ir::BinaryOp::divide, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::divide, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
@@ -51,7 +51,7 @@ template <typename L, typename R>
     using T = detail::binary_value_t<L, R>;
     static_assert(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
                   "Runes modulo requires an integer type");
-    return detail::arithmetic(ir::BinaryOp::modulo, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::modulo, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 template <typename L, typename R>
@@ -60,7 +60,7 @@ template <typename L, typename R>
     using T = detail::binary_value_t<L, R>;
     static_assert(std::same_as<T, bool> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
                   "Runes bitwise operations require an integer or scalar bool type");
-    constexpr auto operation = std::same_as<T, bool> ? ir::BinaryOp::logical_and : ir::BinaryOp::bit_and;
+    constexpr auto operation = std::same_as<T, bool> ? runes::BinaryOp::logical_and : runes::BinaryOp::bit_and;
     return detail::arithmetic(operation, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
@@ -69,7 +69,7 @@ template <typename L, typename R>
     using T = detail::binary_value_t<L, R>;
     static_assert(std::same_as<T, bool> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
                   "Runes bitwise operations require an integer or scalar bool type");
-    constexpr auto operation = std::same_as<T, bool> ? ir::BinaryOp::logical_or : ir::BinaryOp::bit_or;
+    constexpr auto operation = std::same_as<T, bool> ? runes::BinaryOp::logical_or : runes::BinaryOp::bit_or;
     return detail::arithmetic(operation, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
@@ -78,20 +78,20 @@ template <typename L, typename R>
     using T = detail::binary_value_t<L, R>;
     static_assert(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>,
                   "Runes bitwise operations require an integer type");
-    return detail::arithmetic(ir::BinaryOp::bit_xor, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::bit_xor, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 // Shift counts are reduced modulo 32 on every backend, including the interpreter.
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R> && std::same_as<detail::binary_value_t<L, R>, std::uint32_t>
 [[nodiscard]] auto operator<<(L &&lhs, R &&rhs) {
-    return detail::arithmetic(ir::BinaryOp::shift_left, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::shift_left, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R> && std::same_as<detail::binary_value_t<L, R>, std::uint32_t>
 [[nodiscard]] auto operator>>(L &&lhs, R &&rhs) {
-    return detail::arithmetic(ir::BinaryOp::shift_right, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic(runes::BinaryOp::shift_right, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 namespace detail {
@@ -117,11 +117,11 @@ concept IntegerVariable =
             return std::remove_reference_t<L>{std::move(lhs)};                                                         \
     }
 
-RUNES_DETAIL_COMPOUND_ASSIGN(+=, +, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
-RUNES_DETAIL_COMPOUND_ASSIGN(-=, -, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
-RUNES_DETAIL_COMPOUND_ASSIGN(*=, *, !ir::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(+=, +, !runes::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(-=, -, !runes::type_of<detail::dsl_value_type_t<L>>().is_bool())
+RUNES_DETAIL_COMPOUND_ASSIGN(*=, *, !runes::type_of<detail::dsl_value_type_t<L>>().is_bool())
 RUNES_DETAIL_COMPOUND_ASSIGN(/=, /,
-                             !ir::type_of<detail::dsl_value_type_t<L>>().is_bool() &&
+                             !runes::type_of<detail::dsl_value_type_t<L>>().is_bool() &&
                                  !is_float_matrix_v<detail::dsl_value_type_t<L>>)
 RUNES_DETAIL_COMPOUND_ASSIGN(%=, %, detail::IntegerVariable<L>)
 RUNES_DETAIL_COMPOUND_ASSIGN(&=, &, detail::IntegerVariable<L> || std::same_as<detail::dsl_value_type_t<L>, bool>)
@@ -132,10 +132,10 @@ RUNES_DETAIL_COMPOUND_ASSIGN(>>=, >>, std::same_as<detail::dsl_value_type_t<L>, 
 #undef RUNES_DETAIL_COMPOUND_ASSIGN
 
 [[nodiscard]] inline Value<bool> logical_and(const Value<bool> &lhs, const Value<bool> &rhs) {
-    return detail::arithmetic(ir::BinaryOp::logical_and, lhs, rhs);
+    return detail::arithmetic(runes::BinaryOp::logical_and, lhs, rhs);
 }
 [[nodiscard]] inline Value<bool> logical_or(const Value<bool> &lhs, const Value<bool> &rhs) {
-    return detail::arithmetic(ir::BinaryOp::logical_or, lhs, rhs);
+    return detail::arithmetic(runes::BinaryOp::logical_or, lhs, rhs);
 }
 bool operator&&(const Value<bool> &, const Value<bool> &) = delete;
 bool operator||(const Value<bool> &, const Value<bool> &) = delete;
@@ -143,58 +143,58 @@ bool operator||(const Value<bool> &, const Value<bool> &) = delete;
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator==(L &&lhs, R &&rhs) {
-    return detail::comparison(ir::BinaryOp::equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator!=(L &&lhs, R &&rhs) {
-    return detail::comparison(ir::BinaryOp::not_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::not_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator<(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(ir::BinaryOp::less, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::less, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator<=(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(ir::BinaryOp::less_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::less_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator>(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(ir::BinaryOp::greater, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::greater, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
 [[nodiscard]] auto operator>=(L &&lhs, R &&rhs) {
     using T = detail::binary_value_t<L, R>;
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(ir::BinaryOp::greater_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::comparison(runes::BinaryOp::greater_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 template <DslPrimitive T> [[nodiscard]] Value<T> operator-(const Value<T> &value) {
-    static_assert(ir::type_of<T>().scalar != ir::ScalarKind::bool_,
+    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "Runes arithmetic operators do not accept bool values");
     auto &builder = value.builder();
-    return detail::materialize<T>(builder, builder.unary(ir::UnaryOp::negate, value.node(), ir::type_of<T>()));
+    return detail::materialize<T>(builder, builder.unary(runes::UnaryOp::negate, value.node(), runes::type_of<T>()));
 }
 
 template <typename T>
     requires(std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t>)
 [[nodiscard]] Value<T> operator~(const Value<T> &value) {
     auto &builder = value.builder();
-    return detail::materialize<T>(builder, builder.unary(ir::UnaryOp::bit_not, value.node(), ir::type_of<T>()));
+    return detail::materialize<T>(builder, builder.unary(runes::UnaryOp::bit_not, value.node(), runes::type_of<T>()));
 }
 
 template <DslPrimitive T> [[nodiscard]] Value<T> operator-(const Var<T> &value) { return -value.load(); }
@@ -208,8 +208,8 @@ template <DslPrimitive To, typename From>
     requires(detail::is_dsl_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>>)
 [[nodiscard]] Value<To> cast(From &&value, const std::source_location &where = std::source_location::current()) {
     using Source = detail::dsl_value_type_t<From>;
-    constexpr auto source_type = ir::type_of<Source>();
-    constexpr auto target_type = ir::type_of<To>();
+    constexpr auto source_type = runes::type_of<Source>();
+    constexpr auto target_type = runes::type_of<To>();
     static_assert(source_type.lanes == target_type.lanes && source_type.columns == target_type.columns,
                   "Runes casts preserve vector and matrix shape");
     static_assert(!source_type.is_matrix() && !target_type.is_matrix(),
@@ -222,22 +222,23 @@ template <DslPrimitive To, typename From>
 
 template <DslPrimitive To, typename From>
     requires detail::is_dsl_value_v<From> && DslPrimitive<detail::dsl_value_type_t<From>> &&
-             (!ir::type_of<To>().is_bool()) && (!ir::type_of<To>().is_matrix()) &&
-             (!ir::type_of<detail::dsl_value_type_t<From>>().is_bool()) &&
-             (!ir::type_of<detail::dsl_value_type_t<From>>().is_matrix()) &&
-             (ir::type_of<To>().lanes == ir::type_of<detail::dsl_value_type_t<From>>().lanes)
+             (!runes::type_of<To>().is_bool()) && (!runes::type_of<To>().is_matrix()) &&
+             (!runes::type_of<detail::dsl_value_type_t<From>>().is_bool()) &&
+             (!runes::type_of<detail::dsl_value_type_t<From>>().is_matrix()) &&
+             (runes::type_of<To>().lanes == runes::type_of<detail::dsl_value_type_t<From>>().lanes)
 [[nodiscard]] Value<To> bitcast(From &&value, const std::source_location &where = std::source_location::current()) {
     using Source = detail::dsl_value_type_t<From>;
     auto expression = detail::as_value<Source>(std::forward<From>(value));
     const auto location = SourceLocation::current(where);
     auto &builder = expression.builder();
-    return detail::materialize<To>(builder, builder.bitcast(expression.node(), ir::type_of<To>(), location), location);
+    return detail::materialize<To>(builder, builder.bitcast(expression.node(), runes::type_of<To>(), location),
+                                   location);
 }
 
 [[nodiscard]] inline Value<bool> operator!(const Value<bool> &value) {
     auto &builder = value.builder();
     return detail::materialize<bool>(builder,
-                                     builder.unary(ir::UnaryOp::logical_not, value.node(), ir::type_of<bool>()));
+                                     builder.unary(runes::UnaryOp::logical_not, value.node(), runes::type_of<bool>()));
 }
 
 namespace detail {
@@ -252,7 +253,7 @@ template <typename Scalar, std::size_t N, typename... Values>
         nodes[i] = expressions[i].node();
     }
     return detail::materialize<Vec<Scalar, N>>(
-        builder, builder.construct(ir::type_of<Vec<Scalar, N>>(), nodes, static_cast<std::uint32_t>(N)));
+        builder, builder.construct(runes::type_of<Vec<Scalar, N>>(), nodes, static_cast<std::uint32_t>(N)));
 }
 
 } // namespace detail
@@ -287,7 +288,7 @@ template <typename... Columns>
     std::array<Value<float2>, 2> expressions{detail::as_value<float2>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
     std::array<ir::NodeId, 4> nodes{expressions[0].node(), expressions[1].node(), ir::invalid_node, ir::invalid_node};
-    return detail::materialize<float2x2>(builder, builder.construct(ir::type_of<float2x2>(), nodes, 2u));
+    return detail::materialize<float2x2>(builder, builder.construct(runes::type_of<float2x2>(), nodes, 2u));
 }
 
 template <typename... Columns>
@@ -299,7 +300,7 @@ template <typename... Columns>
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }
-    return detail::materialize<float3x3>(builder, builder.construct(ir::type_of<float3x3>(), nodes, 3u));
+    return detail::materialize<float3x3>(builder, builder.construct(runes::type_of<float3x3>(), nodes, 3u));
 }
 
 template <typename... Columns>
@@ -311,15 +312,15 @@ template <typename... Columns>
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }
-    return detail::materialize<float4x4>(builder, builder.construct(ir::type_of<float4x4>(), nodes, 4u));
+    return detail::materialize<float4x4>(builder, builder.construct(runes::type_of<float4x4>(), nodes, 4u));
 }
 
 template <std::size_t Index, typename T, std::size_t N>
     requires(Index < N)
 [[nodiscard]] Value<T> extract(const Value<Vec<T, N>> &vector) {
     auto &builder = vector.builder();
-    return detail::materialize<T>(builder,
-                                  builder.extract(vector.node(), static_cast<std::uint32_t>(Index), ir::type_of<T>()));
+    return detail::materialize<T>(
+        builder, builder.extract(vector.node(), static_cast<std::uint32_t>(Index), runes::type_of<T>()));
 }
 
 template <std::size_t Index, std::size_t N>
@@ -327,7 +328,7 @@ template <std::size_t Index, std::size_t N>
 [[nodiscard]] Value<FloatVec<N>> extract(const Value<FloatMatrix<N>> &matrix) {
     auto &builder = matrix.builder();
     return detail::materialize<FloatVec<N>>(
-        builder, builder.extract(matrix.node(), static_cast<std::uint32_t>(Index), ir::type_of<FloatVec<N>>()));
+        builder, builder.extract(matrix.node(), static_cast<std::uint32_t>(Index), runes::type_of<FloatVec<N>>()));
 }
 
 template <std::size_t Index, DslPrimitive T>

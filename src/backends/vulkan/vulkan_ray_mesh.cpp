@@ -12,10 +12,9 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_mesh(
             return std::unexpected(error("mesh buffers must belong to the ray tracing device", ErrorCode::invalid_binding));
         if (v->usage != BufferUsage::acceleration_build_input || i->usage != BufferUsage::acceleration_build_input)
             return std::unexpected(error("mesh buffers require acceleration_build_input usage", ErrorCode::invalid_binding));
-        if (v->type != ir::type_of<float3>() || v->element_size != sizeof(float3) ||
-            i->type != ir::type_of<std::uint32_t>() || i->element_size != sizeof(std::uint32_t) ||
-            v->count == 0 || v->count > std::numeric_limits<std::uint32_t>::max() ||
-            i->count == 0 || i->count % 3 != 0 ||
+        if (v->type != runes::type_of<float3>() || v->element_size != sizeof(float3) ||
+            i->type != runes::type_of<std::uint32_t>() || i->element_size != sizeof(std::uint32_t) || v->count == 0 ||
+            v->count > std::numeric_limits<std::uint32_t>::max() || i->count == 0 || i->count % 3 != 0 ||
             i->count / 3 > _device->native->acceleration_limits.maxPrimitiveCount ||
             i->count / 3 > std::numeric_limits<std::uint32_t>::max())
             return std::unexpected(error("mesh requires nonempty float3 vertices and flat u32 triangle indices within device limits",

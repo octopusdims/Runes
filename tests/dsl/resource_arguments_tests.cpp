@@ -189,7 +189,7 @@ template <typename I> void host_index(I index, bool valid) {
             const auto &ir = kernel.ir_function();
             bool found = false;
             for (const auto &node : ir.nodes) {
-                if (node.kind == ir::NodeKind::constant && node.type == ir::type_of<U32>() &&
+                if (node.kind == ir::NodeKind::constant && node.type == runes::type_of<U32>() &&
                     node.immediate[0] == static_cast<U32>(index)) {
                     found = true;
                 }

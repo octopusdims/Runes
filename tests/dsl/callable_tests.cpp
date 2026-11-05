@@ -297,10 +297,10 @@ void capture_order(Device &device) {
               kernel.captures()[1].resource == second.state(),
           "captures did not follow nested-call then direct-use order");
     check(kernel.captures()[0].parameter_index == 1u && kernel.captures()[1].parameter_index == 2u &&
-              kernel.captures()[0].descriptor.access == ir::Access::read_write &&
-              kernel.captures()[1].descriptor.access == ir::Access::read,
+              kernel.captures()[0].descriptor.access == runes::ResourceAccess::read_write &&
+              kernel.captures()[1].descriptor.access == runes::ResourceAccess::read,
           "transitive capture merging changed binding order or access requirements");
-    check(outer.captures()[0].descriptor.access == ir::Access::read,
+    check(outer.captures()[0].descriptor.access == runes::ResourceAccess::read,
           "entry access merging mutated the independently recorded Callable");
     auto output = device.create_buffer<float>(1);
     dispatch(device, kernel, output);
@@ -415,7 +415,7 @@ void specialize_recorded_calls(Device &device) {
             if (statement.kind == ir::StatementKind::declare_local && statement.operands[1] != ir::invalid_node) {
                 const auto &initializer = masked_ir->node(statement.operands[1]);
                 anchored_record_read |=
-                    initializer.kind == ir::NodeKind::buffer_read && initializer.type == ir::type_of<uint4>();
+                    initializer.kind == ir::NodeKind::buffer_read && initializer.type == runes::type_of<uint4>();
             }
     check(anchored_record_read, "integer predicate pruning removed its bounds-checking table snapshot");
     auto masked_output = device.create_buffer<std::uint32_t>(2);
@@ -455,7 +455,7 @@ void specialize_recorded_calls(Device &device) {
     };
     const auto divisor_layout = trapping_bound.captures();
     ir::ImmutableBufferFacts divisor_facts{.parameter_index = divisor_layout[0].parameter_index,
-                                           .type = ir::type_of<std::uint32_t>(),
+                                           .type = runes::type_of<std::uint32_t>(),
                                            .count = 2,
                                            .words = {0u, 2u}};
     const auto trapping_expansion = require(
@@ -521,7 +521,7 @@ void specialize_recorded_calls(Device &device) {
     };
     const auto integer_layout = floating_consumers.captures();
     const ir::ImmutableBufferFacts integer_facts{.parameter_index = integer_layout[0].parameter_index,
-                                                 .type = ir::type_of<uint2>(),
+                                                 .type = runes::type_of<uint2>(),
                                                  .count = 1,
                                                  .words = {1u, 0x00800000u}};
     const auto floating_expansion = require(
@@ -589,7 +589,8 @@ void source_resource_contracts() {
         return graph;
     };
 
-    auto readonly_writer = corrupt_writer([](ir::Function &body) { body.parameters[0].access = ir::Access::read; });
+    auto readonly_writer =
+        corrupt_writer([](ir::Function &body) { body.parameters[0].access = runes::ResourceAccess::read; });
     check(!ir::validate_recorded(*readonly_writer), "Callable source accepted a write through its read-only formal");
     auto readonly_entry = std::make_shared<ir::RecordedFunction>(entry.recorded_ir());
     readonly_entry->calls[0].callee = readonly_writer;
@@ -607,8 +608,8 @@ void source_resource_contracts() {
     });
     check(!ir::validate_recorded(*invalid_index), "Callable source accepted an out-of-range resource parameter");
     auto invalid_kind = corrupt_writer([](ir::Function &body) {
-        body.parameters[0].kind = ir::ParameterKind::uniform;
-        body.parameters[0].access = ir::Access::read;
+        body.parameters[0].kind = runes::ParameterKind::uniform;
+        body.parameters[0].access = runes::ResourceAccess::read;
     });
     check(!ir::validate_recorded(*invalid_kind), "Callable source accepted a buffer write to a uniform parameter");
 
@@ -790,7 +791,7 @@ void diagnostics() {
     auto graph = std::make_shared<ir::RecordedFunction>(valid.recorded_ir());
     auto body = std::make_shared<ir::Function>(*graph->body);
     auto result = static_cast<ir::NodeId>(body->nodes.size());
-    body->nodes.push_back(ir::Node{.id = result, .kind = ir::NodeKind::local, .type = ir::type_of<float>()});
+    body->nodes.push_back(ir::Node{.id = result, .kind = ir::NodeKind::local, .type = runes::type_of<float>()});
     const auto anchor = body->blocks[0].statements.size();
     body->blocks[0].statements.push_back(ir::Statement{.kind = ir::StatementKind::expression});
     graph->body = body;

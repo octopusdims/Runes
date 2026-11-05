@@ -1,5 +1,5 @@
 add_library(runes_ir
-    ir.cpp type.cpp aggregate.cpp
+    ir.cpp aggregate.cpp
     validation.cpp validation_resources.cpp validation_types.cpp validation_control_flow.cpp validation_uniformity.cpp
     recorded_function.cpp recorded_validation.cpp recorded_expansion.cpp
     pipeline.cpp dataflow.cpp dataflow_facts.cpp dataflow_exposure.cpp dataflow_specialization.cpp

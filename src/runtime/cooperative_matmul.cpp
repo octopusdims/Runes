@@ -39,8 +39,8 @@ std::expected<void, Error> detail::validate_cooperative_matmul_buffers(Cooperati
     if (a->device_id != device || b->device_id != device || out->device_id != device)
         return std::unexpected(invalid("cooperative-matmul buffers belong to another device"));
     if (a == out || b == out) return std::unexpected(invalid("cooperative-matmul output aliases input storage"));
-    if (a->type != ir::type_of<std::uint32_t>() || b->type != ir::type_of<std::uint32_t>() ||
-        out->type != ir::type_of<float>() || a->element_size != 4 || b->element_size != 4 || out->element_size != 4)
+    if (a->type != runes::type_of<std::uint32_t>() || b->type != runes::type_of<std::uint32_t>() ||
+        out->type != runes::type_of<float>() || a->element_size != 4 || b->element_size != 4 || out->element_size != 4)
         return std::unexpected(invalid("cooperative-matmul requires packed u32 inputs and f32 output storage"));
     if (a->count < (std::uint64_t(d.m) * d.k + 1) / 2 || b->count < (std::uint64_t(d.k) * d.n + 1) / 2 ||
         out->count < std::uint64_t(d.m) * d.n)

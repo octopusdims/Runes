@@ -15,27 +15,27 @@ namespace runes::dsl {
 namespace detail {
 
 template <typename T> struct is_buffer_arg : std::false_type {};
-template <typename T, ir::Access A> struct is_buffer_arg<BufferArg<T, A>> : std::true_type {};
+template <typename T, runes::ResourceAccess A> struct is_buffer_arg<BufferArg<T, A>> : std::true_type {};
 
 template <typename T> struct is_texture_arg : std::false_type {};
-template <typename T, ir::Access A> struct is_texture_arg<TextureArg<T, A>> : std::true_type {};
+template <typename T, runes::ResourceAccess A> struct is_texture_arg<TextureArg<T, A>> : std::true_type {};
 
 template <typename T> struct is_uniform_arg : std::false_type {};
 template <DataType T> struct is_uniform_arg<Uniform<T>> : std::true_type {};
 
 template <typename Arg> [[nodiscard]] Arg make_placeholder(FunctionBuilder &builder, std::uint32_t index) {
     using A = std::remove_cvref_t<Arg>;
-    ir::Parameter parameter{.name = "arg" + std::to_string(index), .access = ir::Access::read};
+    runes::Parameter parameter{.name = "arg" + std::to_string(index), .access = runes::ResourceAccess::read};
     if constexpr (is_buffer_arg<A>::value || is_uniform_arg<A>::value || is_texture_arg<A>::value) {
-        parameter.kind = is_buffer_arg<A>::value    ? ir::ParameterKind::buffer
-                         : is_uniform_arg<A>::value ? ir::ParameterKind::uniform
-                                                    : ir::ParameterKind::texture;
-        parameter.element_type = ir::type_of<typename A::element_type>();
+        parameter.kind = is_buffer_arg<A>::value    ? runes::ParameterKind::buffer
+                         : is_uniform_arg<A>::value ? runes::ParameterKind::uniform
+                                                    : runes::ParameterKind::texture;
+        parameter.element_type = runes::type_of<typename A::element_type>();
         parameter.access = A::access;
     } else if constexpr (std::same_as<A, AccelRef>) {
-        parameter.kind = ir::ParameterKind::acceleration_structure;
+        parameter.kind = runes::ParameterKind::acceleration_structure;
     } else if constexpr (std::same_as<A, SamplerRef>) {
-        parameter.kind = ir::ParameterKind::sampler;
+        parameter.kind = runes::ParameterKind::sampler;
     } else {
         static_assert(std::is_void_v<A>, "kernel parameters must be Runes resource proxy types");
     }

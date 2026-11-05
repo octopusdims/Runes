@@ -18,7 +18,7 @@ void initialize_resource(BufferState &state, BufferDesc desc, std::shared_ptr<De
 }
 void initialize_resource(TextureState &state, TextureDesc desc, std::shared_ptr<DeviceImpl> owner) {
     initialize_owner(state, std::move(owner));
-    state.type = desc.format == TextureFormat::rgba32float ? ir::type_of<float4>() : ir::type_of<float>();
+    state.type = desc.format == TextureFormat::rgba32float ? runes::type_of<float4>() : runes::type_of<float>();
     state.width = desc.width;
     state.height = desc.height;
     state.format = desc.format;

@@ -30,7 +30,7 @@ struct Fixture {
 };
 Fixture basic() {
     Fixture x;
-    x.f.parameters.push_back({"out", ParameterKind::buffer, type_of<std::uint32_t>(), Access::write});
+    x.f.parameters.push_back({"out", ParameterKind::buffer, type_of<std::uint32_t>(), ResourceAccess::write});
     const auto zero = x.constant(0), one = x.constant(1);
     x.write(zero, one);
     return x;
@@ -131,7 +131,7 @@ int main() {
         }
         {
             auto x = basic();
-            x.f.parameters.push_back({"in", ParameterKind::buffer, type_of<std::uint32_t>(), Access::read});
+            x.f.parameters.push_back({"in", ParameterKind::buffer, type_of<std::uint32_t>(), ResourceAccess::read});
             const auto read = x.node({.kind = NodeKind::buffer_read,
                                       .type = type_of<std::uint32_t>(),
                                       .operands = {0, invalid_node, invalid_node, invalid_node},

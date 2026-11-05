@@ -31,12 +31,13 @@ bool Generator::speculatable(ir::NodeId node, std::size_t &cost) const {
         if (++cost > selection_budget) return false;
         switch (n.kind) {
         case K::unary:
-            if (n.type.scalar == S::f32 && (options.fast_math || n.type.is_matrix() || n.unary != ir::UnaryOp::negate))
+            if (n.type.scalar == S::f32 &&
+                (options.fast_math || n.type.is_matrix() || n.unary != runes::UnaryOp::negate))
                 return false;
             break;
         case K::binary:
-            if (f.node(n.operands[0]).type.scalar == S::f32 || n.binary == ir::BinaryOp::divide ||
-                n.binary == ir::BinaryOp::modulo)
+            if (f.node(n.operands[0]).type.scalar == S::f32 || n.binary == runes::BinaryOp::divide ||
+                n.binary == runes::BinaryOp::modulo)
                 return false;
             break;
         case K::cast:

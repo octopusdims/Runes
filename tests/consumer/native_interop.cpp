@@ -52,7 +52,7 @@ int main() {
         take(first.dispatch(pipeline(retained), static_cast<std::uint32_t>(initial.size())));
         auto producer = take(device.submit(std::move(first)));
         auto signal = take(native::export_signal(context, producer));
-        const std::array uses{take(runes::interop::use(retained, runes::ir::Access::read_write))};
+        const std::array uses{take(runes::interop::use(retained, runes::ResourceAccess::read_write))};
         const std::array signals{signal};
         runes::CommandEncoder second;
         take(native::acquire(context, second, uses, signals));

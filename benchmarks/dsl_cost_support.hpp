@@ -168,7 +168,7 @@ inline std::vector<codegen::SpirvArtifact> spirv(const Program &program) {
         require(graphics::detail::validate_graphics_pipeline(*program.flat[0], *program.flat[1], *program.layout));
         options.vertex_stride = program.layout->stride();
         for (const auto &a : program.layout->attributes()) options.attributes.push_back({a.location, a.type, a.offset});
-        std::map<unsigned, ir::Type> types;
+        std::map<unsigned, runes::Type> types;
         for (const auto &block : program.flat[0]->blocks) for (const auto &s : block.statements) {
             if (s.kind == ir::StatementKind::set_varying) types[s.index] = program.flat[0]->node(s.operands[0]).type;
         }

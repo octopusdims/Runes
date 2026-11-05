@@ -38,7 +38,7 @@ public:
         static_assert(detail::has_position_v<Outputs>,
                       "vertex output contract must contain Position");
         function->name = "runes_vertex_main";
-        function->entry = ir::EntryKind::vertex;
+        function->entry = runes::EntryKind::vertex;
         function->dimensions = 0u;
         function->blocks.push_back(ir::Block{.id = 0u});
         try {
@@ -124,7 +124,7 @@ public:
         static_assert(detail::has_color0_v<Outputs>,
                       "v0.1 fragment output must contain Color<0, float4>");
         function->name = "runes_fragment_main";
-        function->entry = ir::EntryKind::fragment;
+        function->entry = runes::EntryKind::fragment;
         function->dimensions = 0u;
         function->blocks.push_back(ir::Block{.id = 0u});
         try {

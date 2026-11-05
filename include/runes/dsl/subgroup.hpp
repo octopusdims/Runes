@@ -26,11 +26,11 @@ subgroup_lane_id(const std::source_location &where = std::source_location::curre
                                         const std::source_location &where = std::source_location::current()) {
     auto &builder = detail::FunctionBuilder::current();
     const auto location = SourceLocation::current(where);
-    const auto id = builder.append_node(
-        ir::Node{.kind = ir::NodeKind::subgroup_sum,
-                 .type = ir::type_of<float>(),
-                 .operands = {value.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                 .location = location});
+    const auto id =
+        builder.append_node(ir::Node{.kind = ir::NodeKind::subgroup_sum,
+                                     .type = runes::type_of<float>(),
+                                     .operands = {value.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                     .location = location});
     builder.append_statement(
         ir::Statement{.kind = ir::StatementKind::expression,
                       .operands = {id, ir::invalid_node, ir::invalid_node, ir::invalid_node},

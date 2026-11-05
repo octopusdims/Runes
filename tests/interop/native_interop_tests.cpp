@@ -105,16 +105,16 @@ void buffer_contracts() {
     auto other = interpreter::create_device();
     auto f = device.create_buffer<float>(3);
     auto u = device.create_buffer<std::uint32_t>(0);
-    auto read = require(interop::use(f, ir::Access::read));
-    auto write = require(interop::use(f, ir::Access::write));
-    auto empty = require(interop::use(u, ir::Access::read));
+    auto read = require(interop::use(f, runes::ResourceAccess::read));
+    auto write = require(interop::use(f, runes::ResourceAccess::write));
+    auto empty = require(interop::use(u, runes::ResourceAccess::read));
     check(empty.valid(), "valid zero-length storage rejected");
-    check(!interop::use(Buffer<float>{}, ir::Access::read), "empty handle accepted");
-    check(!interop::use(f, static_cast<ir::Access>(255)), "invalid access accepted");
+    check(!interop::use(Buffer<float>{}, runes::ResourceAccess::read), "empty handle accepted");
+    check(!interop::use(f, static_cast<runes::ResourceAccess>(255)), "invalid access accepted");
     check(!Access::wrap_buffer<std::uint32_t>(f.state()), "wrong typed wrapping accepted");
     const std::array duplicate{read, write, read};
     auto merged = require(Access::normalize_uses(device.id(), duplicate));
-    check(merged.size() == 1 && merged[0].access() == ir::Access::read_write,
+    check(merged.size() == 1 && merged[0].access() == runes::ResourceAccess::read_write,
           "duplicate reads/writes did not merge into one read_write");
     check(!Access::normalize_uses(other.id(), duplicate), "same-backend different device accepted");
     detail::CommandList list;
@@ -127,19 +127,22 @@ void buffer_contracts() {
           list.dependencies[0].after == 1, "real inter-command hazard was lost");
 
     auto malformed = std::make_shared<detail::BufferState>();
-    detail::initialize_resource(*malformed, {ir::type_of<float>(), 4, 1}, device.implementation());
-    auto previous = require(Access::make_use(malformed, ir::type_of<float>(), ir::Access::read));
+    detail::initialize_resource(*malformed, {runes::type_of<float>(), 4, 1}, device.implementation());
+    auto previous = require(Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read));
     malformed->element_size = 8;
-    check(!Access::make_use(malformed, ir::type_of<float>(), ir::Access::read), "element extent mismatch accepted");
+    check(!Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read),
+          "element extent mismatch accepted");
     check(!Access::normalize_uses(device.id(), std::array{previous}), "retained use was not revalidated");
     malformed->element_size = 4;
     if constexpr (sizeof(std::size_t) > 4) {
         malformed->count = std::size_t{std::numeric_limits<std::uint32_t>::max()} + 1;
-        check(!Access::make_use(malformed, ir::type_of<float>(), ir::Access::read), "u32 count overflow accepted");
+        check(!Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read),
+              "u32 count overflow accepted");
     }
     malformed->count = 1;
     malformed->device_id = other.id();
-    check(!Access::make_use(malformed, ir::type_of<float>(), ir::Access::read), "owner identity mismatch accepted");
+    check(!Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read),
+          "owner identity mismatch accepted");
 }
 
 void producer_contracts() {

@@ -148,9 +148,9 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     m->artifact = std::move(artifact);
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.reserve(m->artifact.parameters.size() + 2);
-    const auto stage = m->artifact.entry == ir::EntryKind::compute  ? VK_SHADER_STAGE_COMPUTE_BIT
-                       : m->artifact.entry == ir::EntryKind::vertex ? VK_SHADER_STAGE_VERTEX_BIT
-                                                                    : VK_SHADER_STAGE_FRAGMENT_BIT;
+    const auto stage = m->artifact.entry == runes::EntryKind::compute  ? VK_SHADER_STAGE_COMPUTE_BIT
+                       : m->artifact.entry == runes::EntryKind::vertex ? VK_SHADER_STAGE_VERTEX_BIT
+                                                                       : VK_SHADER_STAGE_FRAGMENT_BIT;
     auto append = [&](std::uint32_t slot, VkDescriptorType type) {
         bindings.push_back({slot, type, 1, static_cast<VkShaderStageFlags>(stage), nullptr});
     };
@@ -163,10 +163,11 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     for (const auto &[type, count] : counts) m->descriptor_sizes.push_back({type, count});
     const auto &limits = m->native->properties.limits;
     for (const auto &b : m->artifact.parameters) {
-        const bool writable = b.access != ir::Access::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
-                                                               b.kind == codegen::SpirvResourceKind::storage_image);
-        if (writable && ((m->artifact.entry == ir::EntryKind::vertex && !m->native->vertex_stores) ||
-                         (m->artifact.entry == ir::EntryKind::fragment && !m->native->fragment_stores)))
+        const bool writable =
+            b.access != runes::ResourceAccess::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
+                                                        b.kind == codegen::SpirvResourceKind::storage_image);
+        if (writable && ((m->artifact.entry == runes::EntryKind::vertex && !m->native->vertex_stores) ||
+                         (m->artifact.entry == runes::EntryKind::fragment && !m->native->fragment_stores)))
             throw Failure{
                 error("device does not support storage writes in this graphics stage", ErrorCode::unsupported)};
     }
@@ -175,7 +176,7 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
         counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] > limits.maxPerStageDescriptorSampledImages ||
         counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxPerStageDescriptorSamplers ||
         bindings.size() - counts[VK_DESCRIPTOR_TYPE_SAMPLER] +
-                (m->artifact.entry == ir::EntryKind::fragment ? 1u : 0u) >
+                (m->artifact.entry == runes::EntryKind::fragment ? 1u : 0u) >
             limits.maxPerStageResources)
         throw Failure{error("shader resources exceed Vulkan per-stage descriptor limits", ErrorCode::unsupported)};
     VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};

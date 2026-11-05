@@ -68,7 +68,7 @@ void binding_layouts() {
     Kernel1D empty = [] {};
     auto function = empty.ir_function();
     for (int i = 0; i < 20; ++i) {
-        function.parameters.push_back({.name = "sampler" + std::to_string(i), .kind = ir::ParameterKind::sampler});
+        function.parameters.push_back({.name = "sampler" + std::to_string(i), .kind = runes::ParameterKind::sampler});
     }
     require(ir::validate(function));
     check(require(codegen::compile_msl(function)).bindings.uses_argument_buffer,
@@ -126,7 +126,7 @@ void compilation_contract(Device &device) {
               "initial workgroup volume exceeded the device limit");
     }
     require(cpu.compile(volume, {.initial_threadgroup = {std::numeric_limits<std::uint32_t>::max(), 1, 1}}));
-    for (auto entry : {ir::EntryKind::vertex, ir::EntryKind::fragment}) {
+    for (auto entry : {runes::EntryKind::vertex, runes::EntryKind::fragment}) {
         auto function = std::make_shared<ir::Function>(empty.ir_function());
         function->entry = entry;
         auto result = impl->compile(function, {});
@@ -141,15 +141,15 @@ void compilation_contract(Device &device) {
 void resource_descriptors(Device &device) {
     const auto &impl = device.implementation();
     for (auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
-        auto buffer = impl->create_buffer({ir::type_of<float3>(), sizeof(float3), 3u, usage});
+        auto buffer = impl->create_buffer({runes::type_of<float3>(), sizeof(float3), 3u, usage});
         check(buffer->owner == impl && buffer->device_id == device.id(), "buffer ownership differs");
-        check(buffer->usage == usage && buffer->type == ir::type_of<float3>() &&
+        check(buffer->usage == usage && buffer->type == runes::type_of<float3>() &&
                   buffer->element_size == sizeof(float3) && buffer->count == 3u,
               "backend lost its buffer descriptor");
     }
     for (auto format : {detail::TextureFormat::rgba32float, detail::TextureFormat::depth32float}) {
         auto texture = impl->create_texture({3u, 2u, format});
-        auto type = format == detail::TextureFormat::rgba32float ? ir::type_of<float4>() : ir::type_of<float>();
+        auto type = format == detail::TextureFormat::rgba32float ? runes::type_of<float4>() : runes::type_of<float>();
         check(texture->owner == impl && texture->device_id == device.id(), "texture ownership differs");
         check(texture->type == type && texture->format == format && texture->width == 3 && texture->height == 2 &&
                   texture->size_bytes() == 6 * type.size_bytes(),
@@ -230,7 +230,7 @@ void transfers_and_streams(Device &device) {
     if (device.implementation()->kind() == detail::BackendKind::metal) {
         for (const auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
             const auto buffer =
-                device.implementation()->create_buffer({ir::type_of<float3>(), sizeof(float3), 3u, usage});
+                device.implementation()->create_buffer({runes::type_of<float3>(), sizeof(float3), 3u, usage});
             check(buffer->usage == usage, "Metal allocation lost its buffer usage");
         }
         const auto ray_support = device.capabilities().ray_tracing;
@@ -311,7 +311,8 @@ void resource_usage_aliases() {
         std::expected<void, Error> validate(DeviceId) const override { return {}; }
         std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
     };
-    constexpr std::array accesses{ir::Access::read, ir::Access::write, ir::Access::read_write};
+    constexpr std::array accesses{runes::ResourceAccess::read, runes::ResourceAccess::write,
+                                  runes::ResourceAccess::read_write};
     for (const std::size_t count : {0, 1, 2, 8, 32, 128, 256, 257, 512}) {
         std::vector<std::shared_ptr<detail::ResourceState>> resources(count);
         // Keep a null entry: usage derivation must preserve it for validation.
@@ -329,7 +330,7 @@ void resource_usage_aliases() {
                 check(usages.size() == count, "resource aliases were not merged exactly once");
                 for (std::size_t i = 0; i < count; ++i) {
                     check(usages[i].resource == resources[i], "resource merging changed first-use order");
-                    check(usages[i].access == (first == second ? first : ir::Access::read_write),
+                    check(usages[i].access == (first == second ? first : runes::ResourceAccess::read_write),
                           "resource merging lost a read or write");
                     check(usages[i].stage == detail::PipelineStage::graphics,
                           "resource merging lost the pipeline stage");

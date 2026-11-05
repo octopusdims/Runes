@@ -21,7 +21,7 @@ namespace detail {
 struct BufferState;
 struct ImmutableSpecializationBinding {
     std::uint32_t parameter_index{};
-    ir::Type type{};
+    runes::Type type{};
     std::size_t count{}, element_size{};
     std::shared_ptr<const BufferState> buffer;
 };

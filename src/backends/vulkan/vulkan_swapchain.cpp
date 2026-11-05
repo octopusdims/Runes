@@ -98,7 +98,7 @@ std::shared_ptr<NativeRasterPipeline> display_pipeline(std::shared_ptr<NativeDev
                                                                      in.template get<0>(), 0.0f));
         });
     codegen::SpirvOptions options;
-    options.varyings.push_back({0, 0, ir::type_of<float2>()});
+    options.varyings.push_back({0, 0, runes::type_of<float2>()});
     auto va = codegen::compile_spirv(vertex.ir_function(), options),
          fa = codegen::compile_spirv(fragment.ir_function(), options);
     if (!va)
@@ -118,8 +118,8 @@ class PresentCommand final : public detail::ExtensionCommand {
                    std::shared_ptr<detail::TextureState> source, std::shared_ptr<Lease> lease)
         : _swapchain{std::move(swapchain)}, _source{std::move(source)}, _lease{std::move(lease)} {}
     std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_source, ir::Access::read, detail::PipelineStage::graphics},
-                {_swapchain, ir::Access::read_write, detail::PipelineStage::graphics}};
+        return {{_source, runes::ResourceAccess::read, detail::PipelineStage::graphics},
+                {_swapchain, runes::ResourceAccess::read_write, detail::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (device != _swapchain->device_id || device != _source->device_id)
@@ -136,9 +136,9 @@ class PresentCommand final : public detail::ExtensionCommand {
             auto g = _lease->generation;
             auto &image = *g->images[_lease->acquired.index];
             std::array<detail::ResourceBinding, 2> resources{};
-            resources[0].kind = ir::ParameterKind::texture;
+            resources[0].kind = runes::ParameterKind::texture;
             resources[0].texture = _source;
-            resources[1].kind = ir::ParameterKind::sampler;
+            resources[1].kind = runes::ParameterKind::sampler;
             resources[1].sampler = g->sampler;
             VkDescriptorSet sets[]{e.bind(*g->pipeline->vertex, {}),
                                    e.bind(*g->pipeline->fragment, resources)};

@@ -221,7 +221,7 @@ void texture_access_codegen() {
             auto v = vertex.ir_function(), f = fragment.ir_function();
             auto &stage = vertex_stage ? v : f;
             if (writable) {
-                stage.parameters[0].access = ir::Access::read_write;
+                stage.parameters[0].access = runes::ResourceAccess::read_write;
             } else {
                 auto unused_read = *std::find_if(stage.nodes.begin(), stage.nodes.end(), [](const auto &node) {
                     return node.kind == ir::NodeKind::texture_read;

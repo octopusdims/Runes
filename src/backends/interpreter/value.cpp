@@ -4,18 +4,19 @@
 
 namespace runes::interpreter::internal {
 
-template<typename Predicate>
-[[nodiscard]] bool compare_typed(ir::ScalarKind kind, std::uint32_t lhs,
-                                 std::uint32_t rhs, Predicate predicate) {
+template <typename Predicate>
+[[nodiscard]] bool compare_typed(runes::ScalarKind kind, std::uint32_t lhs, std::uint32_t rhs, Predicate predicate) {
     switch (kind) {
-        case ir::ScalarKind::i32:
-            return predicate(std::bit_cast<std::int32_t>(lhs),
-                             std::bit_cast<std::int32_t>(rhs));
-        case ir::ScalarKind::u32: return predicate(lhs, rhs);
-        case ir::ScalarKind::f32:
-            return predicate(std::bit_cast<float>(lhs), std::bit_cast<float>(rhs));
-        case ir::ScalarKind::bool_: return predicate(lhs != 0u, rhs != 0u);
-        case ir::ScalarKind::void_: return false;
+    case runes::ScalarKind::i32:
+        return predicate(std::bit_cast<std::int32_t>(lhs), std::bit_cast<std::int32_t>(rhs));
+    case runes::ScalarKind::u32:
+        return predicate(lhs, rhs);
+    case runes::ScalarKind::f32:
+        return predicate(std::bit_cast<float>(lhs), std::bit_cast<float>(rhs));
+    case runes::ScalarKind::bool_:
+        return predicate(lhs != 0u, rhs != 0u);
+    case runes::ScalarKind::void_:
+        return false;
     }
     return false;
 }
@@ -25,7 +26,7 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
     auto result = zero(node.type);
     const auto input_type = lhs.type;
     const auto stride = input_type.column_stride();
-    if (node.binary == ir::BinaryOp::multiply && input_type.is_matrix()) {
+    if (node.binary == runes::BinaryOp::multiply && input_type.is_matrix()) {
         const auto n = static_cast<std::size_t>(input_type.columns);
         for (std::size_t column = 0; column < n; ++column) {
             for (std::size_t row = 0; row < n; ++row) {
@@ -47,89 +48,98 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
         const auto b = rhs.words[lane];
 #ifndef NDEBUG
         if (input_type.is_integer() &&
-            (node.binary == ir::BinaryOp::divide || node.binary == ir::BinaryOp::modulo)) {
+            (node.binary == runes::BinaryOp::divide || node.binary == runes::BinaryOp::modulo)) {
             if (b == 0u) {
-                return std::unexpected(node_error(
-                    ErrorCode::execution_failed,
-                    node.binary == ir::BinaryOp::divide ? "integer division by zero"
-                                                       : "integer modulo by zero", node));
+                return std::unexpected(node_error(ErrorCode::execution_failed,
+                                                  node.binary == runes::BinaryOp::divide ? "integer division by zero"
+                                                                                         : "integer modulo by zero",
+                                                  node));
             }
-            if (input_type.scalar == ir::ScalarKind::i32 &&
-                a == 0x80000000u && b == 0xffffffffu) {
+            if (input_type.scalar == runes::ScalarKind::i32 && a == 0x80000000u && b == 0xffffffffu) {
                 return std::unexpected(node_error(
                     ErrorCode::execution_failed, "signed integer division or modulo overflows i32", node));
             }
         }
 #endif
         switch (node.binary) {
-            case ir::BinaryOp::shift_left: result.words[lane] = a << (b & 31u); break;
-            case ir::BinaryOp::shift_right: result.words[lane] = a >> (b & 31u); break;
-            case ir::BinaryOp::add:
-                if (input_type.scalar == ir::ScalarKind::f32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<float>(a) + std::bit_cast<float>(b));
-                } else { result.words[lane] = a + b; }
-                break;
-            case ir::BinaryOp::subtract:
-                if (input_type.scalar == ir::ScalarKind::f32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<float>(a) - std::bit_cast<float>(b));
-                } else { result.words[lane] = a - b; }
-                break;
-            case ir::BinaryOp::multiply:
-                if (input_type.scalar == ir::ScalarKind::f32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<float>(a) * std::bit_cast<float>(b));
-                } else { result.words[lane] = a * b; }
-                break;
-            case ir::BinaryOp::divide:
-                if (input_type.scalar == ir::ScalarKind::f32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<float>(a) / std::bit_cast<float>(b));
-                } else if (input_type.scalar == ir::ScalarKind::i32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<std::int32_t>(a) / std::bit_cast<std::int32_t>(b));
-                } else { result.words[lane] = a / b; }
-                break;
-            case ir::BinaryOp::modulo:
-                if (input_type.scalar == ir::ScalarKind::i32) {
-                    result.words[lane] = std::bit_cast<std::uint32_t>(
-                        std::bit_cast<std::int32_t>(a) % std::bit_cast<std::int32_t>(b));
-                } else { result.words[lane] = a % b; }
-                break;
-            case ir::BinaryOp::equal:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::equal_to<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::not_equal:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::not_equal_to<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::less:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::less<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::less_equal:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::less_equal<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::greater:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::greater<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::greater_equal:
-                result.words[lane] = compare_typed(input_type.scalar, a, b,
-                                                    std::greater_equal<>{}) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::bit_and: result.words[lane] = a & b; break;
-            case ir::BinaryOp::bit_or: result.words[lane] = a | b; break;
-            case ir::BinaryOp::bit_xor: result.words[lane] = a ^ b; break;
-            case ir::BinaryOp::logical_and:
-                result.words[lane] = (a != 0u && b != 0u) ? 1u : 0u;
-                break;
-            case ir::BinaryOp::logical_or:
-                result.words[lane] = (a != 0u || b != 0u) ? 1u : 0u;
-                break;
+        case runes::BinaryOp::shift_left:
+            result.words[lane] = a << (b & 31u);
+            break;
+        case runes::BinaryOp::shift_right:
+            result.words[lane] = a >> (b & 31u);
+            break;
+        case runes::BinaryOp::add:
+            if (input_type.scalar == runes::ScalarKind::f32) {
+                result.words[lane] = std::bit_cast<std::uint32_t>(std::bit_cast<float>(a) + std::bit_cast<float>(b));
+            } else {
+                result.words[lane] = a + b;
+            }
+            break;
+        case runes::BinaryOp::subtract:
+            if (input_type.scalar == runes::ScalarKind::f32) {
+                result.words[lane] = std::bit_cast<std::uint32_t>(std::bit_cast<float>(a) - std::bit_cast<float>(b));
+            } else {
+                result.words[lane] = a - b;
+            }
+            break;
+        case runes::BinaryOp::multiply:
+            if (input_type.scalar == runes::ScalarKind::f32) {
+                result.words[lane] = std::bit_cast<std::uint32_t>(std::bit_cast<float>(a) * std::bit_cast<float>(b));
+            } else {
+                result.words[lane] = a * b;
+            }
+            break;
+        case runes::BinaryOp::divide:
+            if (input_type.scalar == runes::ScalarKind::f32) {
+                result.words[lane] = std::bit_cast<std::uint32_t>(std::bit_cast<float>(a) / std::bit_cast<float>(b));
+            } else if (input_type.scalar == runes::ScalarKind::i32) {
+                result.words[lane] =
+                    std::bit_cast<std::uint32_t>(std::bit_cast<std::int32_t>(a) / std::bit_cast<std::int32_t>(b));
+            } else {
+                result.words[lane] = a / b;
+            }
+            break;
+        case runes::BinaryOp::modulo:
+            if (input_type.scalar == runes::ScalarKind::i32) {
+                result.words[lane] =
+                    std::bit_cast<std::uint32_t>(std::bit_cast<std::int32_t>(a) % std::bit_cast<std::int32_t>(b));
+            } else {
+                result.words[lane] = a % b;
+            }
+            break;
+        case runes::BinaryOp::equal:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::equal_to<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::not_equal:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::not_equal_to<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::less:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::less<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::less_equal:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::less_equal<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::greater:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::greater<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::greater_equal:
+            result.words[lane] = compare_typed(input_type.scalar, a, b, std::greater_equal<>{}) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::bit_and:
+            result.words[lane] = a & b;
+            break;
+        case runes::BinaryOp::bit_or:
+            result.words[lane] = a | b;
+            break;
+        case runes::BinaryOp::bit_xor:
+            result.words[lane] = a ^ b;
+            break;
+        case runes::BinaryOp::logical_and:
+            result.words[lane] = (a != 0u && b != 0u) ? 1u : 0u;
+            break;
+        case runes::BinaryOp::logical_or:
+            result.words[lane] = (a != 0u || b != 0u) ? 1u : 0u;
+            break;
         }
       }
     }

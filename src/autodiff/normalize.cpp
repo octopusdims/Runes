@@ -30,70 +30,70 @@ using Lanes = std::vector<ValueId>;
 using Environment = std::unordered_map<ir::NodeId, Lanes>;
 using Anchor = std::pair<ir::BlockId, std::size_t>;
 
-bool scalar_kind(ir::ScalarKind type) {
-    return type == ir::ScalarKind::f32 || type == ir::ScalarKind::u32 || type == ir::ScalarKind::i32 ||
-           type == ir::ScalarKind::bool_;
+bool scalar_kind(runes::ScalarKind type) {
+    return type == runes::ScalarKind::f32 || type == runes::ScalarKind::u32 || type == runes::ScalarKind::i32 ||
+           type == runes::ScalarKind::bool_;
 }
-bool primitive(ir::Type type) {
+bool primitive(runes::Type type) {
     return scalar_kind(type.scalar) && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
 }
-bool primitive_fields(ir::Type type) {
+bool primitive_fields(runes::Type type) {
     if (!type.is_aggregate()) return primitive(type);
     for (std::size_t i = 0; i < type.aggregate->member_count(); ++i)
-        if (!primitive_fields(ir::type_from_layout(type.aggregate->member_type(i)))) return false;
+        if (!primitive_fields(runes::type_from_layout(type.aggregate->member_type(i)))) return false;
     return true;
 }
-bool valid_unary(ir::UnaryOp op) {
+bool valid_unary(runes::UnaryOp op) {
     switch (op) {
-    case ir::UnaryOp::negate:
-    case ir::UnaryOp::logical_not:
-    case ir::UnaryOp::bit_not:
+    case runes::UnaryOp::negate:
+    case runes::UnaryOp::logical_not:
+    case runes::UnaryOp::bit_not:
         return true;
     default:
         return false;
     }
 }
-bool valid_binary(ir::BinaryOp op) {
+bool valid_binary(runes::BinaryOp op) {
     switch (op) {
-    case ir::BinaryOp::add:
-    case ir::BinaryOp::subtract:
-    case ir::BinaryOp::multiply:
-    case ir::BinaryOp::divide:
-    case ir::BinaryOp::modulo:
-    case ir::BinaryOp::equal:
-    case ir::BinaryOp::not_equal:
-    case ir::BinaryOp::less:
-    case ir::BinaryOp::less_equal:
-    case ir::BinaryOp::greater:
-    case ir::BinaryOp::greater_equal:
-    case ir::BinaryOp::bit_and:
-    case ir::BinaryOp::bit_or:
-    case ir::BinaryOp::bit_xor:
-    case ir::BinaryOp::logical_and:
-    case ir::BinaryOp::logical_or:
-    case ir::BinaryOp::shift_left:
-    case ir::BinaryOp::shift_right:
+    case runes::BinaryOp::add:
+    case runes::BinaryOp::subtract:
+    case runes::BinaryOp::multiply:
+    case runes::BinaryOp::divide:
+    case runes::BinaryOp::modulo:
+    case runes::BinaryOp::equal:
+    case runes::BinaryOp::not_equal:
+    case runes::BinaryOp::less:
+    case runes::BinaryOp::less_equal:
+    case runes::BinaryOp::greater:
+    case runes::BinaryOp::greater_equal:
+    case runes::BinaryOp::bit_and:
+    case runes::BinaryOp::bit_or:
+    case runes::BinaryOp::bit_xor:
+    case runes::BinaryOp::logical_and:
+    case runes::BinaryOp::logical_or:
+    case runes::BinaryOp::shift_left:
+    case runes::BinaryOp::shift_right:
         return true;
     default:
         return false;
     }
 }
-bool supported_intrinsic(ir::IntrinsicOp op) {
+bool supported_intrinsic(runes::IntrinsicOp op) {
     switch (op) {
-    case ir::IntrinsicOp::sqrt:
-    case ir::IntrinsicOp::sin:
-    case ir::IntrinsicOp::cos:
-    case ir::IntrinsicOp::exp:
-    case ir::IntrinsicOp::exp2:
-    case ir::IntrinsicOp::log2:
-    case ir::IntrinsicOp::acos:
-    case ir::IntrinsicOp::atan2:
-    case ir::IntrinsicOp::pow:
-    case ir::IntrinsicOp::ordered_min:
-    case ir::IntrinsicOp::ordered_max:
-    case ir::IntrinsicOp::abs:
-    case ir::IntrinsicOp::fma:
-    case ir::IntrinsicOp::isfinite:
+    case runes::IntrinsicOp::sqrt:
+    case runes::IntrinsicOp::sin:
+    case runes::IntrinsicOp::cos:
+    case runes::IntrinsicOp::exp:
+    case runes::IntrinsicOp::exp2:
+    case runes::IntrinsicOp::log2:
+    case runes::IntrinsicOp::acos:
+    case runes::IntrinsicOp::atan2:
+    case runes::IntrinsicOp::pow:
+    case runes::IntrinsicOp::ordered_min:
+    case runes::IntrinsicOp::ordered_max:
+    case runes::IntrinsicOp::abs:
+    case runes::IntrinsicOp::fma:
+    case runes::IntrinsicOp::isfinite:
         return true;
     default:
         return false;
@@ -113,7 +113,7 @@ std::size_t arity(const Evaluate &e) {
     case ir::NodeKind::binary:
         return 2;
     case ir::NodeKind::intrinsic:
-        return ir::intrinsic_arity(e.intrinsic);
+        return runes::intrinsic_arity(e.intrinsic);
     default:
         return 0;
     }
@@ -277,8 +277,8 @@ class Normalizer {
             if (node.kind == ir::NodeKind::cast) {
                 if (node.operands[0] >= source.body->nodes.size())
                     fail("invalid cast operand", node.location, node.id, ErrorCode::invalid_program);
-                if ((node.type.scalar == ir::ScalarKind::f32) !=
-                    (source.body->node(node.operands[0]).type.scalar == ir::ScalarKind::f32))
+                if ((node.type.scalar == runes::ScalarKind::f32) !=
+                    (source.body->node(node.operands[0]).type.scalar == runes::ScalarKind::f32))
                     fail("casts crossing the float/integer/boolean boundary are unsupported", node.location, node.id);
             }
         }
@@ -342,7 +342,8 @@ class Normalizer {
         result.origins.push_back({std::move(location), node, source, path});
         return id;
     }
-    ValueId value(ir::ScalarKind scalar, RegionId region, OriginId where, std::optional<std::uint32_t> constant = {}) {
+    ValueId value(runes::ScalarKind scalar, RegionId region, OriginId where,
+                  std::optional<std::uint32_t> constant = {}) {
         if (result.values.size() >= options.max_normalized_values || result.values.size() >= invalid_value)
             fail("normalized value budget exceeded (limit " + std::to_string(options.max_normalized_values) + ")",
                  result.origins[where].location, result.origins[where].source_node);
@@ -363,21 +364,21 @@ class Normalizer {
         add_checked(instruction_count, 1, options.max_generated_statements, "normalized instruction", location);
         result.regions[target].instructions.push_back(std::move(instruction));
     }
-    std::optional<std::uint32_t> constant_result(const Evaluate &e, ir::ScalarKind type) const {
+    std::optional<std::uint32_t> constant_result(const Evaluate &e, runes::ScalarKind type) const {
         if (e.kind == ir::NodeKind::constant) return e.immediate[0];
-        if (type == ir::ScalarKind::f32 || e.kind == ir::NodeKind::intrinsic) return {};
+        if (type == runes::ScalarKind::f32 || e.kind == ir::NodeKind::intrinsic) return {};
         const auto n = arity(e);
         for (std::size_t i = 0; i < n; ++i)
-            if (!constants[e.operands[i]] || result.values[e.operands[i]].scalar == ir::ScalarKind::f32) return {};
+            if (!constants[e.operands[i]] || result.values[e.operands[i]].scalar == runes::ScalarKind::f32) return {};
         const auto a = *constants[e.operands[0]];
-        if (e.kind == ir::NodeKind::cast) return type == ir::ScalarKind::bool_ ? std::uint32_t(a != 0) : a;
+        if (e.kind == ir::NodeKind::cast) return type == runes::ScalarKind::bool_ ? std::uint32_t(a != 0) : a;
         if (e.kind == ir::NodeKind::unary) {
             switch (e.unary) {
-            case ir::UnaryOp::negate:
+            case runes::UnaryOp::negate:
                 return 0u - a;
-            case ir::UnaryOp::logical_not:
+            case runes::UnaryOp::logical_not:
                 return std::uint32_t(a == 0);
-            case ir::UnaryOp::bit_not:
+            case runes::UnaryOp::bit_not:
                 return ~a;
             }
         }
@@ -385,7 +386,7 @@ class Normalizer {
         const auto b = *constants[e.operands[1]];
         return ir::detail::integer_binary_word(e.binary, result.values[e.operands[0]].scalar, a, b);
     }
-    ValueId emit(RegionId target, ir::ScalarKind scalar, OriginId where, Evaluate instruction) {
+    ValueId emit(RegionId target, runes::ScalarKind scalar, OriginId where, Evaluate instruction) {
         instruction.result = value(scalar, target, where, constant_result(instruction, scalar));
         const auto id = instruction.result;
         append(target, std::move(instruction), result.origins[where].location);
@@ -411,7 +412,7 @@ class Normalizer {
             for (std::size_t i = 0; i < node.type.lanes; ++i) lanes.push_back(arguments[i][0]);
         } else if (node.kind == ir::NodeKind::extract) {
             lanes.push_back(arguments[0][node.index]);
-        } else if (node.kind == ir::NodeKind::cast && node.type.scalar == ir::ScalarKind::f32) {
+        } else if (node.kind == ir::NodeKind::cast && node.type.scalar == runes::ScalarKind::f32) {
             lanes = arguments[0];
         } else {
             const auto where = origin(source, path, id, node.location);
@@ -583,7 +584,7 @@ class Normalizer {
                 for (std::uint64_t iteration = 0; iteration < count; ++iteration) {
                     Evaluate literal;
                     literal.immediate[0] = static_cast<std::uint32_t>(first + iteration * stride);
-                    environment[statement.operands[0]] = {emit(target, ir::ScalarKind::u32, where, literal)};
+                    environment[statement.operands[0]] = {emit(target, runes::ScalarKind::u32, where, literal)};
                     (void)block(source, path, statement.body, target, environment, depth + 1);
                 }
                 environment.erase(statement.operands[0]);
@@ -698,14 +699,14 @@ class NormalizedValidator {
                     invalid("normalized expression type mismatch: " + valid.error().message, e->result);
                 if (e->kind == ir::NodeKind::intrinsic && !supported_intrinsic(e->intrinsic))
                     invalid("unsupported normalized intrinsic", e->result);
-                if (e->kind == ir::NodeKind::cast && (function.values[e->result].scalar == ir::ScalarKind::f32 ||
-                                                      function.values[e->operands[0]].scalar == ir::ScalarKind::f32))
+                if (e->kind == ir::NodeKind::cast && (function.values[e->result].scalar == runes::ScalarKind::f32 ||
+                                                      function.values[e->operands[0]].scalar == runes::ScalarKind::f32))
                     invalid("normalized float cast must have been eliminated as an identity", e->result);
                 define(e->result, id, locals);
             } else {
                 const auto &condition = std::get<Conditional>(instruction);
                 use(condition.predicate);
-                if (function.values[condition.predicate].scalar != ir::ScalarKind::bool_)
+                if (function.values[condition.predicate].scalar != runes::ScalarKind::bool_)
                     invalid("normalized condition is not bool", condition.predicate);
                 if (condition.origin >= function.origins.size()) invalid("normalized conditional origin is invalid");
                 walk(condition.then_region, depth + 1, &condition.merges, true);

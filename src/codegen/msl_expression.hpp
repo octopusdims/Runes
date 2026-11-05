@@ -8,11 +8,11 @@
 
 namespace runes::codegen::detail {
 
-[[nodiscard]] std::string msl_type(ir::Type type);
-[[nodiscard]] std::string msl_storage_type(ir::Type type);
-[[nodiscard]] const char *msl_texture_access_name(ir::Access access, bool sampled);
+[[nodiscard]] std::string msl_type(runes::Type type);
+[[nodiscard]] std::string msl_storage_type(runes::Type type);
+[[nodiscard]] const char *msl_texture_access_name(runes::ResourceAccess access, bool sampled);
 [[nodiscard]] std::string msl_storage_reference(const ir::Function &function, std::uint32_t parameter,
-                                                const std::string &index, ir::Type type, std::uint32_t offset);
+                                                const std::string &index, runes::Type type, std::uint32_t offset);
 [[nodiscard]] std::string msl_private_declarations(const ir::Function &function, std::size_t depth);
 [[nodiscard]] std::string msl_private_initialization(const ir::Function &function, std::size_t depth);
 
@@ -40,7 +40,7 @@ class MslExpressions {
     bool _fast_math;
     ir::detail::EvaluationCache<std::string> _values;
     struct Temporary {
-        ir::Type type;
+        runes::Type type;
         std::string name;
         bool materialized;
     };
@@ -50,8 +50,8 @@ class MslExpressions {
     std::string constant(const ir::Node &node);
     std::string emit_node(ir::NodeId id);
     std::string reference(ir::NodeId id);
-    std::string temporary(ir::Type type, std::string expression, bool materialized = false);
-    std::string strict_float_compare(ir::BinaryOp op, ir::Type type, std::string x, std::string y,
+    std::string temporary(runes::Type type, std::string expression, bool materialized = false);
+    std::string strict_float_compare(runes::BinaryOp op, runes::Type type, std::string x, std::string y,
                                      bool zero_left = false, bool zero_right = false);
 
   public:

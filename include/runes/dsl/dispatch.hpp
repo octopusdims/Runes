@@ -52,8 +52,8 @@ void dispatch_branch(const UInt &tag, std::uint32_t candidate, Match &&match, Ot
     const auto parent = builder.current_block();
     const auto statement = builder.function().block(parent).statements.size();
     const auto body = builder.create_block(), fallback = builder.create_block();
-    const auto key = builder.literal(ir::type_of<std::uint32_t>(), {candidate, 0, 0, 0});
-    const auto condition = builder.binary(ir::BinaryOp::equal, tag.node(), key, ir::type_of<bool>());
+    const auto key = builder.literal(runes::type_of<std::uint32_t>(), {candidate, 0, 0, 0});
+    const auto condition = builder.binary(runes::BinaryOp::equal, tag.node(), key, runes::type_of<bool>());
     builder.append_statement(
         ir::Statement{.kind = ir::StatementKind::if_,
                       .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},

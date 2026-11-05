@@ -29,13 +29,13 @@ Shape broadcast(Shape a, Shape b) {
 }
 } // namespace
 ir::NodeId Lowering::u32(std::uint32_t n) {
-    return _builder.literal(ir::type_of<std::uint32_t>(), {n, 0, 0, 0}, _location);
+    return _builder.literal(runes::type_of<std::uint32_t>(), {n, 0, 0, 0}, _location);
 }
 ir::NodeId Lowering::index(std::uint32_t slot) {
-    return _builder.binary(ir::BinaryOp::add, _builder.builtin(ir::NodeKind::thread_id, 0, _location),
-                           u32(slot * _group), ir::type_of<std::uint32_t>(), _location);
+    return _builder.binary(runes::BinaryOp::add, _builder.builtin(ir::NodeKind::thread_id, 0, _location),
+                           u32(slot * _group), runes::type_of<std::uint32_t>(), _location);
 }
-Value Lowering::allocate(Op op, Shape shape, ir::Type type, std::vector<ValueId> inputs, std::string detail) {
+Value Lowering::allocate(Op op, Shape shape, runes::Type type, std::vector<ValueId> inputs, std::string detail) {
     const auto size = count(shape);
     if (!_group) throw dsl::detail::BuildFailure{Error{.message = "tile workgroup size must be positive"}};
     const auto id = static_cast<ValueId>(_values.size());
@@ -51,7 +51,7 @@ void Lowering::compute(const Value &value, const std::function<ir::NodeId(ir::No
     for (std::uint32_t slot = 0; slot < (size + _group - 1) / _group; ++slot) {
         auto flat = index(slot);
         auto block = _builder.create_block();
-        auto condition = _builder.binary(ir::BinaryOp::less, flat, u32(size), ir::type_of<bool>(), _location);
+        auto condition = _builder.binary(runes::BinaryOp::less, flat, u32(size), runes::type_of<bool>(), _location);
         _builder.append_statement(
             {.kind = ir::StatementKind::if_, .operands = {condition}, .body = block, .location = _location});
         _builder.push_block(block);
@@ -85,13 +85,13 @@ ir::NodeId Lowering::mapped_index(ir::NodeId flat, const Shape &source, const Sh
         const auto target_extent = destination[destination.size() - 1 - d];
         const auto extent = d < source.size() ? source[source.size() - 1 - d] : 1;
         if (extent != 1) {
-            auto coordinate = _builder.binary(ir::BinaryOp::divide, flat, u32(destination_stride),
-                                              ir::type_of<std::uint32_t>(), _location);
-            coordinate = _builder.binary(ir::BinaryOp::modulo, coordinate, u32(target_extent),
-                                         ir::type_of<std::uint32_t>(), _location);
-            auto term = _builder.binary(ir::BinaryOp::multiply, coordinate, u32(source_stride),
-                                        ir::type_of<std::uint32_t>(), _location);
-            result = _builder.binary(ir::BinaryOp::add, result, term, ir::type_of<std::uint32_t>(), _location);
+            auto coordinate = _builder.binary(runes::BinaryOp::divide, flat, u32(destination_stride),
+                                              runes::type_of<std::uint32_t>(), _location);
+            coordinate = _builder.binary(runes::BinaryOp::modulo, coordinate, u32(target_extent),
+                                         runes::type_of<std::uint32_t>(), _location);
+            auto term = _builder.binary(runes::BinaryOp::multiply, coordinate, u32(source_stride),
+                                        runes::type_of<std::uint32_t>(), _location);
+            result = _builder.binary(runes::BinaryOp::add, result, term, runes::type_of<std::uint32_t>(), _location);
         }
         destination_stride *= target_extent;
         source_stride *= extent;
@@ -112,13 +112,13 @@ ValueId Lowering::splat(ir::NodeId scalar, Shape shape) {
 }
 ValueId Lowering::arange(std::uint32_t begin, std::uint32_t end) {
     if (end <= begin) throw dsl::detail::BuildFailure{Error{.message = "arange requires a nonempty static range"}};
-    auto value = allocate(Op::arange, {end - begin}, ir::type_of<std::uint32_t>(), {}, std::to_string(begin));
+    auto value = allocate(Op::arange, {end - begin}, runes::type_of<std::uint32_t>(), {}, std::to_string(begin));
     compute(value, [&](auto flat, auto) {
-        return _builder.binary(ir::BinaryOp::add, flat, u32(begin), value.type, _location);
+        return _builder.binary(runes::BinaryOp::add, flat, u32(begin), value.type, _location);
     });
     return value.id;
 }
-ValueId Lowering::unary(ir::UnaryOp op, ValueId input) {
+ValueId Lowering::unary(runes::UnaryOp op, ValueId input) {
     const auto source = _values.at(input);
     auto value = allocate(Op::unary, source.shape, source.type, {input}, std::to_string(static_cast<unsigned>(op)));
     compute(value, [&](auto flat, auto slot) {
@@ -126,16 +126,18 @@ ValueId Lowering::unary(ir::UnaryOp op, ValueId input) {
     });
     return value.id;
 }
-ValueId Lowering::binary(ir::BinaryOp op, ValueId a, ValueId b) {
+ValueId Lowering::binary(runes::BinaryOp op, ValueId a, ValueId b) {
     auto shape = broadcast(_values.at(a).shape, _values.at(b).shape);
     const auto type_a = _values[a].type, type_b = _values[b].type;
-    auto arithmetic =
-        type_a.scalar == ir::ScalarKind::f32 || type_b.scalar == ir::ScalarKind::f32   ? ir::type_of<float>()
-        : type_a.scalar == ir::ScalarKind::i32 || type_b.scalar == ir::ScalarKind::i32 ? ir::type_of<std::int32_t>()
-                                                                                       : type_a;
-    const auto comparison = op >= ir::BinaryOp::equal && op <= ir::BinaryOp::greater_equal;
-    auto type = comparison || op == ir::BinaryOp::logical_and || op == ir::BinaryOp::logical_or ? ir::type_of<bool>()
-                                                                                                : arithmetic;
+    auto arithmetic = type_a.scalar == runes::ScalarKind::f32 || type_b.scalar == runes::ScalarKind::f32
+                          ? runes::type_of<float>()
+                      : type_a.scalar == runes::ScalarKind::i32 || type_b.scalar == runes::ScalarKind::i32
+                          ? runes::type_of<std::int32_t>()
+                          : type_a;
+    const auto comparison = op >= runes::BinaryOp::equal && op <= runes::BinaryOp::greater_equal;
+    auto type = comparison || op == runes::BinaryOp::logical_and || op == runes::BinaryOp::logical_or
+                    ? runes::type_of<bool>()
+                    : arithmetic;
     if (_values[a].shape != shape) share(a);
     if (_values[b].shape != shape) share(b);
     auto value = allocate(Op::binary, shape, type, {a, b}, std::to_string(static_cast<unsigned>(op)));
@@ -147,7 +149,7 @@ ValueId Lowering::binary(ir::BinaryOp op, ValueId a, ValueId b) {
     });
     return value.id;
 }
-ValueId Lowering::intrinsic(ir::IntrinsicOp op, ValueId input) {
+ValueId Lowering::intrinsic(runes::IntrinsicOp op, ValueId input) {
     const auto source = _values.at(input);
     auto value = allocate(Op::intrinsic, source.shape, source.type, {input}, std::to_string(static_cast<unsigned>(op)));
     compute(value, [&](auto flat, auto slot) {
@@ -157,7 +159,7 @@ ValueId Lowering::intrinsic(ir::IntrinsicOp op, ValueId input) {
     });
     return value.id;
 }
-ValueId Lowering::cast(ValueId input, ir::Type type) {
+ValueId Lowering::cast(ValueId input, runes::Type type) {
     const auto source = _values.at(input);
     auto value = allocate(Op::cast, source.shape, type, {input});
     _values[value.id].storage->fp16_exact = source.storage->fp16_exact && type == source.type;
@@ -167,14 +169,15 @@ ValueId Lowering::cast(ValueId input, ir::Type type) {
     return value.id;
 }
 ValueId Lowering::select(ValueId condition, ValueId yes, ValueId no) {
-    if (_values.at(condition).type != ir::type_of<bool>())
+    if (_values.at(condition).type != runes::type_of<bool>())
         throw dsl::detail::BuildFailure{Error{.message = "tile select condition must be boolean"}};
     auto shape = broadcast(broadcast(_values.at(yes).shape, _values.at(no).shape), _values.at(condition).shape);
-    auto type = _values[yes].type.scalar == ir::ScalarKind::f32 || _values[no].type.scalar == ir::ScalarKind::f32
-                    ? ir::type_of<float>()
-                : _values[yes].type.scalar == ir::ScalarKind::i32 || _values[no].type.scalar == ir::ScalarKind::i32
-                    ? ir::type_of<std::int32_t>()
-                    : _values[yes].type;
+    auto type =
+        _values[yes].type.scalar == runes::ScalarKind::f32 || _values[no].type.scalar == runes::ScalarKind::f32
+            ? runes::type_of<float>()
+        : _values[yes].type.scalar == runes::ScalarKind::i32 || _values[no].type.scalar == runes::ScalarKind::i32
+            ? runes::type_of<std::int32_t>()
+            : _values[yes].type;
     for (auto id : {condition, yes, no})
         if (_values[id].shape != shape) share(id);
     auto value = allocate(Op::select, shape, type, {condition, yes, no});
@@ -212,14 +215,14 @@ ValueId Lowering::transpose(ValueId input) {
     auto value = allocate(Op::transpose, {source.shape[1], source.shape[0]}, source.type, {input});
     _values[value.id].storage->fp16_exact = source.storage->fp16_exact;
     compute(value, [&](auto flat, auto) {
-        auto row =
-            _builder.binary(ir::BinaryOp::divide, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
-        auto col =
-            _builder.binary(ir::BinaryOp::modulo, flat, u32(value.shape[1]), ir::type_of<std::uint32_t>(), _location);
-        auto offset = _builder.binary(
-            ir::BinaryOp::add,
-            _builder.binary(ir::BinaryOp::multiply, col, u32(source.shape[1]), ir::type_of<std::uint32_t>(), _location),
-            row, ir::type_of<std::uint32_t>(), _location);
+        auto row = _builder.binary(runes::BinaryOp::divide, flat, u32(value.shape[1]), runes::type_of<std::uint32_t>(),
+                                   _location);
+        auto col = _builder.binary(runes::BinaryOp::modulo, flat, u32(value.shape[1]), runes::type_of<std::uint32_t>(),
+                                   _location);
+        auto offset = _builder.binary(runes::BinaryOp::add,
+                                      _builder.binary(runes::BinaryOp::multiply, col, u32(source.shape[1]),
+                                                      runes::type_of<std::uint32_t>(), _location),
+                                      row, runes::type_of<std::uint32_t>(), _location);
         return _builder.shared_read(_values[input].storage->shared, offset, source.type, _location);
     });
     return value.id;
@@ -234,18 +237,18 @@ ValueId Lowering::reduce(ValueId input, unsigned axis, bool maximum) {
     auto value = allocate(maximum ? Op::max : Op::sum, shape, source.type, {input}, "axis=" + std::to_string(axis));
     compute(value, [&](auto flat, auto) {
         const auto initial =
-            source.type.scalar == ir::ScalarKind::f32
+            source.type.scalar == runes::ScalarKind::f32
                 ? _builder.literal(source.type,
                                    dsl::detail::literal_words(maximum ? -std::numeric_limits<float>::infinity() : 0.f),
                                    _location)
-            : source.type.scalar == ir::ScalarKind::i32
+            : source.type.scalar == runes::ScalarKind::i32
                 ? _builder.literal(source.type,
                                    dsl::detail::literal_words(maximum ? std::numeric_limits<std::int32_t>::min() : 0),
                                    _location)
                 : u32(0);
         auto accumulator = _builder.local(source.type, initial, _location);
         auto loop = _builder.append_node(
-            {.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>(), .location = _location});
+            {.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
         auto block = _builder.create_block();
         _builder.append_statement({.kind = ir::StatementKind::for_,
                                    .operands = {loop, u32(0), u32(source.shape[axis]), u32(1)},
@@ -255,24 +258,25 @@ ValueId Lowering::reduce(ValueId input, unsigned axis, bool maximum) {
         ir::NodeId offset = loop;
         if (source.shape.size() == 2) {
             auto row = axis == 0 ? loop : flat, col = axis == 0 ? flat : loop;
-            offset = _builder.binary(ir::BinaryOp::add,
-                                     _builder.binary(ir::BinaryOp::multiply, row, u32(source.shape[1]),
-                                                     ir::type_of<std::uint32_t>(), _location),
-                                     col, ir::type_of<std::uint32_t>(), _location);
+            offset = _builder.binary(runes::BinaryOp::add,
+                                     _builder.binary(runes::BinaryOp::multiply, row, u32(source.shape[1]),
+                                                     runes::type_of<std::uint32_t>(), _location),
+                                     col, runes::type_of<std::uint32_t>(), _location);
         }
         auto element = _builder.shared_read(_values[input].storage->shared, offset, source.type, _location);
         if (!maximum)
             _builder.assign(accumulator,
-                            _builder.binary(ir::BinaryOp::add, accumulator, element, source.type, _location),
+                            _builder.binary(runes::BinaryOp::add, accumulator, element, source.type, _location),
                             _location);
         else {
             auto branch = _builder.create_block();
             auto condition =
-                _builder.binary(ir::BinaryOp::greater, element, accumulator, ir::type_of<bool>(), _location);
-            if (source.type.scalar == ir::ScalarKind::f32) {
+                _builder.binary(runes::BinaryOp::greater, element, accumulator, runes::type_of<bool>(), _location);
+            if (source.type.scalar == runes::ScalarKind::f32) {
                 const auto nan =
-                    _builder.binary(ir::BinaryOp::not_equal, element, element, ir::type_of<bool>(), _location);
-                condition = _builder.binary(ir::BinaryOp::logical_or, condition, nan, ir::type_of<bool>(), _location);
+                    _builder.binary(runes::BinaryOp::not_equal, element, element, runes::type_of<bool>(), _location);
+                condition =
+                    _builder.binary(runes::BinaryOp::logical_or, condition, nan, runes::type_of<bool>(), _location);
             }
             _builder.append_statement(
                 {.kind = ir::StatementKind::if_, .operands = {condition}, .body = branch, .location = _location});
@@ -288,11 +292,11 @@ ValueId Lowering::reduce(ValueId input, unsigned axis, bool maximum) {
 ValueId Lowering::dot(ValueId a, ValueId b) {
     const auto lhs = _values.at(a), rhs = _values.at(b);
     if (lhs.shape.size() != 2 || rhs.shape.size() != 2 || lhs.shape[1] != rhs.shape[0] ||
-        lhs.type != ir::type_of<float>() || rhs.type != ir::type_of<float>())
+        lhs.type != runes::type_of<float>() || rhs.type != runes::type_of<float>())
         throw dsl::detail::BuildFailure{Error{.message = "tile dot requires compatible rank-two FP32 compute tiles"}};
     share(a);
     share(b);
-    auto value = allocate(Op::dot, {lhs.shape[0], rhs.shape[1]}, ir::type_of<float>(), {a, b}, "fp32 accumulator");
+    auto value = allocate(Op::dot, {lhs.shape[0], rhs.shape[1]}, runes::type_of<float>(), {a, b}, "fp32 accumulator");
     auto fallback = _builder.create_block();
     auto &function = _builder.function();
     auto index = static_cast<std::uint32_t>(function.tile_dots.size());
@@ -303,33 +307,33 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
         {.kind = ir::StatementKind::tile_dot, .body = fallback, .index = index, .location = _location});
     _builder.push_block(fallback);
     compute(value, [&](auto flat, auto) {
-        auto zero = _builder.literal(ir::type_of<float>(), {}, _location);
-        auto accumulator = _builder.local(ir::type_of<float>(), zero, _location);
+        auto zero = _builder.literal(runes::type_of<float>(), {}, _location);
+        auto accumulator = _builder.local(runes::type_of<float>(), zero, _location);
         auto k = _builder.append_node(
-            {.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>(), .location = _location});
-        auto row =
-            _builder.binary(ir::BinaryOp::divide, flat, u32(rhs.shape[1]), ir::type_of<std::uint32_t>(), _location);
-        auto col =
-            _builder.binary(ir::BinaryOp::modulo, flat, u32(rhs.shape[1]), ir::type_of<std::uint32_t>(), _location);
+            {.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
+        auto row = _builder.binary(runes::BinaryOp::divide, flat, u32(rhs.shape[1]), runes::type_of<std::uint32_t>(),
+                                   _location);
+        auto col = _builder.binary(runes::BinaryOp::modulo, flat, u32(rhs.shape[1]), runes::type_of<std::uint32_t>(),
+                                   _location);
         auto block = _builder.create_block();
         _builder.append_statement({.kind = ir::StatementKind::for_,
                                    .operands = {k, u32(0), u32(lhs.shape[1]), u32(1)},
                                    .body = block,
                                    .location = _location});
         _builder.push_block(block);
-        auto ai = _builder.binary(
-            ir::BinaryOp::add,
-            _builder.binary(ir::BinaryOp::multiply, row, u32(lhs.shape[1]), ir::type_of<std::uint32_t>(), _location), k,
-            ir::type_of<std::uint32_t>(), _location);
-        auto bi = _builder.binary(
-            ir::BinaryOp::add,
-            _builder.binary(ir::BinaryOp::multiply, k, u32(rhs.shape[1]), ir::type_of<std::uint32_t>(), _location), col,
-            ir::type_of<std::uint32_t>(), _location);
-        auto av = _builder.shared_read(_values[a].storage->shared, ai, ir::type_of<float>(), _location);
-        auto bv = _builder.shared_read(_values[b].storage->shared, bi, ir::type_of<float>(), _location);
-        auto product = _builder.binary(ir::BinaryOp::multiply, av, bv, ir::type_of<float>(), _location);
+        auto ai = _builder.binary(runes::BinaryOp::add,
+                                  _builder.binary(runes::BinaryOp::multiply, row, u32(lhs.shape[1]),
+                                                  runes::type_of<std::uint32_t>(), _location),
+                                  k, runes::type_of<std::uint32_t>(), _location);
+        auto bi = _builder.binary(runes::BinaryOp::add,
+                                  _builder.binary(runes::BinaryOp::multiply, k, u32(rhs.shape[1]),
+                                                  runes::type_of<std::uint32_t>(), _location),
+                                  col, runes::type_of<std::uint32_t>(), _location);
+        auto av = _builder.shared_read(_values[a].storage->shared, ai, runes::type_of<float>(), _location);
+        auto bv = _builder.shared_read(_values[b].storage->shared, bi, runes::type_of<float>(), _location);
+        auto product = _builder.binary(runes::BinaryOp::multiply, av, bv, runes::type_of<float>(), _location);
         _builder.assign(accumulator,
-                        _builder.binary(ir::BinaryOp::add, accumulator, product, ir::type_of<float>(), _location),
+                        _builder.binary(runes::BinaryOp::add, accumulator, product, runes::type_of<float>(), _location),
                         _location);
         _builder.pop_block();
         return accumulator;
@@ -353,7 +357,7 @@ void Lowering::assign(ValueId destination, ValueId source) {
     _ir.nodes.push_back({Op::assign, output.shape, output.type, {destination, source}, {}, _location});
     _ir.nodes.back().block = _builder.current_block();
 }
-ValueId Lowering::load(ValueId offsets, ValueId mask, ir::NodeId other, ir::Type type,
+ValueId Lowering::load(ValueId offsets, ValueId mask, ir::NodeId other, runes::Type type,
                        const std::function<ir::NodeId(ir::NodeId)> &reader, std::uint32_t parameter,
                        bool fp16_storage) {
     auto shape = broadcast(_values.at(offsets).shape, _values.at(mask).shape);
@@ -373,7 +377,7 @@ ValueId Lowering::load(ValueId offsets, ValueId mask, ir::NodeId other, ir::Type
                                    .body = block,
                                    .location = _location});
         _builder.push_block(block);
-        auto offset = _builder.cast(read(offsets, flat, slot, shape), ir::type_of<std::uint32_t>(), _location);
+        auto offset = _builder.cast(read(offsets, flat, slot, shape), runes::type_of<std::uint32_t>(), _location);
         _builder.assign(result, reader(offset), _location);
         _builder.pop_block();
         return result;
@@ -389,7 +393,7 @@ void Lowering::store(ValueId offsets, ValueId values, ValueId mask,
     const auto size = count(shape);
     for (std::uint32_t slot = 0; slot < (size + _group - 1) / _group; ++slot) {
         auto flat = index(slot), block = _builder.create_block();
-        auto tail = _builder.binary(ir::BinaryOp::less, flat, u32(size), ir::type_of<bool>(), _location);
+        auto tail = _builder.binary(runes::BinaryOp::less, flat, u32(size), runes::type_of<bool>(), _location);
         _builder.append_statement(
             {.kind = ir::StatementKind::if_, .operands = {tail}, .body = block, .location = _location});
         _builder.push_block(block);
@@ -399,7 +403,7 @@ void Lowering::store(ValueId offsets, ValueId values, ValueId mask,
                                    .body = masked,
                                    .location = _location});
         _builder.push_block(masked);
-        writer(_builder.cast(read(offsets, flat, slot, shape), ir::type_of<std::uint32_t>(), _location),
+        writer(_builder.cast(read(offsets, flat, slot, shape), runes::type_of<std::uint32_t>(), _location),
                read(values, flat, slot, shape));
         _builder.pop_block();
         _builder.pop_block();

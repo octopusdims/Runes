@@ -143,7 +143,7 @@ namespace runes::interpreter::internal {
             if (!counter) return std::unexpected(counter.error());
             if (!step) return std::unexpected(step.error());
             context.locals[statement.operands[0]] =
-                Value{.type = ir::type_of<std::uint32_t>(), .words = {as_u32(*counter) + as_u32(*step), 0u, 0u, 0u}};
+                Value{.type = runes::type_of<std::uint32_t>(), .words = {as_u32(*counter) + as_u32(*step), 0u, 0u, 0u}};
         }
         return Signal::none;
     }

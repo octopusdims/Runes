@@ -36,21 +36,36 @@ bool linear(const Symbol &s) {
     for (std::size_t i = 0; i < s.numbers.size(); ++i) if (s.numbers[i] != double(i)) return false;
     return true;
 }
-double binary(ir::BinaryOp op, double a, double b) {
+double binary(runes::BinaryOp op, double a, double b) {
     switch (op) {
-    case ir::BinaryOp::add: return a+b;
-    case ir::BinaryOp::subtract: return a-b;
-    case ir::BinaryOp::multiply: return a*b;
-    case ir::BinaryOp::divide: if (!b) throw Unsupported{}; return a/b;
-    case ir::BinaryOp::modulo: if (!b) throw Unsupported{}; return std::fmod(a,b);
-    case ir::BinaryOp::equal: return a==b;
-    case ir::BinaryOp::not_equal: return a!=b;
-    case ir::BinaryOp::less: return a<b;
-    case ir::BinaryOp::less_equal: return a<=b;
-    case ir::BinaryOp::greater: return a>b;
-    case ir::BinaryOp::greater_equal: return a>=b;
-    case ir::BinaryOp::logical_and: return a && b;
-    case ir::BinaryOp::logical_or: return a || b;
+    case runes::BinaryOp::add:
+        return a + b;
+    case runes::BinaryOp::subtract:
+        return a - b;
+    case runes::BinaryOp::multiply:
+        return a * b;
+    case runes::BinaryOp::divide:
+        if (!b) throw Unsupported{};
+        return a / b;
+    case runes::BinaryOp::modulo:
+        if (!b) throw Unsupported{};
+        return std::fmod(a, b);
+    case runes::BinaryOp::equal:
+        return a == b;
+    case runes::BinaryOp::not_equal:
+        return a != b;
+    case runes::BinaryOp::less:
+        return a < b;
+    case runes::BinaryOp::less_equal:
+        return a <= b;
+    case runes::BinaryOp::greater:
+        return a > b;
+    case runes::BinaryOp::greater_equal:
+        return a >= b;
+    case runes::BinaryOp::logical_and:
+        return a && b;
+    case runes::BinaryOp::logical_or:
+        return a || b;
     default: throw Unsupported{};
     }
 }
@@ -70,9 +85,11 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
             if (memo.contains(id)) return memo.at(id);
             const auto &node = scalar.node(id);
             double value;
-            if (node.kind == ir::NodeKind::constant) value = node.type.scalar == ir::ScalarKind::f32 ?
-                double(std::bit_cast<float>(node.immediate[0])) : node.type.scalar == ir::ScalarKind::i32 ?
-                double(std::bit_cast<std::int32_t>(node.immediate[0])) : double(node.immediate[0]);
+            if (node.kind == ir::NodeKind::constant)
+                value = node.type.scalar == runes::ScalarKind::f32 ? double(std::bit_cast<float>(node.immediate[0]))
+                        : node.type.scalar == runes::ScalarKind::i32
+                            ? double(std::bit_cast<std::int32_t>(node.immediate[0]))
+                            : double(node.immediate[0]);
             else if (node.kind == ir::NodeKind::threadgroup_id) value = 0; // The native plan dispatches one program.
             else if (node.kind == ir::NodeKind::local && initializers.contains(id) && initializers.at(id) != ir::invalid_node)
                 value = evaluate(initializers.at(id));
@@ -97,10 +114,11 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
             case Op::assign: symbols.at(node.operands[0])=operand(1); continue;
             case Op::cast: throw Unsupported{};
             case Op::binary: {
-                const auto op=static_cast<ir::BinaryOp>(std::stoul(node.detail));
+                const auto op = static_cast<runes::BinaryOp>(std::stoul(node.detail));
                 const auto &a=operand(0), &b=operand(1);
-                if ((op==ir::BinaryOp::greater && a.kind==Kind::matrix && all(b,0)) ||
-                    (op==ir::BinaryOp::less && b.kind==Kind::matrix && all(a,0))) result.kind=Kind::positive;
+                if ((op == runes::BinaryOp::greater && a.kind == Kind::matrix && all(b, 0)) ||
+                    (op == runes::BinaryOp::less && b.kind == Kind::matrix && all(a, 0)))
+                    result.kind = Kind::positive;
                 else {
                     if (a.kind!=Kind::numbers || b.kind!=Kind::numbers) throw Unsupported{};
                     result.numbers.resize(size(node.shape));

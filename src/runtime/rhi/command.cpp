@@ -13,7 +13,7 @@ Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_bin
 } // namespace
 std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
     std::vector<ResourceUsage> result;
-    auto add = [&](std::shared_ptr<ResourceState> resource, ir::Access access,
+    auto add = [&](std::shared_ptr<ResourceState> resource, runes::ResourceAccess access,
                    PipelineStage stage = PipelineStage::transfer) {
         result.push_back({std::move(resource), access, stage});
     };
@@ -28,7 +28,7 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
                     const auto &b = command.bindings[i];
                     auto access = i < command.pipeline->function->parameters.size()
                                       ? command.pipeline->function->parameters[i].access
-                                      : ir::Access::read_write;
+                                      : runes::ResourceAccess::read_write;
                     if (b.buffer) {
                         add(b.buffer, access, PipelineStage::compute);
                     }
@@ -36,21 +36,21 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
                         add(b.texture, access, PipelineStage::compute);
                     }
                     if (b.sampler) {
-                        add(b.sampler, ir::Access::read, PipelineStage::compute);
+                        add(b.sampler, runes::ResourceAccess::read, PipelineStage::compute);
                     }
                     if (b.acceleration_structure) {
-                        add(b.acceleration_structure, ir::Access::read, PipelineStage::compute);
+                        add(b.acceleration_structure, runes::ResourceAccess::read, PipelineStage::compute);
                         for (const auto &child : b.acceleration_structure->children)
-                            add(child, ir::Access::read, PipelineStage::compute);
+                            add(child, runes::ResourceAccess::read, PipelineStage::compute);
                     }
                 }
             } else if constexpr (std::same_as<T, BufferCopyCommand>) {
-                add(command.source, ir::Access::read);
-                add(command.target, ir::Access::write);
+                add(command.source, runes::ResourceAccess::read);
+                add(command.target, runes::ResourceAccess::write);
             } else if constexpr (std::same_as<T, BufferUploadCommand> || std::same_as<T, TextureUploadCommand>) {
-                add(command.target, ir::Access::write);
+                add(command.target, runes::ResourceAccess::write);
             } else if constexpr (std::same_as<T, BufferDownloadCommand> || std::same_as<T, TextureDownloadCommand>) {
-                add(command.source, ir::Access::read);
+                add(command.source, runes::ResourceAccess::read);
             } else {
                 if (command) {
                     result = command->resource_usages();
@@ -85,7 +85,7 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
             if (i != count) result[count] = std::move(usage);
             ++count;
         } else if (result[position].access != usage.access) {
-            result[position].access = ir::Access::read_write;
+            result[position].access = runes::ResourceAccess::read_write;
         }
     }
     result.resize(count);
@@ -104,7 +104,7 @@ std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
                         return std::unexpected(invalid("immutable specialization binding is missing"));
                     const auto &binding = dispatch->bindings[required.parameter_index];
                     const auto &buffer = binding.buffer;
-                    if (binding.kind != ir::ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
+                    if (binding.kind != runes::ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
                         buffer->type != required.type || buffer->count != required.count ||
                         buffer->element_size != required.element_size)
                         return std::unexpected(invalid("dispatch binding does not satisfy immutable specialization"));
@@ -127,13 +127,13 @@ std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
                         if (writable(command.bindings[i].buffer) &&
                             (!command.pipeline || !command.pipeline->function ||
                              i >= command.pipeline->function->parameters.size() ||
-                             command.pipeline->function->parameters[i].access != ir::Access::read))
+                             command.pipeline->function->parameters[i].access != runes::ResourceAccess::read))
                             return true;
                     }
                 } else if constexpr (std::same_as<T, std::shared_ptr<ExtensionCommand>>) {
                     if (command)
                         for (const auto &use : list.usages.at(command_index))
-                            if (use.access != ir::Access::read &&
+                            if (use.access != runes::ResourceAccess::read &&
                                 writable(std::dynamic_pointer_cast<BufferState>(use.resource)))
                                 return true;
                 }
@@ -148,7 +148,7 @@ std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
 void build_dependencies(CommandList &list) {
     struct Use {
         std::size_t command;
-        ir::Access access;
+        runes::ResourceAccess access;
         PipelineStage stage;
     };
     struct History {
@@ -167,7 +167,7 @@ void build_dependencies(CommandList &list) {
             if (h.writer) {
                 depend(*h.writer);
             }
-            if (usage.access == ir::Access::read) {
+            if (usage.access == runes::ResourceAccess::read) {
                 h.readers.push_back({i, usage.access, usage.stage});
             } else {
                 for (auto reader : h.readers) {
@@ -193,7 +193,7 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                 return std::unexpected(invalid("resource belongs to a different device"));
             }
             if (const auto buffer = std::dynamic_pointer_cast<BufferState>(usage.resource);
-                buffer && buffer->is_immutable() && usage.access != ir::Access::read)
+                buffer && buffer->is_immutable() && usage.access != runes::ResourceAccess::read)
                 return std::unexpected(invalid("immutable buffer storage cannot be written"));
         }
     }

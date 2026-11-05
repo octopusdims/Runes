@@ -35,14 +35,14 @@ inline constexpr bool callable_resource_v =
     is_uniform_arg<std::remove_cvref_t<T>>::value || std::same_as<std::remove_cvref_t<T>, SamplerRef> ||
     std::same_as<std::remove_cvref_t<T>, AccelRef>;
 
-template <typename R> std::vector<ir::Type> callable_return_types() {
+template <typename R> std::vector<runes::Type> callable_return_types() {
     using T = native_callable_type_t<R>;
     static_assert(!std::is_reference_v<R>, "Callable cannot return a device reference");
     if constexpr (std::is_void_v<T>) {
         return {};
     } else {
         static_assert(DataType<T>, "Callable returns must be registered data, Struct, or void");
-        return {ir::type_of<T>()};
+        return {runes::type_of<T>()};
     }
 }
 
@@ -108,7 +108,7 @@ template <typename Formal, typename Declared> CallablePlaceholder callable_place
                                      !std::is_const_v<std::remove_reference_t<Declared>>),
                       "Callable reference definitions require mutable Var<T>& parameters");
         static_assert(reference || is_value_v<D>, "Callable value definitions require immutable Value<T> parameters");
-        auto node = builder.add_value_parameter(ir::type_of<T>(), reference);
+        auto node = builder.add_value_parameter(runes::type_of<T>(), reference);
         placeholder.node = node;
         if constexpr (std::is_lvalue_reference_v<Declared>) {
             if constexpr (is_var_v<D>) {

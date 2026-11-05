@@ -20,8 +20,8 @@ class Present final : public detail::ExtensionCommand {
             std::shared_ptr<detail::PresentationTarget> target, std::shared_ptr<detail::PresentationFrame> frame)
         : _chain(std::move(chain)), _image(std::move(image)), _target(std::move(target)), _frame(std::move(frame)) {}
     std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, ir::Access::read, detail::PipelineStage::transfer},
-                {_chain, ir::Access::write, detail::PipelineStage::transfer}};
+        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::transfer},
+                {_chain, runes::ResourceAccess::write, detail::PipelineStage::transfer}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (_chain->device_id != device || _image->device_id != device)

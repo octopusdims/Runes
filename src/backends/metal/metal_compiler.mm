@@ -22,7 +22,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         };
         const auto uses_ray_queries =
             std::any_of(function->parameters.begin(), function->parameters.end(), [](const auto &parameter) {
-                return parameter.kind == ir::ParameterKind::acceleration_structure;
+                return parameter.kind == runes::ParameterKind::acceleration_structure;
             });
         if (uses_ray_queries && !owner->capabilities().ray_tracing) {
             return std::unexpected(
@@ -188,9 +188,9 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const deta
             Error{.code = ErrorCode::invalid_binding, .message = "Metal alias bindings do not match the pipeline"});
     const auto same_resource = [&](std::size_t i, std::size_t j) {
         if (parameters[i].kind != parameters[j].kind) return false;
-        if (parameters[i].kind == ir::ParameterKind::buffer)
+        if (parameters[i].kind == runes::ParameterKind::buffer)
             return native_buffer(*bindings[i].buffer) == native_buffer(*bindings[j].buffer);
-        if (parameters[i].kind == ir::ParameterKind::texture)
+        if (parameters[i].kind == runes::ParameterKind::texture)
             return bindings[i].texture->native_handle() == bindings[j].texture->native_handle();
         return false;
     };
@@ -200,9 +200,9 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const deta
         for (std::size_t j = 0; j < i; ++j) {
             if (!same_resource(i, j)) continue;
             buffer_alias |=
-                parameters[i].kind == ir::ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer;
+                parameters[i].kind == runes::ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer;
             texture_alias |=
-                parameters[i].kind == ir::ParameterKind::texture && parameters[i].access != parameters[j].access;
+                parameters[i].kind == runes::ParameterKind::texture && parameters[i].access != parameters[j].access;
         }
     }
     if (!buffer_alias && !texture_alias) return pipeline;
@@ -223,13 +223,13 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const deta
         return found->second;
     auto function = std::make_shared<ir::Function>(*pipeline->function);
     for (std::size_t i = 0; i < parameters.size(); ++i) {
-        if (parameters[i].kind == ir::ParameterKind::texture) {
+        if (parameters[i].kind == runes::ParameterKind::texture) {
             auto &access = function->parameters[groups[i]].access;
-            if (access != parameters[i].access) access = ir::Access::read_write;
+            if (access != parameters[i].access) access = runes::ResourceAccess::read_write;
         }
     }
     for (std::size_t i = 0; i < parameters.size(); ++i) {
-        if (parameters[i].kind == ir::ParameterKind::texture)
+        if (parameters[i].kind == runes::ParameterKind::texture)
             function->parameters[i].access = function->parameters[groups[i]].access;
     }
     auto device = std::dynamic_pointer_cast<MetalDevice>(pipeline->owner);

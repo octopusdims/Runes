@@ -59,7 +59,7 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
     for (std::size_t i = 0; i < kernel._bindings.size(); ++i) {
         const auto &binding = kernel._bindings[i];
         const auto &parameter = kernel._pipeline->function->parameters[i];
-        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ir::Access::read)
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != runes::ResourceAccess::read)
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "immutable buffers cannot be bound for writing"});
         if (binding.kind != parameter.kind) {
@@ -67,30 +67,30 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "resource kind does not match kernel parameter " + std::to_string(i)});
         }
-        if ((parameter.kind == ir::ParameterKind::buffer || parameter.kind == ir::ParameterKind::uniform) &&
+        if ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
             (!binding.buffer || binding.buffer->type != parameter.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "buffer/uniform type does not match kernel parameter " + std::to_string(i)});
         }
-        if (parameter.kind == ir::ParameterKind::texture &&
+        if (parameter.kind == runes::ParameterKind::texture &&
             (!binding.texture || binding.texture->type != parameter.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "texture type does not match kernel parameter " + std::to_string(i)});
         }
-        if (parameter.kind == ir::ParameterKind::texture &&
+        if (parameter.kind == runes::ParameterKind::texture &&
             (binding.texture->width == 0u || binding.texture->height == 0u)) {
             return std::unexpected(Error{
                 .code = ErrorCode::invalid_binding,
                 .message = "texture parameter " + std::to_string(i) + " has a zero-sized extent",
             });
         }
-        if (parameter.kind == ir::ParameterKind::sampler && !binding.sampler) {
+        if (parameter.kind == runes::ParameterKind::sampler && !binding.sampler) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "empty sampler bound to kernel parameter " + std::to_string(i)});
         }
-        if (parameter.kind == ir::ParameterKind::acceleration_structure &&
+        if (parameter.kind == runes::ParameterKind::acceleration_structure &&
             (!binding.acceleration_structure ||
              binding.acceleration_structure->kind != detail::AccelerationStructureState::Kind::instances)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,

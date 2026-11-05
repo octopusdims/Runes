@@ -222,7 +222,7 @@ void leaf_reads_follow_assignments(Device &device) {
 
 void leaf_reads_follow_context() {
     using namespace interpreter::internal;
-    const auto type = ir::type_of<std::uint32_t>();
+    const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     function.nodes = {
         {.id = 0, .kind = ir::NodeKind::dispatch_id, .type = type},
@@ -236,9 +236,11 @@ void leaf_reads_follow_context() {
     };
     const auto add = [&](ir::NodeId lhs, ir::NodeId rhs) {
         const auto id = static_cast<ir::NodeId>(function.nodes.size());
-        function.nodes.push_back({.id = id, .kind = ir::NodeKind::binary, .type = type,
+        function.nodes.push_back({.id = id,
+                                  .kind = ir::NodeKind::binary,
+                                  .type = type,
                                   .operands = {lhs, rhs, ir::invalid_node, ir::invalid_node},
-                                  .binary = ir::BinaryOp::add});
+                                  .binary = runes::BinaryOp::add});
         return id;
     };
     auto sum = ir::NodeId{0};
@@ -271,7 +273,7 @@ void leaf_reads_follow_context() {
 
 void lane_state_storage() {
     using namespace interpreter::internal;
-    const auto type = ir::type_of<std::uint32_t>();
+    const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     for (ir::NodeId id = 0; id < 1024; ++id)
         function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type});
@@ -307,7 +309,7 @@ void lane_state_storage() {
 
 void sparse_lane_state_reset(ir::NodeId local_id, ir::NodeId effect_id) {
     using namespace interpreter::internal;
-    const auto type = ir::type_of<std::uint32_t>();
+    const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     for (ir::NodeId id = 0; id < 1024; ++id)
         function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type});

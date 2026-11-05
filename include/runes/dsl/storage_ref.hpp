@@ -20,7 +20,7 @@ template <DataType T, typename Access> struct storage_fields {
 };
 
 enum class StorageKind { buffer, uniform, private_array };
-template <StorageKind Kind, ir::Access Mode> class StorageAccess {
+template <StorageKind Kind, runes::ResourceAccess Mode> class StorageAccess {
     FunctionBuilder *_builder;
     std::weak_ptr<const ir::Function> _context;
     std::uint32_t _slot;
@@ -33,8 +33,8 @@ template <StorageKind Kind, ir::Access Mode> class StorageAccess {
     }
 
   public:
-    static constexpr bool readable = Mode != ir::Access::write;
-    static constexpr bool writable = Mode != ir::Access::read;
+    static constexpr bool readable = Mode != runes::ResourceAccess::write;
+    static constexpr bool writable = Mode != runes::ResourceAccess::read;
     StorageAccess(FunctionBuilder &builder, std::uint32_t slot, ir::NodeId index = ir::invalid_node)
         : _builder{&builder}, _context{builder.function_ptr()}, _slot{slot}, _index{index} {}
 
@@ -45,11 +45,11 @@ template <StorageKind Kind, ir::Access Mode> class StorageAccess {
         auto &b = builder();
         const auto node = [&] {
             if constexpr (Kind == StorageKind::buffer)
-                return b.buffer_read(_slot, _index, ir::type_of<T>(), location, offset);
+                return b.buffer_read(_slot, _index, runes::type_of<T>(), location, offset);
             else if constexpr (Kind == StorageKind::uniform)
-                return b.uniform_read(_slot, ir::type_of<T>(), location, offset);
+                return b.uniform_read(_slot, runes::type_of<T>(), location, offset);
             else
-                return b.private_read(_slot, _index, ir::type_of<T>(), location, offset);
+                return b.private_read(_slot, _index, runes::type_of<T>(), location, offset);
         }();
         return materialize<T>(b, node, std::move(location));
     }

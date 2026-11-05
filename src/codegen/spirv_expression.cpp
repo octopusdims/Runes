@@ -30,7 +30,7 @@ std::string Generator::load(T t, const std::string &p) { return value("OpLoad", 
 std::string Generator::cast(T from, T to, const std::string &v) {
     if (from == to) return v;
     if (to.is_bool() && from.scalar == S::f32 && !options.fast_math)
-        return strict_float_compare(ir::BinaryOp::not_equal, from, v, constant(0u, from));
+        return strict_float_compare(runes::BinaryOp::not_equal, from, v, constant(0u, from));
     if (to.is_bool())
         return value(from.scalar == S::f32 ? "OpFUnordNotEqual" : "OpINotEqual", to, v + ' ' + zero(type(from)));
     if (from.is_bool())
@@ -48,8 +48,8 @@ std::string Generator::add(const std::string &a, std::uint32_t b) {
     return b ? value("OpIAdd", u32, a + ' ' + constant(b)) : a;
 }
 
-std::string Generator::strict_float_compare(ir::BinaryOp op, T t, const std::string &x, const std::string &y) {
-    using B = ir::BinaryOp;
+std::string Generator::strict_float_compare(runes::BinaryOp op, T t, const std::string &x, const std::string &y) {
+    using B = runes::BinaryOp;
     T u = t, predicate = t;
     u.scalar = S::u32;
     predicate.scalar = S::bool_;
@@ -137,8 +137,8 @@ std::string Generator::strict_float_compare(ir::BinaryOp op, T t, const std::str
     return value("OpLogicalAnd", predicate, ordered + ' ' + result);
 }
 
-std::string Generator::binary(ir::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
-    using B = ir::BinaryOp;
+std::string Generator::binary(runes::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
+    using B = runes::BinaryOp;
     if (op == B::multiply && (a.is_matrix() || b.is_matrix())) {
         if (a.is_matrix() && b.is_matrix()) return value("OpMatrixTimesMatrix", out, x + ' ' + y);
         if (a.is_matrix() && b.is_vector()) return value("OpMatrixTimesVector", out, x + ' ' + y);
@@ -242,7 +242,7 @@ std::string Generator::accurate_acos(T t, const std::string &x) {
     const auto asin = add(reduced, mul(mul(reduced, squared), polynomial));
     const auto positive =
         value("OpSelect", t, complement + ' ' + mul(fp(2.f), asin) + ' ' + sub(fp(1.57079632679489661923f), asin));
-    const auto negative = strict_float_compare(ir::BinaryOp::less, t, x, fp(0.f));
+    const auto negative = strict_float_compare(runes::BinaryOp::less, t, x, fp(0.f));
     return value("OpSelect", t, negative + ' ' + sub(fp(3.14159265358979323846f), positive) + ' ' + positive);
 }
 
@@ -268,12 +268,12 @@ std::string Generator::emit_expression(ir::NodeId id_) {
         return load(n.type, locals.at(id_));
     case N::unary: {
         auto x = expression(n.operands[0]);
-        if (n.unary == ir::UnaryOp::negate) {
+        if (n.unary == runes::UnaryOp::negate) {
             if (n.type.is_matrix())
-                return binary(ir::BinaryOp::subtract, n.type, n.type, n.type, zero(type(n.type)), x);
+                return binary(runes::BinaryOp::subtract, n.type, n.type, n.type, zero(type(n.type)), x);
             return value(n.type.scalar == S::f32 ? "OpFNegate" : "OpSNegate", n.type, x);
         }
-        return value(n.unary == ir::UnaryOp::logical_not ? "OpLogicalNot" : "OpNot", n.type, x);
+        return value(n.unary == runes::UnaryOp::logical_not ? "OpLogicalNot" : "OpNot", n.type, x);
     }
     case N::binary: {
         auto x = expression(n.operands[0]), y = expression(n.operands[1]);
@@ -281,13 +281,13 @@ std::string Generator::emit_expression(ir::NodeId id_) {
     }
     case N::intrinsic: {
         const auto x = expression(n.operands[0]);
-        if (n.intrinsic == ir::IntrinsicOp::isfinite) {
+        if (n.intrinsic == runes::IntrinsicOp::isfinite) {
             const auto nan = value("OpIsNan", n.type, x);
             const auto inf = value("OpIsInf", n.type, x);
             return value("OpLogicalNot", n.type, value("OpLogicalOr", n.type, nan + ' ' + inf));
         }
-        if (n.intrinsic == ir::IntrinsicOp::abs || n.intrinsic == ir::IntrinsicOp::ordered_min ||
-            n.intrinsic == ir::IntrinsicOp::ordered_max) {
+        if (n.intrinsic == runes::IntrinsicOp::abs || n.intrinsic == runes::IntrinsicOp::ordered_min ||
+            n.intrinsic == runes::IntrinsicOp::ordered_max) {
             T u = n.type, predicate = n.type;
             u.scalar = S::u32;
             predicate.scalar = S::bool_;
@@ -295,7 +295,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             const auto inf = constant(0x7f800000u, u), z = constant(0u, u);
             const auto a = value("OpBitcast", u, x);
             const auto am = value("OpBitwiseAnd", u, a + ' ' + mask);
-            if (n.intrinsic == ir::IntrinsicOp::abs) return value("OpBitcast", n.type, am);
+            if (n.intrinsic == runes::IntrinsicOp::abs) return value("OpBitcast", n.type, am);
             const auto y = expression(n.operands[1]);
             const auto b = value("OpBitcast", u, y);
             const auto bm = value("OpBitwiseAnd", u, b + ' ' + mask);
@@ -317,7 +317,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
                     // retains the first operand on every zero tie. Select the
                     // original bits so subnormals do not depend on float mode.
                     const bool zero_left = name == x;
-                    const bool positive = (n.intrinsic == ir::IntrinsicOp::ordered_max) == zero_left;
+                    const bool positive = (n.intrinsic == runes::IntrinsicOp::ordered_max) == zero_left;
                     const auto offset = constant(positive ? 1u : 0x80000001u, u);
                     const auto shifted = value("OpISub", u, (zero_left ? b : a) + ' ' + offset);
                     const auto choose_b = value("OpULessThan", predicate, shifted + ' ' + inf);
@@ -330,7 +330,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             }
             if (native_compare) {
                 const auto compare =
-                    value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
+                    value(n.intrinsic == runes::IntrinsicOp::ordered_min ? "OpFOrdLessThan" : "OpFOrdGreaterThan",
                           predicate, y + ' ' + x);
                 const auto selected = value("OpLogicalAnd", predicate, constant_guard() + ' ' + compare);
                 return value("OpBitcast", n.type, value("OpSelect", u, selected + ' ' + b + ' ' + a));
@@ -342,11 +342,11 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             signed_type.scalar = S::i32;
             const auto ai = value("OpBitcast", signed_type, a), bi = value("OpBitcast", signed_type, b);
             if (nonnegative_operand) {
-                const auto selected =
-                    value("OpBitcast", u,
-                          value("OpExtInst", signed_type,
-                                std::string{"%glsl "} +
-                                    (n.intrinsic == ir::IntrinsicOp::ordered_min ? "SMin " : "SMax ") + ai + ' ' + bi));
+                const auto selected = value(
+                    "OpBitcast", u,
+                    value("OpExtInst", signed_type,
+                          std::string{"%glsl "} + (n.intrinsic == runes::IntrinsicOp::ordered_min ? "SMin " : "SMax ") +
+                              ai + ' ' + bi));
                 return value("OpBitcast", n.type, value("OpSelect", u, constant_guard() + ' ' + selected + ' ' + a));
             }
             const auto nan =
@@ -359,23 +359,24 @@ std::string Generator::emit_expression(ir::NodeId id_) {
             const auto negative =
                 value("OpSLessThan", predicate,
                       value("OpBitwiseAnd", signed_type, ai + ' ' + bi) + ' ' + constant(0u, signed_type));
-            const auto compare = value(n.intrinsic == ir::IntrinsicOp::ordered_min ? "OpSLessThan" : "OpSGreaterThan",
-                                       predicate, bi + ' ' + ai);
+            const auto compare =
+                value(n.intrinsic == runes::IntrinsicOp::ordered_min ? "OpSLessThan" : "OpSGreaterThan", predicate,
+                      bi + ' ' + ai);
             const auto choose_b =
                 value("OpLogicalAnd", predicate,
                       ordered + ' ' + value("OpLogicalNotEqual", predicate, compare + ' ' + negative));
             return value("OpBitcast", n.type, value("OpSelect", u, choose_b + ' ' + b + ' ' + a));
         }
         uses_math = true;
-        if (n.intrinsic == ir::IntrinsicOp::acos && !options.fast_math) return accurate_acos(n.type, x);
+        if (n.intrinsic == runes::IntrinsicOp::acos && !options.fast_math) return accurate_acos(n.type, x);
         constexpr std::array names{"Sqrt", "Sin", "Cos", "Floor", "Atan2", "Acos",
                                    "Exp",  "",    "Pow", "Exp2",  "Log2",  "Fma"};
         std::string operands = "%glsl " + std::string{names[static_cast<unsigned>(n.intrinsic)]} + ' ' + x;
-        for (unsigned i = 1; i < ir::intrinsic_arity(n.intrinsic); ++i) {
+        for (unsigned i = 1; i < runes::intrinsic_arity(n.intrinsic); ++i) {
             operands += ' ' + expression(n.operands[i]);
         }
         auto result = value("OpExtInst", n.type, operands);
-        if (!options.fast_math && (n.intrinsic == ir::IntrinsicOp::exp || n.intrinsic == ir::IntrinsicOp::exp2)) {
+        if (!options.fast_math && (n.intrinsic == runes::IntrinsicOp::exp || n.intrinsic == runes::IntrinsicOp::exp2)) {
             // Float-controls preservation applies to core arithmetic, not
             // GLSL extended instructions. Observe exceptional input bits so
             // exp(0 * overflow) cannot turn into exp(0) after specialization.
@@ -397,7 +398,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
                            exceptional + ' ' + value("OpBitcast", n.type, special_result) + ' ' + result);
         }
         // Explicit FMA keeps its single-operation semantics even with fast math.
-        if (n.intrinsic == ir::IntrinsicOp::fma) annotations << "OpDecorate " << result << " NoContraction\n";
+        if (n.intrinsic == runes::IntrinsicOp::fma) annotations << "OpDecorate " << result << " NoContraction\n";
         return result;
     }
     case N::trace_closest:
@@ -474,7 +475,7 @@ std::string Generator::emit_expression(ir::NodeId id_) {
     case N::instance_id:
         return value("OpBitcast", u32, load(i32, instance_id));
     case N::stage_input:
-        if (f.entry == ir::EntryKind::vertex) {
+        if (f.entry == runes::EntryKind::vertex) {
             auto it = std::find_if(options.attributes.begin(), options.attributes.end(),
                                    [&](auto &a) { return a.location == n.index; });
             const auto size = n.type.storage_scalar_count() * (n.type.is_bool() ? 1u : 4u);

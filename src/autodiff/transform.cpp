@@ -12,7 +12,7 @@ namespace runes::ad::detail {
 namespace {
 using NodeId = ir::NodeId;
 using BlockId = ir::BlockId;
-using Scalar = ir::ScalarKind;
+using Scalar = runes::ScalarKind;
 struct Failure {
     Error error;
 };
@@ -51,7 +51,7 @@ class Lowering {
         source_node = o.source_node;
     }
     void origin_value(ValueId id) { origin(source.values[id].origin); }
-    static ir::Type type(Scalar scalar) { return {scalar, 1, 1}; }
+    static runes::Type type(Scalar scalar) { return {scalar, 1, 1}; }
     NodeId node(ir::Node value) {
         if (body->nodes.size() >= request.options.max_generated_nodes || body->nodes.size() >= ir::invalid_node)
             fail("generated node budget exceeded");
@@ -90,29 +90,29 @@ class Lowering {
         statement(block_id, {.kind = ir::StatementKind::assign_local,
                              .operands = {output, value, ir::invalid_node, ir::invalid_node}});
     }
-    NodeId unary(ir::UnaryOp op, NodeId input) {
+    NodeId unary(runes::UnaryOp op, NodeId input) {
         return node({.kind = ir::NodeKind::unary,
                      .type = body->node(input).type,
                      .operands = {input, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                      .unary = op});
     }
-    NodeId binary(ir::BinaryOp op, NodeId a, NodeId b) {
+    NodeId binary(runes::BinaryOp op, NodeId a, NodeId b) {
         return node({.kind = ir::NodeKind::binary,
                      .type = type(Scalar::f32),
                      .operands = {a, b, ir::invalid_node, ir::invalid_node},
                      .binary = op});
     }
-    NodeId intrinsic(ir::IntrinsicOp op, NodeId a) {
+    NodeId intrinsic(runes::IntrinsicOp op, NodeId a) {
         return node({.kind = ir::NodeKind::intrinsic,
                      .type = type(Scalar::f32),
                      .operands = {a, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                      .intrinsic = op});
     }
-    NodeId neg(NodeId value) { return unary(ir::UnaryOp::negate, value); }
-    NodeId add(NodeId a, NodeId b) { return binary(ir::BinaryOp::add, a, b); }
-    NodeId mul(NodeId a, NodeId b) { return binary(ir::BinaryOp::multiply, a, b); }
-    NodeId div(NodeId a, NodeId b) { return binary(ir::BinaryOp::divide, a, b); }
-    NodeId compare(ir::BinaryOp op, NodeId a, NodeId b) {
+    NodeId neg(NodeId value) { return unary(runes::UnaryOp::negate, value); }
+    NodeId add(NodeId a, NodeId b) { return binary(runes::BinaryOp::add, a, b); }
+    NodeId mul(NodeId a, NodeId b) { return binary(runes::BinaryOp::multiply, a, b); }
+    NodeId div(NodeId a, NodeId b) { return binary(runes::BinaryOp::divide, a, b); }
+    NodeId compare(runes::BinaryOp op, NodeId a, NodeId b) {
         return node({.kind = ir::NodeKind::binary,
                      .type = type(Scalar::bool_),
                      .operands = {a, b, ir::invalid_node, ir::invalid_node},
@@ -128,16 +128,16 @@ class Lowering {
         // representation proves that the second operand won; ties (including
         // signed zeros) and unordered inputs retain the first. This consumes
         // the semantic primal, without recognizing its backend implementation.
-        return compare(ir::BinaryOp::not_equal, representation(primal[e.result]),
+        return compare(runes::BinaryOp::not_equal, representation(primal[e.result]),
                        representation(primal[e.operands[0]]));
     }
     NodeId positive(NodeId value) {
         const auto bits = representation(value);
-        return compare(ir::BinaryOp::logical_and, compare(ir::BinaryOp::greater, bits, literal(Scalar::u32, 0)),
-                       compare(ir::BinaryOp::less, bits, literal(Scalar::u32, 0x80000000u)));
+        return compare(runes::BinaryOp::logical_and, compare(runes::BinaryOp::greater, bits, literal(Scalar::u32, 0)),
+                       compare(runes::BinaryOp::less, bits, literal(Scalar::u32, 0x80000000u)));
     }
     NodeId negative(NodeId value) {
-        return compare(ir::BinaryOp::greater, representation(value), literal(Scalar::u32, 0x80000000u));
+        return compare(runes::BinaryOp::greater, representation(value), literal(Scalar::u32, 0x80000000u));
     }
     NodeId choose(BlockId destination, NodeId predicate, NodeId a, NodeId b) {
         const auto result = local(Scalar::f32), yes = block(), no = block();
@@ -175,7 +175,7 @@ class Lowering {
         case ir::NodeKind::binary:
             return std::span{e.operands}.first(2);
         case ir::NodeKind::intrinsic:
-            return std::span{e.operands}.first(ir::intrinsic_arity(e.intrinsic));
+            return std::span{e.operands}.first(runes::intrinsic_arity(e.intrinsic));
         default:
             return {};
         }
@@ -226,17 +226,17 @@ class Lowering {
     // deliberately preserve the supplied value instead of multiplying by 1.
     NodeId weighted(BlockId destination, const Evaluate &e, std::size_t operand, NodeId weight) {
         const auto a = primal[e.operands[0]];
-        if (e.kind == ir::NodeKind::unary && e.unary == ir::UnaryOp::negate) return neg(weight);
+        if (e.kind == ir::NodeKind::unary && e.unary == runes::UnaryOp::negate) return neg(weight);
         if (e.kind == ir::NodeKind::binary) {
             const auto b = primal[e.operands[1]];
             switch (e.binary) {
-            case ir::BinaryOp::add:
+            case runes::BinaryOp::add:
                 return weight;
-            case ir::BinaryOp::subtract:
+            case runes::BinaryOp::subtract:
                 return operand == 0 ? weight : neg(weight);
-            case ir::BinaryOp::multiply:
+            case runes::BinaryOp::multiply:
                 return mul(weight, operand == 0 ? b : a);
-            case ir::BinaryOp::divide:
+            case runes::BinaryOp::divide:
                 return operand == 0 ? div(weight, b) : neg(div(mul(weight, a), mul(b, b)));
             default:
                 fail("unsupported active binary operation");
@@ -244,40 +244,40 @@ class Lowering {
         }
         if (e.kind == ir::NodeKind::intrinsic) {
             switch (e.intrinsic) {
-            case ir::IntrinsicOp::sqrt:
+            case runes::IntrinsicOp::sqrt:
                 return div(mul(weight, number(.5f)), primal[e.result]);
-            case ir::IntrinsicOp::sin:
-                return mul(weight, intrinsic(ir::IntrinsicOp::cos, a));
-            case ir::IntrinsicOp::cos:
-                return neg(mul(weight, intrinsic(ir::IntrinsicOp::sin, a)));
-            case ir::IntrinsicOp::exp:
+            case runes::IntrinsicOp::sin:
+                return mul(weight, intrinsic(runes::IntrinsicOp::cos, a));
+            case runes::IntrinsicOp::cos:
+                return neg(mul(weight, intrinsic(runes::IntrinsicOp::sin, a)));
+            case runes::IntrinsicOp::exp:
                 return mul(weight, primal[e.result]);
-            case ir::IntrinsicOp::exp2:
+            case runes::IntrinsicOp::exp2:
                 return mul(mul(weight, number(0.6931471805599453f)), primal[e.result]);
-            case ir::IntrinsicOp::log2:
+            case runes::IntrinsicOp::log2:
                 return div(weight, mul(a, number(0.6931471805599453f)));
-            case ir::IntrinsicOp::acos:
-                return neg(div(
-                    weight, intrinsic(ir::IntrinsicOp::sqrt, binary(ir::BinaryOp::subtract, number(1.f), mul(a, a)))));
-            case ir::IntrinsicOp::atan2: {
+            case runes::IntrinsicOp::acos:
+                return neg(div(weight, intrinsic(runes::IntrinsicOp::sqrt,
+                                                 binary(runes::BinaryOp::subtract, number(1.f), mul(a, a)))));
+            case runes::IntrinsicOp::atan2: {
                 const auto b = primal[e.operands[1]];
                 return div(mul(weight, operand == 0 ? b : neg(a)), add(mul(a, a), mul(b, b)));
             }
-            case ir::IntrinsicOp::pow:
+            case runes::IntrinsicOp::pow:
                 return operand == 0 ? div(mul(mul(weight, primal[e.operands[1]]), primal[e.result]), a)
                                     : mul(mul(weight, primal[e.result]),
-                                          mul(intrinsic(ir::IntrinsicOp::log2, a), number(0.6931471805599453f)));
-            case ir::IntrinsicOp::ordered_min:
-            case ir::IntrinsicOp::ordered_max: {
+                                          mul(intrinsic(runes::IntrinsicOp::log2, a), number(0.6931471805599453f)));
+            case runes::IntrinsicOp::ordered_min:
+            case runes::IntrinsicOp::ordered_max: {
                 const auto selected = selected_second(e);
                 return choose(destination, selected, operand == 1 ? weight : number(0.f),
                               operand == 0 ? weight : number(0.f));
             }
-            case ir::IntrinsicOp::abs: {
+            case runes::IntrinsicOp::abs: {
                 const auto nonpositive = choose(destination, negative(a), neg(weight), number(0.f));
                 return choose(destination, positive(a), weight, nonpositive);
             }
-            case ir::IntrinsicOp::fma:
+            case runes::IntrinsicOp::fma:
                 return operand == 2 ? weight : mul(weight, primal[e.operands[1 - operand]]);
             default:
                 fail("unsupported active intrinsic");
@@ -405,13 +405,13 @@ class Lowering {
                 origin_value(e->result);
                 const auto propagate = [&](BlockId target) {
                     const auto weight = derivative[e->result];
-                    if (e->kind == ir::NodeKind::intrinsic && (e->intrinsic == ir::IntrinsicOp::ordered_min ||
-                                                               e->intrinsic == ir::IntrinsicOp::ordered_max)) {
+                    if (e->kind == ir::NodeKind::intrinsic && (e->intrinsic == runes::IntrinsicOp::ordered_min ||
+                                                               e->intrinsic == runes::IntrinsicOp::ordered_max)) {
                         const auto predicate = selected_second(*e);
                         reverse_branch(
                             target, predicate, [&](BlockId arm) { accumulate(arm, e->operands[1], weight); },
                             [&](BlockId arm) { accumulate(arm, e->operands[0], weight); });
-                    } else if (e->kind == ir::NodeKind::intrinsic && e->intrinsic == ir::IntrinsicOp::abs) {
+                    } else if (e->kind == ir::NodeKind::intrinsic && e->intrinsic == runes::IntrinsicOp::abs) {
                         const auto a = primal[e->operands[0]];
                         reverse_branch(
                             target, positive(a), [&](BlockId arm) { accumulate(arm, e->operands[0], weight); },
@@ -459,7 +459,7 @@ class Lowering {
             }
         }
     }
-    std::vector<NodeId> formal(ir::Type signature) {
+    std::vector<NodeId> formal(runes::Type signature) {
         const auto id = node({.kind = ir::NodeKind::local, .type = signature});
         recorded->formals.push_back({ir::PassingMode::value, signature, id});
         if (signature.lanes == 1) return {id};
@@ -471,7 +471,7 @@ class Lowering {
                                    .index = lane}));
         return values;
     }
-    NodeId pack(ir::Type signature, const std::vector<NodeId> &values) {
+    NodeId pack(runes::Type signature, const std::vector<NodeId> &values) {
         if (signature.lanes == 1) return values[0];
         ir::Node result{.kind = ir::NodeKind::construct,
                         .type = signature,
@@ -509,7 +509,7 @@ class Lowering {
         body->name = request.mode == Mode::jvp ? "ad_jvp" : request.mode == Mode::vjp ? "ad_vjp" : "ad_grad";
         block();
         if (request.mode == Mode::grad &&
-            (source.output_leaves.size() != 1 || source.output_leaves[0].source_type != ir::type_of<float>()))
+            (source.output_leaves.size() != 1 || source.output_leaves[0].source_type != runes::type_of<float>()))
             fail("grad requires one scalar float result");
         for (auto value : source.inputs) active[value] = source.values[value].scalar == Scalar::f32;
         activity(source.entry);
@@ -597,8 +597,8 @@ std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const 
         request.options.primal_storage != PrimalStorage::recompute_bounded)
         return std::unexpected(
             Error{.code = ErrorCode::unsupported, .message = "unknown Callable AD primal storage policy"});
-    const auto float_value = [](ir::Type type) {
-        return type.scalar == ir::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
+    const auto float_value = [](runes::Type type) {
+        return type.scalar == runes::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
     };
     if (source && (source->return_types.size() != 1 || !float_value(source->return_types[0]) ||
                    std::any_of(source->formals.begin(), source->formals.end(), [&](const ir::FormalParameter &formal) {

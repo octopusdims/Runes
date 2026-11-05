@@ -23,8 +23,8 @@ using recording::Failure;
 using recording::fail;
 using recording::RecordedSites;
 namespace {
-bool readable(Access a) { return a != Access::write; }
-bool writable(Access a) { return a != Access::read; }
+bool readable(ResourceAccess a) { return a != ResourceAccess::write; }
+bool writable(ResourceAccess a) { return a != ResourceAccess::read; }
 bool compatible(const Parameter &actual, const Parameter &formal) {
     return actual.kind == formal.kind && actual.element_type == formal.element_type &&
            (!readable(formal.access) || readable(actual.access)) &&

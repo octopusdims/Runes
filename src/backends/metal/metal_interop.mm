@@ -23,7 +23,7 @@ bool native_interop_callback_running() noexcept { return native_interop_callback
 struct MetalInteropRegistry {
     struct Entry {
         std::weak_ptr<runes::detail::BufferState> state;
-        ir::Type type{};
+        runes::Type type{};
         std::size_t count{}, byte_extent{};
         std::uint64_t storage_mode{}, hazard_mode{};
         bool imported{};
@@ -78,7 +78,9 @@ auto failure(std::string message, ErrorCode code = ErrorCode::invalid_binding) {
     return std::unexpected(Error{.code = code, .message = std::move(message)});
 }
 
-bool supported_type(ir::Type type) { return type == ir::type_of<float>() || type == ir::type_of<std::uint32_t>(); }
+bool supported_type(runes::Type type) {
+    return type == runes::type_of<float>() || type == runes::type_of<std::uint32_t>();
+}
 
 bool valid_context(const std::shared_ptr<detail::ContextState> &state) {
     return state && state->device && state->registry;
@@ -87,7 +89,7 @@ bool same_context(const std::shared_ptr<detail::ContextState> &a, const std::sha
     return valid_context(a) && valid_context(b) && a->device == b->device && a->registry == b->registry;
 }
 
-Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device, ir::Type type, std::size_t count,
+Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device, runes::Type type, std::size_t count,
                            bool automatic_heap = false) {
     if (!buffer || ![buffer conformsToProtocol:@protocol(MTLBuffer)] || !device || buffer.device != device)
         return failure("Metal interop requires a valid buffer on the exact native device");
@@ -123,8 +125,8 @@ Result check_buffer_state(const std::shared_ptr<MetalDevice> &device,
 Result check_uses(const std::shared_ptr<MetalDevice> &device, std::span<const BufferUse> uses) {
     if (!device) return failure("Metal interop context is empty");
     for (const auto &use : uses) {
-        if (use.access() != ir::Access::read && use.access() != ir::Access::write &&
-            use.access() != ir::Access::read_write)
+        if (use.access() != runes::ResourceAccess::read && use.access() != runes::ResourceAccess::write &&
+            use.access() != runes::ResourceAccess::read_write)
             return failure("Metal interop buffer access is invalid");
         if (auto checked = check_buffer_state(device, RuntimeAccess::buffer(use)); !checked) return checked;
     }
@@ -173,10 +175,10 @@ class InteropCommand final : public runes::detail::ExtensionCommand {
                     for (auto fence : context.wait_fences) [encoder waitForFence:(__bridge id<MTLFence>)fence];
                     for (const auto &use : uses) {
                         const auto buffer = std::static_pointer_cast<MetalBuffer>(RuntimeAccess::buffer(use));
-                        const auto usage = acquire || use.access() == ir::Access::read_write
+                        const auto usage = acquire || use.access() == runes::ResourceAccess::read_write
                                                ? MTLResourceUsageRead | MTLResourceUsageWrite
-                                           : use.access() == ir::Access::read ? MTLResourceUsageRead
-                                                                              : MTLResourceUsageWrite;
+                                           : use.access() == runes::ResourceAccess::read ? MTLResourceUsageRead
+                                                                                         : MTLResourceUsageWrite;
                         [encoder useResource:buffer->handle usage:usage];
                     }
                     if (callback) {
@@ -257,7 +259,7 @@ std::expected<NativeDeviceLease, Error> native_device(const Context &context) {
 namespace detail {
 std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
 import_buffer_state(const Context &context, const NativeDeviceLease &token, void *address, std::size_t count,
-                    const std::shared_ptr<void> &allocation_owner, ir::Type type, HeapImportPolicy heap_policy) {
+                    const std::shared_ptr<void> &allocation_owner, runes::Type type, HeapImportPolicy heap_policy) {
     const auto &owner = Access::context(context);
     if (!same_context(owner, Access::context(token)))
         return failure("Metal buffer import requires the exact context's native-device lease");
@@ -316,7 +318,8 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
 }
 
 std::expected<std::shared_ptr<const BufferLeaseState>, Error>
-export_buffer_state(const Context &context, const std::shared_ptr<runes::detail::BufferState> &state, ir::Type type) {
+export_buffer_state(const Context &context, const std::shared_ptr<runes::detail::BufferState> &state,
+                    runes::Type type) {
     if (state && state->is_immutable()) return failure("immutable buffers cannot be exported");
     const auto &owner = Access::context(context);
     if (!valid_context(owner) || !state || !supported_type(type) || state->type != type)
@@ -351,7 +354,7 @@ export_buffer_state(const Context &context, const std::shared_ptr<runes::detail:
 }
 
 std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
-reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, ir::Type type) {
+reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, runes::Type type) {
     const auto &owner = Access::context(context);
     if (!lease || !same_context(owner, lease->context) || !lease->buffer || lease->buffer->type != type ||
         !supported_type(type))

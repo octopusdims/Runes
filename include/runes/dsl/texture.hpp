@@ -37,7 +37,7 @@ class SamplerRef {
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
-template <typename T, ir::Access Access> class TextureArg {
+template <typename T, runes::ResourceAccess Access> class TextureArg {
   private:
     static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
     detail::FunctionBuilder *_builder{nullptr};
@@ -46,7 +46,7 @@ template <typename T, ir::Access Access> class TextureArg {
 
   public:
     using element_type = T;
-    static constexpr ir::Access access = Access;
+    static constexpr runes::ResourceAccess access = Access;
 
     TextureArg() = delete;
 
@@ -77,18 +77,18 @@ template <typename T, ir::Access Access> class TextureArg {
     }
 
     template <detail::ResourceValueArgument<uint2> C>
-        requires(Access != ir::Access::write)
+        requires(Access != runes::ResourceAccess::write)
     [[nodiscard]] Value<T> read(C &&coordinate,
                                 const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
         return detail::materialize<T>(
-            owner, owner.texture_read(_parameter, position.node(), ir::type_of<T>(), location), location);
+            owner, owner.texture_read(_parameter, position.node(), runes::type_of<T>(), location), location);
     }
 
     template <detail::ResourceValueArgument<uint2> C, typename V>
-        requires(Access != ir::Access::read && (detail::is_value_v<V> || std::convertible_to<V, T>))
+        requires(Access != runes::ResourceAccess::read && (detail::is_value_v<V> || std::convertible_to<V, T>))
     void write(C &&coordinate, V &&value, const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &owner = builder();
@@ -98,7 +98,7 @@ template <typename T, ir::Access Access> class TextureArg {
     }
 
     template <detail::ResourceValueArgument<float2> UV, typename L>
-        requires(Access != ir::Access::write && (detail::is_value_v<L> || std::convertible_to<L, float>))
+        requires(Access != runes::ResourceAccess::write && (detail::is_value_v<L> || std::convertible_to<L, float>))
     [[nodiscard]] Value<T> sample_level(const SamplerRef &sampler, UV &&uv, L &&lod,
                                         const std::source_location &where = std::source_location::current()) const {
         auto &owner = builder();
@@ -111,13 +111,13 @@ template <typename T, ir::Access Access> class TextureArg {
         auto level = detail::as_value<float>(std::forward<L>(lod));
         return detail::materialize<T>(owner,
                                       owner.texture_sample_level(_parameter, sampler.parameter(), position.node(),
-                                                                 level.node(), ir::type_of<T>(), location),
+                                                                 level.node(), runes::type_of<T>(), location),
                                       location);
     }
 };
 
-template <typename T> using TextureRead = TextureArg<T, ir::Access::read>;
-template <typename T> using TextureWrite = TextureArg<T, ir::Access::write>;
-template <typename T> using TextureReadWrite = TextureArg<T, ir::Access::read_write>;
+template <typename T> using TextureRead = TextureArg<T, runes::ResourceAccess::read>;
+template <typename T> using TextureWrite = TextureArg<T, runes::ResourceAccess::write>;
+template <typename T> using TextureReadWrite = TextureArg<T, runes::ResourceAccess::read_write>;
 
 } // namespace runes::dsl

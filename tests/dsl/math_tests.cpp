@@ -165,7 +165,7 @@ void ordered_values(Device &device, bool fast_math = false) {
 }
 
 template <typename V> void composed_vectors(Device &device) {
-    constexpr auto n = ir::type_of<V>().lanes;
+    constexpr auto n = runes::type_of<V>().lanes;
     V a{}, b{}, low{}, high{};
     for (unsigned c = 0; c < n; ++c) {
         a[c] = float(c) - 2.f;
@@ -286,7 +286,7 @@ void fused_contracts() {
     };
     const auto &function = kernel.ir_function();
     const auto found = std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &n) {
-        return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::fma;
+        return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::fma;
     });
     check(found != function.nodes.end(), "fma was not recorded as an intrinsic");
     const auto id = found->id;
@@ -299,7 +299,7 @@ void fused_contracts() {
     check(!ir::validate(changed), "fma accepted a missing addend");
     changed = function;
     changed.node(id).operands[2] = std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &n) {
-                                       return n.type == ir::type_of<std::uint32_t>();
+                                       return n.type == runes::type_of<std::uint32_t>();
                                    })->id;
     check(!ir::validate(changed), "fma accepted an integer addend");
     changed = function;
@@ -344,7 +344,7 @@ template <typename V> void fused_values(Device &device) {
     };
     std::array<V, cases.size() * 4> inputs{};
     for (unsigned i = 0; i < cases.size(); ++i)
-        for (unsigned lane = 0; lane < ir::type_of<V>().lanes; ++lane)
+        for (unsigned lane = 0; lane < runes::type_of<V>().lanes; ++lane)
             for (unsigned operand = 0; operand < 4; ++operand)
                 component(inputs[4 * i + operand], lane) = cases[(i + lane) % cases.size()][operand];
     Kernel1D kernel = [](BufferRead<V> in, BufferWrite<V> out) {
@@ -367,7 +367,7 @@ template <typename V> void fused_values(Device &device) {
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (unsigned i = 0; i < cases.size(); ++i) {
-            for (unsigned lane = 0; lane < ir::type_of<V>().lanes; ++lane) {
+            for (unsigned lane = 0; lane < runes::type_of<V>().lanes; ++lane) {
                 const auto &v = cases[(i + lane) % cases.size()];
                 const float cd = v[2] * v[3];
                 check(component(values[i], lane) == std::fma(v[0], v[1], -cd),
@@ -452,36 +452,36 @@ void contracts() {
     check(!found->location.file.empty(), "math diagnostic has no source location");
     check(ir::dump(function).find("[op=sqrt]") != std::string::npos, "math dump omits operation");
     auto different = function;
-    different.node(id).intrinsic = ir::IntrinsicOp::sin;
+    different.node(id).intrinsic = runes::IntrinsicOp::sin;
     require(ir::validate(different));
     check(ir::stable_hash(function) != ir::stable_hash(different), "math operation is missing from hash");
-    for (const auto operation : {ir::IntrinsicOp::pow, ir::IntrinsicOp::exp2, ir::IntrinsicOp::log2}) {
+    for (const auto operation : {runes::IntrinsicOp::pow, runes::IntrinsicOp::exp2, runes::IntrinsicOp::log2}) {
         auto candidate = function;
         candidate.node(id).intrinsic = operation;
-        if (operation == ir::IntrinsicOp::pow) candidate.node(id).operands[1] = found->operands[0];
+        if (operation == runes::IntrinsicOp::pow) candidate.node(id).operands[1] = found->operands[0];
         require(ir::validate(candidate));
         require(codegen::compile_msl(candidate));
 #ifdef RUNES_TEST_VULKAN
         require(codegen::compile_spirv(candidate));
 #endif
         check(ir::stable_hash(candidate) != ir::stable_hash(function), "color intrinsic missing from hash");
-        if (operation == ir::IntrinsicOp::pow)
+        if (operation == runes::IntrinsicOp::pow)
             candidate.node(id).operands[1] = ir::invalid_node;
         else
             candidate.node(id).operands[1] = found->operands[0];
         check(!ir::validate(candidate), "color intrinsic accepted incorrect arity");
     }
     auto invalid = function;
-    invalid.node(id).intrinsic = static_cast<ir::IntrinsicOp>(255);
+    invalid.node(id).intrinsic = static_cast<runes::IntrinsicOp>(255);
     check(!ir::validate(invalid), "unknown intrinsic accepted");
     invalid = function;
-    invalid.node(id).intrinsic = ir::IntrinsicOp::atan2;
+    invalid.node(id).intrinsic = runes::IntrinsicOp::atan2;
     check(!ir::validate(invalid), "atan2 accepted a missing operand");
     invalid = function;
     invalid.node(id).operands[1] = found->operands[0];
     check(!ir::validate(invalid), "unary math accepted an extra operand");
     invalid = function;
-    invalid.node(id).type = ir::type_of<std::uint32_t>();
+    invalid.node(id).type = runes::type_of<std::uint32_t>();
     check(!ir::validate(invalid), "math accepted an integer result");
     invalid = function;
     invalid.node(id).operands[0] = id;
@@ -549,7 +549,7 @@ void scalar_values(Device &device) {
 }
 
 template <typename V> void acos_accuracy(Device &device) {
-    constexpr auto lanes = ir::type_of<V>().lanes;
+    constexpr auto lanes = runes::type_of<V>().lanes;
     std::vector<float> samples;
     for (int i = -16384; i <= 16384; ++i) samples.push_back(static_cast<float>(i) / 16384.f);
     for (const auto boundary : {-1.f, -.5f, 0.f, .5f, 1.f}) {
@@ -615,7 +615,7 @@ template <typename V> void vector_math(Device &device, const std::array<V, 2> &i
         out.write(base + 2u, cos(x));
         out.write(base + 3u, floor(-x));
         V signs{}, divisor{}, scale{};
-        for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
+        for (std::size_t c = 0; c < runes::type_of<V>().lanes; ++c) {
             signs[c] = c % 2 ? 1.f : -1.f;
             divisor[c] = 8.f;
             scale[c] = 4.f;
@@ -635,7 +635,7 @@ template <typename V> void vector_math(Device &device, const std::array<V, 2> &i
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        for (std::size_t c = 0; c < ir::type_of<V>().lanes; ++c) {
+        for (std::size_t c = 0; c < runes::type_of<V>().lanes; ++c) {
             const auto x = inputs[i][c];
             const std::array expected{std::sqrt(x),
                                       std::sin(x),

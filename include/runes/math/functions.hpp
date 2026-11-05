@@ -8,8 +8,9 @@ namespace runes::dsl {
 namespace detail {
 
 template <typename T>
-concept FloatMathValue = is_dsl_value_v<T> && (ir::type_of<dsl_value_type_t<T>>().scalar == ir::ScalarKind::f32) &&
-                         !ir::type_of<dsl_value_type_t<T>>().is_matrix();
+concept FloatMathValue =
+    is_dsl_value_v<T> && (runes::type_of<dsl_value_type_t<T>>().scalar == runes::ScalarKind::f32) &&
+    !runes::type_of<dsl_value_type_t<T>>().is_matrix();
 
 template <typename X, typename T>
 inline constexpr bool math_operand_matches = [] {
@@ -42,20 +43,20 @@ template <std::size_t N> struct bool_shape<Vec<float, N>> {
     using type = Vec<bool, N>;
 };
 
-template <ir::IntrinsicOp Op, FloatMathValue X>
+template <runes::IntrinsicOp Op, FloatMathValue X>
 [[nodiscard]] auto math_unary(X &&value, const std::source_location &where) {
     using T = dsl_value_type_t<X>;
-    using R = std::conditional_t<Op == ir::IntrinsicOp::isfinite, typename bool_shape<T>::type, T>;
+    using R = std::conditional_t<Op == runes::IntrinsicOp::isfinite, typename bool_shape<T>::type, T>;
     auto x = as_value<T>(std::forward<X>(value));
     const auto location = SourceLocation::current(where);
     auto &builder = x.builder();
     return materialize<R>(builder,
                           builder.intrinsic(Op, {x.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                                            ir::type_of<R>(), location),
+                                            runes::type_of<R>(), location),
                           location);
 }
 
-template <ir::IntrinsicOp Op, typename Y, typename X>
+template <runes::IntrinsicOp Op, typename Y, typename X>
     requires FloatMathOperands<Y, X>
 [[nodiscard]] auto math_binary(Y &&y, X &&x, const std::source_location &where) {
     using T = detail::binary_value_t<Y, X>;
@@ -65,7 +66,7 @@ template <ir::IntrinsicOp Op, typename Y, typename X>
     const auto location = SourceLocation::current(where);
     return detail::materialize<T>(
         builder,
-        builder.intrinsic(Op, {a.node(), b.node(), ir::invalid_node, ir::invalid_node}, ir::type_of<T>(), location),
+        builder.intrinsic(Op, {a.node(), b.node(), ir::invalid_node, ir::invalid_node}, runes::type_of<T>(), location),
         location);
 }
 
@@ -74,57 +75,57 @@ template <ir::IntrinsicOp Op, typename Y, typename X>
 // Device math produces ordinary value snapshots; it never invokes host math.
 template <detail::FloatMathValue X>
 [[nodiscard]] auto sqrt(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::sqrt>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::sqrt>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto sin(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::sin>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::sin>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto cos(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::cos>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::cos>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto floor(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::floor>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::floor>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto acos(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::acos>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::acos>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto exp(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::exp>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::exp>(std::forward<X>(x), where);
 }
 template <DslPrimitive T>
     requires detail::FloatMathValue<Value<T>>
 [[nodiscard]] auto isfinite(const Value<T> &x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::isfinite>(x, where);
+    return detail::math_unary<runes::IntrinsicOp::isfinite>(x, where);
 }
 
 template <DslPrimitive T>
     requires detail::FloatMathValue<Value<T>>
 [[nodiscard]] auto isfinite(const Var<T> &x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::isfinite>(x, where);
+    return detail::math_unary<runes::IntrinsicOp::isfinite>(x, where);
 }
 
 template <typename Y, typename X>
     requires detail::FloatMathOperands<Y, X>
 [[nodiscard]] auto atan2(Y &&y, X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_binary<ir::IntrinsicOp::atan2>(std::forward<Y>(y), std::forward<X>(x), where);
+    return detail::math_binary<runes::IntrinsicOp::atan2>(std::forward<Y>(y), std::forward<X>(x), where);
 }
 template <typename X, typename Y>
     requires detail::FloatMathOperands<X, Y>
 [[nodiscard]] auto pow(X &&x, Y &&y, const std::source_location &where = std::source_location::current()) {
-    return detail::math_binary<ir::IntrinsicOp::pow>(std::forward<X>(x), std::forward<Y>(y), where);
+    return detail::math_binary<runes::IntrinsicOp::pow>(std::forward<X>(x), std::forward<Y>(y), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto exp2(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::exp2>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::exp2>(std::forward<X>(x), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto log2(X &&x, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::log2>(std::forward<X>(x), where);
+    return detail::math_unary<runes::IntrinsicOp::log2>(std::forward<X>(x), where);
 }
 
 template <typename A, typename B, typename C>
@@ -137,9 +138,9 @@ template <typename A, typename B, typename C>
     const auto location = SourceLocation::current(where);
     return detail::materialize<T>(
         builder,
-        builder.intrinsic(ir::IntrinsicOp::fma,
+        builder.intrinsic(runes::IntrinsicOp::fma,
                           {operands[0].node(), operands[1].node(), operands[2].node(), ir::invalid_node},
-                          ir::type_of<T>(), location),
+                          runes::type_of<T>(), location),
         location);
 }
 
@@ -147,16 +148,16 @@ template <typename A, typename B, typename C>
 template <typename L, typename R>
     requires detail::FloatMathOperands<L, R>
 [[nodiscard]] auto min(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
-    return detail::math_binary<ir::IntrinsicOp::ordered_min>(std::forward<L>(lhs), std::forward<R>(rhs), where);
+    return detail::math_binary<runes::IntrinsicOp::ordered_min>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
 template <typename L, typename R>
     requires detail::FloatMathOperands<L, R>
 [[nodiscard]] auto max(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
-    return detail::math_binary<ir::IntrinsicOp::ordered_max>(std::forward<L>(lhs), std::forward<R>(rhs), where);
+    return detail::math_binary<runes::IntrinsicOp::ordered_max>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
 template <detail::FloatMathValue X>
 [[nodiscard]] auto abs(X &&value, const std::source_location &where = std::source_location::current()) {
-    return detail::math_unary<ir::IntrinsicOp::abs>(std::forward<X>(value), where);
+    return detail::math_unary<runes::IntrinsicOp::abs>(std::forward<X>(value), where);
 }
 
 template <detail::FloatMathValue X, typename L, typename H>

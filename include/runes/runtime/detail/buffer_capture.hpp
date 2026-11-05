@@ -5,17 +5,17 @@
 
 namespace runes::detail {
 
-template <typename T, ir::Access Access>
+template <typename T, runes::ResourceAccess Access>
 [[nodiscard]] dsl::BufferArg<T, Access> capture_buffer(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter =
-        capture_parameter(binding, ir::ParameterKind::buffer, ir::type_of<T>(), Access, std::move(location));
+        capture_parameter(binding, runes::ParameterKind::buffer, runes::type_of<T>(), Access, std::move(location));
     return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
 }
 
 template <DataType T>
 [[nodiscard]] dsl::Uniform<T> capture_uniform(const ResourceBinding &binding, SourceLocation location = {}) {
-    const auto parameter =
-        capture_parameter(binding, ir::ParameterKind::uniform, ir::type_of<T>(), ir::Access::read, std::move(location));
+    const auto parameter = capture_parameter(binding, runes::ParameterKind::uniform, runes::type_of<T>(),
+                                             runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
 }
 
@@ -26,7 +26,7 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
     std::weak_ptr<const ir::Function> _context;
     ir::NodeId _index;
 
-    template <ir::Access Mode> auto access(SourceLocation location) const {
+    template <runes::ResourceAccess Mode> auto access(SourceLocation location) const {
         auto &builder = dsl::detail::FunctionBuilder::current();
         const auto context = _context.lock();
         if (!context || context.get() != &builder.function())
@@ -34,8 +34,8 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
                 Error{.code = ErrorCode::invalid_program,
                       .message = "captured storage reference belongs to a different or expired recording context"}};
         constexpr auto kind =
-            Kind == dsl::detail::StorageKind::uniform ? ir::ParameterKind::uniform : ir::ParameterKind::buffer;
-        const auto parameter = capture_parameter(_binding, kind, ir::type_of<Root>(), Mode, std::move(location));
+            Kind == dsl::detail::StorageKind::uniform ? runes::ParameterKind::uniform : runes::ParameterKind::buffer;
+        const auto parameter = capture_parameter(_binding, kind, runes::type_of<Root>(), Mode, std::move(location));
         return dsl::detail::StorageAccess<Kind, Mode>{builder, parameter, _index};
     }
 
@@ -46,13 +46,13 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
         : _binding{std::move(binding)}, _context{dsl::detail::FunctionBuilder::current().function_ptr()},
           _index{index} {}
     template <DataType T> auto read(std::uint32_t offset, SourceLocation location) const {
-        return access<ir::Access::read>(location).template read<T>(offset, std::move(location));
+        return access<runes::ResourceAccess::read>(location).template read<T>(offset, std::move(location));
     }
     template <DataType T>
     void write(std::uint32_t offset, const dsl::Value<T> &value, SourceLocation location) const
         requires(Writable)
     {
-        access<ir::Access::write>(location).template write<T>(offset, value, std::move(location));
+        access<runes::ResourceAccess::write>(location).template write<T>(offset, value, std::move(location));
     }
 };
 
@@ -75,13 +75,13 @@ template <typename T, bool Writable = true> class CapturedBuffer {
 
     template <dsl::detail::ResourceIndexArgument I>
     [[nodiscard]] auto read(I &&index, const std::source_location &where = std::source_location::current()) const {
-        auto proxy = capture_buffer<T, ir::Access::read>(_binding, SourceLocation::current(where));
+        auto proxy = capture_buffer<T, runes::ResourceAccess::read>(_binding, SourceLocation::current(where));
         return proxy.read(std::forward<I>(index), where);
     }
     template <dsl::detail::ResourceIndexArgument I, typename V>
         requires(Writable && dsl::detail::field_initializable<T, V>())
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
-        auto proxy = capture_buffer<T, ir::Access::write>(_binding, SourceLocation::current(where));
+        auto proxy = capture_buffer<T, runes::ResourceAccess::write>(_binding, SourceLocation::current(where));
         proxy.write(std::forward<I>(index), std::forward<V>(value), where);
     }
     template <dsl::detail::ResourceIndexArgument I, typename V>
@@ -90,11 +90,11 @@ template <typename T, bool Writable = true> class CapturedBuffer {
                  dsl::detail::field_initializable<T, V>())
     [[nodiscard]] auto atomic_fetch_add(I &&index, V &&value,
                                         const std::source_location &where = std::source_location::current()) const {
-        auto proxy = capture_buffer<T, ir::Access::read_write>(_binding, SourceLocation::current(where));
+        auto proxy = capture_buffer<T, runes::ResourceAccess::read_write>(_binding, SourceLocation::current(where));
         return proxy.atomic_fetch_add(std::forward<I>(index), std::forward<V>(value), where);
     }
     [[nodiscard]] auto size(const std::source_location &where = std::source_location::current()) const {
-        return capture_buffer<T, ir::Access::read>(_binding, SourceLocation::current(where)).size(where);
+        return capture_buffer<T, runes::ResourceAccess::read>(_binding, SourceLocation::current(where)).size(where);
     }
 };
 

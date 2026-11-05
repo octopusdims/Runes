@@ -46,11 +46,11 @@ class Generator {
             const auto &p = _function.parameters[index];
             std::string value = "arg" + std::to_string(index);
             if (declarations) {
-                if (p.kind == ir::ParameterKind::uniform)
+                if (p.kind == runes::ParameterKind::uniform)
                     value = "constant " + msl_storage_type(p.element_type) +
                             (p.element_type.is_aggregate() ? " *" : " &") + value;
                 else
-                    value = std::string{"device "} + (p.access == ir::Access::read ? "const " : "") +
+                    value = std::string{"device "} + (p.access == runes::ResourceAccess::read ? "const " : "") +
                             msl_storage_type(p.element_type) + " *" + value;
             }
             add(std::move(value));
@@ -110,11 +110,11 @@ class Generator {
 
     void emit_atomic(const ir::Node &node, std::size_t depth) {
         _locals.add(node.id);
-        const bool float_atomic = node.type.scalar == ir::ScalarKind::f32;
+        const bool float_atomic = node.type.scalar == runes::ScalarKind::f32;
         _uses_float_atomic_add |= float_atomic;
-        const auto atomic_type = float_atomic                              ? "atomic_float"
-                                 : node.type.scalar == ir::ScalarKind::i32 ? "atomic_int"
-                                                                           : "atomic_uint";
+        const auto atomic_type = float_atomic                                 ? "atomic_float"
+                                 : node.type.scalar == runes::ScalarKind::i32 ? "atomic_int"
+                                                                              : "atomic_uint";
         indent(depth);
         _out << "v" << node.id << " = atomic_fetch_add_explicit((device " << atomic_type << " *)(arg" << node.index
              << " + " << expression(node.operands[0]) << "), " << expression(node.operands[1])
@@ -231,7 +231,7 @@ class Generator {
                 indent(depth);
                 const auto type = _function.node(statement.operands[1]).type;
                 auto value = expression(statement.operands[1]);
-                if (type.is_bool()) value = msl_type({ir::ScalarKind::u32, type.lanes}) + '(' + value + ')';
+                if (type.is_bool()) value = msl_type({runes::ScalarKind::u32, type.lanes}) + '(' + value + ')';
                 _out << detail::msl_storage_reference(_function, statement.index, expression(statement.operands[0]),
                                                       type, statement.byte_offset)
                      << " = " << value << ";\n";
@@ -243,7 +243,7 @@ class Generator {
                      << expression(statement.operands[0]) << ");\n";
                 // Make this thread's writes visible to its later reads,
                 // including reads through another binding of this texture.
-                if (_function.parameters[statement.index].access == ir::Access::read_write) {
+                if (_function.parameters[statement.index].access == runes::ResourceAccess::read_write) {
                     indent(depth);
                     _out << "arg" << statement.index << ".fence();\n";
                 }
@@ -256,7 +256,7 @@ class Generator {
             case ir::StatementKind::shared_write: {
                 auto type = _function.shared_allocations[statement.index].element_type;
                 const bool boolean = type.is_bool();
-                if (boolean) type.scalar = ir::ScalarKind::u32;
+                if (boolean) type.scalar = runes::ScalarKind::u32;
                 indent(depth);
                 _out << "shared" << statement.index << '[' << expression(statement.operands[0]) << "] = ";
                 if (boolean) _out << msl_type(type) << '(';
@@ -388,30 +388,30 @@ class Generator {
         for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
             const auto &parameter = _function.parameters[i];
             switch (parameter.kind) {
-            case ir::ParameterKind::buffer:
+            case runes::ParameterKind::buffer:
                 _out << "    device ";
-                if (parameter.access == ir::Access::read) {
+                if (parameter.access == runes::ResourceAccess::read) {
                     _out << "const ";
                 }
                 _out << msl_storage_type(parameter.element_type) << " *arg" << i;
                 attribute(i, "buffer");
                 break;
-            case ir::ParameterKind::uniform:
+            case runes::ParameterKind::uniform:
                 _out << "    constant " << msl_storage_type(parameter.element_type)
                      << (indirect || parameter.element_type.is_aggregate() ? " *arg" : " &arg") << i;
                 attribute(i, "buffer");
                 break;
-            case ir::ParameterKind::texture: {
+            case runes::ParameterKind::texture: {
                 _out << "    texture2d<float, access::"
                      << msl_texture_access_name(parameter.access, _textures[i].sampled) << "> arg" << i;
                 attribute(i, "texture");
                 break;
             }
-            case ir::ParameterKind::sampler:
+            case runes::ParameterKind::sampler:
                 _out << "    sampler arg" << i;
                 attribute(i, "sampler");
                 break;
-            case ir::ParameterKind::acceleration_structure:
+            case runes::ParameterKind::acceleration_structure:
                 _out << "    instance_acceleration_structure arg" << i;
                 attribute(i, "buffer");
                 break;
@@ -440,7 +440,7 @@ class Generator {
         if (indirect) {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];
-                if (parameter.kind == ir::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
+                if (parameter.kind == runes::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
                     _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " = *runes_args.arg"
                          << i << ";\n";
                 } else {
@@ -455,7 +455,7 @@ class Generator {
             // Use word storage for booleans; native threadgroup bool storage
             // loses mask writes on the tested Apple Metal compiler.
             auto storage = allocation.element_type;
-            if (storage.is_bool()) storage.scalar = ir::ScalarKind::u32;
+            if (storage.is_bool()) storage.scalar = runes::ScalarKind::u32;
             _out << "threadgroup " << msl_type(storage) << " shared" << i << '[' << allocation.count << "];\n";
         }
         if (_matrices.used()) {
@@ -479,7 +479,7 @@ class Generator {
         if (_matrices.used()) prelude += "#include <metal_simdgroup_matrix>\n";
         const auto uses_acceleration_structure =
             std::any_of(_function.parameters.begin(), _function.parameters.end(), [](const auto &parameter) {
-                return parameter.kind == ir::ParameterKind::acceleration_structure;
+                return parameter.kind == runes::ParameterKind::acceleration_structure;
             });
         if (uses_acceleration_structure) {
             prelude += "#include <metal_raytracing>\nusing namespace metal::raytracing;\n";
@@ -515,29 +515,30 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
 }
 
 std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &function, bool force_argument_buffer) {
-    if (force_argument_buffer && function.entry != ir::EntryKind::compute) {
+    if (force_argument_buffer && function.entry != runes::EntryKind::compute) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "MSL argument-buffer specialization requires a compute entry"});
     }
     BindingLayout layout;
-    std::uint32_t buffer = function.entry == ir::EntryKind::vertex ? 1u : 0u;
+    std::uint32_t buffer = function.entry == runes::EntryKind::vertex ? 1u : 0u;
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
     for (const auto &parameter : function.parameters) {
-        if (parameter.kind == ir::ParameterKind::acceleration_structure && function.entry != ir::EntryKind::compute) {
+        if (parameter.kind == runes::ParameterKind::acceleration_structure &&
+            function.entry != runes::EntryKind::compute) {
             return std::unexpected(
                 Error{.code = ErrorCode::unsupported,
                       .message = "acceleration structures require a compute entry in the MSL backend"});
         }
-        auto &slot = parameter.kind == ir::ParameterKind::texture   ? texture
-                     : parameter.kind == ir::ParameterKind::sampler ? sampler
-                                                                    : buffer;
+        auto &slot = parameter.kind == runes::ParameterKind::texture   ? texture
+                     : parameter.kind == runes::ParameterKind::sampler ? sampler
+                                                                       : buffer;
         layout.parameters.push_back({parameter.kind, slot++});
     }
-    layout.metadata_buffer_slot = function.entry == ir::EntryKind::compute ? buffer : 30;
-    if (force_argument_buffer || buffer > (function.entry == ir::EntryKind::compute ? 29u : 30u) || texture > 31u ||
-        sampler > 16u || (function.entry != ir::EntryKind::compute && function.parameters.size() > 32u)) {
-        if (function.entry == ir::EntryKind::compute) {
+    layout.metadata_buffer_slot = function.entry == runes::EntryKind::compute ? buffer : 30;
+    if (force_argument_buffer || buffer > (function.entry == runes::EntryKind::compute ? 29u : 30u) || texture > 31u ||
+        sampler > 16u || (function.entry != runes::EntryKind::compute && function.parameters.size() > 32u)) {
+        if (function.entry == runes::EntryKind::compute) {
             layout.uses_argument_buffer = true;
             layout.metadata_buffer_slot = 1;
             for (std::size_t i = 0; i < layout.parameters.size(); ++i) {
@@ -554,7 +555,7 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
 std::expected<MslArtifact, Error> compile_msl(const ir::Function &function) { return compile_msl(function, {}); }
 
 std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslOptions options) {
-    if (function.entry != ir::EntryKind::compute) {
+    if (function.entry != runes::EntryKind::compute) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "this MSL entry generator currently accepts compute kernels"});
     }
@@ -565,7 +566,7 @@ std::expected<MslArtifact, Error> compile_msl(const ir::Function &function, MslO
         return compile_msl(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
     const auto textures = detail::texture_usage(function);
     for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
-        if (function.parameters[parameter].kind != ir::ParameterKind::texture) {
+        if (function.parameters[parameter].kind != runes::ParameterKind::texture) {
             continue;
         }
         if (textures[parameter].conflicts(function.parameters[parameter].access)) {

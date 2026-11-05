@@ -14,20 +14,21 @@ struct InteropProducerState {
 
 namespace {
 Error invalid(std::string message) { return {.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
-bool valid_access(ir::Access access) noexcept {
-    return access == ir::Access::read || access == ir::Access::write || access == ir::Access::read_write;
+bool valid_access(runes::ResourceAccess access) noexcept {
+    return access == runes::ResourceAccess::read || access == runes::ResourceAccess::write ||
+           access == runes::ResourceAccess::read_write;
 }
 } // namespace
 
-std::expected<interop::BufferUse, Error> InteropAccess::make_use(std::shared_ptr<BufferState> state, ir::Type type,
-                                                                 ir::Access access) {
+std::expected<interop::BufferUse, Error> InteropAccess::make_use(std::shared_ptr<BufferState> state, runes::Type type,
+                                                                 runes::ResourceAccess access) {
     // A native lease exposes a mutable address even when declared as a read.
     if (state && state->is_immutable())
         return std::unexpected(invalid("immutable buffers cannot be exposed through native interop"));
     if (!valid_access(access)) return std::unexpected(invalid("native interop requires a valid buffer access"));
     if (!state || !state->owner || state->device_id == 0 || state->device_id != state->owner->device_id())
         return std::unexpected(invalid("native interop requires a valid retained buffer device"));
-    if ((type != ir::type_of<float>() && type != ir::type_of<std::uint32_t>()) || state->type != type ||
+    if ((type != runes::type_of<float>() && type != runes::type_of<std::uint32_t>()) || state->type != type ||
         state->element_size != 4 || state->count > std::numeric_limits<std::uint32_t>::max() ||
         state->count > std::numeric_limits<std::size_t>::max() / 4)
         return std::unexpected(invalid("native interop buffer descriptor must be whole scalar float/u32 storage"));
@@ -49,7 +50,7 @@ InteropAccess::normalize_uses(DeviceId device, std::span<const interop::BufferUs
         if (found == result.end())
             result.push_back(std::move(*checked));
         else if (found->_access != use._access)
-            found->_access = ir::Access::read_write;
+            found->_access = runes::ResourceAccess::read_write;
     }
     return result;
 }
@@ -58,7 +59,8 @@ std::vector<ResourceUsage> InteropAccess::resource_usages(std::span<const intero
     std::vector<ResourceUsage> result;
     result.reserve(uses.size());
     for (const auto &use : uses)
-        result.push_back({use._buffer, acquire ? ir::Access::read_write : use._access, PipelineStage::compute});
+        result.push_back(
+            {use._buffer, acquire ? runes::ResourceAccess::read_write : use._access, PipelineStage::compute});
     return result;
 }
 
@@ -120,8 +122,8 @@ std::expected<void, Error> ProducerStatus::complete(std::expected<void, Error> s
 }
 
 namespace detail {
-std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState> state, ir::Type type,
-                                                ir::Access access) {
+std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState> state, runes::Type type,
+                                                runes::ResourceAccess access) {
     return runes::detail::InteropAccess::make_use(std::move(state), type, access);
 }
 } // namespace detail

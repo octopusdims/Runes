@@ -18,7 +18,7 @@
 namespace runes::cpu::internal {
 namespace {
 using Values = std::vector<llvm::Value *>;
-using Kind = ir::ScalarKind;
+using Kind = runes::ScalarKind;
 bool stored_effect(ir::NodeKind kind) {
     return kind == ir::NodeKind::atomic_fetch_add || kind == ir::NodeKind::trace_closest ||
            kind == ir::NodeKind::trace_occluded;
@@ -78,7 +78,7 @@ struct Lowering {
             // padding is deterministic even when host padding was unspecified.
             for (std::size_t i = 0; i < buffer.count; ++i)
                 for (std::size_t component = 0; component < type.scalar_count(); ++component) {
-                    const auto offset = i * buffer.stride + ir::component_layout(type, component).offset;
+                    const auto offset = i * buffer.stride + runes::component_layout(type, component).offset;
                     std::memcpy(normalized.data() + offset, buffer.bytes.data() + offset, sizeof(std::uint32_t));
                 }
             const llvm::ArrayRef<std::uint8_t> bytes{reinterpret_cast<const std::uint8_t *>(normalized.data()),
@@ -92,7 +92,7 @@ struct Lowering {
             frozen_globals.at(buffer.binding) = global;
             auto &words = frozen_words.at(buffer.binding);
             for (std::size_t component = 0; component < type.scalar_count(); ++component) {
-                const auto offset = ir::component_layout(type, component).offset;
+                const auto offset = runes::component_layout(type, component).offset;
                 std::uint32_t value;
                 std::memcpy(&value, buffer.bytes.data() + offset, sizeof(value));
                 bool constant = true;
@@ -109,7 +109,7 @@ struct Lowering {
         std::vector<llvm::MDNode *> scopes{
             metadata.createAnonymousAliasScope(domain, "invocation metadata"),
             metadata.createAnonymousAliasScope(domain, "runtime scratch and math state")};
-        std::vector<ir::Type> types;
+        std::vector<runes::Type> types;
         for (const auto &parameter : source.parameters) {
             auto found = std::find(types.begin(), types.end(), parameter.element_type);
             if (found == types.end()) {
@@ -243,7 +243,7 @@ struct Lowering {
         auto *base = memory(b.CreateLoad(b.getPtrTy(), b.CreateGEP(b.getPtrTy(), table, b.getInt64(binding))), 0);
         return b.CreateGEP(b.getFloatTy(), base, b.CreateMul(b.CreateAdd(b.CreateMul(y, width), x), b.getInt64(4)));
     }
-    Values load_words(llvm::Value *address, ir::Type type, bool padded = false, bool host_bool = false,
+    Values load_words(llvm::Value *address, runes::Type type, bool padded = false, bool host_bool = false,
                       unsigned scope = 1) {
         Values result;
         if (simd) {
@@ -274,7 +274,7 @@ struct Lowering {
             }
         return result;
     }
-    void store_words(llvm::Value *address, ir::Type type, const Values &values, bool padded = false,
+    void store_words(llvm::Value *address, runes::Type type, const Values &values, bool padded = false,
                      unsigned scope = 1) {
         if (simd) {
             for (unsigned col = 0; col < type.columns; ++col)
@@ -306,9 +306,9 @@ struct Lowering {
             b.CreateStore(value, slot);
         }
     }
-    llvm::Value *binary(ir::BinaryOp op, Kind kind, llvm::Value *a, llvm::Value *v) {
+    llvm::Value *binary(runes::BinaryOp op, Kind kind, llvm::Value *a, llvm::Value *v) {
         const bool fp = kind == Kind::f32, sign = kind == Kind::i32;
-        using Op = ir::BinaryOp;
+        using Op = runes::BinaryOp;
 #ifndef NDEBUG
         if (!fp && (op == Op::divide || op == Op::modulo)) {
             auto *valid = b.CreateICmpNE(v, integer(0));
@@ -376,10 +376,10 @@ struct Lowering {
         switch (n.kind) {
         case N::trace_result: {
             const auto trace = n.operands[0];
-            const unsigned offset = n.index == static_cast<unsigned>(ir::TraceResultKind::distance)       ? 1u
-                                    : n.index == static_cast<unsigned>(ir::TraceResultKind::instance_id)  ? 2u
-                                    : n.index == static_cast<unsigned>(ir::TraceResultKind::primitive_id) ? 3u
-                                                                                                          : 4u;
+            const unsigned offset = n.index == static_cast<unsigned>(runes::TraceResultKind::distance)       ? 1u
+                                    : n.index == static_cast<unsigned>(runes::TraceResultKind::instance_id)  ? 2u
+                                    : n.index == static_cast<unsigned>(runes::TraceResultKind::primitive_id) ? 3u
+                                                                                                             : 4u;
             for (unsigned lane = 0; lane < n.type.scalar_count(); ++lane) {
                 auto *value = b.CreateLoad(scalar(Kind::u32), locals.at(trace).at(offset + lane));
                 result.push_back(from_word(value, n.type.scalar));
@@ -393,7 +393,7 @@ struct Lowering {
         case N::unary: {
             auto values = expression(n.operands[0]);
             for (auto *value : values) {
-                if (n.unary == ir::UnaryOp::negate)
+                if (n.unary == runes::UnaryOp::negate)
                     result.push_back(n.type.scalar == Kind::f32 ? b.CreateFNeg(value) : b.CreateNeg(value));
                 else
                     result.push_back(b.CreateNot(value));
@@ -403,7 +403,7 @@ struct Lowering {
         case N::binary: {
             const auto type = source.node(n.operands[0]).type;
             auto a = expression(n.operands[0]), v = expression(n.operands[1]);
-            if (type.is_matrix() && n.binary == ir::BinaryOp::multiply) {
+            if (type.is_matrix() && n.binary == runes::BinaryOp::multiply) {
                 for (unsigned col = 0; col < type.columns; ++col)
                     for (unsigned row = 0; row < type.lanes; ++row) {
                         llvm::Value *sum = llvm::ConstantFP::get(scalar(Kind::f32), 0.0);
@@ -538,26 +538,27 @@ struct Lowering {
             break;
         case N::intrinsic: {
             std::vector<Values> args;
-            for (unsigned i = 0; i < ir::intrinsic_arity(n.intrinsic); ++i) args.push_back(expression(n.operands[i]));
+            for (unsigned i = 0; i < runes::intrinsic_arity(n.intrinsic); ++i)
+                args.push_back(expression(n.operands[i]));
             constexpr const char *names[] = {"sqrtf", "sinf", "cosf", "floorf", "atan2f", "acosf",
                                              "expf",  "",     "powf", "exp2f",  "log2f",  "fmaf"};
             for (unsigned lane = 0; lane < n.type.lanes; ++lane) {
-                if (n.intrinsic == ir::IntrinsicOp::isfinite) {
+                if (n.intrinsic == runes::IntrinsicOp::isfinite) {
                     auto *bits = b.CreateAnd(b.CreateBitCast(args[0][lane], scalar(Kind::u32)), integer(0x7f800000));
                     result.push_back(b.CreateICmpNE(bits, integer(0x7f800000)));
-                } else if (n.intrinsic == ir::IntrinsicOp::abs || n.intrinsic == ir::IntrinsicOp::ordered_min ||
-                           n.intrinsic == ir::IntrinsicOp::ordered_max) {
+                } else if (n.intrinsic == runes::IntrinsicOp::abs || n.intrinsic == runes::IntrinsicOp::ordered_min ||
+                           n.intrinsic == runes::IntrinsicOp::ordered_max) {
                     auto *a = b.CreateBitCast(args[0][lane], scalar(Kind::u32));
                     auto *am = b.CreateAnd(a, integer(0x7fffffff));
                     llvm::Value *bits = am;
-                    if (n.intrinsic != ir::IntrinsicOp::abs) {
+                    if (n.intrinsic != runes::IntrinsicOp::abs) {
                         auto *other = b.CreateBitCast(args[1][lane], scalar(Kind::u32));
                         // A strict ordered comparison already preserves NaNs and
                         // signed-zero ties. Suppress inherited fast-math flags;
                         // integer selection preserves the chosen operand's bits.
                         llvm::IRBuilderBase::FastMathFlagGuard guard(b);
                         b.clearFastMathFlags();
-                        auto *choose_b = n.intrinsic == ir::IntrinsicOp::ordered_min
+                        auto *choose_b = n.intrinsic == runes::IntrinsicOp::ordered_min
                                              ? b.CreateFCmpOLT(args[1][lane], args[0][lane])
                                              : b.CreateFCmpOGT(args[1][lane], args[0][lane]);
                         bits = b.CreateSelect(choose_b, other, a);
@@ -568,10 +569,10 @@ struct Lowering {
                     for (const auto &a : args) arguments.push_back(a[lane]);
                     // These LLVM operations retain IEEE rounding without an
                     // external libm call or permission to reassociate arithmetic.
-                    const auto native = n.intrinsic == ir::IntrinsicOp::sqrt    ? llvm::Intrinsic::sqrt
-                                        : n.intrinsic == ir::IntrinsicOp::floor ? llvm::Intrinsic::floor
-                                        : n.intrinsic == ir::IntrinsicOp::fma   ? llvm::Intrinsic::fma
-                                                                                : llvm::Intrinsic::not_intrinsic;
+                    const auto native = n.intrinsic == runes::IntrinsicOp::sqrt    ? llvm::Intrinsic::sqrt
+                                        : n.intrinsic == runes::IntrinsicOp::floor ? llvm::Intrinsic::floor
+                                        : n.intrinsic == runes::IntrinsicOp::fma   ? llvm::Intrinsic::fma
+                                                                                   : llvm::Intrinsic::not_intrinsic;
                     if (native != llvm::Intrinsic::not_intrinsic) {
                         auto *math = llvm::Intrinsic::getOrInsertDeclaration(&module, native, {scalar(Kind::f32)});
                         result.push_back(b.CreateCall(math, arguments));

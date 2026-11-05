@@ -40,10 +40,11 @@ struct Fixture {
         f.nodes.push_back(std::move(n));
         return f.nodes.back().id;
     }
-    ir::NodeId constant(std::uint32_t value, ir::Type t = ir::type_of<std::uint32_t>()) {
+    ir::NodeId constant(std::uint32_t value, runes::Type t = runes::type_of<std::uint32_t>()) {
         return node({.kind = ir::NodeKind::constant, .type = t, .immediate = {value}});
     }
-    ir::NodeId binary(ir::BinaryOp op, ir::NodeId a, ir::NodeId b, ir::Type type = ir::type_of<std::uint32_t>()) {
+    ir::NodeId binary(runes::BinaryOp op, ir::NodeId a, ir::NodeId b,
+                      runes::Type type = runes::type_of<std::uint32_t>()) {
         return node({.kind = ir::NodeKind::binary,
                      .type = type,
                      .operands = {a, b, ir::invalid_node, ir::invalid_node},
@@ -77,13 +78,14 @@ std::size_t count_statement(const ir::Function &f, ir::StatementKind kind) {
 
 void folding_and_modes() {
     Fixture x;
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
+    x.f.parameters.push_back(
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write});
     const auto zero = x.constant(0), one = x.constant(1), two = x.constant(2), max = x.constant(0xffffffffu),
                shift = x.constant(33);
-    const auto wrapped = x.local(x.binary(ir::BinaryOp::add, max, two));
+    const auto wrapped = x.local(x.binary(runes::BinaryOp::add, max, two));
     const auto copy = x.local(wrapped);
-    const auto shifted = x.binary(ir::BinaryOp::shift_left, copy, shift);
-    const auto condition = x.binary(ir::BinaryOp::equal, wrapped, one, ir::type_of<bool>());
+    const auto shifted = x.binary(runes::BinaryOp::shift_left, copy, shift);
+    const auto condition = x.binary(runes::BinaryOp::equal, wrapped, one, runes::type_of<bool>());
     x.f.blocks.push_back({.id = 1});
     x.f.blocks.push_back({.id = 2});
     x.write(zero, shifted, 0, 1);
@@ -92,7 +94,7 @@ void folding_and_modes() {
                  .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                  .body = 1,
                  .else_body = 2});
-    (void)x.local(x.binary(ir::BinaryOp::multiply, two, two));
+    (void)x.local(x.binary(runes::BinaryOp::multiply, two, two));
     const auto source = std::make_shared<ir::Function>(x.f);
     auto off = require(ir::prepare_function(source, {.enabled = false}));
     auto on = require(ir::prepare_function(source));
@@ -124,11 +126,11 @@ void folding_and_modes() {
 
 void prune_before_flow_analysis() {
     Fixture x;
-    const auto type = ir::type_of<std::uint32_t>();
-    x.f.parameters.push_back({"in", ir::ParameterKind::buffer, type, ir::Access::read});
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, type, ir::Access::write});
+    const auto type = runes::type_of<std::uint32_t>();
+    x.f.parameters.push_back({"in", runes::ParameterKind::buffer, type, runes::ResourceAccess::read});
+    x.f.parameters.push_back({"out", runes::ParameterKind::buffer, type, runes::ResourceAccess::write});
     const auto zero = x.constant(0), one = x.constant(1);
-    const auto no = x.binary(ir::BinaryOp::equal, zero, one, ir::type_of<bool>());
+    const auto no = x.binary(runes::BinaryOp::equal, zero, one, runes::type_of<bool>());
     x.f.blocks.push_back({.id = 1});
     // These reads have observable bounds effects when reachable. A false
     // branch can remove them before the table and loop analyses inspect them.
@@ -159,12 +161,12 @@ void prune_before_flow_analysis() {
 
 void long_snapshot_chain() {
     Fixture x;
-    const auto type = ir::type_of<std::uint32_t>();
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, type, ir::Access::write});
+    const auto type = runes::type_of<std::uint32_t>();
+    x.f.parameters.push_back({"out", runes::ParameterKind::buffer, type, runes::ResourceAccess::write});
     auto value = x.node({.kind = ir::NodeKind::dispatch_id, .type = type});
     const auto one = x.constant(1);
     constexpr unsigned depth = 32'768;
-    for (unsigned i = 0; i < depth; ++i) value = x.local(x.binary(ir::BinaryOp::add, value, one));
+    for (unsigned i = 0; i < depth; ++i) value = x.local(x.binary(runes::BinaryOp::add, value, one));
     x.write(x.constant(0), value);
 
     for (bool reverse_ids : {false, true}) {
@@ -190,14 +192,14 @@ void long_snapshot_chain() {
 
 void invalid_and_error_preservation() {
     Fixture x;
-    const auto min = x.constant(0x80000000u, ir::type_of<std::int32_t>()),
-               minus_one = x.constant(0xffffffffu, ir::type_of<std::int32_t>());
-    (void)x.local(x.binary(ir::BinaryOp::divide, min, minus_one, ir::type_of<std::int32_t>()));
+    const auto min = x.constant(0x80000000u, runes::type_of<std::int32_t>()),
+               minus_one = x.constant(0xffffffffu, runes::type_of<std::int32_t>());
+    (void)x.local(x.binary(runes::BinaryOp::divide, min, minus_one, runes::type_of<std::int32_t>()));
     const auto zero = x.constant(0), one = x.constant(1);
-    (void)x.local(x.binary(ir::BinaryOp::modulo, one, zero));
-    const auto nan = x.constant(0x7fc12345u, ir::type_of<float>());
+    (void)x.local(x.binary(runes::BinaryOp::modulo, one, zero));
+    const auto nan = x.constant(0x7fc12345u, runes::type_of<float>());
     const auto cast = x.node({.kind = ir::NodeKind::cast,
-                              .type = ir::type_of<std::uint32_t>(),
+                              .type = runes::type_of<std::uint32_t>(),
                               .operands = {nan, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     (void)x.local(cast);
     const auto on = require(ir::prepare_function(std::make_shared<ir::Function>(x.f)));
@@ -207,8 +209,9 @@ void invalid_and_error_preservation() {
     invalid.nodes[0].id = 7;
     check(!ir::prepare_function(std::make_shared<ir::Function>(invalid)), "optimization hid invalid recorded node IDs");
     Fixture scope;
-    scope.f.parameters.push_back({"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
-    const auto no = scope.constant(0, ir::type_of<bool>()), index = scope.constant(0), value = scope.constant(3);
+    scope.f.parameters.push_back(
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write});
+    const auto no = scope.constant(0, runes::type_of<bool>()), index = scope.constant(0), value = scope.constant(3);
     scope.f.blocks.push_back({.id = 1});
     const auto escaped = scope.local(value, 1);
     scope.statement({.kind = ir::StatementKind::if_,
@@ -221,16 +224,16 @@ void invalid_and_error_preservation() {
 
 void exact_integer_conversions() {
     Fixture x;
-    const auto u = ir::type_of<std::uint32_t>(), i = ir::type_of<std::int32_t>();
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, u, ir::Access::write});
-    const auto truth = x.constant(2, ir::type_of<bool>());
+    const auto u = runes::type_of<std::uint32_t>(), i = runes::type_of<std::int32_t>();
+    x.f.parameters.push_back({"out", runes::ParameterKind::buffer, u, runes::ResourceAccess::write});
+    const auto truth = x.constant(2, runes::type_of<bool>());
     const auto truth_word = x.node({.kind = ir::NodeKind::cast,
                                     .type = u,
                                     .operands = {truth, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     x.write(x.constant(0), truth_word);
     const auto negative = x.constant(std::bit_cast<std::uint32_t>(-7), i), three = x.constant(3, i);
     for (unsigned field = 1; field <= 2; ++field) {
-        const auto value = x.binary(field == 1 ? ir::BinaryOp::divide : ir::BinaryOp::modulo, negative, three, i);
+        const auto value = x.binary(field == 1 ? runes::BinaryOp::divide : runes::BinaryOp::modulo, negative, three, i);
         const auto word = x.node({.kind = ir::NodeKind::bitcast,
                                   .type = u,
                                   .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
@@ -253,24 +256,24 @@ void exact_integer_conversions() {
 
 ir::Function ordered_fixture() {
     Fixture x;
-    const auto u = ir::type_of<std::uint32_t>();
-    x.f.parameters = {{"memory", ir::ParameterKind::buffer, u, ir::Access::read_write},
-                      {"out", ir::ParameterKind::buffer, u, ir::Access::write}};
+    const auto u = runes::type_of<std::uint32_t>();
+    x.f.parameters = {{"memory", runes::ParameterKind::buffer, u, runes::ResourceAccess::read_write},
+                      {"out", runes::ParameterKind::buffer, u, runes::ResourceAccess::write}};
     x.f.private_allocations.push_back({u, 1, "unchanged"});
     const auto id = x.node({.kind = ir::NodeKind::dispatch_id, .type = u});
     const auto zero = x.constant(0), one = x.constant(1), four = x.constant(4), six = x.constant(6);
-    const auto base = x.binary(ir::BinaryOp::multiply, id, six);
+    const auto base = x.binary(runes::BinaryOp::multiply, id, six);
     const auto read = x.node({.kind = ir::NodeKind::buffer_read,
                               .type = u,
                               .operands = {id, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     const auto old = x.local(read), copy = x.local(old);
-    x.write(id, x.binary(ir::BinaryOp::add, old, one), 0);
+    x.write(id, x.binary(runes::BinaryOp::add, old, one), 0);
     auto out = [&](unsigned channel, ir::NodeId value) {
-        x.write(x.binary(ir::BinaryOp::add, base, x.constant(channel)), value, 1);
+        x.write(x.binary(runes::BinaryOp::add, base, x.constant(channel)), value, 1);
     };
     out(0, copy);
-    const auto wrap = x.local(x.binary(ir::BinaryOp::add, x.constant(0xffffffffu), x.constant(2)));
-    out(1, x.binary(ir::BinaryOp::shift_left, wrap, x.constant(33)));
+    const auto wrap = x.local(x.binary(runes::BinaryOp::add, x.constant(0xffffffffu), x.constant(2)));
+    out(1, x.binary(runes::BinaryOp::shift_left, wrap, x.constant(33)));
     x.statement({.kind = ir::StatementKind::private_write,
                  .operands = {zero, x.constant(13), ir::invalid_node, ir::invalid_node}});
     const auto pr = x.node({.kind = ir::NodeKind::private_read,
@@ -286,9 +289,9 @@ ir::Function ordered_fixture() {
     x.statement({.kind = ir::StatementKind::expression,
                  .operands = {atomic, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     out(3, atomic);
-    const auto a = x.constant(std::bit_cast<std::uint32_t>(.7f), ir::type_of<float>()),
-               b = x.constant(std::bit_cast<std::uint32_t>(.2f), ir::type_of<float>());
-    const auto fp = x.local(x.binary(ir::BinaryOp::add, a, b, ir::type_of<float>()));
+    const auto a = x.constant(std::bit_cast<std::uint32_t>(.7f), runes::type_of<float>()),
+               b = x.constant(std::bit_cast<std::uint32_t>(.2f), runes::type_of<float>());
+    const auto fp = x.local(x.binary(runes::BinaryOp::add, a, b, runes::type_of<float>()));
     const auto bits = x.node({.kind = ir::NodeKind::bitcast,
                               .type = u,
                               .operands = {fp, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
@@ -313,7 +316,7 @@ void ordered_operations() {
     check(on.function->private_allocations.empty(), "constant-index private storage was not scalarized");
     check(std::count_if(on.function->nodes.begin(), on.function->nodes.end(),
                         [](const auto &n) {
-                            return n.kind == ir::NodeKind::binary && n.type.scalar == ir::ScalarKind::f32;
+                            return n.kind == ir::NodeKind::binary && n.type.scalar == runes::ScalarKind::f32;
                         }) == 1,
           "FP expression changed");
     require(codegen::compile_msl(*on.function));
@@ -325,20 +328,21 @@ void ordered_operations() {
 void recorded_stages() {
     Fixture body;
     body.f.name = "increment";
-    const auto formal = body.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
-    const auto result = body.binary(ir::BinaryOp::add, formal, body.constant(1));
+    const auto formal = body.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+    const auto result = body.binary(runes::BinaryOp::add, formal, body.constant(1));
     body.statement({.kind = ir::StatementKind::expression});
     auto callee = std::make_shared<ir::RecordedFunction>();
     callee->body = std::make_shared<ir::Function>(body.f);
     callee->callable = true;
-    callee->formals = {{ir::PassingMode::value, ir::type_of<std::uint32_t>(), formal}};
-    callee->return_types = {ir::type_of<std::uint32_t>()};
+    callee->formals = {{ir::PassingMode::value, runes::type_of<std::uint32_t>(), formal}};
+    callee->return_types = {runes::type_of<std::uint32_t>()};
     callee->returns = {{.block = 0, .statement = 0, .values = {result}}};
     Fixture entry;
     entry.f.name = "entry";
-    entry.f.parameters.push_back({"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
+    entry.f.parameters.push_back(
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write});
     const auto input = entry.constant(7),
-               output = entry.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+               output = entry.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     entry.statement({.kind = ir::StatementKind::expression});
     entry.write(entry.constant(0), output);
     auto recorded = std::make_shared<ir::RecordedFunction>();
@@ -466,10 +470,10 @@ void unreferenced_block_operands_stay_unscanned() {
         return ir::Statement{.kind = kind,
                              .operands = {bad_operand, ir::invalid_node, ir::invalid_node, ir::invalid_node}};
     };
-    for (const auto entry : {ir::EntryKind::compute, ir::EntryKind::vertex, ir::EntryKind::fragment}) {
+    for (const auto entry : {runes::EntryKind::compute, runes::EntryKind::vertex, runes::EntryKind::fragment}) {
         ir::Function function;
         function.entry = entry;
-        function.dimensions = entry == ir::EntryKind::compute ? 1u : 0u;
+        function.dimensions = entry == runes::EntryKind::compute ? 1u : 0u;
         function.blocks.push_back({.id = 0});
         function.blocks.push_back({.id = 1,
                                    .statements = {
@@ -489,7 +493,7 @@ void unreferenced_block_operands_stay_unscanned() {
               "optimization kept an unreferenced block");
         // compile_msl is the compute text generator. Vertex and fragment use
         // the same IR preparation path, which is what drops the unreferenced block.
-        if (entry == ir::EntryKind::compute) {
+        if (entry == runes::EntryKind::compute) {
             require(codegen::compile_msl(*source));
             require(codegen::compile_msl(*enabled.function));
         }
@@ -508,7 +512,7 @@ void unreferenced_block_operands_stay_unscanned() {
     ir::Function false_branch;
     false_branch.blocks.push_back({.id = 0});
     false_branch.nodes.push_back(
-        {.id = 0, .kind = ir::NodeKind::constant, .type = ir::type_of<bool>(), .immediate = {0}});
+        {.id = 0, .kind = ir::NodeKind::constant, .type = runes::type_of<bool>(), .immediate = {0}});
     false_branch.blocks.push_back({.id = 1, .statements = {poison(ir::StatementKind::expression)}});
     false_branch.blocks[0].statements.push_back({.kind = ir::StatementKind::if_,
                                                  .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node},
@@ -527,19 +531,19 @@ void unreferenced_block_operands_stay_unscanned() {
     bad_node.blocks.push_back({.id = 0});
     bad_node.nodes.push_back({.id = 0,
                               .kind = ir::NodeKind::constant,
-                              .type = ir::type_of<std::uint32_t>(),
+                              .type = runes::type_of<std::uint32_t>(),
                               .operands = {bad_operand, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     check(!ir::validate(bad_node), "global node validation skipped an invalid operand");
 
     ir::Function propagation;
     propagation.parameters.push_back(
-        {"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write});
     propagation.blocks.push_back({.id = 0});
     propagation.nodes.push_back(
-        {.id = 0, .kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(), .immediate = {0}});
+        {.id = 0, .kind = ir::NodeKind::constant, .type = runes::type_of<std::uint32_t>(), .immediate = {0}});
     propagation.nodes.push_back(
-        {.id = 1, .kind = ir::NodeKind::constant, .type = ir::type_of<std::uint32_t>(), .immediate = {1}});
-    propagation.nodes.push_back({.id = 2, .kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+        {.id = 1, .kind = ir::NodeKind::constant, .type = runes::type_of<std::uint32_t>(), .immediate = {1}});
+    propagation.nodes.push_back({.id = 2, .kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     propagation.blocks[0].statements.push_back(
         {.kind = ir::StatementKind::declare_local, .operands = {2u, 1u, ir::invalid_node, ir::invalid_node}});
     propagation.blocks[0].statements.push_back(
@@ -581,8 +585,8 @@ void immutable_value_classes() {
     check(!kernel.build_error(), "value-class fixture did not record");
     auto facts = [](const std::vector<float4> &values, const std::vector<std::uint32_t> &tags) {
         std::vector<ir::ImmutableBufferFacts> result{
-            {.parameter_index = 0, .type = ir::type_of<float4>(), .count = values.size()},
-            {.parameter_index = 1, .type = ir::type_of<std::uint32_t>(), .count = tags.size(), .words = tags}};
+            {.parameter_index = 0, .type = runes::type_of<float4>(), .count = values.size()},
+            {.parameter_index = 1, .type = runes::type_of<std::uint32_t>(), .count = tags.size(), .words = tags}};
         for (const auto &row : values)
             for (unsigned lane = 0; lane < 4; ++lane)
                 result[0].words.push_back(std::bit_cast<std::uint32_t>(row[lane]));
@@ -590,7 +594,7 @@ void immutable_value_classes() {
     };
     auto exp_count = [](const ir::Function &f) {
         return std::count_if(f.nodes.begin(), f.nodes.end(), [](const auto &n) {
-            return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::exp;
+            return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
         });
     };
     const std::vector<std::uint32_t> tags{3, 3, 9};
@@ -707,7 +711,7 @@ void dataflow_snapshot_and_private_state() {
         output.write(id, a + b);
     };
     const std::array facts{ir::ImmutableBufferFacts{
-        .parameter_index = 0, .type = ir::type_of<std::uint32_t>(), .count = 3, .words = {1, 7, 13}}};
+        .parameter_index = 0, .type = runes::type_of<std::uint32_t>(), .count = 3, .words = {1, 7, 13}}};
     const auto optimized = require(ir::prepare_function(repeated.ir_ptr(), {.immutable_buffers = facts}));
     check(count_kind(*optimized.function, ir::NodeKind::buffer_read) == 1 &&
               optimized.diagnostics.optimizations.immutable_reads_reused >= 1,
@@ -728,13 +732,13 @@ void immutable_integer_domains() {
     };
     const std::array facts{
         ir::ImmutableBufferFacts{
-            .parameter_index = 0, .type = ir::type_of<std::uint32_t>(), .count = 2, .words = {1, 2}},
+            .parameter_index = 0, .type = runes::type_of<std::uint32_t>(), .count = 2, .words = {1, 2}},
         ir::ImmutableBufferFacts{.parameter_index = 1,
-                                 .type = ir::type_of<uint4>(),
+                                 .type = runes::type_of<uint4>(),
                                  .count = 3,
                                  .words = {4, 2, 0, 0, 0, 1, 0, 1, 2, 2, 0, 1}},
         ir::ImmutableBufferFacts{.parameter_index = 2,
-                                 .type = ir::type_of<uint4>(),
+                                 .type = runes::type_of<uint4>(),
                                  .count = 6,
                                  .words = {1, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0}}};
     const auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
@@ -758,14 +762,14 @@ void immutable_integer_domains() {
     };
     const std::array separate{
         ir::ImmutableBufferFacts{
-            .parameter_index = 0, .type = ir::type_of<float>(), .count = 2, .words = {0, 0x3f800000u}},
+            .parameter_index = 0, .type = runes::type_of<float>(), .count = 2, .words = {0, 0x3f800000u}},
         ir::ImmutableBufferFacts{
-            .parameter_index = 1, .type = ir::type_of<std::uint32_t>(), .count = 2, .words = {3, 9}}};
+            .parameter_index = 1, .type = runes::type_of<std::uint32_t>(), .count = 2, .words = {3, 9}}};
     const auto retained = require(ir::prepare_function(
         independent.ir_ptr(), {.immutable_buffers = separate, .max_specializations_per_region = 0}));
     check(std::count_if(retained.function->nodes.begin(), retained.function->nodes.end(),
                         [](const auto &n) {
-                            return n.kind == ir::NodeKind::intrinsic && n.intrinsic == ir::IntrinsicOp::exp;
+                            return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
                         }) == 1,
           "path constraint correlated distinct immutable table indices");
 }
@@ -817,8 +821,8 @@ void bounded_private_partial_evaluation() {
 void zero_trip_complex_bodies() {
     for (unsigned mode = 0; mode < 4; ++mode) {
         Fixture x;
-        const auto type = ir::type_of<std::uint32_t>();
-        x.f.parameters.push_back({"memory", ir::ParameterKind::buffer, type, ir::Access::read_write});
+        const auto type = runes::type_of<std::uint32_t>();
+        x.f.parameters.push_back({"memory", runes::ParameterKind::buffer, type, runes::ResourceAccess::read_write});
         const auto zero = x.constant(0), one = x.constant(1), seven = x.constant(7);
         const auto induction = x.node({.kind = ir::NodeKind::local, .type = type});
         x.f.blocks.push_back({.id = 1});
@@ -848,8 +852,8 @@ void zero_trip_complex_bodies() {
     }
     for (const bool anchored : {false, true}) {
         Fixture x;
-        const auto type = ir::type_of<std::uint32_t>();
-        x.f.parameters.push_back({"input", ir::ParameterKind::buffer, type, ir::Access::read});
+        const auto type = runes::type_of<std::uint32_t>();
+        x.f.parameters.push_back({"input", runes::ParameterKind::buffer, type, runes::ResourceAccess::read});
         const auto zero = x.constant(0), one = x.constant(1);
         const auto read = x.node({.kind = ir::NodeKind::buffer_read,
                                   .type = type,
@@ -871,12 +875,12 @@ void zero_trip_complex_bodies() {
 
 void unrolled_float_protection() {
     Fixture x;
-    const auto f32 = ir::type_of<float>();
-    x.f.parameters = {{"input", ir::ParameterKind::buffer, f32, ir::Access::read},
-                      {"out", ir::ParameterKind::buffer, f32, ir::Access::write}};
+    const auto f32 = runes::type_of<float>();
+    x.f.parameters = {{"input", runes::ParameterKind::buffer, f32, runes::ResourceAccess::read},
+                      {"out", runes::ParameterKind::buffer, f32, runes::ResourceAccess::write}};
     x.f.private_allocations.push_back({f32, 1, "value"});
     const auto zero = x.constant(0), one = x.constant(1);
-    const auto induction = x.node({.kind = ir::NodeKind::local, .type = ir::type_of<std::uint32_t>()});
+    const auto induction = x.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     x.f.blocks.push_back({.id = 1});
     const auto read = x.node({.kind = ir::NodeKind::buffer_read,
                               .type = f32,
@@ -892,7 +896,8 @@ void unrolled_float_protection() {
     const auto old = x.local(stored);
     const auto half = x.constant(std::bit_cast<std::uint32_t>(.5f), f32);
     const auto large = x.constant(std::bit_cast<std::uint32_t>(0x1p100f), f32);
-    x.write(zero, x.binary(ir::BinaryOp::multiply, x.binary(ir::BinaryOp::multiply, old, half, f32), large, f32), 1);
+    x.write(zero, x.binary(runes::BinaryOp::multiply, x.binary(runes::BinaryOp::multiply, old, half, f32), large, f32),
+            1);
     const std::array facts{ir::ImmutableBufferFacts{0u, f32, 1, {0x00800000u}}};
     auto result = require(ir::prepare_function(std::make_shared<ir::Function>(x.f),
                                                {.immutable_buffers = facts, .max_growth_percent = 1000}));
@@ -904,10 +909,10 @@ void unrolled_float_protection() {
 
 void protected_induction_unroll() {
     Fixture x;
-    const auto f32 = ir::type_of<float>();
-    const auto u32 = ir::type_of<std::uint32_t>();
-    x.f.parameters = {{"bound", ir::ParameterKind::buffer, u32, ir::Access::read},
-                      {"out", ir::ParameterKind::buffer, f32, ir::Access::write}};
+    const auto f32 = runes::type_of<float>();
+    const auto u32 = runes::type_of<std::uint32_t>();
+    x.f.parameters = {{"bound", runes::ParameterKind::buffer, u32, runes::ResourceAccess::read},
+                      {"out", runes::ParameterKind::buffer, f32, runes::ResourceAccess::write}};
     x.f.private_allocations.push_back({f32, 1, "value"});
     const auto zero = x.constant(0), one = x.constant(1);
     const auto bound_read = x.node({.kind = ir::NodeKind::buffer_read,
@@ -916,14 +921,14 @@ void protected_induction_unroll() {
     const auto bound = x.local(bound_read);
     const auto induction = x.node({.kind = ir::NodeKind::local, .type = u32});
     x.f.blocks.push_back({.id = 1});
-    const auto next = x.binary(ir::BinaryOp::add, induction, one);
+    const auto next = x.binary(runes::BinaryOp::add, induction, one);
     const auto converted = x.node({.kind = ir::NodeKind::cast,
                                    .type = f32,
                                    .operands = {next, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     const auto minimum = x.constant(0x00800000u, f32);
     const auto half = x.constant(std::bit_cast<std::uint32_t>(.5f), f32);
     const auto small =
-        x.binary(ir::BinaryOp::multiply, x.binary(ir::BinaryOp::multiply, converted, minimum, f32), half, f32);
+        x.binary(runes::BinaryOp::multiply, x.binary(runes::BinaryOp::multiply, converted, minimum, f32), half, f32);
     x.statement(
         {.kind = ir::StatementKind::private_write, .operands = {zero, small, ir::invalid_node, ir::invalid_node}}, 1);
     x.statement({.kind = ir::StatementKind::for_, .operands = {induction, zero, bound, one}, .body = 1});
@@ -935,7 +940,7 @@ void protected_induction_unroll() {
                                 .operands = {index, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     const auto old = x.local(stored);
     const auto large = x.constant(std::bit_cast<std::uint32_t>(0x1p100f), f32);
-    x.write(zero, x.binary(ir::BinaryOp::multiply, old, large, f32), 1);
+    x.write(zero, x.binary(runes::BinaryOp::multiply, old, large, f32), 1);
     const std::array facts{ir::ImmutableBufferFacts{0u, u32, 1, {1u}}};
     auto result = require(ir::prepare_function(std::make_shared<ir::Function>(x.f),
                                                {.immutable_buffers = facts, .max_growth_percent = 1000}));
@@ -947,10 +952,10 @@ void protected_induction_unroll() {
 
 void unmodeled_float_conversion() {
     Fixture x;
-    const auto f32 = ir::type_of<float>();
-    const auto u32 = ir::type_of<std::uint32_t>();
-    x.f.parameters = {{"bound", ir::ParameterKind::buffer, u32, ir::Access::read},
-                      {"out", ir::ParameterKind::buffer, f32, ir::Access::write}};
+    const auto f32 = runes::type_of<float>();
+    const auto u32 = runes::type_of<std::uint32_t>();
+    x.f.parameters = {{"bound", runes::ParameterKind::buffer, u32, runes::ResourceAccess::read},
+                      {"out", runes::ParameterKind::buffer, f32, runes::ResourceAccess::write}};
     const auto zero = x.constant(0), one = x.constant(1);
     const auto bound_read = x.node({.kind = ir::NodeKind::buffer_read,
                                     .type = u32,
@@ -964,16 +969,16 @@ void unmodeled_float_conversion() {
                                    .type = u32,
                                    .operands = {zero, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     const auto offset = x.local(body_read, 1);
-    const auto next = x.binary(ir::BinaryOp::add, induction, offset);
+    const auto next = x.binary(runes::BinaryOp::add, induction, offset);
     const auto converted = x.node({.kind = ir::NodeKind::cast,
                                    .type = f32,
                                    .operands = {next, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     const auto minimum = x.constant(0x00800000u, f32);
     const auto half = x.constant(std::bit_cast<std::uint32_t>(.5f), f32);
     const auto small =
-        x.binary(ir::BinaryOp::multiply, x.binary(ir::BinaryOp::multiply, converted, minimum, f32), half, f32);
+        x.binary(runes::BinaryOp::multiply, x.binary(runes::BinaryOp::multiply, converted, minimum, f32), half, f32);
     const auto large = x.constant(std::bit_cast<std::uint32_t>(0x1p100f), f32);
-    x.write(induction, x.binary(ir::BinaryOp::multiply, small, large, f32), 1, 1);
+    x.write(induction, x.binary(runes::BinaryOp::multiply, small, large, f32), 1, 1);
     x.statement({.kind = ir::StatementKind::for_, .operands = {induction, zero, bound, one}, .body = 1});
     const std::array facts{ir::ImmutableBufferFacts{0u, u32, 1, {1u}}};
     auto result = require(ir::prepare_function(std::make_shared<ir::Function>(x.f),
@@ -1070,7 +1075,7 @@ void demanded_vector_components() {
     const auto prepared = require(ir::prepare_function(kernel.ir_ptr()));
     auto vector_exp = [](const auto &function) {
         return std::count_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) {
-            return node.kind == ir::NodeKind::intrinsic && node.intrinsic == ir::IntrinsicOp::exp &&
+            return node.kind == ir::NodeKind::intrinsic && node.intrinsic == runes::IntrinsicOp::exp &&
                    node.type.is_vector();
         });
     };
@@ -1127,7 +1132,7 @@ void subnormal_fact_contracts() {
         output.write(5u, make_uint4(bitcast<std::uint32_t>(extract<3>(row) * 8.f), 0u, 0u, 0u));
     };
     const std::array rows{float4{tiny, -tiny, normal, 1.f}};
-    ir::ImmutableBufferFacts fact{.parameter_index = 0, .type = ir::type_of<float4>(), .count = rows.size()};
+    ir::ImmutableBufferFacts fact{.parameter_index = 0, .type = runes::type_of<float4>(), .count = rows.size()};
     for (unsigned lane = 0; lane < 4; ++lane) fact.words.push_back(std::bit_cast<std::uint32_t>(rows[0][lane]));
     const std::array facts{fact};
     const auto expanded =
@@ -1143,25 +1148,25 @@ void subnormal_fact_contracts() {
           "subnormal table comparison selected a host-only branch");
     check(std::any_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                       [](const auto &node) {
-                          return node.kind == ir::NodeKind::intrinsic && node.intrinsic == ir::IntrinsicOp::exp;
+                          return node.kind == ir::NodeKind::intrinsic && node.intrinsic == runes::IntrinsicOp::exp;
                       }),
           "subnormal intermediate incorrectly proved a finite reciprocal and zero exponent");
     check(std::any_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                       [](const auto &node) {
-                          return node.kind == ir::NodeKind::binary && node.binary == ir::BinaryOp::multiply &&
+                          return node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::multiply &&
                                  node.type.is_vector();
                       }),
           "cross-lane subnormal arithmetic was replaced with host results");
     check(std::none_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                        [](const auto &node) {
-                           return node.kind == ir::NodeKind::constant && node.type.scalar == ir::ScalarKind::f32 &&
+                           return node.kind == ir::NodeKind::constant && node.type.scalar == runes::ScalarKind::f32 &&
                                   std::find(node.immediate.begin(), node.immediate.begin() + node.type.lanes,
                                             0x00800000u) != node.immediate.begin() + node.type.lanes;
                        }),
           "immutable normal-minimum escaped as a literal upstream of an underflowing operation");
     check(std::any_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                       [](const auto &node) {
-                          return node.kind == ir::NodeKind::constant && node.type.scalar == ir::ScalarKind::u32 &&
+                          return node.kind == ir::NodeKind::constant && node.type.scalar == runes::ScalarKind::u32 &&
                                  node.immediate[0] == std::bit_cast<std::uint32_t>(8.f);
                       }),
           "a safe normal-valued lane lost exact constant folding");
@@ -1177,19 +1182,19 @@ void subnormal_fact_contracts() {
         output.write(2u, value * 2.f);
     };
     const std::array transitive_facts{
-        ir::ImmutableBufferFacts{0u, ir::type_of<float>(), 1, {std::bit_cast<std::uint32_t>(4.f)}}};
+        ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 1, {std::bit_cast<std::uint32_t>(4.f)}}};
     const auto transitive_prepared =
         require(ir::prepare_function(transitive.ir_ptr(), {.immutable_buffers = transitive_facts}));
     check(std::none_of(transitive_prepared.function->nodes.begin(), transitive_prepared.function->nodes.end(),
                        [](const auto &node) {
-                           return node.kind == ir::NodeKind::constant && node.type == ir::type_of<float>() &&
+                           return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
                                   (node.immediate[0] == std::bit_cast<std::uint32_t>(4.f) ||
                                    node.immediate[0] == 0x01800000u || node.immediate[0] == 0x02000000u);
                        }),
           "an earlier normal result became static across a later underflow or branch merge");
     check(std::any_of(transitive_prepared.function->nodes.begin(), transitive_prepared.function->nodes.end(),
                       [](const auto &node) {
-                          return node.kind == ir::NodeKind::constant && node.type == ir::type_of<float>() &&
+                          return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
                                  node.immediate[0] == std::bit_cast<std::uint32_t>(8.f);
                       }),
           "retaining an underflowing use prevented an independent safe normal result from folding");
@@ -1204,12 +1209,12 @@ void subnormal_fact_contracts() {
         for_(2u, [&](UInt i) { scratch.write(i, value); });
         output.write(1u, (scratch.read(1u) * .5f) * large);
     };
-    const std::array private_facts{ir::ImmutableBufferFacts{0u, ir::type_of<float>(), 1, {0x00800000u}}};
+    const std::array private_facts{ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 1, {0x00800000u}}};
     const auto private_prepared =
         require(ir::prepare_function(private_storage.ir_ptr(), {.immutable_buffers = private_facts}));
     check(std::none_of(private_prepared.function->nodes.begin(), private_prepared.function->nodes.end(),
                        [](const auto &node) {
-                           return node.kind == ir::NodeKind::constant && node.type == ir::type_of<float>() &&
+                           return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
                                   (node.immediate[0] == 0x00800000u || node.immediate[0] == 0x01000000u);
                        }),
           "private forwarding, branch merge, or bounded unroll exposed a constant upstream of underflow");
@@ -1234,7 +1239,7 @@ void subnormal_fact_contracts() {
         require(ir::prepare_function(calls_expanded.function, {.immutable_buffers = transitive_facts}));
     check(std::none_of(calls_prepared.function->nodes.begin(), calls_prepared.function->nodes.end(),
                        [](const auto &node) {
-                           return node.kind == ir::NodeKind::constant && node.type == ir::type_of<float>() &&
+                           return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
                                   (node.immediate[0] == std::bit_cast<std::uint32_t>(4.f) ||
                                    node.immediate[0] == 0x01800000u);
                        }),
@@ -1247,12 +1252,12 @@ void subnormal_fact_contracts() {
     const auto explicit_prepared = require(ir::prepare_function(explicit_constant.ir_ptr()));
     check(std::count_if(explicit_prepared.function->nodes.begin(), explicit_prepared.function->nodes.end(),
                         [](const auto &node) {
-                            return node.kind == ir::NodeKind::binary && node.binary == ir::BinaryOp::multiply;
+                            return node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::multiply;
                         }) == 2,
           "shared pass folded a subnormal arithmetic input or output");
     check(std::any_of(explicit_prepared.function->nodes.begin(), explicit_prepared.function->nodes.end(),
                       [](const auto &node) {
-                          return node.kind == ir::NodeKind::constant && node.type == ir::type_of<float>() &&
+                          return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
                                  node.immediate[0] == 1u;
                       }),
           "explicit recorded subnormal constant was changed");
@@ -1264,8 +1269,8 @@ void subnormal_fact_contracts() {
         const auto tag = tags.read(id);
         if_(value == 0.f, [&] { if_else(tag == 42u, [&] { output.write(id, 42u); }, [&] { output.write(id, 7u); }); });
     };
-    const std::array correlated_facts{ir::ImmutableBufferFacts{0u, ir::type_of<float>(), 2, {0u, 1u}},
-                                      ir::ImmutableBufferFacts{1u, ir::type_of<std::uint32_t>(), 2, {7u, 42u}}};
+    const std::array correlated_facts{ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 2, {0u, 1u}},
+                                      ir::ImmutableBufferFacts{1u, runes::type_of<std::uint32_t>(), 2, {7u, 42u}}};
     const auto correlated_prepared =
         require(ir::prepare_function(correlated.ir_ptr(), {.immutable_buffers = correlated_facts}));
     check(count_if(*correlated_prepared.function) == 2,
@@ -1286,9 +1291,9 @@ void subnormal_fact_contracts() {
 
 void protected_budget_runtime_reuse() {
     Fixture x;
-    const auto fp = ir::type_of<float>();
-    x.f.parameters.push_back({"in", ir::ParameterKind::buffer, fp, ir::Access::read});
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, fp, ir::Access::write});
+    const auto fp = runes::type_of<float>();
+    x.f.parameters.push_back({"in", runes::ParameterKind::buffer, fp, runes::ResourceAccess::read});
+    x.f.parameters.push_back({"out", runes::ParameterKind::buffer, fp, runes::ResourceAccess::write});
     const auto zero = x.constant(0);
     const auto half = x.constant(std::bit_cast<unsigned>(.5f), fp);
     const auto scale = x.constant(std::bit_cast<unsigned>(0x1p100f), fp);
@@ -1299,8 +1304,8 @@ void protected_budget_runtime_reuse() {
                                             .operands = {zero, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                                             .index = 0}));
         if (!i) first_source = source;
-        const auto product = x.local(x.binary(ir::BinaryOp::multiply, source, half, fp));
-        x.write(x.constant(i), x.binary(ir::BinaryOp::multiply, product, scale, fp), 1);
+        const auto product = x.local(x.binary(runes::BinaryOp::multiply, source, half, fp));
+        x.write(x.constant(i), x.binary(runes::BinaryOp::multiply, product, scale, fp), 1);
     }
     x.f.private_allocations.push_back({fp, 1, "merged"});
     const auto second_source =
@@ -1308,8 +1313,8 @@ void protected_budget_runtime_reuse() {
                         .type = fp,
                         .operands = {x.constant(1), ir::invalid_node, ir::invalid_node, ir::invalid_node},
                         .index = 0}));
-    const auto lane = x.node({.kind = ir::NodeKind::dispatch_id, .type = ir::type_of<std::uint32_t>()});
-    const auto condition = x.binary(ir::BinaryOp::equal, lane, zero, ir::type_of<bool>());
+    const auto lane = x.node({.kind = ir::NodeKind::dispatch_id, .type = runes::type_of<std::uint32_t>()});
+    const auto condition = x.binary(runes::BinaryOp::equal, lane, zero, runes::type_of<bool>());
     x.f.blocks.push_back({.id = 1});
     x.f.blocks.push_back({.id = 2});
     x.statement({.kind = ir::StatementKind::private_write,
@@ -1326,7 +1331,7 @@ void protected_budget_runtime_reuse() {
                                         .type = fp,
                                         .operands = {zero, ir::invalid_node, ir::invalid_node, ir::invalid_node}}));
     x.write(x.constant(2),
-            x.binary(ir::BinaryOp::multiply, x.binary(ir::BinaryOp::multiply, merged, half, fp), scale, fp), 1);
+            x.binary(runes::BinaryOp::multiply, x.binary(runes::BinaryOp::multiply, merged, half, fp), scale, fp), 1);
     // Observable writes outnumber the small value graph and exhaust the
     // bounded statement analysis without relying on a particular loop lattice.
     for (unsigned i = 0; i < 4500; ++i) x.write(zero, half, 1);
@@ -1357,7 +1362,7 @@ void protected_budget_runtime_reuse() {
           "budget fixture did not exercise newly scalarized locals in a later preparation round");
     check(std::none_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                        [](const auto &node) {
-                           return node.kind == ir::NodeKind::constant && node.type.scalar == ir::ScalarKind::f32 &&
+                           return node.kind == ir::NodeKind::constant && node.type.scalar == runes::ScalarKind::f32 &&
                                   ((node.immediate[0] & 0x7fffffffu) == 0x00800000u ||
                                    (node.immediate[0] & 0x7fffffffu) == 0x01000000u);
                        }),
@@ -1366,28 +1371,31 @@ void protected_budget_runtime_reuse() {
 
 void branch_environment_scaling() {
     Fixture x;
-    x.f.parameters.push_back({"in", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::read});
-    x.f.parameters.push_back({"out", ir::ParameterKind::buffer, ir::type_of<std::uint32_t>(), ir::Access::write});
+    x.f.parameters.push_back(
+        {"in", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::read});
+    x.f.parameters.push_back(
+        {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write});
     const auto zero = x.constant(0), one = x.constant(1), two = x.constant(2);
     const auto input = x.local(x.node({.kind = ir::NodeKind::buffer_read,
-                                       .type = ir::type_of<std::uint32_t>(),
+                                       .type = runes::type_of<std::uint32_t>(),
                                        .operands = {zero, ir::invalid_node, ir::invalid_node, ir::invalid_node},
                                        .index = 0}));
     std::vector<ir::NodeId> snapshots;
-    for (unsigned i = 0; i < 1024; ++i) snapshots.push_back(x.local(x.binary(ir::BinaryOp::add, input, x.constant(i))));
+    for (unsigned i = 0; i < 1024; ++i)
+        snapshots.push_back(x.local(x.binary(runes::BinaryOp::add, input, x.constant(i))));
     const auto counter = x.local(zero);
-    const auto condition = x.binary(ir::BinaryOp::equal, input, x.constant(3), ir::type_of<bool>());
+    const auto condition = x.binary(runes::BinaryOp::equal, input, x.constant(3), runes::type_of<bool>());
     for (unsigned i = 0; i < 96; ++i) {
         const auto yes = static_cast<ir::BlockId>(x.f.blocks.size()), no = yes + 1;
         x.f.blocks.push_back({.id = yes});
         x.f.blocks.push_back({.id = no});
         x.statement(
             {.kind = ir::StatementKind::assign_local,
-             .operands = {counter, x.binary(ir::BinaryOp::add, counter, one), ir::invalid_node, ir::invalid_node}},
+             .operands = {counter, x.binary(runes::BinaryOp::add, counter, one), ir::invalid_node, ir::invalid_node}},
             yes);
         x.statement(
             {.kind = ir::StatementKind::assign_local,
-             .operands = {counter, x.binary(ir::BinaryOp::add, counter, two), ir::invalid_node, ir::invalid_node}},
+             .operands = {counter, x.binary(runes::BinaryOp::add, counter, two), ir::invalid_node, ir::invalid_node}},
             no);
         x.statement({.kind = ir::StatementKind::if_,
                      .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},

@@ -19,14 +19,14 @@ namespace detail {
 
 template <typename Parameter, typename Argument> struct binding_compatible : std::false_type {};
 
-template <typename T, ir::Access A, typename U>
+template <typename T, runes::ResourceAccess A, typename U>
 struct binding_compatible<dsl::BufferArg<T, A>, Buffer<U>> : std::bool_constant<std::same_as<T, U>> {};
 
-template <typename T, ir::Access A, typename U>
+template <typename T, runes::ResourceAccess A, typename U>
 struct binding_compatible<dsl::BufferArg<T, A>, ImmutableBuffer<U>>
-    : std::bool_constant<std::same_as<T, U> && A == ir::Access::read> {};
+    : std::bool_constant<std::same_as<T, U> && A == runes::ResourceAccess::read> {};
 
-template <typename T, ir::Access A, typename U>
+template <typename T, runes::ResourceAccess A, typename U>
 struct binding_compatible<dsl::TextureArg<T, A>, Texture2D<U>> : std::bool_constant<std::same_as<T, U>> {};
 
 template <> struct binding_compatible<dsl::SamplerRef, Sampler> : std::true_type {};

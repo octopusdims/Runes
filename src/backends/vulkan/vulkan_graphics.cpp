@@ -136,7 +136,7 @@ class VulkanGraphicsDevice final : public detail::GraphicsDeviceImpl {
         options.vertex_stride = layout.stride();
         for (auto &a : layout.attributes())
             options.attributes.push_back({a.location, a.type, a.offset});
-        std::map<unsigned, ir::Type> varying_types;
+        std::map<unsigned, runes::Type> varying_types;
         for (auto &block : vertex->blocks)
             for (auto &s : block.statements)
                 if (s.kind == ir::StatementKind::set_varying)

@@ -34,8 +34,8 @@ class MockPresent final : public detail::ExtensionCommand {
                 std::shared_ptr<Probe> probe)
         : _chain{chain}, _image{image}, _probe{probe} {}
     std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, ir::Access::read, detail::PipelineStage::graphics},
-                {_chain, ir::Access::write, detail::PipelineStage::graphics}};
+        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::graphics},
+                {_chain, runes::ResourceAccess::write, detail::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId id) const override {
         if (id != _chain->device_id || id != _image->device_id) {
@@ -105,7 +105,7 @@ class MockDevice final : public detail::DeviceImpl {
         image->device_id = device_id();
         image->width = desc.width;
         image->height = desc.height;
-        image->type = ir::type_of<float4>();
+        image->type = runes::type_of<float4>();
         return image;
     }
     std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {

@@ -294,7 +294,8 @@ void field_access(Device &device) {
         check(same(require(records.download()), expected), "named field write changed a neighboring field");
     }
     Kernel1D write_only = [records] { records->at(0u).gain.store(71.f); };
-    check(write_only.captures().size() == 1 && write_only.captures()[0].descriptor.access == ir::Access::write,
+    check(write_only.captures().size() == 1 &&
+              write_only.captures()[0].descriptor.access == runes::ResourceAccess::write,
           "writing a named field acquired read access");
     for (const auto &node : write_only.ir_function().nodes)
         check(node.kind != ir::NodeKind::buffer_read, "field write read an entire record");
@@ -302,7 +303,7 @@ void field_access(Device &device) {
     expected[0].gain = 71;
     check(same(require(records.download()), expected), "captured field write corrupted other fields");
     Kernel1D read_only = [records](BufferWrite<float> out) { out.write(0u, records->at(0u).gain.load()); };
-    check(read_only.captures().size() == 1 && read_only.captures()[0].descriptor.access == ir::Access::read,
+    check(read_only.captures().size() == 1 && read_only.captures()[0].descriptor.access == runes::ResourceAccess::read,
           "reading a named field acquired write access");
     auto malformed = std::make_shared<ir::Function>(read_only.ir_function());
     for (auto &node : malformed->nodes)
@@ -405,7 +406,7 @@ void storage_contracts(Device &device) {
     auto result = commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u);
     check(!result && result.error().code == ErrorCode::invalid_binding, "equal-size different record type was bound");
     auto different = reader.ir_function();
-    different.parameters[0].element_type = ir::type_of<OtherPadded>();
+    different.parameters[0].element_type = runes::type_of<OtherPadded>();
     check(ir::stable_hash(different) != ir::stable_hash(reader.ir_function()),
           "record identity was absent from the cache key");
 

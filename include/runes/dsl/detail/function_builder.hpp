@@ -47,13 +47,14 @@ class FunctionBuilder {
     [[nodiscard]] const ir::Function &function() const noexcept { return *_function; }
     [[nodiscard]] std::shared_ptr<ir::Function> function_ptr() const noexcept { return _function; }
     [[nodiscard]] std::shared_ptr<ir::RecordedFunction> recorded_function() const noexcept { return _recorded; }
-    void set_callable(std::vector<ir::Type> returns);
-    [[nodiscard]] ir::NodeId add_value_parameter(ir::Type type, bool reference, SourceLocation location = {});
+    void set_callable(std::vector<runes::Type> returns);
+    [[nodiscard]] ir::NodeId add_value_parameter(runes::Type type, bool reference, SourceLocation location = {});
     void add_resource_parameter(std::uint32_t parameter);
     [[nodiscard]] std::vector<ir::NodeId> call(std::shared_ptr<const ir::RecordedFunction> callee,
                                                std::vector<ir::CallArgument> arguments, SourceLocation location = {});
     void return_values(std::vector<ir::NodeId> values, SourceLocation location = {});
-    [[nodiscard]] std::uint32_t capture_resource(ir::ParameterKind kind, ir::Type type, ir::Access access,
+    [[nodiscard]] std::uint32_t capture_resource(runes::ParameterKind kind, runes::Type type,
+                                                 runes::ResourceAccess access,
                                                  std::shared_ptr<runes::detail::ResourceState> resource,
                                                  std::uint64_t device_id, SourceLocation location = {});
     [[nodiscard]] ir::BlockId current_block() const;
@@ -64,54 +65,55 @@ class FunctionBuilder {
     void push_block(ir::BlockId block);
     void pop_block();
 
-    [[nodiscard]] ir::NodeId literal(ir::Type type, std::array<std::uint32_t, 4> words, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId local(ir::Type type, std::optional<ir::NodeId> initial, SourceLocation location);
-    [[nodiscard]] ir::NodeId definition(ir::Type type, ir::NodeId initial, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId unary(ir::UnaryOp op, ir::NodeId value, ir::Type type, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId binary(ir::BinaryOp op, ir::NodeId lhs, ir::NodeId rhs, ir::Type type,
+    [[nodiscard]] ir::NodeId literal(runes::Type type, std::array<std::uint32_t, 4> words,
+                                     SourceLocation location = {});
+    [[nodiscard]] ir::NodeId local(runes::Type type, std::optional<ir::NodeId> initial, SourceLocation location);
+    [[nodiscard]] ir::NodeId definition(runes::Type type, ir::NodeId initial, SourceLocation location = {});
+    [[nodiscard]] ir::NodeId unary(runes::UnaryOp op, ir::NodeId value, runes::Type type, SourceLocation location = {});
+    [[nodiscard]] ir::NodeId binary(runes::BinaryOp op, ir::NodeId lhs, ir::NodeId rhs, runes::Type type,
                                     SourceLocation location = {});
-    [[nodiscard]] ir::NodeId cast(ir::NodeId value, ir::Type type, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId intrinsic(ir::IntrinsicOp op, std::array<ir::NodeId, 4> operands, ir::Type type,
+    [[nodiscard]] ir::NodeId cast(ir::NodeId value, runes::Type type, SourceLocation location = {});
+    [[nodiscard]] ir::NodeId intrinsic(runes::IntrinsicOp op, std::array<ir::NodeId, 4> operands, runes::Type type,
                                        SourceLocation location = {});
-    [[nodiscard]] ir::NodeId bitcast(ir::NodeId value, ir::Type type, SourceLocation location = {});
+    [[nodiscard]] ir::NodeId bitcast(ir::NodeId value, runes::Type type, SourceLocation location = {});
     [[nodiscard]] ir::NodeId trace(std::uint32_t parameter, ir::NodeId origin_tmin, ir::NodeId direction_tmax,
                                    ir::NodeId mask, bool closest, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId trace_result(ir::NodeId trace, ir::TraceResultKind field, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId construct(ir::Type type, std::array<ir::NodeId, 4> components, std::uint32_t count,
+    [[nodiscard]] ir::NodeId trace_result(ir::NodeId trace, runes::TraceResultKind field, SourceLocation location = {});
+    [[nodiscard]] ir::NodeId construct(runes::Type type, std::array<ir::NodeId, 4> components, std::uint32_t count,
                                        SourceLocation location = {});
-    [[nodiscard]] ir::NodeId extract(ir::NodeId vector, std::uint32_t component, ir::Type type,
+    [[nodiscard]] ir::NodeId extract(ir::NodeId vector, std::uint32_t component, runes::Type type,
                                      SourceLocation location = {});
     [[nodiscard]] ir::NodeId field(ir::NodeId value, std::size_t member, SourceLocation location = {});
     [[nodiscard]] ir::NodeId insert_field(ir::NodeId value, std::size_t member, ir::NodeId field,
                                           SourceLocation location = {});
     [[nodiscard]] ir::NodeId builtin(ir::NodeKind kind, std::uint32_t component, SourceLocation location = {});
-    [[nodiscard]] ir::NodeId stage_input(std::uint32_t location, ir::Type type, SourceLocation source_location);
+    [[nodiscard]] ir::NodeId stage_input(std::uint32_t location, runes::Type type, SourceLocation source_location);
     [[nodiscard]] ir::NodeId buffer_size(std::uint32_t parameter, SourceLocation location);
-    [[nodiscard]] ir::NodeId buffer_read(std::uint32_t parameter, ir::NodeId index, ir::Type type,
+    [[nodiscard]] ir::NodeId buffer_read(std::uint32_t parameter, ir::NodeId index, runes::Type type,
                                          SourceLocation location, std::uint32_t byte_offset = 0);
-    [[nodiscard]] ir::NodeId uniform_read(std::uint32_t parameter, ir::Type type, SourceLocation location,
+    [[nodiscard]] ir::NodeId uniform_read(std::uint32_t parameter, runes::Type type, SourceLocation location,
                                           std::uint32_t byte_offset = 0);
     void buffer_write(std::uint32_t parameter, ir::NodeId index, ir::NodeId value, SourceLocation location,
                       std::uint32_t byte_offset = 0);
     [[nodiscard]] ir::NodeId atomic_fetch_add(std::uint32_t parameter, ir::NodeId index, ir::NodeId value,
-                                              ir::Type type, SourceLocation location);
+                                              runes::Type type, SourceLocation location);
     [[nodiscard]] ir::NodeId texture_size(std::uint32_t parameter, std::uint32_t component, SourceLocation location);
-    [[nodiscard]] ir::NodeId texture_read(std::uint32_t parameter, ir::NodeId coordinate, ir::Type type,
+    [[nodiscard]] ir::NodeId texture_read(std::uint32_t parameter, ir::NodeId coordinate, runes::Type type,
                                           SourceLocation location);
     [[nodiscard]] ir::NodeId texture_sample_level(std::uint32_t texture_parameter, std::uint32_t sampler_parameter,
-                                                  ir::NodeId uv, ir::NodeId lod, ir::Type type,
+                                                  ir::NodeId uv, ir::NodeId lod, runes::Type type,
                                                   SourceLocation location);
     void texture_write(std::uint32_t parameter, ir::NodeId coordinate, ir::NodeId value, SourceLocation location);
-    [[nodiscard]] std::uint32_t add_private(ir::Type type, std::uint32_t count, std::string name);
-    [[nodiscard]] ir::NodeId private_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
+    [[nodiscard]] std::uint32_t add_private(runes::Type type, std::uint32_t count, std::string name);
+    [[nodiscard]] ir::NodeId private_read(std::uint32_t allocation, ir::NodeId index, runes::Type type,
                                           SourceLocation location, std::uint32_t byte_offset = 0);
     void private_write(std::uint32_t allocation, ir::NodeId index, ir::NodeId value, SourceLocation location,
                        std::uint32_t byte_offset = 0);
     void set_position(ir::NodeId value, SourceLocation location);
     void set_varying(std::uint32_t location, ir::NodeId value, SourceLocation source_location);
     void set_color(std::uint32_t attachment, ir::NodeId value, SourceLocation source_location);
-    [[nodiscard]] std::uint32_t add_shared(ir::Type type, std::uint32_t count, std::string name);
-    [[nodiscard]] ir::NodeId shared_read(std::uint32_t allocation, ir::NodeId index, ir::Type type,
+    [[nodiscard]] std::uint32_t add_shared(runes::Type type, std::uint32_t count, std::string name);
+    [[nodiscard]] ir::NodeId shared_read(std::uint32_t allocation, ir::NodeId index, runes::Type type,
                                          SourceLocation location);
     void shared_write(std::uint32_t allocation, ir::NodeId index, ir::NodeId value, SourceLocation location);
 

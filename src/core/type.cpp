@@ -1,6 +1,6 @@
-#include <runes/ir/type.hpp>
+#include <runes/core/type.hpp>
 
-namespace runes::ir {
+namespace runes {
 
 std::string Type::to_string() const {
     if (aggregate) {
@@ -44,4 +44,4 @@ std::size_t Type::size_bytes() const {
     return storage_scalar_count() * sizeof(std::uint32_t);
 }
 
-} // namespace runes::ir
+} // namespace runes

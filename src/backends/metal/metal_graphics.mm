@@ -120,8 +120,8 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     const auto &parameter = function.parameters[i];
                     const auto &binding = bindings[i];
                     switch (parameter.kind) {
-                    case ir::ParameterKind::buffer:
-                    case ir::ParameterKind::uniform: {
+                    case runes::ParameterKind::buffer:
+                    case runes::ParameterKind::uniform: {
                         auto buffer = resource_buffer(*binding.buffer);
                         if (buffer == nil) {
                             return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -136,7 +136,7 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                         sizes[i] = static_cast<std::uint32_t>(binding.buffer->count);
                         break;
                     }
-                    case ir::ParameterKind::texture: {
+                    case runes::ParameterKind::texture: {
                         auto value = texture(*binding.texture);
                         if (value == nil) {
                             return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -149,7 +149,7 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                         }
                         break;
                     }
-                    case ir::ParameterKind::sampler: {
+                    case runes::ParameterKind::sampler: {
                         auto value = sampler(*binding.sampler);
                         if (value == nil) {
                             return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -162,7 +162,7 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                         }
                         break;
                     }
-                    case ir::ParameterKind::acceleration_structure:
+                    case runes::ParameterKind::acceleration_structure:
                         return std::unexpected(
                             Error{.code = ErrorCode::unsupported,
                                   .message = "Metal acceleration structures require a compute kernel"});

@@ -55,17 +55,17 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         result.type = node.type;
         for (std::size_t lane = 0; lane < operand->type.storage_scalar_count(); ++lane) {
             switch (node.unary) {
-            case ir::UnaryOp::negate:
-                if (operand->type.scalar == ir::ScalarKind::f32) {
+            case runes::UnaryOp::negate:
+                if (operand->type.scalar == runes::ScalarKind::f32) {
                     result.words[lane] = std::bit_cast<std::uint32_t>(-std::bit_cast<float>(operand->words[lane]));
                 } else {
                     result.words[lane] = 0u - operand->words[lane];
                 }
                 break;
-            case ir::UnaryOp::logical_not:
+            case runes::UnaryOp::logical_not:
                 result.words[lane] = operand->words[lane] == 0u ? 1u : 0u;
                 break;
-            case ir::UnaryOp::bit_not:
+            case runes::UnaryOp::bit_not:
                 result.words[lane] = ~operand->words[lane];
                 break;
             }
@@ -107,7 +107,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             return std::unexpected(lhs.error());
         }
         Value rhs;
-        if (ir::intrinsic_arity(node.intrinsic) >= 2u) {
+        if (runes::intrinsic_arity(node.intrinsic) >= 2u) {
             auto value = evaluate(node.operands[1], context);
             if (!value) {
                 return std::unexpected(value.error());
@@ -115,7 +115,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             rhs = *value;
         }
         Value addend;
-        if (ir::intrinsic_arity(node.intrinsic) == 3u) {
+        if (runes::intrinsic_arity(node.intrinsic) == 3u) {
             auto value = evaluate(node.operands[2], context);
             if (!value) {
                 return std::unexpected(value.error());
@@ -127,49 +127,49 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             const auto x = std::bit_cast<float>(lhs->words[lane]);
             float value{};
             switch (node.intrinsic) {
-            case ir::IntrinsicOp::sqrt:
+            case runes::IntrinsicOp::sqrt:
                 value = std::sqrt(x);
                 break;
-            case ir::IntrinsicOp::sin:
+            case runes::IntrinsicOp::sin:
                 value = std::sin(x);
                 break;
-            case ir::IntrinsicOp::cos:
+            case runes::IntrinsicOp::cos:
                 value = std::cos(x);
                 break;
-            case ir::IntrinsicOp::floor:
+            case runes::IntrinsicOp::floor:
                 value = std::floor(x);
                 break;
-            case ir::IntrinsicOp::atan2:
+            case runes::IntrinsicOp::atan2:
                 value = std::atan2(x, std::bit_cast<float>(rhs.words[lane]));
                 break;
-            case ir::IntrinsicOp::acos:
+            case runes::IntrinsicOp::acos:
                 value = std::acos(x);
                 break;
-            case ir::IntrinsicOp::exp:
+            case runes::IntrinsicOp::exp:
                 value = std::exp(x);
                 break;
-            case ir::IntrinsicOp::pow:
+            case runes::IntrinsicOp::pow:
                 value = std::pow(x, std::bit_cast<float>(rhs.words[lane]));
                 break;
-            case ir::IntrinsicOp::exp2:
+            case runes::IntrinsicOp::exp2:
                 value = std::exp2(x);
                 break;
-            case ir::IntrinsicOp::log2:
+            case runes::IntrinsicOp::log2:
                 value = std::log2(x);
                 break;
-            case ir::IntrinsicOp::fma:
+            case runes::IntrinsicOp::fma:
                 value = std::fma(x, std::bit_cast<float>(rhs.words[lane]), std::bit_cast<float>(addend.words[lane]));
                 break;
-            case ir::IntrinsicOp::isfinite:
+            case runes::IntrinsicOp::isfinite:
                 result.words[lane] = std::isfinite(x) ? 1u : 0u;
                 continue;
-            case ir::IntrinsicOp::abs:
+            case runes::IntrinsicOp::abs:
                 result.words[lane] = lhs->words[lane] & 0x7fffffffu;
                 continue;
-            case ir::IntrinsicOp::ordered_min:
+            case runes::IntrinsicOp::ordered_min:
                 result.words[lane] = std::bit_cast<float>(rhs.words[lane]) < x ? rhs.words[lane] : lhs->words[lane];
                 continue;
-            case ir::IntrinsicOp::ordered_max:
+            case runes::IntrinsicOp::ordered_max:
                 result.words[lane] = std::bit_cast<float>(rhs.words[lane]) > x ? rhs.words[lane] : lhs->words[lane];
                 continue;
             }
@@ -395,7 +395,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         std::scoped_lock lock{*buffer.mutex};
         auto *address = buffer.storage.data() + *index * buffer.element_size;
         std::memcpy(previous.words.data(), address, buffer.element_size);
-        const auto next = node.type.scalar == ir::ScalarKind::f32
+        const auto next = node.type.scalar == runes::ScalarKind::f32
                               ? std::bit_cast<std::uint32_t>(std::bit_cast<float>(previous.words[0]) +
                                                              std::bit_cast<float>(increment->words[0]))
                               : previous.words[0] + increment->words[0];
@@ -417,28 +417,28 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             }
             long double numeric = 0.0;
             switch (source->type.scalar) {
-            case ir::ScalarKind::bool_:
+            case runes::ScalarKind::bool_:
                 numeric = word == 0u ? 0.0 : 1.0;
                 break;
-            case ir::ScalarKind::i32:
+            case runes::ScalarKind::i32:
                 numeric = std::bit_cast<std::int32_t>(word);
                 break;
-            case ir::ScalarKind::u32:
+            case runes::ScalarKind::u32:
                 numeric = word;
                 break;
-            case ir::ScalarKind::f32:
+            case runes::ScalarKind::f32:
                 numeric = std::bit_cast<float>(word);
                 break;
-            case ir::ScalarKind::void_:
+            case runes::ScalarKind::void_:
                 break;
             }
 #ifndef NDEBUG
-            if (source->type.scalar == ir::ScalarKind::f32 && node.type.is_integer()) {
+            if (source->type.scalar == runes::ScalarKind::f32 && node.type.is_integer()) {
                 numeric = std::trunc(numeric);
-                const auto minimum = node.type.scalar == ir::ScalarKind::i32
+                const auto minimum = node.type.scalar == runes::ScalarKind::i32
                                          ? static_cast<long double>(std::numeric_limits<std::int32_t>::min())
                                          : 0.0L;
-                const auto maximum = node.type.scalar == ir::ScalarKind::i32
+                const auto maximum = node.type.scalar == runes::ScalarKind::i32
                                          ? static_cast<long double>(std::numeric_limits<std::int32_t>::max())
                                          : static_cast<long double>(std::numeric_limits<std::uint32_t>::max());
                 if (!std::isfinite(numeric) || numeric < minimum || numeric > maximum) {
@@ -448,19 +448,19 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             }
 #endif
             switch (node.type.scalar) {
-            case ir::ScalarKind::bool_:
+            case runes::ScalarKind::bool_:
                 result.words[lane] = numeric == 0.0 ? 0u : 1u;
                 break;
-            case ir::ScalarKind::i32:
+            case runes::ScalarKind::i32:
                 result.words[lane] = std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(numeric));
                 break;
-            case ir::ScalarKind::u32:
+            case runes::ScalarKind::u32:
                 result.words[lane] = static_cast<std::uint32_t>(numeric);
                 break;
-            case ir::ScalarKind::f32:
+            case runes::ScalarKind::f32:
                 result.words[lane] = std::bit_cast<std::uint32_t>(static_cast<float>(numeric));
                 break;
-            case ir::ScalarKind::void_:
+            case runes::ScalarKind::void_:
                 break;
             }
         }

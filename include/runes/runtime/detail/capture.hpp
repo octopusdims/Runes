@@ -22,27 +22,28 @@ inline void reject_host_access_during_recording(std::string_view resource,
     }
 }
 
-[[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, ir::ParameterKind kind,
-                                                     ir::Type type, ir::Access access, SourceLocation location) {
+[[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, runes::ParameterKind kind,
+                                                     runes::Type type, runes::ResourceAccess access,
+                                                     SourceLocation location) {
     auto &builder = dsl::detail::FunctionBuilder::current();
     std::shared_ptr<ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {
-        case ir::ParameterKind::buffer:
-        case ir::ParameterKind::uniform:
+        case runes::ParameterKind::buffer:
+        case runes::ParameterKind::uniform:
             if (binding.buffer && binding.buffer->type == type) {
                 resource = binding.buffer;
             }
             break;
-        case ir::ParameterKind::texture:
+        case runes::ParameterKind::texture:
             if (binding.texture && binding.texture->type == type) {
                 resource = binding.texture;
             }
             break;
-        case ir::ParameterKind::sampler:
+        case runes::ParameterKind::sampler:
             resource = binding.sampler;
             break;
-        case ir::ParameterKind::acceleration_structure:
+        case runes::ParameterKind::acceleration_structure:
             if (type.is_void() && binding.acceleration_structure &&
                 binding.acceleration_structure->kind == AccelerationStructureState::Kind::instances) {
                 resource = binding.acceleration_structure;
@@ -58,7 +59,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
         }};
     }
     const auto device_id = resource->device_id;
-    if (binding.buffer && binding.buffer->is_immutable() && access != ir::Access::read)
+    if (binding.buffer && binding.buffer->is_immutable() && access != runes::ResourceAccess::read)
         throw dsl::detail::BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                               .message = "immutable buffers cannot be captured for writing",
                                               .location = std::move(location)}};
@@ -68,17 +69,17 @@ inline void reject_host_access_during_recording(std::string_view resource,
 [[nodiscard]] inline ResourceBinding captured_binding(const ir::CapturedResource &capture) {
     ResourceBinding binding{.kind = capture.descriptor.kind};
     switch (binding.kind) {
-    case ir::ParameterKind::buffer:
-    case ir::ParameterKind::uniform:
+    case runes::ParameterKind::buffer:
+    case runes::ParameterKind::uniform:
         binding.buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
         break;
-    case ir::ParameterKind::texture:
+    case runes::ParameterKind::texture:
         binding.texture = std::dynamic_pointer_cast<TextureState>(capture.resource);
         break;
-    case ir::ParameterKind::sampler:
+    case runes::ParameterKind::sampler:
         binding.sampler = std::dynamic_pointer_cast<SamplerState>(capture.resource);
         break;
-    case ir::ParameterKind::acceleration_structure:
+    case runes::ParameterKind::acceleration_structure:
         binding.acceleration_structure = std::dynamic_pointer_cast<AccelerationStructureState>(capture.resource);
         break;
     }
@@ -107,17 +108,17 @@ inline void reject_host_access_during_recording(std::string_view resource,
         }
         const auto &parameter = function.parameters[capture.parameter_index];
         const auto binding = captured_binding(capture);
-        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ir::Access::read)
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != runes::ResourceAccess::read)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "immutable buffers cannot be captured for writing"});
         if (parameter.kind != capture.descriptor.kind || parameter.element_type != capture.descriptor.element_type ||
             parameter.access != capture.descriptor.access ||
-            ((parameter.kind == ir::ParameterKind::buffer || parameter.kind == ir::ParameterKind::uniform) &&
+            ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
              (!binding.buffer || binding.buffer->type != parameter.element_type)) ||
-            (parameter.kind == ir::ParameterKind::texture &&
+            (parameter.kind == runes::ParameterKind::texture &&
              (!binding.texture || binding.texture->type != parameter.element_type)) ||
-            (parameter.kind == ir::ParameterKind::sampler && !binding.sampler) ||
-            (parameter.kind == ir::ParameterKind::acceleration_structure &&
+            (parameter.kind == runes::ParameterKind::sampler && !binding.sampler) ||
+            (parameter.kind == runes::ParameterKind::acceleration_structure &&
              (!binding.acceleration_structure ||
               binding.acceleration_structure->kind != AccelerationStructureState::Kind::instances))) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,

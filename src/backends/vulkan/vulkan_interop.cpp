@@ -17,7 +17,7 @@ namespace runes::vulkan {
 struct VulkanInteropRegistry {
     struct Entry {
         std::weak_ptr<VulkanBuffer> state;
-        ir::Type type;
+        runes::Type type;
         std::size_t count{};
         VkDeviceSize extent{};
         VkBufferUsageFlags usage{};
@@ -44,8 +44,8 @@ struct CallbackScope {
     ~CallbackScope() { native_interop_callback_active = false; }
 };
 
-bool buffer_element(ir::Type type) noexcept {
-    return type == ir::type_of<float>() || type == ir::type_of<std::uint32_t>();
+bool buffer_element(runes::Type type) noexcept {
+    return type == runes::type_of<float>() || type == runes::type_of<std::uint32_t>();
 }
 
 std::expected<void, Error> ready_status(const std::shared_ptr<detail::Completion> &completion) {
@@ -142,8 +142,8 @@ class NativeCommand final : public rhi::ExtensionCommand {
                 throw Failure{error("invalid Vulkan native command device or callback", ErrorCode::invalid_binding)};
             for (const auto &use : _uses) {
                 (void)checked_buffer(_device, std::dynamic_pointer_cast<rhi::BufferState>(use.resource));
-                if (use.access != ir::Access::read && use.access != ir::Access::write &&
-                    use.access != ir::Access::read_write)
+                if (use.access != runes::ResourceAccess::read && use.access != runes::ResourceAccess::write &&
+                    use.access != runes::ResourceAccess::read_write)
                     throw Failure{error("invalid native buffer access", ErrorCode::invalid_binding)};
             }
             for (const auto &wait : _waits)
@@ -167,8 +167,8 @@ class NativeCommand final : public rhi::ExtensionCommand {
                     encoder.acquire(buffer);
                 else {
                     VkAccessFlags2 access{};
-                    if (use.access != ir::Access::write) access |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-                    if (use.access != ir::Access::read) access |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                    if (use.access != runes::ResourceAccess::write) access |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+                    if (use.access != runes::ResourceAccess::read) access |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
                     encoder.buffer(buffer, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, access);
                 }
             }
@@ -248,14 +248,14 @@ std::expected<std::shared_ptr<rhi::BufferState>, Error>
 import_buffer_state(const Context &context, const NativeDeviceLease &token, VkBuffer handle, std::size_t count,
                     VkDeviceSize extent, VkBufferUsageFlags usage, VkBufferCreateFlags flags, VkSharingMode sharing,
                     std::span<const std::uint32_t> family_span, std::uint32_t current_family,
-                    const std::shared_ptr<void> &owner, ir::Type type) {
+                    const std::shared_ptr<void> &owner, runes::Type type) {
     try {
         auto state = checked_context(context);
         check_token(*state, token);
         const auto &native = *state->device->native;
         const auto required = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                               VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                              (type == ir::type_of<std::uint32_t>() ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
+                              (type == runes::type_of<std::uint32_t>() ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
         if (!handle || !owner || !buffer_element(type) || count > std::numeric_limits<std::uint32_t>::max() ||
             count > std::numeric_limits<std::size_t>::max() / 4 || extent < std::max<std::size_t>(4, count * 4) ||
             extent > std::numeric_limits<std::size_t>::max() ||
@@ -325,7 +325,7 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, VkBu
 }
 
 std::expected<std::shared_ptr<const BufferLeaseState>, Error>
-export_buffer_state(const Context &context, const std::shared_ptr<rhi::BufferState> &source, ir::Type type) {
+export_buffer_state(const Context &context, const std::shared_ptr<rhi::BufferState> &source, runes::Type type) {
     if (source && source->is_immutable())
         return std::unexpected(error("immutable buffers cannot be exported", ErrorCode::invalid_binding));
     try {
@@ -361,7 +361,7 @@ export_buffer_state(const Context &context, const std::shared_ptr<rhi::BufferSta
     }
 }
 std::expected<std::shared_ptr<rhi::BufferState>, Error>
-reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, ir::Type type) {
+reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, runes::Type type) {
     try {
         auto state = checked_context(context);
         if (!lease || !lease->context || lease->context->device != state->device || !lease->buffer ||

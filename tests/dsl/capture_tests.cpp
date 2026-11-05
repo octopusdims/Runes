@@ -62,7 +62,7 @@ void compute_captures(const runes::Device &device) {
     };
     check(!fixed.build_error(), "buffer capture did not record");
     check(fixed.captures().size() == 1, "read/write capture was not deduplicated");
-    check(fixed.captures()[0].descriptor.access == ir::Access::read_write,
+    check(fixed.captures()[0].descriptor.access == runes::ResourceAccess::read_write,
           "deduplicated capture did not merge read/write access");
     buffer = device.create_buffer<float>(1);
     require(buffer.upload_at(0, 99.f));
@@ -84,7 +84,7 @@ void compute_captures(const runes::Device &device) {
           "nested capture did not propagate or deduplicate at the entry");
     for (const auto &capture : nested.captures()) {
         check(capture.parameter_index > 0u, "implicit capture precedes an explicit parameter");
-        check(capture.descriptor.access == ir::Access::read, "read-only capture gained write access");
+        check(capture.descriptor.access == runes::ResourceAccess::read, "read-only capture gained write access");
     }
     auto nested_pipeline = require(device.compile(nested));
     require(uniform.update(7.f));

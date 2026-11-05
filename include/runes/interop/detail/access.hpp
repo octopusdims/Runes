@@ -8,8 +8,8 @@ namespace runes::detail {
 // Optional interop implementation seam. Typed wrapping still verifies the
 // semantic descriptor and retained device; native validation precedes it.
 struct InteropAccess {
-    [[nodiscard]] static std::expected<interop::BufferUse, Error>
-    make_use(std::shared_ptr<BufferState>, ir::Type, ir::Access);
+    [[nodiscard]] static std::expected<interop::BufferUse, Error> make_use(std::shared_ptr<BufferState>, runes::Type,
+                                                                           runes::ResourceAccess);
     [[nodiscard]] static const std::shared_ptr<BufferState>&
     buffer(const interop::BufferUse& use) noexcept { return use._buffer; }
     [[nodiscard]] static std::expected<std::vector<interop::BufferUse>, Error>
@@ -34,7 +34,7 @@ struct InteropAccess {
     template<interop::BufferElement T>
     [[nodiscard]] static std::expected<Buffer<T>, Error>
     wrap_buffer(std::shared_ptr<BufferState> state) {
-        auto checked = make_use(state, ir::type_of<T>(), ir::Access::read);
+        auto checked = make_use(state, runes::type_of<T>(), runes::ResourceAccess::read);
         if (!checked) return std::unexpected(checked.error());
         return Buffer<T>{std::move(state)};
     }

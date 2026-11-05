@@ -254,7 +254,7 @@ void lifetime_and_validation() {
     require(ir::validate(*ir::lower_aggregates(unreachable)));
     auto empty = std::make_shared<ir::Function>(*source.recorded_ir().body);
     const auto id = static_cast<ir::NodeId>(empty->nodes.size());
-    empty->nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = ir::type_of<std::tuple<>>()});
+    empty->nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = runes::type_of<std::tuple<>>()});
     empty->blocks[empty->entry_block].statements.push_back(
         {.kind = ir::StatementKind::expression,
          .operands = {id, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
@@ -268,7 +268,7 @@ void overlapping_assignment(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
         Var<fixture::Pair> state{fixture::Pair{71, 73}};
         auto &b = state.builder();
-        auto value = b.literal(ir::type_of<fixture::Pair>(), {}, {});
+        auto value = b.literal(runes::type_of<fixture::Pair>(), {}, {});
         value = b.insert_field(value, 0, state.second.node());
         value = b.insert_field(value, 1, state.first.node());
         b.assign(state.node(), value, {});

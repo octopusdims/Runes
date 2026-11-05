@@ -6,20 +6,20 @@ namespace runes::graphics {
 namespace detail {
 std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand &command) {
     std::vector<runes::detail::ResourceUsage> usages;
-    auto add = [&](std::shared_ptr<runes::detail::ResourceState> resource, ir::Access access) {
+    auto add = [&](std::shared_ptr<runes::detail::ResourceState> resource, runes::ResourceAccess access) {
         auto found =
             std::find_if(usages.begin(), usages.end(), [&](const auto &other) { return other.resource == resource; });
         if (found == usages.end()) {
             usages.push_back({std::move(resource), access, runes::detail::PipelineStage::graphics});
         } else if (found->access != access) {
-            found->access = ir::Access::read_write;
+            found->access = runes::ResourceAccess::read_write;
         }
     };
-    add(command.vertices->storage, ir::Access::read);
-    add(command.indices->storage, ir::Access::read);
-    add(command.color, ir::Access::write);
+    add(command.vertices->storage, runes::ResourceAccess::read);
+    add(command.indices->storage, runes::ResourceAccess::read);
+    add(command.color, runes::ResourceAccess::write);
     if (command.depth) {
-        add(command.depth->storage, ir::Access::write);
+        add(command.depth->storage, runes::ResourceAccess::write);
     }
     auto stage = [&](const ir::Function &function, const auto &bindings) {
         for (std::size_t i = 0; i < bindings.size(); ++i) {
@@ -32,7 +32,7 @@ std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand
                 add(b.texture, access);
             }
             if (b.sampler) {
-                add(b.sampler, ir::Access::read);
+                add(b.sampler, runes::ResourceAccess::read);
             }
         }
     };
@@ -63,17 +63,17 @@ namespace {
                 .message = std::string{stage} + " resource kind mismatch at slot " + std::to_string(i),
             });
         }
-        if ((parameter.kind == ir::ParameterKind::buffer || parameter.kind == ir::ParameterKind::uniform) &&
+        if ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
             (!binding.buffer || binding.buffer->type != parameter.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = std::string{stage} + " buffer type mismatch"});
         }
-        if (parameter.kind == ir::ParameterKind::texture &&
+        if (parameter.kind == runes::ParameterKind::texture &&
             (!binding.texture || binding.texture->type != parameter.element_type)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = std::string{stage} + " texture type mismatch"});
         }
-        if (parameter.kind == ir::ParameterKind::sampler && !binding.sampler) {
+        if (parameter.kind == runes::ParameterKind::sampler && !binding.sampler) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = std::string{stage} + " sampler is empty"});
         }

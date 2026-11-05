@@ -593,7 +593,7 @@ class StructuredDataflow {
         for (const auto &table : options.immutable_buffers) {
             if (table.parameter_index >= f.parameters.size() || !table.count || !table.type.scalar_count() ||
                 table.type.is_matrix() || table.type != f.parameters[table.parameter_index].element_type ||
-                f.parameters[table.parameter_index].access != Access::read ||
+                f.parameters[table.parameter_index].access != ResourceAccess::read ||
                 table.count > std::numeric_limits<std::size_t>::max() / table.type.scalar_count() ||
                 table.words.size() != table.count * table.type.scalar_count()) {
                 fallback("invalid-immutable-facts", false);

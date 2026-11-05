@@ -31,13 +31,13 @@ bool storage_has_fields(Type type) {
         if (!opaque && !storage_has_fields(parameter.element_type))
             return std::unexpected(
                 Error{.code = ErrorCode::unsupported, .message = "device storage cannot contain empty tuple fields"});
-        if (opaque && parameter.access != Access::read) {
+        if (opaque && parameter.access != ResourceAccess::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = parameter.kind == ParameterKind::sampler
                                                         ? "sampler parameters are read-only"
                                                         : "acceleration structure parameters are read-only"});
         }
-        if (parameter.kind == ParameterKind::uniform && parameter.access != Access::read) {
+        if (parameter.kind == ParameterKind::uniform && parameter.access != ResourceAccess::read) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "uniform parameters are read-only"});
         }
@@ -75,7 +75,7 @@ bool storage_has_fields(Type type) {
 }
 
 [[nodiscard]] std::expected<void, Error> validate_node_resources(const Function &f, const Node &node) {
-    auto require_parameter = [&](ParameterKind kind, Access forbidden_access,
+    auto require_parameter = [&](ParameterKind kind, ResourceAccess forbidden_access,
                                  std::string_view operation) -> std::expected<void, Error> {
         if (node.index >= f.parameters.size() || f.parameters[node.index].kind != kind ||
             f.parameters[node.index].access == forbidden_access) {
@@ -97,7 +97,7 @@ bool storage_has_fields(Type type) {
                                          .location = node.location,
                                          .node_id = node.id});
         }
-        return require_parameter(ParameterKind::acceleration_structure, Access::write, "ray trace");
+        return require_parameter(ParameterKind::acceleration_structure, ResourceAccess::write, "ray trace");
     case NodeKind::buffer_size:
         if (node.index >= f.parameters.size() || f.parameters[node.index].kind != ParameterKind::buffer) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
@@ -107,7 +107,7 @@ bool storage_has_fields(Type type) {
         }
         break;
     case NodeKind::buffer_read:
-        if (auto result = require_parameter(ParameterKind::buffer, Access::write, "buffer read"); !result) {
+        if (auto result = require_parameter(ParameterKind::buffer, ResourceAccess::write, "buffer read"); !result) {
             return result;
         }
         break;
@@ -129,7 +129,7 @@ bool storage_has_fields(Type type) {
         break;
     case NodeKind::texture_read:
     case NodeKind::texture_sample_level:
-        if (auto result = require_parameter(ParameterKind::texture, Access::write, "texture read"); !result) {
+        if (auto result = require_parameter(ParameterKind::texture, ResourceAccess::write, "texture read"); !result) {
             return result;
         }
         if (node.kind == NodeKind::texture_sample_level &&
@@ -143,7 +143,7 @@ bool storage_has_fields(Type type) {
         break;
     case NodeKind::atomic_fetch_add:
         if (node.index >= f.parameters.size() || f.parameters[node.index].kind != ParameterKind::buffer ||
-            f.parameters[node.index].access != Access::read_write || !node.type.is_scalar() ||
+            f.parameters[node.index].access != ResourceAccess::read_write || !node.type.is_scalar() ||
             !(node.type.is_integer() || node.type.scalar == ScalarKind::f32)) {
             return std::unexpected(Error{
                 .code = ErrorCode::invalid_binding,
@@ -186,7 +186,7 @@ bool storage_has_fields(Type type) {
 [[nodiscard]] std::expected<void, Error> validate_statement_resources(const Function &f, const Statement &stmt) {
     if (stmt.kind == StatementKind::buffer_write) {
         if (stmt.index >= f.parameters.size() || f.parameters[stmt.index].kind != ParameterKind::buffer ||
-            f.parameters[stmt.index].access == Access::read) {
+            f.parameters[stmt.index].access == ResourceAccess::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "buffer write violates its resource contract",
                                          .location = stmt.location});
@@ -194,7 +194,7 @@ bool storage_has_fields(Type type) {
     }
     if (stmt.kind == StatementKind::texture_write) {
         if (stmt.index >= f.parameters.size() || f.parameters[stmt.index].kind != ParameterKind::texture ||
-            f.parameters[stmt.index].access == Access::read) {
+            f.parameters[stmt.index].access == ResourceAccess::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "texture write violates its resource contract",
                                          .location = stmt.location});

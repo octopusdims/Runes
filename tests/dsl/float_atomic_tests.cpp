@@ -44,20 +44,20 @@ void contracts() {
     check(found != source.nodes.end(), "float atomic node missing");
     const auto atomic_id = found->id;
     auto invalid = source;
-    invalid.parameters[0].access = ir::Access::read;
+    invalid.parameters[0].access = runes::ResourceAccess::read;
     auto readonly = ir::validate(invalid);
     check(!readonly && readonly.error().node_id == atomic_id, "read-only float atomic accepted");
     invalid = source;
-    invalid.node(atomic_id).type = ir::type_of<float2>();
+    invalid.node(atomic_id).type = runes::type_of<float2>();
     check(!ir::validate(invalid), "vector float atomic accepted");
     invalid = source;
-    invalid.node(atomic_id).type = ir::type_of<std::uint32_t>();
+    invalid.node(atomic_id).type = runes::type_of<std::uint32_t>();
     check(!ir::validate(invalid), "mismatched atomic result accepted");
     invalid = source;
-    invalid.parameters[0].element_type = ir::type_of<std::uint32_t>();
+    invalid.parameters[0].element_type = runes::type_of<std::uint32_t>();
     check(!ir::validate(invalid), "mismatched float atomic buffer accepted");
     invalid = source;
-    invalid.entry = ir::EntryKind::fragment;
+    invalid.entry = runes::EntryKind::fragment;
     invalid.dimensions = 0;
     auto raster = ir::validate(invalid);
     check(!raster && raster.error().code == ErrorCode::unsupported && raster.error().node_id == atomic_id &&

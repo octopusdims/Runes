@@ -186,7 +186,7 @@ make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<
     std::size_t remaining = 64 * 1024;
     for (const auto &capture : captures) {
         const auto index = capture.parameter_index;
-        if (capture.descriptor.kind != ir::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
+        if (capture.descriptor.kind != runes::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
         auto resource = std::dynamic_pointer_cast<Buffer>(capture.resource);
         if (!resource || resource->bytes.empty() || resource->bytes.size() > remaining) continue;
         if (resource->is_immutable() && !resource->has_immutable_contents()) continue;

@@ -30,7 +30,7 @@ class Sampler {
     }
 
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = ir::ParameterKind::sampler, .sampler = _state};
+        return detail::ResourceBinding{.kind = runes::ParameterKind::sampler, .sampler = _state};
     }
 };
 

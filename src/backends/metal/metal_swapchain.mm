@@ -55,8 +55,8 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
                         id<CAMetalDrawable> drawable, id<MTLRenderPipelineState> pipeline)
         : _swapchain{std::move(swapchain)}, _image{std::move(image)}, _drawable{drawable}, _pipeline{pipeline} {}
     std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, ir::Access::read, detail::PipelineStage::graphics},
-                {_swapchain, ir::Access::write, detail::PipelineStage::graphics}};
+        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::graphics},
+                {_swapchain, runes::ResourceAccess::write, detail::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (_swapchain->device_id != device || _image->device_id != device) {

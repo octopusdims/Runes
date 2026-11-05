@@ -17,9 +17,9 @@ class MatrixCommand final : public detail::ExtensionCommand {
     std::shared_ptr<MatrixPipeline> pipeline;
     std::shared_ptr<MetalBuffer> a, b, output;
     std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{a, ir::Access::read, detail::PipelineStage::compute},
-                {b, ir::Access::read, detail::PipelineStage::compute},
-                {output, ir::Access::write, detail::PipelineStage::compute}};
+        return {{a, runes::ResourceAccess::read, detail::PipelineStage::compute},
+                {b, runes::ResourceAccess::read, detail::PipelineStage::compute},
+                {output, runes::ResourceAccess::write, detail::PipelineStage::compute}};
     }
     std::expected<void, Error> validate(DeviceId device) const override;
     std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override;

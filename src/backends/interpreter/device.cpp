@@ -51,7 +51,7 @@ protected:
             }
         }
         for (const auto &parameter : function->parameters) {
-            if (parameter.kind == ir::ParameterKind::acceleration_structure) {
+            if (parameter.kind == runes::ParameterKind::acceleration_structure) {
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
                     .message = "acceleration structures are not supported by the interpreter"});
             }

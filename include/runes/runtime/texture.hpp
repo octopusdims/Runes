@@ -30,7 +30,7 @@ template <typename T = float4> class Texture2D {
     Texture2D() = default;
 
     [[nodiscard]] detail::CapturedTexture<T> operator->() const { return detail::CapturedTexture<T>{binding()}; }
-    template <ir::Access Access> [[nodiscard]] operator dsl::TextureArg<T, Access>() const {
+    template <runes::ResourceAccess Access> [[nodiscard]] operator dsl::TextureArg<T, Access>() const {
         return detail::capture_texture<T, Access>(binding(), SourceLocation::current());
     }
 
@@ -72,7 +72,7 @@ template <typename T = float4> class Texture2D {
     }
 
     [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = ir::ParameterKind::texture, .texture = _state};
+        return detail::ResourceBinding{.kind = runes::ParameterKind::texture, .texture = _state};
     }
 };
 

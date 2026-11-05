@@ -11,7 +11,7 @@ namespace detail {
 template <DataType T>
 [[nodiscard]] ir::NodeId value_literal_node(FunctionBuilder &b, const T &value, const SourceLocation &where) {
     if constexpr (AggregateType<T>) {
-        auto result = b.literal(ir::type_of<T>(), {}, where);
+        auto result = b.literal(runes::type_of<T>(), {}, where);
         for_each_field(value, [&](std::size_t index, const auto &field) {
             result = b.insert_field(result, index, value_literal_node(b, field, where), where);
         });
@@ -20,11 +20,11 @@ template <DataType T>
         constexpr auto n = is_float_matrix<T>::size;
         std::array<ir::NodeId, 4> columns{ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node};
         for (std::size_t i = 0; i < n; ++i) {
-            columns[i] = b.literal(ir::type_of<FloatVec<n>>(), literal_words(value.columns[i]), where);
+            columns[i] = b.literal(runes::type_of<FloatVec<n>>(), literal_words(value.columns[i]), where);
         }
-        return b.construct(ir::type_of<T>(), columns, static_cast<std::uint8_t>(n), where);
+        return b.construct(runes::type_of<T>(), columns, static_cast<std::uint8_t>(n), where);
     } else {
-        return b.literal(ir::type_of<T>(), literal_words(value), where);
+        return b.literal(runes::type_of<T>(), literal_words(value), where);
     }
 }
 template <DataType T> [[nodiscard]] Value<T> adopt_value(FunctionBuilder &, ir::NodeId);
@@ -159,7 +159,7 @@ template <DataType T>
 template <DataType T>
 [[nodiscard]] Value<T> materialize(FunctionBuilder &b, ir::NodeId node, SourceLocation location = {}) {
     // Immutable snapshot anchor: this local is never exposed as a Var.
-    return adopt_value<T>(b, b.definition(ir::type_of<T>(), node, std::move(location)));
+    return adopt_value<T>(b, b.definition(runes::type_of<T>(), node, std::move(location)));
 }
 template <DataType T> [[nodiscard]] Value<T> as_value(const Value<T> &v) { return v; }
 template <DataType T> [[nodiscard]] Value<T> as_value(const Var<T> &v) { return v.load(); }
@@ -172,7 +172,7 @@ template <DataType T, typename U>
         return literal_value<T>(static_cast<T>(std::forward<U>(v)));
 }
 template <AggregateType T, typename... U> ir::NodeId aggregate_value_node(FunctionBuilder &b, U &&...fields) {
-    auto result = b.literal(ir::type_of<T>(), {}, {});
+    auto result = b.literal(runes::type_of<T>(), {}, {});
     auto tuple = std::forward_as_tuple(std::forward<U>(fields)...);
     [&]<std::size_t... I>(std::index_sequence<I...>) {
         ((result = b.insert_field(result, I, as_value<aggregate_element_t<T, I>>(std::get<I>(tuple)).node())), ...);

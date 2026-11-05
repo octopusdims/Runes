@@ -163,7 +163,7 @@ class ForBuilder {
         auto &builder = _begin.builder();
         const auto local = builder.append_node(ir::Node{
             .kind = ir::NodeKind::local,
-            .type = ir::type_of<std::uint32_t>(),
+            .type = runes::type_of<std::uint32_t>(),
             .location = _location,
         });
         auto block = builder.create_block();

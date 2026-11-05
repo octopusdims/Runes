@@ -226,7 +226,7 @@ auto StructuredDataflow::block(BlockId id, Environment &env) -> void {
                         env.expressions.emplace(expression_key, target);
                 } else if (s.kind == StatementKind::declare_local && !mutable_locals[target] &&
                            node.kind == NodeKind::buffer_read && safe(node.operands[0]) &&
-                           f.parameters[node.index].access == Access::read) {
+                           f.parameters[node.index].access == ResourceAccess::read) {
                     const auto expression_key = key(node);
                     if (const auto found = env.reads.lookup(expression_key)) {
                         entry.replacement = *found;

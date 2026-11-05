@@ -65,9 +65,9 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
             const auto &binding = command->bindings[i];
             const auto slot = pipeline->binding_layout.parameters[i].slot;
             const auto access = pipeline->function->parameters[i].access;
-            const auto usage = access == ir::Access::read ? MTLResourceUsageRead :
-                access == ir::Access::write ? MTLResourceUsageWrite :
-                MTLResourceUsageRead | MTLResourceUsageWrite;
+            const auto usage = access == runes::ResourceAccess::read    ? MTLResourceUsageRead
+                               : access == runes::ResourceAccess::write ? MTLResourceUsageWrite
+                                                                        : MTLResourceUsageRead | MTLResourceUsageWrite;
             if (binding.buffer) {
                 auto resource = native_buffer(*binding.buffer);
                 if (arguments != nil) {
