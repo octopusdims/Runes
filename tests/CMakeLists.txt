@@ -1,5 +1,9 @@
 include_directories("${PROJECT_SOURCE_DIR}/src")
 
+add_executable(runes-ast-tests ast/ast_tests.cpp)
+target_link_libraries(runes-ast-tests PRIVATE Runes::AST)
+runes_add_test(NAME runes.ast COMMAND runes-ast-tests)
+
 add_executable(runes-type-layout-tests core/type_layout_tests.cpp)
 target_include_directories(runes-type-layout-tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_features(runes-type-layout-tests PRIVATE cxx_std_23)

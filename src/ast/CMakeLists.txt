@@ -1,0 +1,5 @@
+add_library(runes_ast function.cpp builder.cpp validation.cpp validation_uniformity.cpp)
+add_library(Runes::AST ALIAS runes_ast)
+target_link_libraries(runes_ast PUBLIC Runes::Core)
+set_target_properties(runes_ast PROPERTIES OUTPUT_NAME runes-ast EXPORT_NAME AST)
+runes_register_component(runes_ast)

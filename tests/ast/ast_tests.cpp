@@ -1,0 +1,144 @@
+#include <runes/ast.hpp>
+#include <iostream>
+#include <stdexcept>
+
+using namespace runes;
+struct MixedUniformity {
+    std::uint32_t stable, lane;
+};
+RUNES_STRUCT(MixedUniformity, stable, lane);
+namespace {
+void check(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error{message};
+}
+void valid(const ast::Function &function) {
+    if (auto result = ast::validate(function); !result) throw std::runtime_error{result.error().describe()};
+}
+std::shared_ptr<ast::Function> pair_function() {
+    auto function = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{function};
+    builder.set_callable({type_of<float>(), type_of<float>()});
+    auto value = builder.add_value_parameter(type_of<float>(), false);
+    auto negative = builder.unary(UnaryOp::negate, value, type_of<float>());
+    builder.return_values({value, negative});
+    valid(*function);
+    return function;
+}
+void calls_and_returns() {
+    auto pair = pair_function();
+    auto entry = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{entry};
+    auto one = builder.literal(type_of<float>(), {0x3f800000u});
+    auto first = builder.call(pair, {{ast::PassingMode::value, one}});
+    auto second = builder.call(pair, {{ast::PassingMode::value, first[0]}});
+    (void)second;
+    valid(*entry);
+    check(entry->calls.size() == 2 && entry->calls[0].callee == entry->calls[1].callee,
+          "shared Callable identity was lost");
+    check(entry->block(0).statements[0].kind == ast::StatementKind::call, "call has no explicit statement");
+    check(pair->block(0).statements.back().kind == ast::StatementKind::return_values,
+          "multiple return has no explicit statement");
+    auto malformed = *entry;
+    malformed.block(0).statements[0].index = 99;
+    check(!ast::validate(malformed), "invalid call payload was accepted");
+    malformed = *entry;
+    malformed.block(0).statements.back() = malformed.block(0).statements.front();
+    check(!ast::validate(malformed), "duplicate call payload was accepted");
+    malformed = *entry;
+    malformed.calls[0].arguments[0].mode = ast::PassingMode::reference;
+    check(!ast::validate(malformed), "wrong argument passing mode was accepted");
+    malformed = *pair;
+    malformed.returns[0].values.pop_back();
+    check(!ast::validate(malformed), "wrong return arity was accepted");
+    malformed = *pair;
+    malformed.blocks[0].statements.clear();
+    check(!ast::validate(malformed), "unattached return payload was accepted");
+}
+void captures() {
+    auto callee = std::make_shared<ast::Function>();
+    ast::FunctionBuilder child{callee};
+    child.set_callable({type_of<float>()});
+    auto slot = child.add_capture({"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read});
+    auto zero = child.literal(type_of<std::uint32_t>(), {});
+    auto value = child.buffer_read(slot, zero, type_of<float>(), {});
+    child.return_values({value});
+    valid(*callee);
+    auto entry = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{entry};
+    auto parent_slot = builder.add_capture({"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read});
+    (void)builder.call(callee, {}, {parent_slot});
+    valid(*entry);
+    auto invalid = *entry;
+    invalid.calls[0].capture_parameters.clear();
+    check(!ast::validate(invalid), "incomplete capture mapping was accepted");
+    invalid = *entry;
+    invalid.parameters[0].access = invalid.captures[0].descriptor.access = ResourceAccess::write;
+    check(!ast::validate(invalid), "incompatible capture access was accepted");
+}
+void references_and_recursion() {
+    auto callee = std::make_shared<ast::Function>();
+    ast::FunctionBuilder child{callee};
+    child.set_callable({});
+    auto reference = child.add_value_parameter(type_of<float>(), true);
+    child.assign(reference, child.literal(type_of<float>(), {}), {});
+    child.return_values({});
+    valid(*callee);
+    auto entry = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{entry};
+    auto local = builder.local(type_of<float>(), {}, {});
+    (void)builder.call(callee, {{ast::PassingMode::reference, local}});
+    valid(*entry);
+    auto invalid = *callee;
+    invalid.node(reference).immutable = true;
+    check(!ast::validate(invalid), "immutable reference formal was accepted");
+    auto recursive = std::make_shared<ast::Function>();
+    ast::FunctionBuilder recursion{recursive};
+    recursion.set_callable({});
+    (void)recursion.call(recursive, {});
+    auto result = ast::validate(*recursive);
+    recursive->calls.clear(); // Release the deliberately malformed cycle.
+    check(!result && result.error().message.find("recursive") != std::string::npos,
+          "recursive Callable graph was accepted");
+}
+void field_uniformity() {
+    auto callee = std::make_shared<ast::Function>();
+    ast::FunctionBuilder child{callee};
+    child.set_callable({type_of<MixedUniformity>()});
+    auto one = child.literal(type_of<std::uint32_t>(), {1});
+    auto lane = child.builtin(ast::NodeKind::thread_id, 0);
+    auto record = child.literal(type_of<MixedUniformity>(), {});
+    record = child.insert_field(record, 0, one);
+    record = child.insert_field(record, 1, lane);
+    child.return_values({record});
+    valid(*callee);
+    for (std::size_t field = 0; field != 2; ++field) {
+        auto entry = std::make_shared<ast::Function>();
+        ast::FunctionBuilder builder{entry};
+        auto returned = builder.call(callee, {})[0];
+        auto value = builder.field(returned, field);
+        auto one = builder.literal(type_of<std::uint32_t>(), {1});
+        auto condition = builder.binary(BinaryOp::equal, value, one, type_of<bool>());
+        auto arm = builder.create_block();
+        builder.append_statement({.kind = ast::StatementKind::if_,
+                                  .operands = {condition, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                                  .body = arm});
+        builder.push_block(arm);
+        builder.barrier({});
+        builder.pop_block();
+        auto result = ast::validate(*entry);
+        check(bool(result) == (field == 0), "uniformity did not distinguish aggregate return fields");
+        if (!result) check(result.error().code == ErrorCode::divergent_barrier, "wrong synchronization error");
+    }
+}
+} // namespace
+int main() {
+    try {
+        calls_and_returns();
+        captures();
+        references_and_recursion();
+        field_uniformity();
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

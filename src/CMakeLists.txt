@@ -1,5 +1,6 @@
 # Each module owns its implementation and link contract.
 add_subdirectory(core)
+add_subdirectory(ast)
 add_subdirectory(ir)
 add_subdirectory(dsl)
 add_subdirectory(runtime)
