@@ -40,7 +40,7 @@ class IfChain {
 
     template <typename Body> void operator/(Body &&body) {
         auto block = _builder->create_block();
-        _builder->function().block(_parent).statements[_statement].else_body = block;
+        _builder->set_else(_parent, _statement, block);
         _builder->push_block(block);
         std::invoke(std::forward<Body>(body));
         _builder->pop_block();

@@ -34,17 +34,12 @@ public:
     using definition_type = Definition;
 
     explicit VertexShader(Definition definition) {
-        auto function = std::make_shared<ast::Function>();
         _function = std::make_shared<ir::Function>();
         static_assert(detail::has_position_v<Outputs>,
                       "vertex output contract must contain Position");
-        function->name = "runes_vertex_main";
-        function->entry = runes::EntryKind::vertex;
-        function->dimensions = 0u;
-        function->blocks.push_back(ast::Block{.id = 0u});
         try {
             const auto recording_start = std::chrono::steady_clock::now();
-            dsl::detail::Recorder builder{function};
+            dsl::detail::Recorder builder{EntryKind::vertex, 0, "runes_vertex_main"};
             _recording = builder.recording();
             dsl::detail::RecorderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
@@ -63,6 +58,15 @@ public:
             }
             const double recording_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - recording_start).count();
+            const auto validation_start = std::chrono::steady_clock::now();
+            if (auto valid = builder.finish(); !valid) {
+                _error = valid.error();
+                return;
+            }
+            _recording = builder.recording();
+            _recording.diagnostics.recording_ms = recording_ms;
+            _recording.diagnostics.validation_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
             auto prepared = Kernel::create(_recording);
             if (!prepared) {
@@ -72,6 +76,7 @@ public:
                 _captures = prepared->captures();
                 _preparation_diagnostics = prepared->preparation_diagnostics();
                 _preparation_diagnostics.recording_ms = recording_ms;
+                _preparation_diagnostics.record_validation_ms += _recording.diagnostics.validation_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -119,17 +124,12 @@ public:
     using definition_type = Definition;
 
     explicit FragmentShader(Definition definition) {
-        auto function = std::make_shared<ast::Function>();
         _function = std::make_shared<ir::Function>();
         static_assert(detail::has_color0_v<Outputs>,
                       "v0.1 fragment output must contain Color<0, float4>");
-        function->name = "runes_fragment_main";
-        function->entry = runes::EntryKind::fragment;
-        function->dimensions = 0u;
-        function->blocks.push_back(ast::Block{.id = 0u});
         try {
             const auto recording_start = std::chrono::steady_clock::now();
-            dsl::detail::Recorder builder{function};
+            dsl::detail::Recorder builder{EntryKind::fragment, 0, "runes_fragment_main"};
             _recording = builder.recording();
             dsl::detail::RecorderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
@@ -148,6 +148,15 @@ public:
             }
             const double recording_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - recording_start).count();
+            const auto validation_start = std::chrono::steady_clock::now();
+            if (auto valid = builder.finish(); !valid) {
+                _error = valid.error();
+                return;
+            }
+            _recording = builder.recording();
+            _recording.diagnostics.recording_ms = recording_ms;
+            _recording.diagnostics.validation_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
             auto prepared = Kernel::create(_recording);
             if (!prepared) {
@@ -157,6 +166,7 @@ public:
                 _captures = prepared->captures();
                 _preparation_diagnostics = prepared->preparation_diagnostics();
                 _preparation_diagnostics.recording_ms = recording_ms;
+                _preparation_diagnostics.record_validation_ms += _recording.diagnostics.validation_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();

@@ -1,9 +1,31 @@
 #include <runes/dsl.hpp>
+#include "ast/function_publication.hpp"
 #include <utility>
 
 namespace runes::dsl::detail {
 namespace {
 thread_local Recorder *active_builder = nullptr;
+}
+
+Recorder::Recorder(EntryKind entry, std::uint8_t dimensions, std::string name)
+    : ast::FunctionBuilder{std::make_shared<ast::Function>()}, _owned{true} {
+    auto &source = ast::FunctionBuilder::function();
+    source.name = std::move(name);
+    source.entry = entry;
+    source.dimensions = dimensions;
+}
+
+std::expected<void, Error> Recorder::finish() {
+    if (_finished) return {};
+    if (!_owned) {
+        if (auto valid = ast::validate(function()); !valid) return valid;
+        _finished = Function{function_ptr(), _bindings};
+        return {};
+    }
+    auto published = ast::detail::FunctionPublication::finish(ast::FunctionBuilder::function());
+    if (!published) return std::unexpected(published.error());
+    _finished = Function{std::move(*published), std::make_shared<const FunctionBindings>(std::move(*_bindings))};
+    return {};
 }
 
 std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast::CallArgument> arguments,
@@ -33,9 +55,10 @@ std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, Resource
         throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                  .message = "cannot capture an empty runtime resource",
                                  .location = std::move(location)}};
+    auto &source = ast::FunctionBuilder::function();
     for (std::size_t i = 0; i < _bindings->captures.size(); ++i) {
         const auto &bound = _bindings->captures[i];
-        auto &slot = function().captures[i];
+        auto &slot = source.captures[i];
         if (bound.owner() != lease.owner() || slot.descriptor.kind != kind || slot.descriptor.element_type != type)
             continue;
         if (bound.device_id() != lease.device_id())
@@ -43,7 +66,7 @@ std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, Resource
                                      .message = "captured resource has inconsistent device identity",
                                      .location = std::move(location)}};
         if (slot.descriptor.access != access) slot.descriptor.access = ResourceAccess::read_write;
-        function().parameters[slot.parameter_index].access = slot.descriptor.access;
+        source.parameters[slot.parameter_index].access = slot.descriptor.access;
         return slot.parameter_index;
     }
     const auto index = add_capture({.name = "capture" + std::to_string(_bindings->captures.size()),

@@ -464,6 +464,7 @@ class GraphValidator {
 
 } // namespace
 std::expected<void, Error> validate(const Function &function) {
+    if (function._publication.validated) return {};
     try {
         GraphValidator validator;
         validator.visit(function);

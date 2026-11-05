@@ -456,6 +456,94 @@ void public_validation_boundaries() {
     check(bool(ir::validate(*kernel.ir_ptr())), "failed lazy validation poisoned the expansion retry");
 }
 
+void published_recordings() {
+    using Recorder = dsl::detail::Recorder;
+    static_assert(std::same_as<decltype(std::declval<Recorder &>().function()), const ast::Function &>);
+    static_assert(
+        std::same_as<decltype(std::declval<Recorder &>().function_ptr()), std::shared_ptr<const ast::Function>>);
+    static_assert(!std::is_convertible_v<Recorder *, ast::FunctionBuilder *>);
+    static_assert(!std::is_copy_constructible_v<Recorder> && !std::is_move_constructible_v<Recorder>);
+    static_assert(!std::is_copy_assignable_v<Recorder> && !std::is_move_assignable_v<Recorder>);
+    Recorder owned;
+    const auto construction = owned.function_ptr();
+    const auto id = owned.literal(type_of<unsigned>(), {7});
+    require(owned.finish());
+    const auto recording = owned.recording();
+    require(owned.finish());
+    check(owned.recording().ast == recording.ast && construction != recording.ast &&
+              recording.ast->node(id).immediate[0] == 7,
+          "publication did not consume its private construction storage exactly once");
+    const auto expected_hash = ast::stable_hash(*recording.ast);
+    auto kernel = require(Kernel::create(recording));
+    check(bool(ir::validate(*kernel.ir_ptr())), "published AST could not be lowered");
+    // Every way of copying a published AST into mutable storage loses its
+    // validation proof, including assignment and a subsequent move.
+    for (unsigned operation = 0; operation != 4; ++operation) {
+        auto copy = std::make_shared<ast::Function>(*recording.ast);
+        if (operation == 1) *copy = *recording.ast;
+        if (operation == 2) copy = std::make_shared<ast::Function>(std::move(*copy));
+        if (operation == 3) {
+            ast::Function other = *recording.ast;
+            *copy = std::move(other);
+        }
+        copy->node(id).id = 99;
+        check(!ast::validate(*copy) && !Kernel::create({copy, recording.bindings}) && !ir::describe_entry(copy) &&
+                  !ir::lower_entry(copy),
+              "mutable AST copy retained a publication proof");
+    }
+    check(ast::stable_hash(*recording.ast) == expected_hash && bool(ast::validate(*recording.ast)),
+          "mutable copies changed their published source");
+
+    auto child = std::make_shared<ast::Function>();
+    ast::FunctionBuilder child_builder{child};
+    child_builder.set_callable({type_of<unsigned>()});
+    const auto value = child_builder.literal(type_of<unsigned>(), {3});
+    child_builder.return_values({value});
+    Recorder parent;
+    (void)parent.call({child, std::make_shared<const FunctionBindings>()}, {});
+    require(parent.finish());
+    const auto parent_recording = parent.recording();
+    auto delayed = require(Kernel::create(parent_recording));
+    child->node(value).id = 99;
+    check(!ast::validate(*parent_recording.ast) && !Kernel::create(parent_recording) &&
+              !ir::describe_entry(parent_recording.ast) && !ir::lower_entry(parent_recording.ast),
+          "published root trusted a mutable external callee");
+    bool rejected = false;
+    try {
+        (void)delayed.ir_ptr();
+    } catch (const ast::BuildFailure &) {
+        rejected = true;
+    }
+    check(rejected, "lazy lowering trusted a mutable external callee");
+    child->node(value).id = value;
+    check(bool(ir::validate(*delayed.ir_ptr())), "failed callee validation prevented a lazy retry");
+
+    // A sealed callable still requires entry-context uniformity checks.
+    Callable<void()> collective = [] { Recorder::current().barrier({}); };
+    check(!collective.build_error(), "barrier callable failed to record");
+    Recorder divergent;
+    const auto lane = divergent.builtin(ast::ExpressionKind::thread_id, 0);
+    const auto zero = divergent.literal(type_of<unsigned>(), {});
+    const auto condition = divergent.binary(BinaryOp::equal, lane, zero, type_of<bool>());
+    const auto arm = divergent.create_block();
+    divergent.append_statement({.kind = ast::StatementKind::if_, .operands = {condition}, .body = arm});
+    divergent.push_block(arm);
+    (void)divergent.call(collective.recording(), {});
+    divergent.pop_block();
+    const auto invalid = divergent.finish();
+    check(!invalid && invalid.error().code == ErrorCode::divergent_barrier,
+          "callee publication bypassed entry-context synchronization validation");
+
+    Callable<unsigned()> nested = [] { return UInt{1u}; };
+    for (unsigned depth = 1; depth <= 64; ++depth) {
+        nested = Callable<unsigned()>{[nested] { return nested(); }};
+        check(!nested.build_error(), "published call chain rejected the supported depth");
+    }
+    Kernel1D too_deep = [nested] { (void)nested(); };
+    check(too_deep.build_error() && too_deep.build_error()->code == ErrorCode::invalid_program,
+          "callee publication bypassed the entry call-depth limit");
+}
+
 void bound_ast_instances(Device &device) {
     auto left = require(device.create_buffer<unsigned>(std::array{7u}));
     auto right = require(device.create_buffer<unsigned>(std::array{11u}));
@@ -523,6 +611,7 @@ int main(int argc, char **argv) {
         compute_captures(device);
         bound_ast_instances(device);
         public_validation_boundaries();
+        published_recordings();
         rejected_captures(device);
 #ifdef RUNES_TEST_GRAPHICS
         graphics_captures(device);

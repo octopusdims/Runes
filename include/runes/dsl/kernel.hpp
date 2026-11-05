@@ -17,20 +17,18 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
     using args_tuple = typename traits::args_tuple;
     static constexpr unsigned dimensions = Dimensions;
     explicit KernelDefinition(Definition definition) {
-        auto body = std::make_shared<ast::Function>();
-        body->dimensions = static_cast<std::uint8_t>(Dimensions);
-        _recording.ast = body;
         try {
             static_assert(std::same_as<typename traits::return_type, void>, "Runes kernel lambdas must return void");
             const auto start = std::chrono::steady_clock::now();
-            detail::Recorder builder{body};
+            detail::Recorder builder{EntryKind::compute, static_cast<std::uint8_t>(Dimensions)};
             detail::RecorderScope scope{builder};
             _recording = builder.recording();
             detail::invoke_kernel<Definition, args_tuple>(definition, builder,
                                                           std::make_index_sequence<traits::arity>{});
             const auto validation = std::chrono::steady_clock::now();
+            if (auto valid = builder.finish(); !valid) _error = valid.error();
+            _recording = builder.recording();
             _recording.diagnostics.recording_ms = std::chrono::duration<double, std::milli>(validation - start).count();
-            if (auto valid = ast::validate(*body); !valid) _error = valid.error();
             _recording.diagnostics.validation_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation).count();
         } catch (const detail::BuildFailure &e) {

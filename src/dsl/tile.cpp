@@ -2,7 +2,7 @@
 
 namespace runes::tile {
 Builder::Builder(dsl::detail::Recorder &builder, std::uint32_t group) : _builder{builder}, _group{group} {
-    auto &graph = builder.function().tiles;
+    auto &graph = builder.ast::FunctionBuilder::function().tiles;
     if (!group) throw ast::BuildFailure{Error{.message = "tile workgroup size must be positive"}};
     if (!graph.group_size) graph.group_size = group;
 }

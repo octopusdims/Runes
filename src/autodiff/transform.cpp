@@ -1,6 +1,7 @@
 #include "normalized.hpp"
 #include <runes/dsl/recorder.hpp>
 #include "ast/aggregate.hpp"
+#include "ast/function_publication.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -570,8 +571,9 @@ class Lowering {
         report.generated_nodes = body->nodes.size();
         report.generated_statements = statement_count;
         report.saved_bytes = private_slots * 4;
-        assert(ast::validate(*body).has_value());
-        return {std::move(body), report};
+        auto published = ast::detail::FunctionPublication::finish(*body);
+        if (!published) throw Failure{published.error()};
+        return {std::move(*published), report};
     }
 };
 } // namespace

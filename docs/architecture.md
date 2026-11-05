@@ -250,10 +250,13 @@ copies independent of device writes. Ordinary C++ helpers still execute while
 recording; reusing a helper does not retain a device function. The
 [DSL reference](dsl.md#types-and-expressions) defines the public semantics.
 
-Public AST preparation entry points validate their source graph on every call.
-Runtime can reuse that result for descriptor construction within the same
-preparation; it never stores a validation certificate across calls or skips
-the independent validation performed by lazy lowering.
+DSL recording owns its construction storage and exposes only const borrows.
+Finishing a recording validates the complete graph and consumes that storage
+into a const AST. A graph composed entirely of such published functions can
+reuse its validation result during description and lazy lowering. Mutable AST
+inputs, graphs containing externally constructed callees, and mutable copies
+of published functions are validated at each public preparation boundary.
+Runtime always checks resource binding instances independently of AST validation.
 
 Preparation validates before and after optimization. Structured dataflow tracks
 local definitions at each statement, immutable snapshots, branch joins and

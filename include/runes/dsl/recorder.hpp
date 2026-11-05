@@ -18,6 +18,10 @@
 #include <runes/ast/function_builder.hpp>
 #include <runes/dsl/function.hpp>
 
+namespace runes::tile {
+class Builder;
+}
+
 namespace runes::dsl {
 
 namespace detail {
@@ -34,12 +38,86 @@ class BuildFailure final : public std::exception {
     [[nodiscard]] const Error &error() const noexcept { return _error; }
 };
 
-class Recorder : public ast::FunctionBuilder {
+// Internal recording consumes supplied construction values; callers may retain
+// only const borrows. finish() ends construction and publishes a separate const AST.
+class Recorder : private ast::FunctionBuilder {
+    friend class runes::tile::Builder;
     std::shared_ptr<FunctionBindings> _bindings = std::make_shared<FunctionBindings>();
+    bool _owned{};
+    std::optional<Function> _finished;
 
   public:
+    explicit Recorder(EntryKind entry = EntryKind::compute, std::uint8_t dimensions = 1,
+                      std::string name = "kernel_main");
+    // External construction handles remain untrusted at every API boundary.
     explicit Recorder(std::shared_ptr<ast::Function> function) : ast::FunctionBuilder{std::move(function)} {}
-    [[nodiscard]] Function recording() const { return {function_ptr(), _bindings}; }
+    Recorder(const Recorder &) = delete;
+    Recorder(Recorder &&) = delete;
+    Recorder &operator=(const Recorder &) = delete;
+    Recorder &operator=(Recorder &&) = delete;
+    [[nodiscard]] const ast::Function &function() const noexcept { return ast::FunctionBuilder::function(); }
+    [[nodiscard]] std::shared_ptr<const ast::Function> function_ptr() const noexcept {
+        return ast::FunctionBuilder::function_ptr();
+    }
+    [[nodiscard]] Function recording() const { return _finished ? *_finished : Function{function_ptr(), _bindings}; }
+    [[nodiscard]] std::expected<void, Error> finish();
+    void add_parameter(Parameter parameter) {
+        ast::FunctionBuilder::function().parameters.push_back(std::move(parameter));
+    }
+    void set_else(ast::BlockId parent, std::size_t statement, ast::BlockId block) {
+        ast::FunctionBuilder::function().block(parent).statements.at(statement).else_body = block;
+    }
+    using ast::FunctionBuilder::set_callable;
+    using ast::FunctionBuilder::add_value_parameter;
+    using ast::FunctionBuilder::add_resource_parameter;
+    using ast::FunctionBuilder::return_values;
+    using ast::FunctionBuilder::add_capture;
+    using ast::FunctionBuilder::current_block;
+    using ast::FunctionBuilder::append_node;
+    using ast::FunctionBuilder::append_statement;
+    using ast::FunctionBuilder::create_block;
+    using ast::FunctionBuilder::push_block;
+    using ast::FunctionBuilder::pop_block;
+    using ast::FunctionBuilder::literal;
+    using ast::FunctionBuilder::local;
+    using ast::FunctionBuilder::definition;
+    using ast::FunctionBuilder::unary;
+    using ast::FunctionBuilder::binary;
+    using ast::FunctionBuilder::cast;
+    using ast::FunctionBuilder::intrinsic;
+    using ast::FunctionBuilder::bitcast;
+    using ast::FunctionBuilder::trace;
+    using ast::FunctionBuilder::trace_result;
+    using ast::FunctionBuilder::construct;
+    using ast::FunctionBuilder::extract;
+    using ast::FunctionBuilder::field;
+    using ast::FunctionBuilder::insert_field;
+    using ast::FunctionBuilder::builtin;
+    using ast::FunctionBuilder::stage_input;
+    using ast::FunctionBuilder::buffer_size;
+    using ast::FunctionBuilder::buffer_read;
+    using ast::FunctionBuilder::uniform_read;
+    using ast::FunctionBuilder::buffer_write;
+    using ast::FunctionBuilder::atomic_fetch_add;
+    using ast::FunctionBuilder::texture_size;
+    using ast::FunctionBuilder::texture_read;
+    using ast::FunctionBuilder::texture_sample_level;
+    using ast::FunctionBuilder::texture_write;
+    using ast::FunctionBuilder::add_private;
+    using ast::FunctionBuilder::private_read;
+    using ast::FunctionBuilder::private_write;
+    using ast::FunctionBuilder::set_position;
+    using ast::FunctionBuilder::set_varying;
+    using ast::FunctionBuilder::set_color;
+    using ast::FunctionBuilder::add_shared;
+    using ast::FunctionBuilder::shared_read;
+    using ast::FunctionBuilder::shared_write;
+    using ast::FunctionBuilder::assign;
+    using ast::FunctionBuilder::barrier;
+    using ast::FunctionBuilder::break_;
+    using ast::FunctionBuilder::continue_;
+    using ast::FunctionBuilder::return_;
+
     [[nodiscard]] std::vector<ast::ExprId> call(const Function &callee, std::vector<ast::CallArgument> arguments,
                                                 SourceLocation location = {});
     [[nodiscard]] std::uint32_t capture_resource(ParameterKind kind, Type type, ResourceAccess access,

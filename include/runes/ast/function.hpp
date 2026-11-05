@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <runes/error.hpp>
@@ -14,6 +15,9 @@
 #include <runes/ast/tile.hpp>
 
 namespace runes::ast {
+namespace detail {
+struct FunctionPublication;
+}
 
 // An optional native lowering of a Tile IR dot. The statement's body retains
 // scalar FP32 accumulation for interpreters and unsupported device features.
@@ -57,6 +61,35 @@ struct Return {
 };
 
 struct Function {
+  private:
+    // Only privately owned construction storage may carry this proof. Copying
+    // or moving a published function into mutable storage discards the proof.
+    struct Publication {
+        bool validated{};
+        Publication() = default;
+        Publication(const Publication &) noexcept {}
+        Publication(Publication &&) noexcept {}
+        Publication &operator=(const Publication &) noexcept {
+            validated = false;
+            return *this;
+        }
+        Publication &operator=(Publication &&) noexcept {
+            validated = false;
+            return *this;
+        }
+    } _publication;
+    class PublicationKey {
+        PublicationKey() = default;
+        friend struct detail::FunctionPublication;
+    };
+    friend struct detail::FunctionPublication;
+    friend std::expected<void, Error> validate(const Function &);
+
+  public:
+    Function() = default;
+    Function(PublicationKey, Function &&source, bool validated) : Function{std::move(source)} {
+        _publication.validated = validated;
+    }
     std::string name{"kernel_main"};
     EntryKind entry{EntryKind::compute};
     std::uint8_t dimensions{1};

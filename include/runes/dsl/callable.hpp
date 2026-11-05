@@ -228,18 +228,14 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
     template <typename Definition>
         requires(!std::same_as<std::remove_cvref_t<Definition>, Callable>)
     explicit(false) Callable(Definition definition) {
-        auto body = std::make_shared<ast::Function>();
-        body->name = "callable";
-        body->blocks.push_back({0, {}});
         try {
-            detail::Recorder builder{body};
+            detail::Recorder builder{EntryKind::compute, 1, "callable"};
             detail::RecorderScope scope{builder};
             builder.set_callable(detail::callable_return_types<R>());
             _recording = builder.recording();
             record(definition, builder, std::index_sequence_for<Args...>{});
-            if (auto valid = ast::validate(*_recording.ast); !valid) {
-                _error = valid.error();
-            }
+            if (auto valid = builder.finish(); !valid) _error = valid.error();
+            _recording = builder.recording();
         } catch (const detail::BuildFailure &e) {
             _error = e.error();
         } catch (const ast::BuildFailure &e) {

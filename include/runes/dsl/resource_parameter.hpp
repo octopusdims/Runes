@@ -39,7 +39,7 @@ template <typename Arg> [[nodiscard]] Arg make_placeholder(Recorder &builder, st
     } else {
         static_assert(std::is_void_v<A>, "kernel parameters must be Runes resource proxy types");
     }
-    builder.function().parameters.emplace_back(std::move(parameter));
+    builder.add_parameter(std::move(parameter));
     return A{builder, index, std::in_place};
 }
 
