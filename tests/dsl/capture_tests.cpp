@@ -427,6 +427,35 @@ void native_graphics_captures(const runes::Device &compute) {
     draw(first, color_a); draw(second, color_b); draw(first, color_a);
 }
 #endif
+void public_validation_boundaries() {
+    auto source = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{source};
+    const auto id = builder.literal(type_of<unsigned>(), {7});
+    auto bindings = std::make_shared<dsl::FunctionBindings>();
+    auto kernel = require(Kernel::create(dsl::Function{source, bindings}));
+    // A caller retaining a mutable construction handle must not turn an earlier
+    // successful validation into a persistent certificate for later API calls.
+    source->node(id).id = 99;
+    const auto expected = ast::validate(*source);
+    check(!expected, "malformed AST fixture was accepted");
+    const auto runtime = Kernel::create(dsl::Function{source, bindings});
+    const auto description = ir::describe_entry(source);
+    const auto lowered = ir::lower_entry(source);
+    for (const auto *error : {runtime ? nullptr : &runtime.error(),
+                              description ? nullptr : &description.error(),
+                              lowered ? nullptr : &lowered.error()})
+        check(error && error->code == expected.error().code && error->message == expected.error().message,
+              "public preparation reused validation across calls");
+    bool rejected = false;
+    try { (void)kernel.ir_ptr(); }
+    catch (const ast::BuildFailure &error) {
+        rejected = error.error().code == expected.error().code && error.error().message == expected.error().message;
+    }
+    check(rejected, "lazy lowering skipped its public AST validation");
+    source->node(id).id = id;
+    check(bool(ir::validate(*kernel.ir_ptr())), "failed lazy validation poisoned the expansion retry");
+}
+
 void bound_ast_instances(Device &device) {
     auto left = require(device.create_buffer<unsigned>(std::array{7u}));
     auto right = require(device.create_buffer<unsigned>(std::array{11u}));
@@ -493,6 +522,7 @@ int main(int argc, char **argv) {
         auto device = std::move(*selected);
         compute_captures(device);
         bound_ast_instances(device);
+        public_validation_boundaries();
         rejected_captures(device);
 #ifdef RUNES_TEST_GRAPHICS
         graphics_captures(device);

@@ -1,5 +1,7 @@
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture.hpp>
+#include "ir/translators/ast2ir.hpp"
+#include <chrono>
 #include <unordered_set>
 #include <numeric>
 
@@ -89,7 +91,10 @@ struct CaptureCollector {
 std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
     if (!recording.ast || recording.ast->callable)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "recorded kernel is not an entry"});
+    const auto validation_begin = std::chrono::steady_clock::now();
     if (auto valid = ast::validate(*recording.ast); !valid) return std::unexpected(valid.error());
+    const auto validation_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
     try {
         Kernel kernel;
         const auto &source = *recording.ast;
@@ -104,8 +109,9 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
                 collector.layout.parameters.push_back(source.parameters[i]);
             }
         collector.visit(source, recording.bindings.get(), true);
-        auto description = ir::describe_entry(recording.ast, &collector.layout);
+        auto description = ir::translation::describe_validated_entry(source, &collector.layout);
         if (!description) return std::unexpected(description.error());
+        description->diagnostics.record_validation_ms = validation_ms;
         kernel._function = std::move(description->function);
         kernel._layout = std::move(description->layout);
         kernel._diagnostics.merge(std::move(description->diagnostics));

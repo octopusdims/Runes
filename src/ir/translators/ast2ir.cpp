@@ -243,22 +243,15 @@ EntryLayout entry_layout(const ast::Function &source, const EntryLayout *request
 }
 } // namespace runes::ir::translation
 
-namespace runes::ir {
-std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
-                                                   const EntryLayout *layout) {
-    if (!source || source->callable)
-        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "expected a recorded entry"});
+namespace runes::ir::translation {
+std::expected<ASTToIRResult, Error> describe_validated_entry(const ast::Function &source, const EntryLayout *layout) {
     ASTToIRResult result;
-    const auto begin = std::chrono::steady_clock::now();
-    if (auto valid = ast::validate(*source); !valid) return std::unexpected(valid.error());
-    result.diagnostics.record_validation_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     try {
-        result.layout = translation::entry_layout(*source, layout);
+        result.layout = entry_layout(source, layout);
         auto signature = std::make_shared<Function>();
-        signature->name = source->name;
-        signature->entry = source->entry;
-        signature->dimensions = source->dimensions;
+        signature->name = source.name;
+        signature->entry = source.entry;
+        signature->dimensions = source.dimensions;
         signature->parameters = result.layout.parameters;
         if (auto valid = validation::validate_resource_metadata(*signature); !valid)
             return std::unexpected(valid.error());
@@ -280,13 +273,28 @@ std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const a
             r.shared_bytes += m.shared_bytes;
             for (const auto &call : function.calls) self(self, *call.callee);
         };
-        count(count, *source);
+        count(count, source);
         return result;
     } catch (const ast::detail::Failure &failure) {
         return std::unexpected(failure.error);
     } catch (const std::exception &failure) {
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = failure.what()});
     }
+}
+} // namespace runes::ir::translation
+
+namespace runes::ir {
+std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
+                                                   const EntryLayout *layout) {
+    if (!source || source->callable)
+        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "expected a recorded entry"});
+    const auto begin = std::chrono::steady_clock::now();
+    if (auto valid = ast::validate(*source); !valid) return std::unexpected(valid.error());
+    const auto validation_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    auto result = translation::describe_validated_entry(*source, layout);
+    if (result) result->diagnostics.record_validation_ms = validation_ms;
+    return result;
 }
 } // namespace runes::ir
 
