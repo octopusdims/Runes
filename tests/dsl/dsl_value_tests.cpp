@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -32,12 +33,12 @@ void recording_contracts() {
     static_assert(!std::is_copy_constructible_v<Var<float>> && std::is_copy_assignable_v<Var<float>>);
     static_assert(std::is_nothrow_move_constructible_v<Var<float>> && std::is_move_assignable_v<Var<float>>);
     static_assert(std::is_convertible_v<Var<float>, Float>);
-    static_assert(!std::is_constructible_v<Float, dsl::detail::FunctionBuilder &, ir::NodeId>);
-    static_assert(!std::is_constructible_v<Var<float>, dsl::detail::FunctionBuilder &, ir::NodeId>);
+    static_assert(!std::is_constructible_v<Float, dsl::detail::RecordingContext &, ir::NodeId>);
+    static_assert(!std::is_constructible_v<Var<float>, dsl::detail::RecordingContext &, ir::NodeId>);
     Kernel1D kernel = [] {
         Var<std::uint32_t> storage = 3u;
         const auto snapshot = storage.load();
-        auto &builder = dsl::detail::FunctionBuilder::current();
+        auto &builder = dsl::detail::RecordingContext::current();
         const auto nodes = builder.function().nodes.size();
         const auto statements = builder.function().block(builder.current_block()).statements.size();
         auto copied = snapshot;
@@ -134,9 +135,9 @@ void values(Device &device) {
     if (kernel.build_error()) {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(kernel.ir_function()));
+    require(codegen::compile_spirv(runes::test::executable(kernel)));
 #endif
     auto memory = device.create_buffer<std::uint32_t>(1);
     auto output = device.create_buffer<std::uint32_t>(16);

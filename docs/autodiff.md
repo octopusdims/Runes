@@ -61,7 +61,7 @@ Repeated vector components accumulate contributions to the original input
 lane. `float3` contributes three logical lanes, without differentiating padding.
 
 Wrappers are copyable and movable, have no default constructor, and expose
-`operator()`, `call_at(std::source_location, ...)`, `report()`, and `dump_ir()`.
+`operator()`, `call_at(std::source_location, ...)`, `report()`, and `dump_ast()`.
 They retain their generated immutable recording, so a compiled kernel does not
 depend on the lifetime of the wrapper variable or original Callable variable.
 They do not expose a raw Callable adoption API. DSL values still obey the

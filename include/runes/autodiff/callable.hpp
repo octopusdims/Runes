@@ -59,7 +59,7 @@ class JvpCallable<R(A...)> {
         return _callable.call_at(where, std::forward<Actual>(actual)...);
     }
     [[nodiscard]] const TransformReport &report() const noexcept { return _report; }
-    [[nodiscard]] std::string dump_ir() const { return _callable.dump_ir(); }
+    [[nodiscard]] std::string dump_ast() const { return _callable.dump_ast(); }
 };
 
 // Invocation takes all primals followed by one output cotangent seed. The
@@ -93,7 +93,7 @@ class VjpCallable<R(A...)> {
         return _callable.call_at(where, std::forward<Actual>(actual)...);
     }
     [[nodiscard]] const TransformReport &report() const noexcept { return _report; }
-    [[nodiscard]] std::string dump_ir() const { return _callable.dump_ir(); }
+    [[nodiscard]] std::string dump_ast() const { return _callable.dump_ast(); }
 };
 
 // Scalar-output reverse mode with an internal +1 seed. Only input cotangents
@@ -127,7 +127,7 @@ class GradCallable<float(A...)> {
         return _callable.call_at(where, std::forward<Actual>(actual)...);
     }
     [[nodiscard]] const TransformReport &report() const noexcept { return _report; }
-    [[nodiscard]] std::string dump_ir() const { return _callable.dump_ir(); }
+    [[nodiscard]] std::string dump_ast() const { return _callable.dump_ast(); }
 };
 
 namespace detail {
@@ -140,10 +140,10 @@ struct CallableAccess {
         constexpr auto mode = Wrapper::mode;
         if (source.build_error()) return std::unexpected{*source.build_error()};
         auto product = transform_recorded(
-            source.recorded_ir_ptr(), TransformRequest{mode, options, runes::type_of<typename Wrapper::result_type>()});
+            source.ast_ptr(), TransformRequest{mode, options, runes::type_of<typename Wrapper::result_type>()});
         if (!product) return std::unexpected{product.error()};
         dsl::Callable<typename Wrapper::signature> callable;
-        callable._recorded = std::move(product->recorded);
+        callable._recording = {std::move(product->recorded), std::make_shared<const dsl::CaptureBindings>()};
         return Wrapper{std::move(callable), std::move(product->report)};
     }
 };

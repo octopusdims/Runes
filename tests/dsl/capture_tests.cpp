@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/codegen/msl_graphics.hpp>
 #include "../common/backend_device.hpp"
 #ifdef RUNES_TEST_GRAPHICS
@@ -61,8 +62,8 @@ void compute_captures(const runes::Device &device) {
         buffer->write(0u, before + before);
     };
     check(!fixed.build_error(), "buffer capture did not record");
-    check(fixed.captures().size() == 1, "read/write capture was not deduplicated");
-    check(fixed.captures()[0].descriptor.access == runes::ResourceAccess::read_write,
+    check(runes::test::bindings(fixed).size() == 1, "read/write capture was not deduplicated");
+    check(runes::test::bindings(fixed)[0].descriptor.access == runes::ResourceAccess::read_write,
           "deduplicated capture did not merge read/write access");
     buffer = device.create_buffer<float>(1);
     require(buffer.upload_at(0, 99.f));
@@ -80,9 +81,9 @@ void compute_captures(const runes::Device &device) {
     Callable<float()> outer = [inner] { return inner() + inner(); };
     Kernel1D nested = [outer](BufferWrite<float> destination) { destination.write(UInt{0u}, outer()); };
     check(!nested.build_error(), "nested resource Callable failed");
-    check(nested.captures().size() == 2 && nested.ir_function().parameters.size() == 3,
+    check(runes::test::bindings(nested).size() == 2 && runes::test::executable(nested).parameters.size() == 3,
           "nested capture did not propagate or deduplicate at the entry");
-    for (const auto &capture : nested.captures()) {
+    for (const auto &capture : runes::test::bindings(nested)) {
         check(capture.parameter_index > 0u, "implicit capture precedes an explicit parameter");
         check(capture.descriptor.access == runes::ResourceAccess::read, "read-only capture gained write access");
     }
@@ -156,7 +157,7 @@ void compute_captures(const runes::Device &device) {
     Kernel1D image_kernel = [texture, sampler, sample](BufferWrite<float4> result) {
         result.write(UInt{0u}, sample(texture, sampler));
     };
-    check(image_kernel.captures().size() == 2, "texture/sampler arguments were not captured");
+    check(runes::test::bindings(image_kernel).size() == 2, "texture/sampler arguments were not captured");
     run(device, require(device.compile(image_kernel))(colors));
     check(require(colors.download_at(0))[0] == 1.f, "captured texture sampling failed");
 
@@ -192,7 +193,8 @@ void rejected_captures(const runes::Device &device) {
         check(buffer.size() == 1 && !buffer.empty() && image.width() == 2 && image.height() == 3,
               "host allocation metadata is unavailable while recording");
     };
-    check(!metadata.build_error() && metadata.captures().empty(), "host metadata unnecessarily captured a resource");
+    check(!metadata.build_error() && runes::test::bindings(metadata).empty(),
+          "host metadata unnecessarily captured a resource");
     Kernel1D host_read = [buffer] { (void)buffer.download_at(0); };
     check(host_read.build_error() && host_read.build_error()->code == ErrorCode::invalid_binding,
           "host resource content access was allowed while recording");
@@ -219,13 +221,13 @@ void rejected_captures(const runes::Device &device) {
           "resource proxy escaped into another recording context");
     // Retaining the first IR does not make its proxy usable under a new builder
     // even when both builders occupy exactly the same stack address.
-    alignas(dsl::detail::FunctionBuilder) std::byte storage[sizeof(dsl::detail::FunctionBuilder)];
-    auto body1 = std::make_shared<ir::Function>();
-    auto *builder1 = std::construct_at(reinterpret_cast<dsl::detail::FunctionBuilder *>(storage), body1);
+    alignas(dsl::detail::RecordingContext) std::byte storage[sizeof(dsl::detail::RecordingContext)];
+    auto body1 = std::make_shared<ast::Function>();
+    auto *builder1 = std::construct_at(reinterpret_cast<dsl::detail::RecordingContext *>(storage), body1);
     auto proxy = BufferRead<float>{*builder1, 0u, std::in_place};
     std::destroy_at(builder1);
-    auto body2 = std::make_shared<ir::Function>();
-    auto *builder2 = std::construct_at(reinterpret_cast<dsl::detail::FunctionBuilder *>(storage), body2);
+    auto body2 = std::make_shared<ast::Function>();
+    auto *builder2 = std::construct_at(reinterpret_cast<dsl::detail::RecordingContext *>(storage), body2);
     bool reused_rejected = false;
     {
         dsl::detail::BuilderScope scope{*builder2};
@@ -295,10 +297,12 @@ void graphics_captures(const runes::Device &compute) {
             });
     };
     auto fa = make_fragment(a); auto fb = make_fragment(b);
-    check(!fa.build_error() && fa.captures().size() == 1 && fa.captures()[0].parameter_index == 1u,
+    check(!fa.build_error() && runes::test::bindings(fa).size() == 1 &&
+              runes::test::bindings(fa)[0].parameter_index == 1u,
           "graphics Callable capture did not follow its explicit ResourceContract");
     VertexLayout layout{sizeof(float4)}; layout.attribute<float4>(0, 0);
-    const auto msl = require(codegen::compile_graphics_msl(vertex.ir_function(), fa.ir_function(), layout));
+    const auto msl =
+        require(codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fa), layout));
     check(!msl.source.empty() && msl.fragment_bindings.parameters.size() == 2,
           "graphics MSL lost an explicit or captured resource binding");
     auto pa = require(device.compile<float4>(vertex, fa, layout));
@@ -362,7 +366,7 @@ void native_graphics_captures(const runes::Device &compute) {
                 output.set<0>(float4{1,1,1,1});
             });
     }();
-    check(!vertex.build_error() && vertex.captures().size() == 1,
+    check(!vertex.build_error() && runes::test::bindings(vertex).size() == 1,
           "native vertex Callable resource capture failed to record");
     VertexLayout layout{sizeof(float4)}; layout.attribute<float4>(0, 0);
     auto make_pipeline = [&](float4 pixel) {
@@ -383,9 +387,10 @@ void native_graphics_captures(const runes::Device &compute) {
                 factor.store(float4{});
                 output.color(shade() * resources.get<"gain">().value() * original_factor);
             });
-        check(!fragment.build_error() && fragment.captures().size() == 3,
+        check(!fragment.build_error() && runes::test::bindings(fragment).size() == 3,
               "native fragment nested Callable captures failed to record");
-        const auto msl = require(codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), layout));
+        const auto msl = require(
+            codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fragment), layout));
         check(!msl.source.empty() && msl.vertex_bindings.parameters.size() == 1 &&
               msl.fragment_bindings.parameters.size() == 4,
               "graphics MSL lost transitive captures or the explicit ResourceContract");
@@ -422,6 +427,59 @@ void native_graphics_captures(const runes::Device &compute) {
     draw(first, color_a); draw(second, color_b); draw(first, color_a);
 }
 #endif
+void bound_ast_instances(Device &device) {
+    auto left = require(device.create_buffer<unsigned>(std::array{7u}));
+    auto right = require(device.create_buffer<unsigned>(std::array{11u}));
+    const auto type = type_of<unsigned>();
+    auto child = std::make_shared<ast::Function>();
+    ast::FunctionBuilder cb{child};
+    cb.set_callable({type});
+    const auto child_capture = cb.add_capture({"value", ParameterKind::buffer, type, ResourceAccess::read});
+    cb.return_values({cb.buffer_read(child_capture, cb.literal(type, {}), type, {})});
+    auto source = std::make_shared<ast::Function>();
+    ast::FunctionBuilder root{source};
+    // Deliberately interleave a capture and an explicit argument. Runtime owns
+    // the executable ordering and must remap every scalar resource operation.
+    const auto first = root.add_capture({"first", ParameterKind::buffer, type, ResourceAccess::read});
+    const auto output_parameter = static_cast<unsigned>(source->parameters.size());
+    source->parameters.push_back({"output", ParameterKind::buffer, type, ResourceAccess::write});
+    const auto second = root.add_capture({"second", ParameterKind::buffer, type, ResourceAccess::read});
+    const auto a = root.call(child, {}, {first})[0], b = root.call(child, {}, {second})[0];
+    root.buffer_write(output_parameter, root.literal(type, {}), root.binary(BinaryOp::add, a, b, type), {});
+    const auto hash = ast::stable_hash(*source);
+    for (bool alias : {false, true}) {
+        auto first_bindings = std::make_shared<dsl::CaptureBindings>();
+        auto second_bindings = std::make_shared<dsl::CaptureBindings>();
+        first_bindings->captures.emplace_back(left.state(), device.id());
+        second_bindings->captures.emplace_back(alias ? left.state() : right.state(), device.id());
+        auto bindings = std::make_shared<dsl::CaptureBindings>();
+        bindings->captures = {first_bindings->captures[0], second_bindings->captures[0]};
+        bindings->calls = {first_bindings, second_bindings};
+        auto kernel = require(RecordedKernel::create(dsl::Recording{source, bindings}));
+        check(kernel.parameter_count() == 1 && kernel.captures().size() == (alias ? 1u : 2u),
+              "Runtime did not deduplicate capture identities across function instances");
+        auto output = device.create_buffer<unsigned>(1);
+        const auto pipeline = require(device.compile(kernel));
+        const std::array arguments{output.binding()};
+        CommandEncoder commands;
+        require(commands.dispatch(require(pipeline.bind(arguments)), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(output.download_at(0)) == (alias ? 14u : 18u),
+              "shared AST definition confused separate binding instances");
+        check(ast::stable_hash(*source) == hash, "resource identity entered the AST hash");
+        auto malformed = std::make_shared<dsl::CaptureBindings>(*bindings);
+        auto unrelated = std::make_shared<dsl::CaptureBindings>();
+        unrelated->captures.emplace_back(device.create_buffer<unsigned>(1).state(), device.id());
+        malformed->calls[0] = unrelated;
+        check(!RecordedKernel::create(dsl::Recording{source, malformed}),
+              "Runtime accepted a child binding inconsistent with its symbolic parent slot");
+        malformed = std::make_shared<dsl::CaptureBindings>(*bindings);
+        malformed->captures[0] = ResourceLease{std::make_shared<ResourceLifetime>(), device.id()};
+        check(!RecordedKernel::create(dsl::Recording{source, malformed}),
+              "Runtime accepted an opaque lease that was not a Runtime resource");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -434,6 +492,7 @@ int main(int argc, char **argv) {
         }
         auto device = std::move(*selected);
         compute_captures(device);
+        bound_ast_instances(device);
         rejected_captures(device);
 #ifdef RUNES_TEST_GRAPHICS
         graphics_captures(device);

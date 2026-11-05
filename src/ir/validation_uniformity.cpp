@@ -1,7 +1,6 @@
 #include "validation_stages.hpp"
 #include "uniformity.hpp"
 #include <runes/ir/aggregate.hpp>
-#include <runes/ir/recorded_function.hpp>
 
 #include <bit>
 #include <functional>
@@ -12,19 +11,7 @@
 
 namespace runes::ir::validation {
 
-using SynchronizationMap = std::unordered_map<const RecordedFunction *, bool>;
-bool recorded_synchronization(const RecordedFunction &function, SynchronizationMap &known) {
-    if (const auto found = known.find(&function); found != known.end()) return found->second;
-    bool synchronization = has_collectives(*function.body);
-    for (const auto &block : function.body->blocks)
-        for (const auto &statement : block.statements)
-            synchronization |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot;
-    for (const auto &call : function.calls) synchronization |= recorded_synchronization(*call.callee, known);
-    known.emplace(&function, synchronization);
-    return synchronization;
-}
-
-// This runs on structurally validated entry IR or its recorded call graph. A value is uniform
+// This runs on structurally validated entry IR. A value is uniform
 // only when all active invocations in a threadgroup are proven to agree. Memory
 // loads remain divergent even with a uniform address: aliasing and intervening
 // writes are deliberately outside this analysis.
@@ -44,8 +31,6 @@ class UniformityValidator {
     };
 
     const Function &_function;
-    const RecordedFunction *_recorded{};
-    const SynchronizationMap *_synchronization{};
     std::vector<NodeId> _aliases;
     State _memo;
     std::vector<std::uint64_t> _visited;
@@ -122,7 +107,6 @@ class UniformityValidator {
         const auto &statements = _function.block(id).statements;
         for (std::size_t i = 0; i < statements.size(); ++i) {
             const auto &statement = statements[i];
-            if (const auto *call = call_at(id, i)) found |= _synchronization->at(call->callee.get());
             found |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot ||
                      (statement.kind == StatementKind::expression && statement.operands[0] != invalid_node &&
                       is_collective(_function.node(statement.operands[0]).kind)) ||
@@ -130,48 +114,6 @@ class UniformityValidator {
         }
         _barriers[id] = static_cast<std::int8_t>(found);
         return found;
-    }
-    const CallSite *call_at(BlockId block, std::size_t statement) const {
-        if (_recorded)
-            for (const auto &call : _recorded->calls)
-                if (call.block == block && call.statement == statement) return &call;
-        return nullptr;
-    }
-    const ReturnSite *return_at(BlockId block, std::size_t statement) const {
-        if (_recorded)
-            for (const auto &result : _recorded->returns)
-                if (result.block == block && result.statement == statement) return &result;
-        return nullptr;
-    }
-    std::expected<void, Error> call(const CallSite &site, Flow &caller) {
-        UniformityValidator callee{*site.callee, *_synchronization};
-        State input(callee._function.nodes.size());
-        std::unordered_map<NodeId, NodeId> references;
-        for (std::size_t i = 0; i < site.arguments.size(); ++i) {
-            const auto &formal = site.callee->formals[i];
-            const auto &actual = site.arguments[i];
-            if (formal.mode == PassingMode::resource) continue;
-            if (formal.mode == PassingMode::reference) {
-                const auto it = references.emplace(_aliases[actual.node], formal.node).first;
-                callee._aliases[formal.node] = it->second;
-            }
-            input[callee._aliases[formal.node]] = uniform(actual.node, caller.values);
-        }
-        auto result = callee.block(callee._function.entry_block, std::move(input), caller.converged, false);
-        if (!result) return std::unexpected(result.error());
-        // A call reconverges at its caller, but every return path contributes
-        // to the reference and result values visible after the call.
-        if (result->falls_through) join(result->returns, result->values);
-        if (result->returns) {
-            for (std::size_t i = 0; i < site.arguments.size(); ++i) {
-                const auto &formal = site.callee->formals[i];
-                if (formal.mode == PassingMode::reference)
-                    caller.values[_aliases[site.arguments[i].node]] = (*result->returns)[callee._aliases[formal.node]];
-            }
-        }
-        for (std::size_t i = 0; i < site.results.size(); ++i)
-            caller.values[_aliases[site.results[i]]] = result->return_values ? (*result->return_values)[i] : 0;
-        return {};
     }
     std::expected<Flow, Error> loop(const Statement &statement, const State &input, bool converged) {
         const bool has_barrier = contains_barrier(statement.body);
@@ -227,19 +169,6 @@ class UniformityValidator {
         const auto &statements = _function.block(id).statements;
         for (std::size_t i = 0; i < statements.size(); ++i) {
             if (!result.falls_through) break;
-            if (const auto *site = call_at(id, i)) {
-                if (auto valid = call(*site, result); !valid) return std::unexpected(valid.error());
-                continue;
-            }
-            if (const auto *site = return_at(id, i)) {
-                State values;
-                for (auto node : site->values) values.push_back(result.converged && uniform(node, result.values));
-                join(result.return_values, values);
-                join(result.returns, result.values);
-                result.divergent_return |= !result.converged;
-                result.falls_through = false;
-                continue;
-            }
             const auto &statement = statements[i];
             switch (statement.kind) {
             case StatementKind::declare_local:
@@ -333,20 +262,7 @@ class UniformityValidator {
         _aliases.reserve(function.nodes.size());
         for (const auto &node : function.nodes) _aliases.push_back(node.id);
     }
-    UniformityValidator(const RecordedFunction &function, const SynchronizationMap &synchronization)
-        : UniformityValidator{*function.body} {
-        _recorded = &function;
-        _synchronization = &synchronization;
-    }
     std::expected<void, Error> run() {
-        if (_recorded) {
-            if (!contains_barrier(_function.entry_block)) return {};
-            for (const auto &body : _function.blocks)
-                for (const auto &statement : body.statements)
-                    if (statement.kind == StatementKind::return_)
-                        return fail(statement,
-                                    "early return is forbidden in kernels with barriers or subgroup collectives");
-        }
         auto result = block(_function.entry_block, State(_function.nodes.size()), true, false);
         if (!result) return std::unexpected(result.error());
         return {};
@@ -360,19 +276,6 @@ std::expected<void, Error> validate_uniformity(const Function &f) {
     // including a uniform field next to a lane-dependent field.
     const auto source = std::shared_ptr<const Function>{&f, [](const Function *) {}};
     return UniformityValidator{*lower_aggregates(source)}.run();
-}
-std::expected<void, Error> validate_uniformity(const RecordedFunction &f) {
-    SynchronizationMap synchronization;
-    // Renderer megakernels without synchronization need no uniformity state or
-    // traversal of each call context. Inspect each recorded function only once.
-    if (!recorded_synchronization(f, synchronization)) return {};
-    const auto source = std::shared_ptr<const RecordedFunction>{&f, [](const RecordedFunction *) {}};
-    const auto lowered = lower_aggregates(source);
-    if (lowered != source) {
-        synchronization.clear();
-        recorded_synchronization(*lowered, synchronization);
-    }
-    return UniformityValidator{*lowered, synchronization}.run();
 }
 
 } // namespace runes::ir::validation

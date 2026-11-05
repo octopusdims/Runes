@@ -62,7 +62,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 
 | Header | Symbols | Contract |
 | --- | --- | --- |
-| `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, finalized `ir_function/ir_ptr/dump_ir`, source `recorded_ir/recorded_ir_ptr/dump_recorded_ir`, `captures` | [Recording model](dsl.md#recording-model) |
+| `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment and expression reads, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, constrained compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
@@ -74,7 +74,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/dsl/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
-| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/recorded_ir/recorded_ir_ptr/dump_ir`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
+| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/ast_function/ast_ptr/dump_ast/recording`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
 
 ## Runtime
 
@@ -129,7 +129,9 @@ are optional and link `Runes::RayTracing`.
 | --- | --- | --- |
 | `runes/ir.hpp` | `runes::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
 | `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `runes::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
-| `runes/ir/recorded_function.hpp` | `ir::RecordedFunction`, `FormalParameter`, `CallSite`, `ReturnSite`, `CapturedResource`, `PreparedEntry`, `validate_recorded`, `finalize_entry`, `dump_recorded` | [Recorded function graphs](architecture.md#ir-structure) |
+| `runes/ast/function.hpp`, `runes/ast/builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
+| `runes/ir/translators/ast_to_ir.hpp` | `ir::EntryLayout`, `ASTLoweringOptions`, `TranslatedEntry`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
+| `runes/runtime/recorded_kernel.hpp` | `RecordedKernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
 | `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |
 
@@ -141,7 +143,7 @@ Avoid using them for ordinary application resource access.
 
 | Header group | Principal interfaces | Contract |
 | --- | --- | --- |
-| `runes/dsl/detail/function_builder.hpp` | `FunctionBuilder`, `BuilderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
+| `runes/dsl/detail/recording_context.hpp` | `RecordingContext`, `BuilderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
 | `runes/runtime/rhi/device_interface.hpp` | `DeviceImpl`, `submit_commands` | [Device/backend contracts](backends.md#devices-resources-and-pipelines) |
 | `runes/runtime/rhi/device_extension.hpp` | `DeviceExtension`, base interface for named optional device capabilities | [Commands and extensions](backends.md#commands-and-extensions) |
 | `runes/runtime/rhi/resource.hpp`, `pipeline.hpp` | Resource states/descriptors/bindings, `PipelineImpl` | [Ownership and storage](backends.md#devices-resources-and-pipelines) |

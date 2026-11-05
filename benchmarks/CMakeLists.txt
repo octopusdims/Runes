@@ -15,7 +15,7 @@ if(TARGET Runes::Algorithms)
         target_link_libraries(runes-algorithms-benchmark PRIVATE psapi)
     endif()
 endif()
-target_link_libraries(runes-hash-benchmark PRIVATE Runes::DSL)
+target_link_libraries(runes-hash-benchmark PRIVATE Runes::DSL Runes::ASTToIR)
 set_target_properties(runes-hash-benchmark PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 execute_process(COMMAND git -C "${PROJECT_SOURCE_DIR}" rev-parse HEAD
     OUTPUT_VARIABLE _runes_bench_revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

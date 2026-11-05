@@ -11,7 +11,7 @@ namespace runes::detail {
     const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter = capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
                                              runes::ResourceAccess::read, std::move(location));
-    return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
+    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
 }
 
 class CapturedAccel {

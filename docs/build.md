@@ -189,9 +189,11 @@ with `find_package`. The matching build option controls optional components.
 | Component | Header entry | Library dependencies and purpose |
 | --- | --- | --- |
 | `Core` | `runes/core.hpp`, `runes/struct.hpp`, `runes/math/host.hpp` | Host types/layouts/math, errors and version |
-| `IR` | `runes/ir.hpp` | Core; validation, graph expansion, optimization and hashing |
-| `DSL` | `runes/dsl.hpp` | IR; C++ recording and Tile lowering |
-| `Runtime` | `runes/runtime.hpp` | DSL, IR and Threads; resources, compilation and submission |
+| `IR` | `runes/ir.hpp` | Core; executable representation, validation, optimization and hashing |
+| `AST` | `runes/ast/function.hpp` | Core; independent source functions and validation |
+| `ASTToIR` | `runes/ir/translators/ast_to_ir.hpp` | AST and IR; symbolic entry layouts and executable lowering |
+| `DSL` | `runes/dsl.hpp` | AST; C++ recording and resource lease sidecars |
+| `Runtime` | `runes/runtime.hpp` | DSL, ASTToIR, IR and Threads; resources, compilation and submission |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | IR; offline MSL generation |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | IR and SPIRV-Tools; offline SPIR-V generation |
 | `Graphics` | `runes/graphics.hpp` | Runtime; portable raster recording, validation and extension discovery |
@@ -278,7 +280,7 @@ then call `graphics::create_device(compute_device)`. Graphics never chooses or l
 a native backend implicitly.
 
 Version compatibility follows CMake's `SameMinorVersion` rule for version 0.2.0.
-The package rejects requests for 0.1.x.
+The package rejects requests for older minor versions.
 
 ## Verification
 

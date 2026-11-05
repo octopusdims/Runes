@@ -97,7 +97,7 @@ auto StructuredDataflow::binary_lane(BinaryOp op, const Lane &a, const Lane &b, 
     Lane result;
     if (input == ScalarKind::u32 || input == ScalarKind::i32 || input == ScalarKind::bool_) {
         if (a.word && b.word) {
-            const auto value = integer_binary_word(op, input, *a.word, *b.word);
+            const auto value = runes::detail::integer_binary_word(op, input, *a.word, *b.word);
             return value ? literal(*value, output) : Lane{};
         }
         const auto lhs = integer_domain(a), rhs = integer_domain(b);
@@ -105,7 +105,7 @@ auto StructuredDataflow::binary_lane(BinaryOp op, const Lane &a, const Lane &b, 
         std::vector<std::uint32_t> outputs;
         for (auto x : lhs)
             for (auto y : rhs) {
-                const auto value = integer_binary_word(op, input, x, y);
+                const auto value = runes::detail::integer_binary_word(op, input, x, y);
                 if (!value) return {};
                 if (std::find(outputs.begin(), outputs.end(), *value) == outputs.end()) {
                     if (outputs.size() == 64) return {};

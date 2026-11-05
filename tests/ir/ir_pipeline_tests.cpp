@@ -1,7 +1,8 @@
+#include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/artifact_snapshot.hpp"
 #include <runes/ir/pipeline.hpp>
-#include <runes/ir/recorded_function.hpp>
+#include <runes/ir/translators/ast_to_ir.hpp>
 #include <runes/codegen/msl.hpp>
 #include <runes/dsl.hpp>
 #include <runes/backends/interpreter.hpp>
@@ -331,12 +332,12 @@ void recorded_stages() {
     const auto formal = body.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto result = body.binary(runes::BinaryOp::add, formal, body.constant(1));
     body.statement({.kind = ir::StatementKind::expression});
-    auto callee = std::make_shared<ir::RecordedFunction>();
-    callee->body = std::make_shared<ir::Function>(body.f);
+    auto callee = std::make_shared<ast::Function>(runes::test::ast_fixture(body.f));
+    callee->blocks[0].statements[0].kind = ast::StatementKind::return_values;
     callee->callable = true;
-    callee->formals = {{ir::PassingMode::value, runes::type_of<std::uint32_t>(), formal}};
+    callee->formals = {{ast::PassingMode::value, runes::type_of<std::uint32_t>(), formal}};
     callee->return_types = {runes::type_of<std::uint32_t>()};
-    callee->returns = {{.block = 0, .statement = 0, .values = {result}}};
+    callee->returns = {{.values = {result}}};
     Fixture entry;
     entry.f.name = "entry";
     entry.f.parameters.push_back(
@@ -345,16 +346,12 @@ void recorded_stages() {
                output = entry.node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     entry.statement({.kind = ir::StatementKind::expression});
     entry.write(entry.constant(0), output);
-    auto recorded = std::make_shared<ir::RecordedFunction>();
-    recorded->body = std::make_shared<ir::Function>(entry.f);
+    auto recorded = std::make_shared<ast::Function>(runes::test::ast_fixture(entry.f));
+    recorded->blocks[0].statements[0].kind = ast::StatementKind::call;
     const SourceLocation site{.file = "recorded-stage-test", .line = 77};
-    recorded->calls = {{.block = 0,
-                        .statement = 0,
-                        .callee = callee,
-                        .arguments = {{ir::PassingMode::value, input}},
-                        .results = {output},
-                        .location = site}};
-    const auto expanded = require(ir::finalize_entry(recorded));
+    recorded->calls = {
+        {.callee = callee, .arguments = {{ast::PassingMode::value, input}}, .results = {output}, .location = site}};
+    const auto expanded = require(ir::lower_entry(recorded));
     check(expanded.diagnostics.recorded.functions == 2 && expanded.diagnostics.expansion_sources.size() == 2,
           "recorded graph/source contributions missing");
     std::size_t nodes = 0, statements = 0;
@@ -370,9 +367,9 @@ void recorded_stages() {
     check(ir::dump_diagnostics(expanded.diagnostics).find("recorded-stage-test:77") != std::string::npos,
           "call source location absent from diagnostics");
     // Validation must precede expansion/optimization, even for a dead source branch.
-    auto bad = std::make_shared<ir::RecordedFunction>(*recorded);
+    auto bad = std::make_shared<ast::Function>(*recorded);
     bad->calls[0].arguments.clear();
-    check(!ir::finalize_entry(bad), "recorded signature mismatch accepted");
+    check(!ir::lower_entry(bad), "recorded signature mismatch accepted");
 }
 
 #ifdef RUNES_TEST_VULKAN
@@ -502,9 +499,8 @@ void unreferenced_block_operands_stay_unscanned() {
         require(codegen::compile_spirv(*source, {.immutable_locals = true}));
         require(codegen::compile_spirv(*enabled.function, {.immutable_locals = true}));
 #endif
-        ir::RecordedFunction recorded;
-        recorded.body = source;
-        const auto recorded_result = ir::validate_recorded(recorded);
+        auto recorded = runes::test::ast_fixture(*source);
+        const auto recorded_result = ast::validate(recorded);
         check(!recorded_result && recorded_result.error().message.find("invalid node") != std::string::npos,
               "recorded validation skipped an unreferenced invalid operand");
     }
@@ -600,37 +596,40 @@ void immutable_value_classes() {
     const std::vector<std::uint32_t> tags{3, 3, 9};
     const std::vector<float4> zero{{0, 0, 0, 1}, {-0.f, 0, 0, 2}, {7, 8, 9, 1e30f}};
     auto table = facts(zero, tags);
-    const auto folded = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table}));
+    const auto folded =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = table}));
     check(exp_count(*folded.function) == 0, "same-index tag refinement did not eliminate zero exponent");
     check(count_kind(*folded.function, ir::NodeKind::buffer_read) == 3, "table folding removed bounds/effect anchors");
     auto mixed = zero;
     mixed[1] = {.1f, .2f, .3f, 2};
     table = facts(mixed, tags);
-    const auto specialized = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table}));
+    const auto specialized =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = table}));
     check(specialized.diagnostics.optimizations.value_classes_specialized == 1,
           "mixed immutable value class did not receive a bounded guard");
     check(exp_count(*specialized.function) == 1, "mixed value class lost its generic expression");
-    const auto generic = require(
-        ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table, .max_specializations_per_region = 0}));
+    const auto generic = require(ir::prepare_function(
+        runes::test::executable_ptr(kernel), {.immutable_buffers = table, .max_specializations_per_region = 0}));
     check(generic.diagnostics.optimizations.value_classes_specialized == 0 && exp_count(*generic.function) == 1,
           "zero specialization budget did not preserve generic behavior");
-    const auto no_growth =
-        require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table, .max_added_nodes = 0}));
+    const auto no_growth = require(
+        ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = table, .max_added_nodes = 0}));
     check(no_growth.diagnostics.optimizations.value_classes_specialized == 0 && exp_count(*no_growth.function) == 1,
           "node growth budget was ignored");
-    const auto no_statements =
-        require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table, .max_added_statements = 0}));
+    const auto no_statements = require(ir::prepare_function(runes::test::executable_ptr(kernel),
+                                                            {.immutable_buffers = table, .max_added_statements = 0}));
     check(no_statements.diagnostics.optimizations.value_classes_specialized == 0,
           "statement growth budget was ignored");
-    const auto no_facts =
-        require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table, .immutable_fact_bytes = 0}));
+    const auto no_facts = require(ir::prepare_function(runes::test::executable_ptr(kernel),
+                                                       {.immutable_buffers = table, .immutable_fact_bytes = 0}));
     check(exp_count(*no_facts.function) == 1 && no_facts.diagnostics.optimizations.fact_bytes == 0,
           "immutable fact budget was ignored");
     auto unsafe = zero;
     unsafe[0][3] = std::numeric_limits<float>::max();
     unsafe[1][3] = unsafe[0][3];
     table = facts(unsafe, tags);
-    const auto retained = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = table}));
+    const auto retained =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = table}));
     check(exp_count(*retained.function) == 1, "zero times potentially infinite path was folded");
 
     const auto device = interpreter::create_device();
@@ -712,7 +711,8 @@ void dataflow_snapshot_and_private_state() {
     };
     const std::array facts{ir::ImmutableBufferFacts{
         .parameter_index = 0, .type = runes::type_of<std::uint32_t>(), .count = 3, .words = {1, 7, 13}}};
-    const auto optimized = require(ir::prepare_function(repeated.ir_ptr(), {.immutable_buffers = facts}));
+    const auto optimized =
+        require(ir::prepare_function(runes::test::executable_ptr(repeated), {.immutable_buffers = facts}));
     check(count_kind(*optimized.function, ir::NodeKind::buffer_read) == 1 &&
               optimized.diagnostics.optimizations.immutable_reads_reused >= 1,
           "dominated immutable duplicate read was not reused");
@@ -741,7 +741,8 @@ void immutable_integer_domains() {
                                  .type = runes::type_of<uint4>(),
                                  .count = 6,
                                  .words = {1, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0}}};
-    const auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+    const auto prepared =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
     check(count_statement(*prepared.function, ir::StatementKind::if_) == 0,
           "integer table indirection, bit masks, or bounded induction lost their finite domains");
     check(count_statement(*prepared.function, ir::StatementKind::for_) == 1,
@@ -765,8 +766,9 @@ void immutable_integer_domains() {
             .parameter_index = 0, .type = runes::type_of<float>(), .count = 2, .words = {0, 0x3f800000u}},
         ir::ImmutableBufferFacts{
             .parameter_index = 1, .type = runes::type_of<std::uint32_t>(), .count = 2, .words = {3, 9}}};
-    const auto retained = require(ir::prepare_function(
-        independent.ir_ptr(), {.immutable_buffers = separate, .max_specializations_per_region = 0}));
+    const auto retained =
+        require(ir::prepare_function(runes::test::executable_ptr(independent),
+                                     {.immutable_buffers = separate, .max_specializations_per_region = 0}));
     check(std::count_if(retained.function->nodes.begin(), retained.function->nodes.end(),
                         [](const auto &n) {
                             return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
@@ -780,13 +782,14 @@ void bounded_private_partial_evaluation() {
         for_(4u, [&](UInt i) { scratch.write(i, input.read(i) + i); });
         for_(4u, [&](UInt i) { output.write(i, scratch.read(i)); });
     };
-    const auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.max_growth_percent = 1000}));
+    const auto prepared =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.max_growth_percent = 1000}));
     check(count_statement(*prepared.function, ir::StatementKind::for_) == 0 &&
               prepared.function->private_allocations.empty() &&
               count_kind(*prepared.function, ir::NodeKind::private_read) == 0,
           "bounded partial evaluation did not remove the static private VM storage");
-    const auto bounded =
-        require(ir::prepare_function(kernel.ir_ptr(), {.max_added_nodes = 0, .max_added_statements = 0}));
+    const auto bounded = require(
+        ir::prepare_function(runes::test::executable_ptr(kernel), {.max_added_nodes = 0, .max_added_statements = 0}));
     check(count_statement(*bounded.function, ir::StatementKind::for_) == 2 &&
               bounded.function->private_allocations.size() == 1,
           "zero growth budget did not retain generic loops and storage");
@@ -808,7 +811,8 @@ void bounded_private_partial_evaluation() {
         values.write(1u, 17u);
         output.write(0u, values.read(0u));
     };
-    const auto retained = require(ir::prepare_function(invalid.ir_ptr(), {.max_growth_percent = 1000}));
+    const auto retained =
+        require(ir::prepare_function(runes::test::executable_ptr(invalid), {.max_growth_percent = 1000}));
     check(retained.function->private_allocations.size() == 1 &&
               count_statement(*retained.function, ir::StatementKind::private_write) == 1,
           "private scalar replacement suppressed an invalid-index write");
@@ -1005,7 +1009,7 @@ void loop_backedge_fixed_points() {
         output.write(2u, counter.load());
         output.write(3u, result.load());
     };
-    const auto prepared = require(ir::prepare_function(kernel.ir_ptr()));
+    const auto prepared = require(ir::prepare_function(runes::test::executable_ptr(kernel)));
     check(count_statement(*prepared.function, ir::StatementKind::for_) == 1 &&
               count_statement(*prepared.function, ir::StatementKind::if_) == 1,
           "loop fixed point lost stable constants or finite domains, or froze a changing backedge");
@@ -1049,7 +1053,7 @@ void loop_backedge_fixed_points() {
         });
         output.write(1u, delayed.back().load());
     };
-    const auto retained = require(ir::prepare_function(exits.ir_ptr()));
+    const auto retained = require(ir::prepare_function(runes::test::executable_ptr(exits)));
     for (const auto count : {0u, 1u, 2u, 37u}) {
         const std::array source{count};
         auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{source}));
@@ -1072,7 +1076,7 @@ void demanded_vector_components() {
         const auto expensive = runes::exp(input.read(id));
         output.write(id, bitcast<std::uint32_t>(extract<0>(expensive)));
     };
-    const auto prepared = require(ir::prepare_function(kernel.ir_ptr()));
+    const auto prepared = require(ir::prepare_function(runes::test::executable_ptr(kernel)));
     auto vector_exp = [](const auto &function) {
         return std::count_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) {
             return node.kind == ir::NodeKind::intrinsic && node.intrinsic == runes::IntrinsicOp::exp &&
@@ -1080,7 +1084,7 @@ void demanded_vector_components() {
         });
     };
     check(vector_exp(*prepared.function) == 0, "unused vector transcendental components survived demand projection");
-    const auto bounded = require(ir::prepare_function(kernel.ir_ptr(), {.max_added_nodes = 0}));
+    const auto bounded = require(ir::prepare_function(runes::test::executable_ptr(kernel), {.max_added_nodes = 0}));
     check(vector_exp(*bounded.function) == 1, "demand projection ignored the global growth budget");
     const auto device = interpreter::create_device();
     const std::array source{float4{-0.f, 1.f, 2.f, 3.f}, float4{.125f, 4.f, 5.f, 6.f},
@@ -1088,7 +1092,7 @@ void demanded_vector_components() {
                             float4{std::bit_cast<float>(0x7fc00021u), 2.f, 3.f, 4.f}};
     auto input = require(device.create_buffer<float4>(std::span<const float4>{source}));
     std::vector<std::uint32_t> reference;
-    for (const auto &function : {kernel.ir_ptr(), prepared.function}) {
+    for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(source.size());
         auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
         detail::CommandList commands;
@@ -1108,7 +1112,7 @@ void demanded_vector_components() {
         const auto vector = make_float4(input.read(0u), input.read(9u), 1.f, 2.f);
         output.write(0u, extract<0>(runes::exp(vector)));
     };
-    const auto retained = require(ir::prepare_function(invalid.ir_ptr()));
+    const auto retained = require(ir::prepare_function(runes::test::executable_ptr(invalid)));
     check(count_kind(*retained.function, ir::NodeKind::buffer_read) == 2,
           "unused component projection removed a potentially failing input snapshot");
     require(codegen::compile_msl(*prepared.function));
@@ -1136,7 +1140,7 @@ void subnormal_fact_contracts() {
     for (unsigned lane = 0; lane < 4; ++lane) fact.words.push_back(std::bit_cast<std::uint32_t>(rows[0][lane]));
     const std::array facts{fact};
     const auto expanded =
-        require(ir::finalize_entry(vector.recorded_ir_ptr(), {.specialize_calls = true, .immutable_buffers = facts}));
+        require(ir::lower_entry(vector.ast_ptr(), {.specialize_calls = true, .immutable_buffers = facts}));
     const auto prepared = require(ir::prepare_function(expanded.function, {.immutable_buffers = facts}));
     auto count_if = [](const ir::Function &function) {
         std::size_t count{};
@@ -1184,7 +1188,7 @@ void subnormal_fact_contracts() {
     const std::array transitive_facts{
         ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 1, {std::bit_cast<std::uint32_t>(4.f)}}};
     const auto transitive_prepared =
-        require(ir::prepare_function(transitive.ir_ptr(), {.immutable_buffers = transitive_facts}));
+        require(ir::prepare_function(runes::test::executable_ptr(transitive), {.immutable_buffers = transitive_facts}));
     check(std::none_of(transitive_prepared.function->nodes.begin(), transitive_prepared.function->nodes.end(),
                        [](const auto &node) {
                            return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
@@ -1210,8 +1214,8 @@ void subnormal_fact_contracts() {
         output.write(1u, (scratch.read(1u) * .5f) * large);
     };
     const std::array private_facts{ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 1, {0x00800000u}}};
-    const auto private_prepared =
-        require(ir::prepare_function(private_storage.ir_ptr(), {.immutable_buffers = private_facts}));
+    const auto private_prepared = require(
+        ir::prepare_function(runes::test::executable_ptr(private_storage), {.immutable_buffers = private_facts}));
     check(std::none_of(private_prepared.function->nodes.begin(), private_prepared.function->nodes.end(),
                        [](const auto &node) {
                            return node.kind == ir::NodeKind::constant && node.type == runes::type_of<float>() &&
@@ -1233,8 +1237,8 @@ void subnormal_fact_contracts() {
         for_(140u, [&](UInt) { recurrence.store(recurrence.load() * .5f); });
         output.write(1u, recurrence.load() * large);
     };
-    const auto calls_expanded = require(ir::finalize_entry(
-        calls_and_loop.recorded_ir_ptr(), {.specialize_calls = true, .immutable_buffers = transitive_facts}));
+    const auto calls_expanded = require(
+        ir::lower_entry(calls_and_loop.ast_ptr(), {.specialize_calls = true, .immutable_buffers = transitive_facts}));
     const auto calls_prepared =
         require(ir::prepare_function(calls_expanded.function, {.immutable_buffers = transitive_facts}));
     check(std::none_of(calls_prepared.function->nodes.begin(), calls_prepared.function->nodes.end(),
@@ -1249,7 +1253,7 @@ void subnormal_fact_contracts() {
         output.write(0u, def(tiny) * large);
         output.write(1u, def(std::numeric_limits<float>::min()) * .5f);
     };
-    const auto explicit_prepared = require(ir::prepare_function(explicit_constant.ir_ptr()));
+    const auto explicit_prepared = require(ir::prepare_function(runes::test::executable_ptr(explicit_constant)));
     check(std::count_if(explicit_prepared.function->nodes.begin(), explicit_prepared.function->nodes.end(),
                         [](const auto &node) {
                             return node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::multiply;
@@ -1272,7 +1276,7 @@ void subnormal_fact_contracts() {
     const std::array correlated_facts{ir::ImmutableBufferFacts{0u, runes::type_of<float>(), 2, {0u, 1u}},
                                       ir::ImmutableBufferFacts{1u, runes::type_of<std::uint32_t>(), 2, {7u, 42u}}};
     const auto correlated_prepared =
-        require(ir::prepare_function(correlated.ir_ptr(), {.immutable_buffers = correlated_facts}));
+        require(ir::prepare_function(runes::test::executable_ptr(correlated), {.immutable_buffers = correlated_facts}));
     check(count_if(*correlated_prepared.function) == 2,
           "table row refinement excluded a subnormal which may compare equal to zero");
     Kernel1D guarded = [](BufferRead<float> input, BufferWrite<float> output) {
@@ -1280,7 +1284,8 @@ void subnormal_fact_contracts() {
         output.write(id, runes::exp(input.read(id) * 1e30f));
     };
     const std::array guarded_facts{correlated_facts[0]};
-    const auto guard = require(ir::prepare_function(guarded.ir_ptr(), {.immutable_buffers = guarded_facts}));
+    const auto guard =
+        require(ir::prepare_function(runes::test::executable_ptr(guarded), {.immutable_buffers = guarded_facts}));
     check(guard.diagnostics.optimizations.value_classes_specialized == 0,
           "value-class guard assumed a subnormal cannot compare equal to zero");
     require(codegen::compile_msl(*prepared.function));
@@ -1404,9 +1409,8 @@ void branch_environment_scaling() {
     }
     for (unsigned i = 0; i < snapshots.size(); ++i) x.write(x.constant(i), snapshots[i], 1);
     x.write(x.constant(static_cast<std::uint32_t>(snapshots.size())), counter, 1);
-    auto recorded = std::make_shared<ir::RecordedFunction>();
-    recorded->body = std::make_shared<ir::Function>(std::move(x.f));
-    const auto expanded = require(ir::finalize_entry(recorded, {.specialize_calls = true}));
+    auto recorded = std::make_shared<ast::Function>(runes::test::ast_fixture(x.f));
+    const auto expanded = require(ir::lower_entry(recorded, {.specialize_calls = true}));
     const auto prepared = require(ir::prepare_function(expanded.function));
     if (std::getenv("RUNES_IR_PROFILE"))
         std::cout << "branch_environment expansion_ms=" << expanded.diagnostics.expansion_ms

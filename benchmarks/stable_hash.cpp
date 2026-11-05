@@ -1,4 +1,5 @@
 #include <runes/dsl.hpp>
+#include <runes/ir/translators/ast_to_ir.hpp>
 
 #include <algorithm>
 #include <array>
@@ -46,7 +47,9 @@ int main() {
         if (kernel.build_error()) {
             throw std::runtime_error{kernel.build_error()->describe()};
         }
-        const auto &function = kernel.ir_function();
+        auto lowered = ir::lower_entry(kernel.ast_ptr());
+        if (!lowered) throw std::runtime_error{lowered.error().describe()};
+        const auto &function = *lowered->function;
         const auto iterations = std::max(10u, 32'768u / count);
         std::array<double, 5> text_times{};
         std::array<double, 5> structural_times{};

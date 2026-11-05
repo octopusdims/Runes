@@ -36,6 +36,6 @@ int main() {
     auto values = output.download();
     if (!values) { return 1; }
     for (auto value : *values) { std::cout << value << ' '; }
-    std::cout << "\n\n" << classify.dump_ir();
+    std::cout << "\n\n" << classify.dump_ast();
 }
 

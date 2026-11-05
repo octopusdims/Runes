@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -31,7 +32,7 @@ void require(std::expected<void, Error> value) {
 
 ir::Function resources(runes::ParameterKind kind, U32 count) {
     Kernel1D empty = [] {};
-    auto function = empty.ir_function();
+    auto function = runes::test::executable(empty);
     for (U32 i = 0; i < count; ++i) {
         function.parameters.push_back({.name = "arg" + std::to_string(i),
                                        .kind = kind,
@@ -87,20 +88,21 @@ void texture_access_codegen() {
     };
     const std::array modes{"sample", "read", "write", "read_write", "read", "read"};
     for (const bool indirect : {false, true}) {
-        const auto artifact = require(codegen::compile_msl(kernel.ir_function(), {.force_argument_buffer = indirect}));
+        const auto artifact =
+            require(codegen::compile_msl(runes::test::executable(kernel), {.force_argument_buffer = indirect}));
         for (std::size_t i = 0; i < modes.size(); ++i)
             check(artifact.source.contains("texture2d<float, access::" + std::string{modes[i]} + "> arg" + std::to_string(i)),
                   "MSL texture access mode changed in direct or argument-buffer declarations");
     }
 
-    auto writable_sample = kernel.ir_function();
+    auto writable_sample = runes::test::executable(kernel);
     writable_sample.parameters[0].access = runes::ResourceAccess::read_write;
     auto result = codegen::compile_msl(writable_sample);
     check(!result && result.error().code == ErrorCode::unsupported &&
               result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
           "MSL accepted sampling from a writable texture");
 
-    auto mixed_sample = kernel.ir_function();
+    auto mixed_sample = runes::test::executable(kernel);
     // Even an unused read contributes to the parameter's MSL access contract.
     auto unused_read = *std::find_if(mixed_sample.nodes.begin(), mixed_sample.nodes.end(), [](const auto &node) {
         return node.kind == ir::NodeKind::texture_read;
@@ -114,7 +116,7 @@ void texture_access_codegen() {
           "MSL accepted mixed sampling and direct reads from one texture");
 
 #ifdef RUNES_TEST_VULKAN
-    const auto spirv = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto spirv = require(codegen::compile_spirv(runes::test::executable(kernel)));
     const std::array kinds{codegen::SpirvResourceKind::sampled_image, codegen::SpirvResourceKind::storage_image,
                            codegen::SpirvResourceKind::storage_image, codegen::SpirvResourceKind::storage_image,
                            codegen::SpirvResourceKind::storage_image, codegen::SpirvResourceKind::storage_image,
@@ -122,7 +124,7 @@ void texture_access_codegen() {
     check(spirv.parameters.size() == kinds.size(), "SPIR-V texture reflection lost a parameter");
     for (std::size_t i = 0; i < kinds.size(); ++i)
         check(spirv.parameters[i].binding == i && spirv.parameters[i].kind == kinds[i] &&
-                  spirv.parameters[i].access == kernel.ir_function().parameters[i].access,
+                  spirv.parameters[i].access == runes::test::executable(kernel).parameters[i].access,
               "SPIR-V texture reflection changed resource kind, access or binding order");
     for (const auto *invalid : {&writable_sample, &mixed_sample}) {
         const auto rejected = codegen::compile_spirv(*invalid);
@@ -245,7 +247,7 @@ void texture_alias_snapshots(Device &device) {
         output.write(0u, before);
         output.write(1u, memory.read(uint2{0, 0}));
     };
-    check(require(codegen::compile_msl(inplace.ir_function())).source.find(".fence();") != std::string::npos,
+    check(require(codegen::compile_msl(runes::test::executable(inplace))).source.find(".fence();") != std::string::npos,
           "read/write texture lowering omitted same-thread synchronization");
     auto input = device.create_texture2d<float4>(1u, 1u);
     require(input.upload(std::span{initial}));
@@ -328,7 +330,7 @@ bool unused_arguments(Device &device) {
     Kernel1D sparse = [](BufferWrite<U32> output, BufferRead<U32> input) {
         output.write(0u, input.read(0u) + input.size());
     };
-    auto function = sparse.ir_function();
+    auto function = runes::test::executable(sparse);
     const auto last = function.parameters.back();
     function.parameters.pop_back();
     auto output = device.create_buffer<U32>(1u);
@@ -396,9 +398,9 @@ void buffers_and_uniforms(Device &device) {
             (column.template operator()<Row>(), ...);
         }(std::make_index_sequence<3>{});
     };
-    check(!kernel.build_error() && kernel.ir_function().parameters.size() == 38u,
+    check(!kernel.build_error() && runes::test::executable(kernel).parameters.size() == 38u,
           "high-resource buffer/uniform kernel did not capture every resource");
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     auto pipeline = require(device.compile(kernel));
     const std::array initial_a{7u};
     const std::array initial_b{19u, 0u, 0u};
@@ -454,9 +456,9 @@ void textures_and_samplers(Device &device) {
         for (const auto &texture : textures) { sum.store(sum.load() + (texture->read(uint2{0, 0}))); }
         output.write(uint2{0, 0}, sum.load());
     };
-    check(!read_write.build_error() && read_write.ir_function().parameters.size() == 33u,
+    check(!read_write.build_error() && runes::test::executable(read_write).parameters.size() == 33u,
           "texture overflow test did not bind 33 distinct textures");
-    require(codegen::compile_msl(read_write.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(read_write)));
     auto target = device.create_texture2d<float4>(1, 1);
     auto pipeline = require(device.compile(read_write));
     CommandEncoder commands;
@@ -474,9 +476,9 @@ void textures_and_samplers(Device &device) {
         }
         output.write(0, sum.load());
     };
-    check(!sample.build_error() && sample.ir_function().parameters.size() == 19u,
+    check(!sample.build_error() && runes::test::executable(sample).parameters.size() == 19u,
           "sampler overflow test did not bind 17 distinct samplers");
-    require(codegen::compile_msl(sample.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(sample)));
     auto sampled = device.create_buffer<float4>(1);
     auto sample_pipeline = require(device.compile(sample));
     CommandEncoder sample_commands;

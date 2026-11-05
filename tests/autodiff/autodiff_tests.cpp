@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include "autodiff/normalized.hpp"
 #include <runes/autodiff.hpp>
@@ -449,150 +450,150 @@ void primal_storage_policy(Device &device) {
           "bounded replay expanded a repeated-operand tree exponentially");
 }
 
-std::shared_ptr<const ir::RecordedFunction> raw_versioned_source() {
-    auto body = std::make_shared<ir::Function>();
+std::shared_ptr<const ast::Function> raw_versioned_source() {
+    auto body = std::make_shared<ast::Function>();
     body->name = "raw_return_and_epochs";
     const SourceLocation location{
         .file = "autodiff_raw_fixture", .line = 123, .column = 7, .function = "raw_versioned_source"};
-    body->nodes = {{.id = 0, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
-                   {.id = 1, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+    body->nodes = {{.id = 0, .kind = ast::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+                   {.id = 1, .kind = ast::NodeKind::local, .type = runes::type_of<float>(), .location = location},
                    {.id = 2,
-                    .kind = ir::NodeKind::binary,
+                    .kind = ast::NodeKind::binary,
                     .type = runes::type_of<float>(),
-                    .operands = {1, 0, ir::invalid_node, ir::invalid_node},
+                    .operands = {1, 0, ast::invalid_node, ast::invalid_node},
                     .binary = runes::BinaryOp::multiply,
                     .location = location},
                    {.id = 3,
-                    .kind = ir::NodeKind::constant,
+                    .kind = ast::NodeKind::constant,
                     .type = runes::type_of<float>(),
                     .immediate = {std::bit_cast<std::uint32_t>(1.f)},
                     .location = location}};
     body->blocks = {{0,
-                     {{.kind = ir::StatementKind::declare_local,
-                       .operands = {1, 3, ir::invalid_node, ir::invalid_node},
+                     {{.kind = ast::StatementKind::declare_local,
+                       .operands = {1, 3, ast::invalid_node, ast::invalid_node},
                        .location = location},
-                      {.kind = ir::StatementKind::assign_local,
-                       .operands = {1, 2, ir::invalid_node, ir::invalid_node},
+                      {.kind = ast::StatementKind::assign_local,
+                       .operands = {1, 2, ast::invalid_node, ast::invalid_node},
                        .location = location},
-                      {.kind = ir::StatementKind::assign_local,
-                       .operands = {1, 2, ir::invalid_node, ir::invalid_node},
+                      {.kind = ast::StatementKind::assign_local,
+                       .operands = {1, 2, ast::invalid_node, ast::invalid_node},
                        .location = location},
-                      {.kind = ir::StatementKind::expression, .location = location}}}};
-    auto recorded = std::make_shared<ir::RecordedFunction>();
-    recorded->body = body;
+                      {.kind = ast::StatementKind::expression, .location = location}}}};
+    auto recorded = body;
     recorded->callable = true;
-    recorded->formals = {{ir::PassingMode::value, runes::type_of<float>(), 0, 0}};
+    recorded->formals = {{ast::PassingMode::value, runes::type_of<float>(), 0, 0}};
     recorded->return_types = {runes::type_of<float>()};
-    recorded->returns = {{0, 3, {2}, location}};
-    take(ir::validate_recorded(*recorded));
+    recorded->returns = {{{2}, location}};
+    body->blocks[0].statements[3].kind = ast::StatementKind::return_values;
+    take(ast::validate(*recorded));
     return recorded;
 }
-std::shared_ptr<const ir::RecordedFunction> raw_mutable_loop_bound(bool expression_bound, bool nested_assignment,
-                                                                   bool immutable_bound = false) {
-    auto body = std::make_shared<ir::Function>();
+std::shared_ptr<const ast::Function> raw_mutable_loop_bound(bool expression_bound, bool nested_assignment,
+                                                            bool immutable_bound = false) {
+    auto body = std::make_shared<ast::Function>();
     body->name = "raw_mutable_loop_bound";
     const SourceLocation location{
         .file = "autodiff_raw_loop_fixture", .line = 211, .column = 3, .function = "raw_mutable_loop_bound"};
     body->nodes = {
-        {.id = 0, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
-        {.id = 1, .kind = ir::NodeKind::local, .type = runes::type_of<float>(), .location = location},
-        {.id = 2, .kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
-        {.id = 3, .kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
+        {.id = 0, .kind = ast::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+        {.id = 1, .kind = ast::NodeKind::local, .type = runes::type_of<float>(), .location = location},
+        {.id = 2, .kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
+        {.id = 3, .kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = location},
         {.id = 4,
-         .kind = ir::NodeKind::constant,
+         .kind = ast::NodeKind::constant,
          .type = runes::type_of<std::uint32_t>(),
          .immediate = {0},
          .location = location},
         {.id = 5,
-         .kind = ir::NodeKind::constant,
+         .kind = ast::NodeKind::constant,
          .type = runes::type_of<std::uint32_t>(),
          .immediate = {1},
          .location = location},
         {.id = 6,
-         .kind = ir::NodeKind::constant,
+         .kind = ast::NodeKind::constant,
          .type = runes::type_of<std::uint32_t>(),
          .immediate = {3},
          .location = location},
         {.id = 7,
-         .kind = ir::NodeKind::constant,
+         .kind = ast::NodeKind::constant,
          .type = runes::type_of<float>(),
          .immediate = {0},
          .location = location},
         {.id = 8,
-         .kind = ir::NodeKind::binary,
+         .kind = ast::NodeKind::binary,
          .type = runes::type_of<float>(),
-         .operands = {1, 0, ir::invalid_node, ir::invalid_node},
+         .operands = {1, 0, ast::invalid_node, ast::invalid_node},
          .binary = runes::BinaryOp::add,
          .location = location},
         {.id = 9,
-         .kind = ir::NodeKind::binary,
+         .kind = ast::NodeKind::binary,
          .type = runes::type_of<std::uint32_t>(),
-         .operands = {2, 5, ir::invalid_node, ir::invalid_node},
+         .operands = {2, 5, ast::invalid_node, ast::invalid_node},
          .binary = runes::BinaryOp::subtract,
          .location = location},
         {.id = 10,
-         .kind = ir::NodeKind::binary,
+         .kind = ast::NodeKind::binary,
          .type = runes::type_of<std::uint32_t>(),
-         .operands = {2, 4, ir::invalid_node, ir::invalid_node},
+         .operands = {2, 4, ast::invalid_node, ast::invalid_node},
          .binary = runes::BinaryOp::add,
          .location = location},
         {.id = 11,
-         .kind = ir::NodeKind::constant,
+         .kind = ast::NodeKind::constant,
          .type = runes::type_of<bool>(),
          .immediate = {1},
          .location = location}};
     const auto limit_node = immutable_bound ? 6u : expression_bound ? 10u : 2u;
-    const ir::Statement update{.kind = ir::StatementKind::assign_local,
-                               .operands = {2, 9, ir::invalid_node, ir::invalid_node},
-                               .location = location};
-    const ir::Statement conditional{.kind = ir::StatementKind::if_,
-                                    .operands = {11, ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                                    .body = 2,
-                                    .location = location};
+    const ast::Statement update{.kind = ast::StatementKind::assign_local,
+                                .operands = {2, 9, ast::invalid_node, ast::invalid_node},
+                                .location = location};
+    const ast::Statement conditional{.kind = ast::StatementKind::if_,
+                                     .operands = {11, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                                     .body = 2,
+                                     .location = location};
     body->blocks = {
         {0,
-         {{.kind = ir::StatementKind::declare_local,
-           .operands = {1, 7, ir::invalid_node, ir::invalid_node},
+         {{.kind = ast::StatementKind::declare_local,
+           .operands = {1, 7, ast::invalid_node, ast::invalid_node},
            .location = location},
-          {.kind = ir::StatementKind::declare_local,
-           .operands = {2, 6, ir::invalid_node, ir::invalid_node},
+          {.kind = ast::StatementKind::declare_local,
+           .operands = {2, 6, ast::invalid_node, ast::invalid_node},
            .location = location},
-          {.kind = ir::StatementKind::for_, .operands = {3, 4, limit_node, 5}, .body = 1, .location = location},
-          {.kind = ir::StatementKind::expression, .location = location}}},
+          {.kind = ast::StatementKind::for_, .operands = {3, 4, limit_node, 5}, .body = 1, .location = location},
+          {.kind = ast::StatementKind::expression, .location = location}}},
         {1,
-         {{.kind = ir::StatementKind::assign_local,
-           .operands = {1, 8, ir::invalid_node, ir::invalid_node},
+         {{.kind = ast::StatementKind::assign_local,
+           .operands = {1, 8, ast::invalid_node, ast::invalid_node},
            .location = location},
           nested_assignment ? conditional : update}}};
     if (nested_assignment) body->blocks.push_back({2, {update}});
-    auto recorded = std::make_shared<ir::RecordedFunction>();
-    recorded->body = body;
+    auto recorded = body;
     recorded->callable = true;
-    recorded->formals = {{ir::PassingMode::value, runes::type_of<float>(), 0, 0}};
+    recorded->formals = {{ast::PassingMode::value, runes::type_of<float>(), 0, 0}};
     recorded->return_types = {runes::type_of<float>()};
-    recorded->returns = {{0, 3, {1}, location}};
-    take(ir::validate_recorded(*recorded));
+    recorded->returns = {{{1}, location}};
+    body->blocks[0].statements[3].kind = ast::StatementKind::return_values;
+    take(ast::validate(*recorded));
     return recorded;
 }
 void raw_ir(Device &device) {
     const auto source = raw_versioned_source();
-    const auto before = ir::dump_recorded(*source);
+    const auto before = ast::dump(*source);
     const auto j = take(ad::detail::transform_recorded(source, {.mode = ad::Mode::jvp}));
     const auto v = take(ad::detail::transform_recorded(source, {.mode = ad::Mode::vjp}));
-    take(ir::validate_recorded(*j.recorded));
-    take(ir::validate_recorded(*v.recorded));
-    check(j.report.generated_nodes == j.recorded->body->nodes.size(),
-          "generated node report differs from emitted raw IR");
+    take(ast::validate(*j.recorded));
+    take(ast::validate(*v.recorded));
+    check(j.report.generated_nodes == j.recorded->nodes.size(), "generated node report differs from emitted raw IR");
     std::size_t statements = 0;
-    for (const auto &block : j.recorded->body->blocks) statements += block.statements.size();
+    for (const auto &block : j.recorded->blocks) statements += block.statements.size();
     check(j.report.generated_statements == statements, "generated statement report differs from emitted raw IR");
     auto output = device.create_buffer<float>(4);
     Kernel1D kernel = [j = j.recorded, v = v.recorded](BufferWrite<float> output) {
-        auto &builder = dsl::detail::FunctionBuilder::current();
+        auto &builder = dsl::detail::RecordingContext::current();
         const auto x = def(2.f), seed = def(.5f);
-        std::vector<ir::CallArgument> args{{ir::PassingMode::value, x.node(), 0},
-                                           {ir::PassingMode::value, seed.node(), 0}};
-        const auto first = builder.call(j, args), second = builder.call(v, args);
+        std::vector<ast::CallArgument> args{{ast::PassingMode::value, x.node(), 0},
+                                            {ast::PassingMode::value, seed.node(), 0}};
+        const auto first = builder.call(dsl::Recording{j, std::make_shared<const dsl::CaptureBindings>()}, args),
+                   second = builder.call(dsl::Recording{v, std::make_shared<const dsl::CaptureBindings>()}, args);
         output.write(0u, dsl::detail::adopt_value<float>(builder, first[0]));
         output.write(1u, dsl::detail::adopt_value<float>(builder, first[1]));
         output.write(2u, dsl::detail::adopt_value<float>(builder, second[0]));
@@ -601,26 +602,25 @@ void raw_ir(Device &device) {
     dispatch(device, kernel, 1, output);
     check(take(output.download()) == std::vector<float>({8, 6, 8, 6}),
           "raw return expression or repeated expression epoch is wrong");
-    auto invalid_body = std::make_shared<ir::Function>(*source->body);
+    auto invalid = std::make_shared<ast::Function>(*source);
+    auto invalid_body = invalid;
     invalid_body->nodes[2].operands[0] = 99;
-    auto invalid = std::make_shared<ir::RecordedFunction>(*source);
-    invalid->body = invalid_body;
     const auto bad = ad::detail::transform_recorded(invalid, {.mode = ad::Mode::jvp});
     check(!bad && bad.error().code == ErrorCode::invalid_program && bad.error().location.file == "autodiff_raw_fixture",
           "malformed source diagnostic changed");
-    check(ir::dump_recorded(*source) == before, "AD mutated original recorded source");
+    check(ast::dump(*source) == before, "AD mutated original recorded source");
     // Ordinary raw IR permits these finite loops, but its host and MSL paths
     // differ on a mutable end expression. AD must reject the ambiguous source
     // rather than silently pick a backend's interpretation while unrolling.
     for (const auto expression : {false, true})
         for (const auto nested : {false, true}) {
             const auto ambiguous = raw_mutable_loop_bound(expression, nested);
-            const auto unchanged = ir::dump_recorded(*ambiguous);
+            const auto unchanged = ast::dump(*ambiguous);
             unsupported(ad::detail::transform_recorded(ambiguous, {.mode = ad::Mode::jvp}), "mutable raw loop end",
                         true);
             unsupported(ad::detail::transform_recorded(ambiguous, {.mode = ad::Mode::vjp}), "mutable raw loop end",
                         true);
-            check(ir::dump_recorded(*ambiguous) == unchanged, "rejected raw loop source was modified");
+            check(ast::dump(*ambiguous) == unchanged, "rejected raw loop source was modified");
             const auto independent = raw_mutable_loop_bound(expression, nested, true);
             take(ad::detail::transform_recorded(independent, {.mode = ad::Mode::jvp}));
             take(ad::detail::transform_recorded(independent, {.mode = ad::Mode::vjp}));
@@ -641,33 +641,31 @@ void malformed_operation_codes() {
     for (const auto binary : {false, true})
         for (const auto unused : {false, true}) {
             const auto original = raw_versioned_source();
-            auto body = std::make_shared<ir::Function>(*original->body);
-            ir::Node malformed{.id = 4,
-                               .kind = binary ? ir::NodeKind::binary : ir::NodeKind::unary,
-                               .type = runes::type_of<float>(),
-                               .operands = {3, binary ? 3u : ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                               .location = location};
+            auto source = std::make_shared<ast::Function>(*original);
+            auto body = source;
+            ast::Node malformed{.id = 4,
+                                .kind = binary ? ast::NodeKind::binary : ast::NodeKind::unary,
+                                .type = runes::type_of<float>(),
+                                .operands = {3, binary ? 3u : ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                                .location = location};
             if (binary)
                 malformed.binary = static_cast<runes::BinaryOp>(255);
             else
                 malformed.unary = static_cast<runes::UnaryOp>(255);
             body->nodes.push_back(malformed);
-            auto source = std::make_shared<ir::RecordedFunction>(*original);
-            source->body = body;
             if (!unused) {
                 body->blocks[0].statements.insert(
                     body->blocks[0].statements.begin() + 3,
-                    ir::Statement{.kind = ir::StatementKind::expression,
-                                  .operands = {4, ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                                  .location = location});
-                ++source->returns[0].statement;
+                    ast::Statement{.kind = ast::StatementKind::expression,
+                                   .operands = {4, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                                   .location = location});
             }
             // Both a wholly unused source node and an evaluated but passive
             // constant-only expression must be rejected before differentiation.
-            const auto before = ir::dump_recorded(*source);
+            const auto before = ast::dump(*source);
             rejected(ad::detail::transform_recorded(source, {.mode = ad::Mode::jvp}));
             rejected(ad::detail::transform_recorded(source, {.mode = ad::Mode::vjp}));
-            check(ir::dump_recorded(*source) == before, "malformed source was modified during rejection");
+            check(ast::dump(*source) == before, "malformed source was modified during rejection");
         }
     for (const auto binary : {false, true}) {
         ad::detail::NormalizedFunction source;
@@ -683,7 +681,7 @@ void malformed_operation_codes() {
         source.entry = 0;
         ad::detail::Evaluate constant{.result = 1, .immediate = {std::bit_cast<std::uint32_t>(1.f)}};
         ad::detail::Evaluate malformed{.result = 2,
-                                       .kind = binary ? ir::NodeKind::binary : ir::NodeKind::unary,
+                                       .kind = binary ? ast::NodeKind::binary : ast::NodeKind::unary,
                                        .operands = {1, binary ? 1u : ad::detail::invalid_value,
                                                     ad::detail::invalid_value, ad::detail::invalid_value}};
         if (binary)
@@ -810,10 +808,10 @@ void generic_math(Device &device) {
 void unsupported_sources(Device &device) {
     const auto reject = [](const Callable<float(float)> &source, std::string_view name, bool located = true) {
         check(!source.build_error(), std::string(name) + " fixture must be valid ordinary Callable");
-        const auto original = source.dump_ir();
+        const auto original = source.dump_ast();
         unsupported(ad::jvp(source), name, located);
         unsupported(ad::vjp(source), name, located);
-        check(source.dump_ir() == original, "rejected AD modified its source");
+        check(source.dump_ast() == original, "rejected AD modified its source");
     };
     reject(Callable<float(float)>{[](Float x) { return floor(x); }}, "active floor");
     reject(Callable<float(float)>{[](Float x) { return nextafter(x, 1.f); }}, "nextafter");
@@ -1015,9 +1013,9 @@ void limits_and_context(Device &device) {
         const auto value = transformed.call_at(call_site, 2.f, 1.f);
         out.write(0u, value.template get<1>());
     };
-    check(!located.build_error() && located.recorded_ir().calls.size() == 1, "wrapper call_at failed recording");
-    check(located.recorded_ir().calls[0].location.file == call_site.file_name() &&
-              located.recorded_ir().calls[0].location.line == call_site.line(),
+    check(!located.build_error() && located.ast_function().calls.size() == 1, "wrapper call_at failed recording");
+    check(located.ast_function().calls[0].location.file == call_site.file_name() &&
+              located.ast_function().calls[0].location.line == call_site.line(),
           "derivative wrapper lost call_at location");
     std::optional<Float> foreign;
     Kernel1D first = [&] { foreign.emplace(def(2.f)); };

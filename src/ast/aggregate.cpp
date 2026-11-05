@@ -1,10 +1,10 @@
-#include "ast_to_ir.hpp"
-#include "ir/aggregate_lowering.hpp"
+#include "aggregate.hpp"
+#include "core/program_aggregate.hpp"
 #include <unordered_map>
 
-namespace runes::ir::translation {
+namespace runes::ast::detail {
 namespace {
-using detail::leaves;
+using runes::detail::leaves;
 class GraphLowering {
     std::unordered_map<const ast::Function *, std::shared_ptr<const ast::Function>> memo;
 
@@ -32,7 +32,7 @@ class GraphLowering {
         memo.emplace(source.get(), result);
         for (std::size_t i = 0; i < result->calls.size(); ++i) result->calls[i].callee = std::move(callees[i]);
         if (!has_aggregates) return result;
-        detail::AggregateLowering<ast::Function, ast::Node, ast::Statement> lowering{*source};
+        runes::detail::AggregateLowering<ast::Function, ast::Node, ast::Statement> lowering{*source};
         auto lowered = lowering.run();
         lowered->calls = std::move(result->calls);
         result = std::move(lowered);
@@ -81,4 +81,29 @@ class GraphLowering {
 std::shared_ptr<const ast::Function> lower_aggregates(const std::shared_ptr<const ast::Function> &source) {
     return GraphLowering{}.run(source);
 }
-} // namespace runes::ir::translation
+} // namespace runes::ast::detail
+
+namespace runes::ast::detail {
+NodeId compose_aggregate(Type type, std::span<const NodeId> values, const std::function<NodeId(Node)> &append) {
+    std::size_t index = 0;
+    const auto compose = [&](auto &&self, Type type) -> NodeId {
+        if (!type.is_aggregate()) {
+            if (index >= values.size()) throw std::invalid_argument{"aggregate is missing a value"};
+            return values[index++];
+        }
+        auto result = append(Node{.kind = NodeKind::constant, .type = type});
+        for (std::size_t i = 0; i < type.aggregate->member_count(); ++i) {
+            const auto field = self(self, type_from_layout(type.aggregate->member_type(i)));
+            result = append(Node{.kind = NodeKind::aggregate_insert,
+                                 .type = type,
+                                 .operands = {result, field, invalid_node, invalid_node},
+                                 .index = static_cast<std::uint32_t>(i)});
+        }
+        return result;
+    };
+    const auto result = compose(compose, type);
+    if (index != values.size()) throw std::invalid_argument{"aggregate has too many values"};
+    return result;
+}
+
+} // namespace runes::ast::detail

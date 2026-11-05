@@ -17,10 +17,10 @@ namespace runes::dsl {
 // on the device. All backends consume the same fixed-count private allocation.
 template <DataType T> class PrivateArray {
   private:
-    detail::FunctionBuilder *_builder;
+    detail::RecordingContext *_builder;
     std::uint32_t _allocation;
     std::uint32_t _count;
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
     [[nodiscard]] static std::uint32_t checked_count(std::size_t count) {
         if (count == 0u || count > std::numeric_limits<std::uint32_t>::max())
@@ -29,7 +29,7 @@ template <DataType T> class PrivateArray {
         return static_cast<std::uint32_t>(count);
     }
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "array belongs to a different or expired recording context");
@@ -37,7 +37,7 @@ template <DataType T> class PrivateArray {
 
   public:
     explicit PrivateArray(std::size_t count, std::string name = "local_array")
-        : _builder{&detail::FunctionBuilder::current()},
+        : _builder{&detail::RecordingContext::current()},
           _allocation{_builder->add_private(runes::type_of<T>(), checked_count(count), std::move(name))},
           _count{static_cast<std::uint32_t>(count)}, _context{_builder->function_ptr()} {}
 

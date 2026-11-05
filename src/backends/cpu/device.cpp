@@ -74,7 +74,7 @@ class Device final : public detail::DeviceImpl {
     }
     std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
     compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                          std::span<const ir::CapturedResource> captures) override {
+                          std::span<const CaptureBinding> captures) override {
         std::scoped_lock lock{_compile_mutex};
         return make_pipeline(shared_from_this(), std::move(function), options, _options, captures, _vector_width);
     }

@@ -248,7 +248,7 @@ template <typename Scalar, std::size_t N, typename... Values>
     static_assert(sizeof...(Values) == N);
     std::array<Value<Scalar>, N> expressions{as_value<Scalar>(std::forward<Values>(values))...};
     auto &builder = expressions.front().builder();
-    std::array<ir::NodeId, 4> nodes{ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node};
+    std::array<ast::NodeId, 4> nodes{ast::invalid_node, ast::invalid_node, ast::invalid_node, ast::invalid_node};
     for (std::size_t i = 0; i < N; ++i) {
         nodes[i] = expressions[i].node();
     }
@@ -287,7 +287,8 @@ template <typename... Columns>
 [[nodiscard]] Value<float2x2> make_float2x2(Columns &&...columns) {
     std::array<Value<float2>, 2> expressions{detail::as_value<float2>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
-    std::array<ir::NodeId, 4> nodes{expressions[0].node(), expressions[1].node(), ir::invalid_node, ir::invalid_node};
+    std::array<ast::NodeId, 4> nodes{expressions[0].node(), expressions[1].node(), ast::invalid_node,
+                                     ast::invalid_node};
     return detail::materialize<float2x2>(builder, builder.construct(runes::type_of<float2x2>(), nodes, 2u));
 }
 
@@ -296,7 +297,7 @@ template <typename... Columns>
 [[nodiscard]] Value<float3x3> make_float3x3(Columns &&...columns) {
     std::array<Value<float3>, 3> expressions{detail::as_value<float3>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
-    std::array<ir::NodeId, 4> nodes{ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node};
+    std::array<ast::NodeId, 4> nodes{ast::invalid_node, ast::invalid_node, ast::invalid_node, ast::invalid_node};
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }
@@ -308,7 +309,7 @@ template <typename... Columns>
 [[nodiscard]] Value<float4x4> make_float4x4(Columns &&...columns) {
     std::array<Value<float4>, 4> expressions{detail::as_value<float4>(std::forward<Columns>(columns))...};
     auto &builder = expressions.front().builder();
-    std::array<ir::NodeId, 4> nodes{ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node};
+    std::array<ast::NodeId, 4> nodes{ast::invalid_node, ast::invalid_node, ast::invalid_node, ast::invalid_node};
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         nodes[i] = expressions[i].node();
     }

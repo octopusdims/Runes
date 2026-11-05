@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "ir/dataflow.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/dsl.hpp>
@@ -76,10 +77,10 @@ void all(Device &device) {
     auto k = kernel(8);
     check(!k.build_error(), "recording failed");
     auto facts = table();
-    auto ref = execute(device, k.ir_ptr(), 8);
+    auto ref = execute(device, runes::test::executable_ptr(k), 8);
     for (auto cap : {0u, 1u, 4u}) {
         auto o = options(facts, cap);
-        auto p = require(ir::prepare_function(k.ir_ptr(), o));
+        auto p = require(ir::prepare_function(runes::test::executable_ptr(k), o));
         const auto expected = cap ? 8u : 0u;
         std::cout << "cap=" << cap << " regions=" << p.diagnostics.optimizations.value_classes_specialized << '\n';
         check(p.diagnostics.optimizations.value_classes_specialized == expected, "per-region allowance differs");
@@ -91,7 +92,7 @@ void all(Device &device) {
             o.max_added_nodes = 0;
         else
             o.max_added_statements = 0;
-        auto p = require(ir::prepare_function(k.ir_ptr(), o));
+        auto p = require(ir::prepare_function(runes::test::executable_ptr(k), o));
         check(p.diagnostics.optimizations.value_classes_specialized == 0, "global zero growth ignored");
         check(p.diagnostics.optimizations.specialization_nodes_added == 0 &&
                   p.diagnostics.optimizations.specialization_statements_added == 0,
@@ -100,30 +101,30 @@ void all(Device &device) {
     }
     auto o = options(facts, 4);
     o.max_added_statements = 8;
-    auto limited = require(ir::prepare_function(k.ir_ptr(), o));
+    auto limited = require(ir::prepare_function(runes::test::executable_ptr(k), o));
     check(limited.diagnostics.optimizations.value_classes_specialized == 2 &&
               limited.diagnostics.optimizations.specialization_statements_added == 8,
           "entry statement budget reset between regions/passes");
     parity(ref, execute(device, limited.function, 8));
     o = options(facts, 4);
     o.max_added_nodes = 5;
-    auto limited_nodes = require(ir::prepare_function(k.ir_ptr(), o));
+    auto limited_nodes = require(ir::prepare_function(runes::test::executable_ptr(k), o));
     check(limited_nodes.diagnostics.optimizations.value_classes_specialized == 1 &&
               limited_nodes.diagnostics.optimizations.specialization_nodes_added == 5,
           "entry node budget reset between regions/passes");
     parity(ref, execute(device, limited_nodes.function, 8));
     o = options(facts, 4);
     o.max_growth_percent = 0;
-    auto relative = require(ir::prepare_function(k.ir_ptr(), o));
+    auto relative = require(ir::prepare_function(runes::test::executable_ptr(k), o));
     check(relative.diagnostics.optimizations.value_classes_specialized == 0, "entry relative growth ignored");
     auto unsafe = kernel(8, true);
-    auto unsafe_prepared = require(ir::prepare_function(unsafe.ir_ptr(), options(facts, 4)));
+    auto unsafe_prepared = require(ir::prepare_function(runes::test::executable_ptr(unsafe), options(facts, 4)));
     check(unsafe_prepared.diagnostics.optimizations.value_classes_specialized == 0, "potential zero*Inf specialized");
-    parity(execute(device, unsafe.ir_ptr(), 8), execute(device, unsafe_prepared.function, 8));
+    parity(execute(device, runes::test::executable_ptr(unsafe), 8), execute(device, unsafe_prepared.function, 8));
     // Find the exact charge for one successful proof, then exhaust during its
     // final proof step. No partial guard, constant or growth commit may remain.
     auto one = kernel(1);
-    auto original = *one.ir_ptr();
+    auto original = *runes::test::executable_ptr(one);
     auto success = original;
     auto configured = options(facts, 4);
     ir::OptimizationStatistics successful;
@@ -141,7 +142,8 @@ void all(Device &device) {
     caller_policy.max_added_nodes = 0;
     captured_flow.run();
     check(captured_stats.value_classes_specialized == 1, "pass borrowed mutable caller policy");
-    parity(execute(device, one.ir_ptr(), 1), execute(device, std::make_shared<ir::Function>(captured_function), 1));
+    parity(execute(device, runes::test::executable_ptr(one), 1),
+           execute(device, std::make_shared<ir::Function>(captured_function), 1));
     const auto spent = ir::detail::SpecializationWorkBudget::default_limit - full.remaining;
     check(spent > 10, "work accounting did not charge real proof");
     auto stopped = original;
@@ -160,7 +162,8 @@ void all(Device &device) {
     disabled_flow.run();
     check(ir::stable_hash(stopped) == ir::stable_hash(disabled), "exhausted proof left partial IR/facts");
     require(ir::validate(stopped));
-    parity(execute(device, one.ir_ptr(), 1), execute(device, std::make_shared<ir::Function>(stopped), 1));
+    parity(execute(device, runes::test::executable_ptr(one), 1),
+           execute(device, std::make_shared<ir::Function>(stopped), 1));
     // Share the exhausted ledger with a later flow: no renewed scan allowance.
     auto next = original;
     ir::OptimizationStatistics next_stats;
@@ -216,14 +219,14 @@ void scan_tests(Device &device) {
             out.write(dispatch_id().x, coefficient.read(index));
         }};
         auto facts = table();
-        auto prepared = require(ir::prepare_function(fixed.ir_ptr(), options(facts, 4)));
+        auto prepared = require(ir::prepare_function(runes::test::executable_ptr(fixed), options(facts, 4)));
         bool anchor = false;
         for (const auto &n : prepared.function->nodes) anchor |= n.kind == ir::NodeKind::buffer_read;
         check(anchor, "fixed-index fact deleted the read/bounds effect");
         if (index < 2) {
-            parity(execute(device, fixed.ir_ptr(), 1), execute(device, prepared.function, 1));
+            parity(execute(device, runes::test::executable_ptr(fixed), 1), execute(device, prepared.function, 1));
         } else if (device.name().find("interpreter") != std::string::npos) {
-            for (auto f : {fixed.ir_ptr(), prepared.function}) {
+            for (auto f : {runes::test::executable_ptr(fixed), prepared.function}) {
                 bool rejected = false;
                 try {
                     (void)execute(device, f, 1);
@@ -244,14 +247,14 @@ void scan_tests(Device &device) {
             }};
         auto facts = table();
         facts.push_back({1, runes::type_of<float>(), 2, {std::bit_cast<std::uint32_t>(.5f), 0x3f800000u}});
-        auto prepared = require(ir::prepare_function(correlated.ir_ptr(), options(facts, 4)));
+        auto prepared = require(ir::prepare_function(runes::test::executable_ptr(correlated), options(facts, 4)));
         if (independent)
             check(prepared.diagnostics.optimizations.value_classes_specialized == 0,
                   "independent index columns were correlated");
         else
             check(prepared.diagnostics.optimizations.value_classes_specialized == 1,
                   "same-index correlation no longer specializes");
-        parity(execute(device, correlated.ir_ptr(), 1), execute(device, prepared.function, 1));
+        parity(execute(device, runes::test::executable_ptr(correlated), 1), execute(device, prepared.function, 1));
     }
     for (unsigned count : {512u, 1024u}) {
         auto k = kernel(1);
@@ -259,7 +262,7 @@ void scan_tests(Device &device) {
         for (unsigned i = 0; i < count; ++i) words[i] = i % 2 ? std::bit_cast<std::uint32_t>(.125f) : 0x80000000u;
         std::vector<ir::ImmutableBufferFacts> facts{{0, runes::type_of<float>(), count, std::move(words)}};
         auto configured = options(facts, 4);
-        auto f = *k.ir_ptr();
+        auto f = *runes::test::executable_ptr(k);
         ir::OptimizationStatistics stats;
         constexpr std::size_t generous = 16 * ir::detail::SpecializationWorkBudget::default_limit;
         ir::detail::SpecializationWorkBudget ledger{.remaining = generous};
@@ -271,7 +274,7 @@ void scan_tests(Device &device) {
         check(work < 64 * count, "fixed-row proof still rescans entire table");
         // A larger ledger must not alter the proof when the normal limit is
         // already sufficient. Compare direct single-flow IR as well as results.
-        auto bounded = *k.ir_ptr();
+        auto bounded = *runes::test::executable_ptr(k);
         ir::OptimizationStatistics bounded_stats;
         ir::detail::SpecializationWorkBudget bounded_ledger;
         ir::detail::StructuredDataflow bounded_flow{bounded, bounded_stats, configured, false, &bounded_ledger};
@@ -280,14 +283,14 @@ void scan_tests(Device &device) {
         check(!bounded_ledger.exhausted && bounded_stats.value_classes_specialized == 1,
               "default ledger did not complete the direct proof");
         check(ir::dump(bounded) == ir::dump(f), "ledger size changed the completed proof IR");
-        auto prepared = require(ir::prepare_function(k.ir_ptr(), configured));
+        auto prepared = require(ir::prepare_function(runes::test::executable_ptr(k), configured));
         check(prepared.diagnostics.optimizations.value_classes_specialized == 1,
               "default bounded ledger did not admit the linear proof");
         std::cout << "rows=" << count << " charged_work=" << work
                   << " default_guards=" << prepared.diagnostics.optimizations.value_classes_specialized
                   << " work_fallbacks="
                   << fallback(prepared.diagnostics.optimizations, "specialization-analysis-work-budget") << '\n';
-        auto ref = execute_large(device, k.ir_ptr(), count);
+        auto ref = execute_large(device, runes::test::executable_ptr(k), count);
         parity(ref, execute_large(device, std::make_shared<ir::Function>(f), count));
         parity(ref, execute_large(device, std::make_shared<ir::Function>(bounded), count));
         parity(ref, execute_large(device, prepared.function, count));

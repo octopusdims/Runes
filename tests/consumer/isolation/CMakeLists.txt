@@ -53,11 +53,17 @@ find_package(Runes 0.2 REQUIRED COMPONENTS DSL)
 if(TARGET Runes::Runtime)
     message(FATAL_ERROR "DSL imported Runtime")
 endif()
+get_target_property(dsl_dependencies Runes::DSL INTERFACE_LINK_LIBRARIES)
+foreach(forbidden Runes::IR Runes::ASTToIR Runes::Runtime)
+    if("${forbidden}" IN_LIST dsl_dependencies)
+        message(FATAL_ERROR "DSL depends on ${forbidden}")
+    endif()
+endforeach()
 add_executable(runes-dsl-only-consumer dsl.cpp)
 target_link_libraries(runes-dsl-only-consumer PRIVATE Runes::DSL)
 runes_add_test(NAME external.dsl_only COMMAND runes-dsl-only-consumer)
 
-# Autodiff transforms recorded functions on the host and depends on DSL and IR.
+# Autodiff transforms recorded functions on the host and depends on DSL and AST.
 # It must be discoverable even when Runtime/GPU external packages are disabled.
 find_package(Runes REQUIRED COMPONENTS Core OPTIONAL_COMPONENTS Autodiff)
 if(TARGET Runes::Autodiff)

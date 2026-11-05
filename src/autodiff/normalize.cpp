@@ -1,7 +1,7 @@
 #include "normalized.hpp"
-#include <runes/ir/aggregate.hpp>
-#include "ir/integer_folding.hpp"
-#include "ir/validation_detail.hpp"
+#include "ast/aggregate.hpp"
+#include "core/integer_folding.hpp"
+#include "core/program_validation.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -18,7 +18,7 @@ namespace {
 struct Failure {
     Error error;
 };
-[[noreturn]] void fail(std::string message, SourceLocation location = {}, ir::NodeId node = ir::invalid_node,
+[[noreturn]] void fail(std::string message, SourceLocation location = {}, ast::NodeId node = ast::invalid_node,
                        ErrorCode code = ErrorCode::unsupported) {
     throw Failure{Error{.code = code,
                         .message = "Callable AD: " + std::move(message),
@@ -27,8 +27,7 @@ struct Failure {
 }
 constexpr std::size_t structural_depth_limit = 512;
 using Lanes = std::vector<ValueId>;
-using Environment = std::unordered_map<ir::NodeId, Lanes>;
-using Anchor = std::pair<ir::BlockId, std::size_t>;
+using Environment = std::unordered_map<ast::NodeId, Lanes>;
 
 bool scalar_kind(runes::ScalarKind type) {
     return type == runes::ScalarKind::f32 || type == runes::ScalarKind::u32 || type == runes::ScalarKind::i32 ||
@@ -99,20 +98,20 @@ bool supported_intrinsic(runes::IntrinsicOp op) {
         return false;
     }
 }
-bool expression_kind(ir::NodeKind kind) {
-    return kind == ir::NodeKind::constant || kind == ir::NodeKind::unary || kind == ir::NodeKind::binary ||
-           kind == ir::NodeKind::cast || kind == ir::NodeKind::intrinsic;
+bool expression_kind(ast::NodeKind kind) {
+    return kind == ast::NodeKind::constant || kind == ast::NodeKind::unary || kind == ast::NodeKind::binary ||
+           kind == ast::NodeKind::cast || kind == ast::NodeKind::intrinsic;
 }
 std::size_t arity(const Evaluate &e) {
     switch (e.kind) {
-    case ir::NodeKind::constant:
+    case ast::NodeKind::constant:
         return 0;
-    case ir::NodeKind::unary:
-    case ir::NodeKind::cast:
+    case ast::NodeKind::unary:
+    case ast::NodeKind::cast:
         return 1;
-    case ir::NodeKind::binary:
+    case ast::NodeKind::binary:
         return 2;
-    case ir::NodeKind::intrinsic:
+    case ast::NodeKind::intrinsic:
         return runes::intrinsic_arity(e.intrinsic);
     default:
         return 0;
@@ -124,17 +123,16 @@ void add_checked(std::size_t &value, std::size_t increment, std::size_t limit, c
         fail(std::string{name} + " budget exceeded (limit " + std::to_string(limit) + ")", location);
     value += increment;
 }
-void add_call_context(Failure &failure, const ir::CallSite &call) {
-    const auto name = call.callee && call.callee->body ? call.callee->body->name : "<invalid>";
+void add_call_context(Failure &failure, const ast::Call &call) {
+    const auto name = call.callee ? call.callee->name : "<invalid>";
     failure.error.message = "call to " + name + " at " + call.location.file + ":" + std::to_string(call.location.line) +
                             ": " + failure.error.message;
     if (failure.error.location.file.empty()) failure.error.location = call.location;
 }
 
 struct SourceInfo {
-    const ir::RecordedFunction *source{};
-    std::map<Anchor, const ir::CallSite *> calls;
-    const ir::ReturnSite *terminal{};
+    const ast::Function *source{};
+    const ast::Return *terminal{};
     std::size_t height{};
 };
 
@@ -142,14 +140,14 @@ class Normalizer {
     const TransformOptions &options;
     NormalizedFunction result;
     std::vector<SourceInfo> sources;
-    std::unordered_map<const ir::RecordedFunction *, std::uint32_t> source_ids;
-    std::unordered_set<const ir::RecordedFunction *> visiting;
+    std::unordered_map<const ast::Function *, std::uint32_t> source_ids;
+    std::unordered_set<const ast::Function *> visiting;
     std::vector<std::optional<std::uint32_t>> constants;
     std::size_t source_statements{}, instruction_count{};
 
     // Bound recursive walks before invoking the existing recorded validator,
     // which also recursively visits expression and structured block graphs.
-    void check_structure(const ir::Function &body) {
+    void check_structure(const ast::Function &body) {
         struct Frame {
             std::uint32_t id;
             std::size_t child;
@@ -169,7 +167,7 @@ class Normalizer {
                 if (top.child == current.operands.size()) {
                     std::size_t height = 1;
                     for (auto operand : current.operands)
-                        if (operand != ir::invalid_node) height = std::max(height, 1 + heights[operand]);
+                        if (operand != ast::invalid_node) height = std::max(height, 1 + heights[operand]);
                     if (height > structural_depth_limit)
                         fail("source expression depth exceeds 512", current.location, current.id);
                     heights[top.id] = height;
@@ -178,7 +176,7 @@ class Normalizer {
                     continue;
                 }
                 const auto operand = current.operands[top.child++];
-                if (operand == ir::invalid_node) continue;
+                if (operand == ast::invalid_node) continue;
                 if (operand >= body.nodes.size())
                     fail("invalid source operand", current.location, current.id, ErrorCode::invalid_program);
                 if (marks[operand] == 1)
@@ -193,7 +191,7 @@ class Normalizer {
         heights.assign(body.blocks.size(), 0);
         for (const auto &block : body.blocks) {
             if (block.id >= body.blocks.size())
-                fail("invalid source block id", {}, ir::invalid_node, ErrorCode::invalid_program);
+                fail("invalid source block id", {}, ast::invalid_node, ErrorCode::invalid_program);
             if (marks[block.id] == 2) continue;
             stack.push_back({block.id, 0});
             marks[block.id] = 1;
@@ -204,7 +202,7 @@ class Normalizer {
                     std::size_t height = 1;
                     for (const auto &s : current.statements)
                         for (auto child : {s.body, s.else_body})
-                            if (child != ir::invalid_block) height = std::max(height, 1 + heights[child]);
+                            if (child != ast::invalid_block) height = std::max(height, 1 + heights[child]);
                     if (height > structural_depth_limit) fail("source control depth exceeds 512");
                     heights[top.id] = height;
                     marks[top.id] = 2;
@@ -213,12 +211,12 @@ class Normalizer {
                 }
                 const auto &statement = current.statements[top.child / 2];
                 const auto child = top.child++ % 2 ? statement.else_body : statement.body;
-                if (child == ir::invalid_block) continue;
+                if (child == ast::invalid_block) continue;
                 if (child >= body.blocks.size())
-                    fail("invalid source block reference", statement.location, ir::invalid_node,
+                    fail("invalid source block reference", statement.location, ast::invalid_node,
                          ErrorCode::invalid_control_flow);
                 if (marks[child] == 1)
-                    fail("source block cycle", statement.location, ir::invalid_node, ErrorCode::invalid_control_flow);
+                    fail("source block cycle", statement.location, ast::invalid_node, ErrorCode::invalid_control_flow);
                 if (marks[child] == 0) {
                     marks[child] = 1;
                     stack.push_back({child, 0});
@@ -227,7 +225,7 @@ class Normalizer {
         }
     }
 
-    std::uint32_t preflight(const ir::RecordedFunction &source, std::size_t depth) {
+    std::uint32_t preflight(const ast::Function &source, std::size_t depth) {
         if (depth > options.max_call_depth || depth > 64)
             fail("call depth budget exceeded (maximum " +
                  std::to_string(std::min(options.max_call_depth, std::size_t{64})) + ")");
@@ -237,16 +235,15 @@ class Normalizer {
                 fail("call depth budget exceeded through a reused Callable");
             return found->second;
         }
-        if (!source.callable || !source.body || source.body->blocks.empty() ||
-            source.body->entry_block >= source.body->blocks.size())
-            fail("source is not a valid recorded Callable", {}, ir::invalid_node, ErrorCode::invalid_program);
-        if (source.derivative_origin != ir::DerivativeOrigin::none)
+        if (!source.callable || source.blocks.empty() || source.entry_block >= source.blocks.size())
+            fail("source is not a valid recorded Callable", {}, ast::invalid_node, ErrorCode::invalid_program);
+        if (source.derivative_origin != ast::DerivativeOrigin::none)
             fail("higher-order differentiation of a generated Callable is unsupported");
-        if (!source.captures.empty() || !source.body->parameters.empty())
+        if (!source.captures.empty() || !source.parameters.empty())
             fail("resource parameters and captures are unsupported");
-        if (!source.body->private_allocations.empty() || !source.body->shared_allocations.empty())
+        if (!source.private_allocations.empty() || !source.shared_allocations.empty())
             fail("private/shared allocations are unsupported");
-        add_checked(result.statistics.source_nodes, source.body->nodes.size(), options.max_source_nodes, "source node");
+        add_checked(result.statistics.source_nodes, source.nodes.size(), options.max_source_nodes, "source node");
         if (sources.size() >= invalid_value || sources.size() >= options.max_generated_statements)
             fail("source function budget exceeded");
         const auto id = static_cast<std::uint32_t>(sources.size());
@@ -254,46 +251,48 @@ class Normalizer {
         source_ids.emplace(&source, id);
         visiting.insert(&source);
         for (const auto &formal : source.formals) {
-            if (formal.mode != ir::PassingMode::value) fail("reference/resource formals are unsupported");
+            if (formal.mode != ast::PassingMode::value) fail("reference/resource formals are unsupported");
             if (!primitive_fields(formal.type)) fail("formal must be a primitive scalar/vector");
         }
         for (const auto type : source.return_types)
             if (!primitive_fields(type)) fail("return must be a primitive scalar/vector");
-        for (const auto &node : source.body->nodes) {
+        for (const auto &node : source.nodes) {
             if (!primitive_fields(node.type)) fail("matrix/void values are unsupported", node.location, node.id);
-            if ((node.kind == ir::NodeKind::unary && !valid_unary(node.unary)) ||
-                (node.kind == ir::NodeKind::binary && !valid_binary(node.binary)))
+            if ((node.kind == ast::NodeKind::unary && !valid_unary(node.unary)) ||
+                (node.kind == ast::NodeKind::binary && !valid_binary(node.binary)))
                 fail("unknown unary/binary opcode", node.location, node.id, ErrorCode::invalid_program);
-            if (!(expression_kind(node.kind) || node.kind == ir::NodeKind::local ||
-                  node.kind == ir::NodeKind::construct || node.kind == ir::NodeKind::extract ||
-                  node.kind == ir::NodeKind::aggregate_insert || node.kind == ir::NodeKind::aggregate_extract))
+            if (!(expression_kind(node.kind) || node.kind == ast::NodeKind::local ||
+                  node.kind == ast::NodeKind::construct || node.kind == ast::NodeKind::extract ||
+                  node.kind == ast::NodeKind::aggregate_insert || node.kind == ast::NodeKind::aggregate_extract))
                 fail("effectful/resource/builtin node is unsupported (kind " +
                          std::to_string(static_cast<unsigned>(node.kind)) + ")",
                      node.location, node.id);
-            if (node.kind == ir::NodeKind::intrinsic && !supported_intrinsic(node.intrinsic))
+            if (node.kind == ast::NodeKind::intrinsic && !supported_intrinsic(node.intrinsic))
                 fail("intrinsic is outside the first-order rule set (operation " +
                          std::to_string(static_cast<unsigned>(node.intrinsic)) + ")",
                      node.location, node.id);
-            if (node.kind == ir::NodeKind::cast) {
-                if (node.operands[0] >= source.body->nodes.size())
+            if (node.kind == ast::NodeKind::cast) {
+                if (node.operands[0] >= source.nodes.size())
                     fail("invalid cast operand", node.location, node.id, ErrorCode::invalid_program);
                 if ((node.type.scalar == runes::ScalarKind::f32) !=
-                    (source.body->node(node.operands[0]).type.scalar == runes::ScalarKind::f32))
+                    (source.node(node.operands[0]).type.scalar == runes::ScalarKind::f32))
                     fail("casts crossing the float/integer/boolean boundary are unsupported", node.location, node.id);
             }
         }
-        std::unordered_set<ir::NodeId> induction;
-        for (const auto &block : source.body->blocks) {
+        std::unordered_set<ast::NodeId> induction;
+        for (const auto &block : source.blocks) {
             add_checked(source_statements, block.statements.size(), options.max_generated_statements,
                         "source statement preflight");
             for (const auto &statement : block.statements) {
                 switch (statement.kind) {
-                case ir::StatementKind::declare_local:
-                case ir::StatementKind::assign_local:
-                case ir::StatementKind::if_:
-                case ir::StatementKind::expression:
+                case ast::StatementKind::declare_local:
+                case ast::StatementKind::assign_local:
+                case ast::StatementKind::if_:
+                case ast::StatementKind::expression:
+                case ast::StatementKind::call:
+                case ast::StatementKind::return_values:
                     break;
-                case ir::StatementKind::for_:
+                case ast::StatementKind::for_:
                     induction.insert(statement.operands[0]);
                     break;
                 default:
@@ -303,9 +302,9 @@ class Normalizer {
                 }
             }
         }
-        for (const auto &block : source.body->blocks)
+        for (const auto &block : source.blocks)
             for (const auto &s : block.statements)
-                if (s.kind == ir::StatementKind::assign_local && induction.contains(s.operands[0]))
+                if (s.kind == ast::StatementKind::assign_local && induction.contains(s.operands[0]))
                     fail("mutation of a for-loop induction variable is unsupported", s.location, s.operands[0]);
         if (source.returns.size() != 1) {
             if (!source.return_types.empty() || !source.returns.empty())
@@ -313,17 +312,20 @@ class Normalizer {
                      source.returns.empty() ? SourceLocation{} : source.returns.front().location);
         } else {
             const auto &ret = source.returns.front();
-            if (ret.block != source.body->entry_block ||
-                ret.statement >= source.body->block(ret.block).statements.size() ||
-                ret.statement + 1 != source.body->block(ret.block).statements.size())
+            const auto &entry = source.block(source.entry_block).statements;
+            if (entry.empty() || entry.back().kind != ast::StatementKind::return_values || entry.back().index != 0)
                 fail("early or branch-local Callable returns are unsupported", ret.location);
+            for (const auto &block : source.blocks)
+                for (std::size_t position = 0; position < block.statements.size(); ++position)
+                    if (block.statements[position].kind == ast::StatementKind::return_values &&
+                        (block.id != source.entry_block || position + 1 != entry.size()))
+                        fail("early or branch-local Callable returns are unsupported", ret.location);
             sources[id].terminal = &ret;
         }
-        check_structure(*source.body);
+        check_structure(source);
         for (const auto &call : source.calls) {
-            if (!call.callee) fail("call target is empty", call.location, ir::invalid_node, ErrorCode::invalid_program);
-            if (!sources[id].calls.emplace(Anchor{call.block, call.statement}, &call).second)
-                fail("duplicate call anchor", call.location, ir::invalid_node, ErrorCode::invalid_program);
+            if (!call.callee)
+                fail("call target is empty", call.location, ast::invalid_node, ErrorCode::invalid_program);
             try {
                 const auto child = preflight(*call.callee, depth + 1);
                 sources[id].height = std::max(sources[id].height, 1 + sources[child].height);
@@ -336,7 +338,7 @@ class Normalizer {
         return id;
     }
 
-    OriginId origin(std::uint32_t source, std::uint32_t path, ir::NodeId node, SourceLocation location) {
+    OriginId origin(std::uint32_t source, std::uint32_t path, ast::NodeId node, SourceLocation location) {
         if (result.origins.size() >= invalid_origin) fail("source origin index exhausted", location, node);
         const auto id = static_cast<OriginId>(result.origins.size());
         result.origins.push_back({std::move(location), node, source, path});
@@ -365,14 +367,14 @@ class Normalizer {
         result.regions[target].instructions.push_back(std::move(instruction));
     }
     std::optional<std::uint32_t> constant_result(const Evaluate &e, runes::ScalarKind type) const {
-        if (e.kind == ir::NodeKind::constant) return e.immediate[0];
-        if (type == runes::ScalarKind::f32 || e.kind == ir::NodeKind::intrinsic) return {};
+        if (e.kind == ast::NodeKind::constant) return e.immediate[0];
+        if (type == runes::ScalarKind::f32 || e.kind == ast::NodeKind::intrinsic) return {};
         const auto n = arity(e);
         for (std::size_t i = 0; i < n; ++i)
             if (!constants[e.operands[i]] || result.values[e.operands[i]].scalar == runes::ScalarKind::f32) return {};
         const auto a = *constants[e.operands[0]];
-        if (e.kind == ir::NodeKind::cast) return type == runes::ScalarKind::bool_ ? std::uint32_t(a != 0) : a;
-        if (e.kind == ir::NodeKind::unary) {
+        if (e.kind == ast::NodeKind::cast) return type == runes::ScalarKind::bool_ ? std::uint32_t(a != 0) : a;
+        if (e.kind == ast::NodeKind::unary) {
             switch (e.unary) {
             case runes::UnaryOp::negate:
                 return 0u - a;
@@ -382,9 +384,9 @@ class Normalizer {
                 return ~a;
             }
         }
-        if (e.kind != ir::NodeKind::binary) return {};
+        if (e.kind != ast::NodeKind::binary) return {};
         const auto b = *constants[e.operands[1]];
-        return ir::detail::integer_binary_word(e.binary, result.values[e.operands[0]].scalar, a, b);
+        return runes::detail::integer_binary_word(e.binary, result.values[e.operands[0]].scalar, a, b);
     }
     ValueId emit(RegionId target, runes::ScalarKind scalar, OriginId where, Evaluate instruction) {
         instruction.result = value(scalar, target, where, constant_result(instruction, scalar));
@@ -392,11 +394,11 @@ class Normalizer {
         append(target, std::move(instruction), result.origins[where].location);
         return id;
     }
-    Lanes evaluate(std::uint32_t source, std::uint32_t path, ir::NodeId id, RegionId target,
-                   const Environment &environment, std::unordered_map<ir::NodeId, Lanes> &memo) {
-        const auto &body = *sources[source].source->body;
+    Lanes evaluate(std::uint32_t source, std::uint32_t path, ast::NodeId id, RegionId target,
+                   const Environment &environment, std::unordered_map<ast::NodeId, Lanes> &memo) {
+        const auto &body = *sources[source].source;
         const auto &node = body.node(id);
-        if (node.kind == ir::NodeKind::local) {
+        if (node.kind == ast::NodeKind::local) {
             const auto found = environment.find(id);
             if (found == environment.end())
                 fail("local has no current value version", node.location, id, ErrorCode::invalid_program);
@@ -405,21 +407,21 @@ class Normalizer {
         if (const auto found = memo.find(id); found != memo.end()) return found->second;
         std::array<Lanes, 4> arguments;
         for (std::size_t i = 0; i < node.operands.size(); ++i)
-            if (node.operands[i] != ir::invalid_node)
+            if (node.operands[i] != ast::invalid_node)
                 arguments[i] = evaluate(source, path, node.operands[i], target, environment, memo);
         Lanes lanes;
-        if (node.kind == ir::NodeKind::construct) {
+        if (node.kind == ast::NodeKind::construct) {
             for (std::size_t i = 0; i < node.type.lanes; ++i) lanes.push_back(arguments[i][0]);
-        } else if (node.kind == ir::NodeKind::extract) {
+        } else if (node.kind == ast::NodeKind::extract) {
             lanes.push_back(arguments[0][node.index]);
-        } else if (node.kind == ir::NodeKind::cast && node.type.scalar == runes::ScalarKind::f32) {
+        } else if (node.kind == ast::NodeKind::cast && node.type.scalar == runes::ScalarKind::f32) {
             lanes = arguments[0];
         } else {
             const auto where = origin(source, path, id, node.location);
             for (std::size_t lane = 0; lane < node.type.lanes; ++lane) {
                 Evaluate instruction{
                     .kind = node.kind, .unary = node.unary, .binary = node.binary, .intrinsic = node.intrinsic};
-                if (node.kind == ir::NodeKind::constant) instruction.immediate[0] = node.immediate[lane];
+                if (node.kind == ast::NodeKind::constant) instruction.immediate[0] = node.immediate[lane];
                 for (std::size_t i = 0; i < arguments.size(); ++i)
                     if (!arguments[i].empty()) instruction.operands[i] = arguments[i][lane];
                 lanes.push_back(emit(target, node.type.scalar, where, instruction));
@@ -428,60 +430,60 @@ class Normalizer {
         memo.emplace(id, lanes);
         return lanes;
     }
-    Lanes evaluate(std::uint32_t source, std::uint32_t path, ir::NodeId id, RegionId target,
+    Lanes evaluate(std::uint32_t source, std::uint32_t path, ast::NodeId id, RegionId target,
                    const Environment &environment) {
-        std::unordered_map<ir::NodeId, Lanes> memo;
+        std::unordered_map<ast::NodeId, Lanes> memo;
         return evaluate(source, path, id, target, environment, memo);
     }
-    void check_loop_end(const ir::Function &function, const ir::Statement &loop) const {
+    void check_loop_end(const ast::Function &function, const ast::Statement &loop) const {
         // Public Value loads are immutable local snapshots. Raw IR can instead
         // put a mutable expression in the for condition, which native emitters
         // may reevaluate. Do not choose one backend's loop semantics for AD.
-        std::unordered_set<ir::NodeId> modified{loop.operands[0]};
-        std::unordered_set<ir::BlockId> seen_blocks;
-        std::vector<ir::BlockId> blocks{loop.body};
+        std::unordered_set<ast::NodeId> modified{loop.operands[0]};
+        std::unordered_set<ast::BlockId> seen_blocks;
+        std::vector<ast::BlockId> blocks{loop.body};
         while (!blocks.empty()) {
             const auto id = blocks.back();
             blocks.pop_back();
             if (!seen_blocks.insert(id).second) continue;
             for (const auto &statement : function.block(id).statements) {
-                if (statement.kind == ir::StatementKind::assign_local || statement.kind == ir::StatementKind::for_)
+                if (statement.kind == ast::StatementKind::assign_local || statement.kind == ast::StatementKind::for_)
                     modified.insert(statement.operands[0]);
-                if (statement.body != ir::invalid_block) blocks.push_back(statement.body);
-                if (statement.else_body != ir::invalid_block) blocks.push_back(statement.else_body);
+                if (statement.body != ast::invalid_block) blocks.push_back(statement.body);
+                if (statement.else_body != ast::invalid_block) blocks.push_back(statement.else_body);
             }
         }
-        std::unordered_set<ir::NodeId> seen_nodes;
-        std::vector<ir::NodeId> nodes{loop.operands[2]};
+        std::unordered_set<ast::NodeId> seen_nodes;
+        std::vector<ast::NodeId> nodes{loop.operands[2]};
         while (!nodes.empty()) {
             const auto id = nodes.back();
             nodes.pop_back();
             if (!seen_nodes.insert(id).second) continue;
             const auto &node = function.node(id);
-            if (node.kind == ir::NodeKind::local) {
+            if (node.kind == ast::NodeKind::local) {
                 if (modified.contains(id))
                     fail("for-loop end depends on a modified local or induction variable; use an immutable snapshot",
                          loop.location, id);
                 continue;
             }
             for (auto operand : node.operands)
-                if (operand != ir::invalid_node) nodes.push_back(operand);
+                if (operand != ast::invalid_node) nodes.push_back(operand);
         }
     }
-    std::vector<Lanes> block(std::uint32_t source, std::uint32_t path, ir::BlockId id, RegionId target,
+    std::vector<Lanes> block(std::uint32_t source, std::uint32_t path, ast::BlockId id, RegionId target,
                              Environment &environment, std::size_t depth = 0) {
         const auto &function = *sources[source].source;
         if (depth > structural_depth_limit)
-            fail("expanded call/control depth exceeds 512", function.body->block(id).statements.empty()
+            fail("expanded call/control depth exceeds 512", function.block(id).statements.empty()
                                                                 ? SourceLocation{}
-                                                                : function.body->block(id).statements.front().location);
-        std::vector<ir::NodeId> declarations;
+                                                                : function.block(id).statements.front().location);
+        std::vector<ast::NodeId> declarations;
         std::vector<Lanes> returns;
-        const auto &statements = function.body->block(id).statements;
+        const auto &statements = function.block(id).statements;
         for (std::size_t position = 0; position < statements.size(); ++position) {
             const auto &statement = statements[position];
-            if (const auto call = sources[source].calls.find({id, position}); call != sources[source].calls.end()) {
-                const auto &site = *call->second;
+            if (statement.kind == ast::StatementKind::call) {
+                const auto &site = function.calls.at(statement.index);
                 try {
                     add_checked(result.statistics.expanded_calls, 1, options.max_generated_statements, "expanded call",
                                 site.location);
@@ -493,8 +495,7 @@ class Normalizer {
                     for (std::size_t i = 0; i < site.arguments.size(); ++i)
                         child.emplace(site.callee->formals[i].node,
                                       evaluate(source, path, site.arguments[i].node, target, environment));
-                    auto values =
-                        block(child_source, child_path, site.callee->body->entry_block, target, child, depth + 1);
+                    auto values = block(child_source, child_path, site.callee->entry_block, target, child, depth + 1);
                     for (std::size_t i = 0; i < site.results.size(); ++i) {
                         environment[site.results[i]] = std::move(values[i]);
                         declarations.push_back(site.results[i]);
@@ -505,18 +506,19 @@ class Normalizer {
                 }
                 continue;
             }
-            if (const auto *ret = sources[source].terminal; ret && ret->block == id && ret->statement == position) {
+            if (const auto *ret = sources[source].terminal;
+                ret && statement.kind == ast::StatementKind::return_values) {
                 for (auto value : ret->values) returns.push_back(evaluate(source, path, value, target, environment));
                 continue;
             }
             switch (statement.kind) {
-            case ir::StatementKind::declare_local: {
+            case ast::StatementKind::declare_local: {
                 const auto local = statement.operands[0];
                 Lanes initial;
-                if (statement.operands[1] != ir::invalid_node)
+                if (statement.operands[1] != ast::invalid_node)
                     initial = evaluate(source, path, statement.operands[1], target, environment);
                 else {
-                    const auto type = function.body->node(local).type;
+                    const auto type = function.node(local).type;
                     const auto where = origin(source, path, local, statement.location);
                     for (std::size_t i = 0; i < type.lanes; ++i)
                         initial.push_back(emit(target, type.scalar, where, Evaluate{}));
@@ -525,25 +527,25 @@ class Normalizer {
                 declarations.push_back(local);
                 break;
             }
-            case ir::StatementKind::assign_local: {
+            case ast::StatementKind::assign_local: {
                 auto rhs = evaluate(source, path, statement.operands[1], target, environment);
                 environment.at(statement.operands[0]) = std::move(rhs);
                 break;
             }
-            case ir::StatementKind::expression:
+            case ast::StatementKind::expression:
                 (void)evaluate(source, path, statement.operands[0], target, environment);
                 break;
-            case ir::StatementKind::if_: {
+            case ast::StatementKind::if_: {
                 const auto predicate = evaluate(source, path, statement.operands[0], target, environment)[0];
                 const auto yes = region(), no = region();
                 auto then_environment = environment, else_environment = environment;
                 (void)block(source, path, statement.body, yes, then_environment, depth + 1);
-                if (statement.else_body != ir::invalid_block)
+                if (statement.else_body != ast::invalid_block)
                     (void)block(source, path, statement.else_body, no, else_environment, depth + 1);
                 const auto where = origin(source, path, statement.operands[0], statement.location);
                 Conditional condition{.predicate = predicate, .then_region = yes, .else_region = no, .origin = where};
                 // Source-local order gives deterministic merges despite hash-map environments.
-                std::vector<ir::NodeId> locals;
+                std::vector<ast::NodeId> locals;
                 for (const auto &[local, unused] : environment) {
                     (void)unused;
                     locals.push_back(local);
@@ -566,7 +568,7 @@ class Normalizer {
                 append(target, std::move(condition), statement.location);
                 break;
             }
-            case ir::StatementKind::for_: {
+            case ast::StatementKind::for_: {
                 const auto begin = evaluate(source, path, statement.operands[1], target, environment)[0];
                 const auto end = evaluate(source, path, statement.operands[2], target, environment)[0];
                 const auto step = evaluate(source, path, statement.operands[3], target, environment)[0];
@@ -591,7 +593,7 @@ class Normalizer {
                 break;
             }
             default:
-                fail("unhandled source statement after purity validation", statement.location, ir::invalid_node,
+                fail("unhandled source statement after purity validation", statement.location, ast::invalid_node,
                      ErrorCode::invalid_program);
             }
         }
@@ -601,13 +603,13 @@ class Normalizer {
 
   public:
     explicit Normalizer(const TransformOptions &limits) : options{limits} {}
-    NormalizedFunction run(const std::shared_ptr<const ir::RecordedFunction> &source) {
-        if (!source) fail("empty Callable", {}, ir::invalid_node, ErrorCode::invalid_program);
+    NormalizedFunction run(const std::shared_ptr<const ast::Function> &source) {
+        if (!source) fail("empty Callable", {}, ast::invalid_node, ErrorCode::invalid_program);
         const auto root = preflight(*source, 0);
-        if (auto valid = ir::validate_recorded(*source); !valid) throw Failure{valid.error()};
+        if (auto valid = ast::validate(*source); !valid) throw Failure{valid.error()};
         // Preserve the original purity, depth and size checks before shared
         // legalization. The normalized scalar algorithm is unchanged.
-        const auto lowered = ir::lower_aggregates(source);
+        const auto lowered = ast::detail::lower_aggregates(source);
         if (lowered != source) {
             auto normalized = Normalizer{options}.run(lowered);
             normalized.statistics.source_nodes = result.statistics.source_nodes;
@@ -616,9 +618,9 @@ class Normalizer {
         // Check every source loop before expansion, including loops inside an
         // untaken branch or a zero-trip outer loop.
         for (const auto &entry : sources)
-            for (const auto &block : entry.source->body->blocks)
+            for (const auto &block : entry.source->blocks)
                 for (const auto &statement : block.statements)
-                    if (statement.kind == ir::StatementKind::for_) check_loop_end(*entry.source->body, statement);
+                    if (statement.kind == ast::StatementKind::for_) check_loop_end(*entry.source, statement);
         result.statistics.source_functions = sources.size();
         result.entry = region();
         Environment environment;
@@ -626,7 +628,7 @@ class Normalizer {
             result.input_leaves.push_back(
                 {formal.type, static_cast<std::uint32_t>(result.inputs.size()), formal.type.lanes});
             Lanes lanes;
-            const auto where = origin(root, invalid_value, formal.node, source->body->node(formal.node).location);
+            const auto where = origin(root, invalid_value, formal.node, source->node(formal.node).location);
             for (std::size_t lane = 0; lane < formal.type.lanes; ++lane) {
                 const auto input = value(formal.type.scalar, invalid_region, where);
                 lanes.push_back(input);
@@ -634,7 +636,7 @@ class Normalizer {
             }
             environment.emplace(formal.node, std::move(lanes));
         }
-        const auto outputs = block(root, invalid_value, source->body->entry_block, result.entry, environment);
+        const auto outputs = block(root, invalid_value, source->entry_block, result.entry, environment);
         for (std::size_t i = 0; i < source->return_types.size(); ++i) {
             const auto type = source->return_types[i];
             result.output_leaves.push_back({type, static_cast<std::uint32_t>(result.outputs.size()), type.lanes});
@@ -647,14 +649,14 @@ class Normalizer {
 
 class NormalizedValidator {
     const NormalizedFunction &function;
-    ir::Function types;
+    ast::Function types;
     std::vector<bool> available, defined, visited;
     [[noreturn]] void invalid(std::string message, ValueId value = invalid_value) const {
         if (value < function.values.size() && function.values[value].origin < function.origins.size()) {
             const auto &origin = function.origins[function.values[value].origin];
             fail(std::move(message), origin.location, origin.source_node, ErrorCode::invalid_program);
         }
-        fail(std::move(message), {}, ir::invalid_node, ErrorCode::invalid_program);
+        fail(std::move(message), {}, ast::invalid_node, ErrorCode::invalid_program);
     }
     void use(ValueId value) const {
         if (value >= available.size() || !available[value])
@@ -677,8 +679,8 @@ class NormalizedValidator {
             if (const auto *e = std::get_if<Evaluate>(&instruction)) {
                 if (!expression_kind(e->kind)) invalid("unsupported normalized expression", e->result);
                 if (e->result >= function.values.size()) invalid("invalid normalized expression result");
-                if ((e->kind == ir::NodeKind::unary && !valid_unary(e->unary)) ||
-                    (e->kind == ir::NodeKind::binary && !valid_binary(e->binary)))
+                if ((e->kind == ast::NodeKind::unary && !valid_unary(e->unary)) ||
+                    (e->kind == ast::NodeKind::binary && !valid_binary(e->binary)))
                     invalid("unknown normalized unary/binary opcode", e->result);
                 const auto n = arity(*e);
                 for (std::size_t i = 0; i < e->operands.size(); ++i) {
@@ -687,20 +689,24 @@ class NormalizedValidator {
                     else if (e->operands[i] != invalid_value)
                         invalid("unexpected normalized expression operand", e->result);
                 }
-                ir::Node node{.id = e->result,
-                              .kind = e->kind,
-                              .type = types.nodes[e->result].type,
-                              .operands = e->operands,
-                              .immediate = e->immediate,
-                              .unary = e->unary,
-                              .binary = e->binary,
-                              .intrinsic = e->intrinsic};
-                if (auto valid = ir::detail::validate_recorded_node_types(types, node); !valid)
+                ast::Node node{.id = e->result,
+                               .kind = e->kind,
+                               .type = types.nodes[e->result].type,
+                               .operands = e->operands,
+                               .immediate = e->immediate,
+                               .unary = e->unary,
+                               .binary = e->binary,
+                               .intrinsic = e->intrinsic};
+                if (auto valid =
+                        runes::detail::ProgramRules<ast::Function, ast::Node, ast::Statement>::validate_node_types(
+                            types, node);
+                    !valid)
                     invalid("normalized expression type mismatch: " + valid.error().message, e->result);
-                if (e->kind == ir::NodeKind::intrinsic && !supported_intrinsic(e->intrinsic))
+                if (e->kind == ast::NodeKind::intrinsic && !supported_intrinsic(e->intrinsic))
                     invalid("unsupported normalized intrinsic", e->result);
-                if (e->kind == ir::NodeKind::cast && (function.values[e->result].scalar == runes::ScalarKind::f32 ||
-                                                      function.values[e->operands[0]].scalar == runes::ScalarKind::f32))
+                if (e->kind == ast::NodeKind::cast &&
+                    (function.values[e->result].scalar == runes::ScalarKind::f32 ||
+                     function.values[e->operands[0]].scalar == runes::ScalarKind::f32))
                     invalid("normalized float cast must have been eliminated as an identity", e->result);
                 define(e->result, id, locals);
             } else {
@@ -761,8 +767,8 @@ class NormalizedValidator {
             const auto &value = function.values[i];
             if (!scalar_kind(value.scalar) || value.origin >= function.origins.size())
                 invalid("invalid normalized value metadata");
-            types.nodes.push_back(
-                ir::Node{.id = static_cast<ir::NodeId>(i), .kind = ir::NodeKind::local, .type = {value.scalar, 1, 1}});
+            types.nodes.push_back(ast::Node{
+                .id = static_cast<ast::NodeId>(i), .kind = ast::NodeKind::local, .type = {value.scalar, 1, 1}});
         }
         leaves(function.input_leaves, function.inputs);
         leaves(function.output_leaves, function.outputs);
@@ -777,8 +783,8 @@ class NormalizedValidator {
 };
 } // namespace
 
-std::expected<NormalizedFunction, Error>
-normalize_pure_callable(const std::shared_ptr<const ir::RecordedFunction> &source, const TransformOptions &options) {
+std::expected<NormalizedFunction, Error> normalize_pure_callable(const std::shared_ptr<const ast::Function> &source,
+                                                                 const TransformOptions &options) {
     try {
         return Normalizer{options}.run(source);
     } catch (const Failure &failure) {

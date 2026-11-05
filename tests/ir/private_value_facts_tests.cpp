@@ -401,13 +401,13 @@ void unused_array_preflight() {
     std::cout << "unread_array_no_preflight passed\n";
 }
 void tile_output(Device &device) {
-    auto function = std::make_shared<ir::Function>();
-    function->blocks.push_back({.id = 0});
-    function->parameters = {
+    auto recorded = std::make_shared<ast::Function>();
+    recorded->blocks.push_back({.id = 0});
+    recorded->parameters = {
         {"a", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
-    dsl::detail::FunctionBuilder builder{function};
+    dsl::detail::RecordingContext builder{recorded};
     tile::Lowering lowering{builder, 32};
     auto mask = lowering.splat(builder.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto offsets = lowering.reshape(lowering.arange(0, 1), {1, 1});
@@ -420,6 +420,7 @@ void tile_output(Device &device) {
         [&](auto i) { return builder.buffer_read(1, i, runes::type_of<float>(), {}); }, 1, true);
     auto result = lowering.local(lowering.dot(a, b));
     lowering.store(offsets, result, mask, [&](auto i, auto v) { builder.buffer_write(2, i, v, {}); }, 2);
+    auto function = require(ir::lower_entry(recorded)).function;
     require(ir::validate(*function));
     check(!function->tile_dots.empty(), "tile output fixture omitted the native output allocation");
     auto prepared = require(ir::prepare_function(function));

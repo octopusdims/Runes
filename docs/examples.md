@@ -293,7 +293,7 @@ On multi-configuration generators the executable is in `build-cost/benchmarks/Re
 |---|---|
 | construction | Complete kernel/shader factory call. Includes any Callable definitions made by that factory, entry recording, and source-graph validation. Graphics shaders also finalize; compute expansion for inspection occurs outside this timer. |
 | callable_setup_us | One-time preparation of the deliberately pre-recorded synthetic Callable. Excluded from repeated construction and reported separately. |
-| finalize_inclusive | Repeated `ir::finalize_entry` on the same immutable source graph: source validation, expansion, and flat validation. Repeats validation and, for graphics, finalization already measured during construction; do not add these times. |
+| finalize_inclusive | Repeated `ir::lower_entry` on the same immutable source graph: source validation, expansion, and flat validation. Repeats validation and, for graphics, finalization already measured during construction; do not add these times. |
 | msl_api | Complete compute `compile_msl` or linked graphics `compile_graphics_msl`, including validation, bindings and generation. |
 | spirv_api | Complete `compile_spirv` API, including IR validation, generation, assembly, SPIR-V validation and disassembly. Graphics includes both stages with the same layout/varying map as native compilation. |
 | device_compile_uncached_api | Interpreter `Device::compile`; it has no Runes cache. Graphics has no Interpreter compiler, so this metric is unavailable there. |

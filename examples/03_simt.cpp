@@ -33,5 +33,5 @@ int main() {
     if (!result) { return 1; }
     std::cout << "histogram:";
     for (auto value : *result) { std::cout << ' ' << value; }
-    std::cout << "\n\n" << histogram.dump_ir();
+    std::cout << "\n\n" << histogram.dump_ast();
 }

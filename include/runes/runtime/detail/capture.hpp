@@ -4,15 +4,15 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
-#include <runes/dsl/detail/function_builder.hpp>
-#include <runes/ir/recorded_function.hpp>
+#include <runes/dsl/detail/recording_context.hpp>
+#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/resource.hpp>
 
 namespace runes::detail {
 
 inline void reject_host_access_during_recording(std::string_view resource,
                                                 const std::source_location &where = std::source_location::current()) {
-    if (dsl::detail::FunctionBuilder::try_current() != nullptr) {
+    if (dsl::detail::RecordingContext::try_current() != nullptr) {
         throw dsl::detail::BuildFailure{Error{
             .code = ErrorCode::invalid_binding,
             .message = "host " + std::string{resource} +
@@ -25,7 +25,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
 [[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, runes::ParameterKind kind,
                                                      runes::Type type, runes::ResourceAccess access,
                                                      SourceLocation location) {
-    auto &builder = dsl::detail::FunctionBuilder::current();
+    auto &builder = dsl::detail::RecordingContext::current();
     std::shared_ptr<ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {
@@ -63,10 +63,11 @@ inline void reject_host_access_during_recording(std::string_view resource,
         throw dsl::detail::BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                               .message = "immutable buffers cannot be captured for writing",
                                               .location = std::move(location)}};
-    return builder.capture_resource(kind, type, access, std::move(resource), device_id, std::move(location));
+    return builder.capture_resource(kind, type, access, ResourceLease{std::move(resource), device_id},
+                                    std::move(location));
 }
 
-[[nodiscard]] inline ResourceBinding captured_binding(const ir::CapturedResource &capture) {
+[[nodiscard]] inline ResourceBinding captured_binding(const CaptureBinding &capture) {
     ResourceBinding binding{.kind = capture.descriptor.kind};
     switch (binding.kind) {
     case runes::ParameterKind::buffer:
@@ -86,7 +87,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
     return binding;
 }
 
-[[nodiscard]] inline std::expected<void, Error> validate_captures(std::span<const ir::CapturedResource> captures,
+[[nodiscard]] inline std::expected<void, Error> validate_captures(std::span<const CaptureBinding> captures,
                                                                   const ir::Function &function,
                                                                   std::size_t explicit_count, DeviceId device_id) {
     if (function.parameters.size() != explicit_count + captures.size()) {
@@ -129,8 +130,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
 }
 
 [[nodiscard]] inline std::vector<ResourceBinding>
-merge_captured_bindings(std::vector<ResourceBinding> explicit_bindings,
-                        std::span<const ir::CapturedResource> captures) {
+merge_captured_bindings(std::vector<ResourceBinding> explicit_bindings, std::span<const CaptureBinding> captures) {
     const auto explicit_count = explicit_bindings.size();
     explicit_bindings.resize(explicit_count + captures.size());
     for (const auto &capture : captures) {

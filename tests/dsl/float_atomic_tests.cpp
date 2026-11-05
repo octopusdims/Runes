@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/compute_features.hpp>
@@ -37,8 +38,8 @@ auto simple_atomic() {
 void contracts() {
     auto kernel = simple_atomic();
     check(!kernel.build_error(), "float atomic recording failed");
-    take(ir::validate(kernel.ir_function()));
-    const auto &source = kernel.ir_function();
+    take(ir::validate(runes::test::executable(kernel)));
+    const auto &source = runes::test::executable(kernel);
     const auto found = std::find_if(source.nodes.begin(), source.nodes.end(),
                                     [](const auto &node) { return node.kind == ir::NodeKind::atomic_fetch_add; });
     check(found != source.nodes.end(), "float atomic node missing");
@@ -70,13 +71,13 @@ void contracts() {
     Kernel1D ordinary = [](BufferRead<float> input, BufferWrite<float> output) {
         output.write(dispatch_id().x, input.read(dispatch_id().x) + 1.f);
     };
-    check(!take(codegen::compile_msl(ordinary.ir_function())).uses_float_atomic_add,
+    check(!take(codegen::compile_msl(runes::test::executable(ordinary))).uses_float_atomic_add,
           "ordinary MSL kernel gained an optional atomic feature requirement");
 #ifdef RUNES_TEST_VULKAN
     const auto spirv = take(codegen::compile_spirv(source));
     check(spirv.uses_float_atomic_add && spirv.assembly.find("OpAtomicFAddEXT") != std::string::npos,
           "float atomic SPIR-V capability marker or instruction missing");
-    check(!take(codegen::compile_spirv(ordinary.ir_function())).uses_float_atomic_add,
+    check(!take(codegen::compile_spirv(runes::test::executable(ordinary))).uses_float_atomic_add,
           "ordinary SPIR-V kernel gained an optional atomic feature requirement");
 #endif
 }

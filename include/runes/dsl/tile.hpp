@@ -1,6 +1,6 @@
 #pragma once
-#include <runes/ir/tile.hpp>
-#include <runes/dsl/detail/function_builder.hpp>
+#include <runes/ast/tile.hpp>
+#include <runes/dsl/detail/recording_context.hpp>
 #include <functional>
 
 namespace runes::tile {
@@ -21,27 +21,27 @@ struct Value {
 // Incremental lowering allows language frontends to embed tiles in structured
 // scalar control flow. Every inserted barrier is checked by entry finalization.
 class Lowering {
-    dsl::detail::FunctionBuilder &_builder;
+    dsl::detail::RecordingContext &_builder;
     Function _ir;
     std::vector<Value> _values;
     std::uint32_t _group;
     SourceLocation _location;
-    [[nodiscard]] ir::NodeId u32(std::uint32_t);
-    [[nodiscard]] ir::NodeId index(std::uint32_t slot);
+    [[nodiscard]] ast::NodeId u32(std::uint32_t);
+    [[nodiscard]] ast::NodeId index(std::uint32_t slot);
     [[nodiscard]] Value allocate(Op, Shape, runes::Type, std::vector<ValueId>, std::string = {});
-    void compute(const Value &, const std::function<ir::NodeId(ir::NodeId, std::uint32_t)> &);
+    void compute(const Value &, const std::function<ast::NodeId(ast::NodeId, std::uint32_t)> &);
     void share(ValueId);
-    [[nodiscard]] ir::NodeId read(ValueId, ir::NodeId, std::uint32_t, const Shape &);
-    [[nodiscard]] ir::NodeId mapped_index(ir::NodeId, const Shape &, const Shape &);
+    [[nodiscard]] ast::NodeId read(ValueId, ast::NodeId, std::uint32_t, const Shape &);
+    [[nodiscard]] ast::NodeId mapped_index(ast::NodeId, const Shape &, const Shape &);
 
   public:
-    Lowering(dsl::detail::FunctionBuilder &builder, std::uint32_t group) : _builder{builder}, _group{group} {
+    Lowering(dsl::detail::RecordingContext &builder, std::uint32_t group) : _builder{builder}, _group{group} {
         _ir.group_size = group;
     }
     void location(SourceLocation location) { _location = std::move(location); }
     [[nodiscard]] const Function &ir_function() const { return _ir; }
     [[nodiscard]] const Value &value(ValueId id) const { return _values.at(id); }
-    [[nodiscard]] ValueId splat(ir::NodeId, Shape);
+    [[nodiscard]] ValueId splat(ast::NodeId, Shape);
     [[nodiscard]] ValueId arange(std::uint32_t begin, std::uint32_t end);
     [[nodiscard]] ValueId unary(runes::UnaryOp, ValueId);
     [[nodiscard]] ValueId binary(runes::BinaryOp, ValueId, ValueId);
@@ -54,10 +54,10 @@ class Lowering {
     [[nodiscard]] ValueId dot(ValueId, ValueId);
     [[nodiscard]] ValueId local(ValueId);
     void assign(ValueId destination, ValueId source);
-    [[nodiscard]] ValueId load(ValueId offsets, ValueId mask, ir::NodeId other, runes::Type type,
-                               const std::function<ir::NodeId(ir::NodeId)> &read, std::uint32_t parameter = ~0u,
+    [[nodiscard]] ValueId load(ValueId offsets, ValueId mask, ast::NodeId other, runes::Type type,
+                               const std::function<ast::NodeId(ast::NodeId)> &read, std::uint32_t parameter = ~0u,
                                bool fp16_storage = false);
-    void store(ValueId offsets, ValueId values, ValueId mask, const std::function<void(ir::NodeId, ir::NodeId)> &write,
-               std::uint32_t parameter = ~0u);
+    void store(ValueId offsets, ValueId values, ValueId mask,
+               const std::function<void(ast::NodeId, ast::NodeId)> &write, std::uint32_t parameter = ~0u);
 };
 } // namespace runes::tile

@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/cpu_test_device.hpp"
 #include "../common/artifact_snapshot.hpp"
@@ -475,7 +476,9 @@ void snapshot_lowering() {
             threadgroup_barrier();
         });
     };
-    for (const auto *function : {&arithmetic.ir_function(), &flat.ir_function(), &nested.ir_function()}) {
+    const auto arithmetic_ir = runes::test::executable(arithmetic), flat_ir = runes::test::executable(flat),
+               nested_ir = runes::test::executable(nested);
+    for (const auto *function : {&arithmetic_ir, &flat_ir, &nested_ir}) {
         runes::tests::artifact_snapshot("ir", std::to_string(ir::stable_hash(*function)) + "\n" + ir::dump(*function));
         for (const bool fast_math : {false, true})
             (void)check(cpu::internal::compile(*function, {.fast_math = fast_math}, {}));

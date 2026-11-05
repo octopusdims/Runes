@@ -361,7 +361,7 @@ auto StructuredDataflow::sink_guard_dependencies() -> void {
     // Recount the final graph, after every alias and CSE rewrite in this
     // traversal. Counts from the input graph are not valid for code motion.
     uses.assign(f.nodes.size(), 0);
-    const auto reachable = structurally_reachable_blocks(f);
+    const auto reachable = runes::detail::structurally_reachable_blocks(f);
     for (const auto &block : f.blocks)
         if (reachable[block.id])
             for (const auto &s : block.statements) {
@@ -435,7 +435,7 @@ auto StructuredDataflow::scalarize_private() -> void {
         else
             slots[allocation].insert(n.immediate[0]);
     };
-    const auto reachable = structurally_reachable_blocks(f);
+    const auto reachable = runes::detail::structurally_reachable_blocks(f);
     std::vector<bool> live(f.nodes.size());
     std::function<void(NodeId)> visit = [&](NodeId id) {
         if (id == invalid_node || live[id]) return;
@@ -569,7 +569,7 @@ auto StructuredDataflow::run() -> bool {
             }
             std::vector<std::vector<NodeId>> definitions(f.nodes.size());
             std::vector<std::vector<NodeId>> private_sources(f.private_allocations.size());
-            const auto reachable = structurally_reachable_blocks(f);
+            const auto reachable = runes::detail::structurally_reachable_blocks(f);
             for (const auto &body : f.blocks) {
                 if (reachable[body.id]) {
                     for (const auto &s : body.statements) {

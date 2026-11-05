@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/math.hpp>
@@ -157,7 +158,7 @@ void compound_assignment(Device &device) {
                      make_float4(before.pair.x, before.pair.y, cast<float>(before.count), cast<float>(state.count)));
     };
     if (kernel.build_error()) throw std::runtime_error(kernel.build_error()->describe());
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     const std::array values{2.f, -3.f, .5f};
     auto input = require(device.create_buffer<float>(values));
     for (bool optimize : {false, true}) {
@@ -205,7 +206,7 @@ void signed_remainder(Device &device) {
         output.write(index, runes::dsl::detail::make_vector<int, 2>(left % right, remainder));
     };
     if (kernel.build_error()) throw std::runtime_error(kernel.build_error()->describe());
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     auto pairs = require(device.create_buffer<int2>(input));
     for (bool optimize : {false, true}) {
         auto output = device.create_buffer<int2>(input.size());
@@ -255,7 +256,7 @@ void records(Device &device) {
         out.write(index * 5u + 4u, make_float4(first.x, first.y, state.pair.x, state.pair.y));
     };
     check(!kernel.build_error(), "natural record kernel failed recording");
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     const std::array values{-2.f, 2.f, 5.f};
     auto input = require(device.create_buffer<float>(values));
     for (bool optimize : {false, true}) {
@@ -303,7 +304,7 @@ void expressions(Device &device) {
                                               cast<unsigned>(extract<0>(normalized) * 5.f)));
     };
     check(!kernel.build_error(), "natural expression kernel failed recording");
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     const std::array words{0u, 0x80000000u, 1u, 0x80000001u, 0x7f800000u, 0xff800000u, 0x7fc12345u};
     auto input = require(device.create_buffer<unsigned>(words));
     for (bool optimize : {false, true}) {

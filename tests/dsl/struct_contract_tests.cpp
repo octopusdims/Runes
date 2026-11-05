@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/struct.hpp>
 #include <array>
@@ -76,14 +77,14 @@ void require(std::expected<void, Error> result) {
 void contracts() {
     Callable<EventData(EventData)> identity = [](Value<EventData> value) { return value; };
     check(!identity.build_error(), "nested record callable failed recording");
-    const auto &graph = identity.recorded_ir();
+    const auto &graph = identity.ast_function();
     check(graph.formals.size() == 1 && graph.formals[0].type == runes::type_of<EventData>() &&
               graph.return_types == std::vector<runes::Type>{runes::type_of<EventData>()},
           "record layout lost a nested field, vector or matrix");
     Callable<Struct<EventData, float>(EventData)> anonymous = [](Value<EventData> value) {
         return make_struct(value, value.evaluation.pdf);
     };
-    check(!anonymous.build_error() && anonymous.recorded_ir().return_types ==
+    check(!anonymous.build_error() && anonymous.ast_function().return_types ==
                                           std::vector<runes::Type>{runes::type_of<std::tuple<EventData, float>>()},
           "anonymous and named records do not share their flattened layout");
     std::optional<Value<PairData>> escaped;
@@ -108,7 +109,7 @@ void definition_identity() {
         out.write(0u, saved);
     };
     check(!kernel.build_error(), "definition fixture did not record");
-    auto function = kernel.ir_function();
+    auto function = runes::test::executable(kernel);
     const auto found =
         std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) { return node.immutable; });
     check(found != function.nodes.end() && found->kind == ir::NodeKind::local,
@@ -142,7 +143,7 @@ void definition_identity() {
     expression->immutable = true;
     check(!ir::validate(expression_marker), "raw IR put definition identity on an expression");
     Kernel1D loop = [] { for_(2u, [](UInt) {}); };
-    auto loop_ir = loop.ir_function();
+    auto loop_ir = runes::test::executable(loop);
     for (auto &block : loop_ir.blocks)
         for (auto &statement : block.statements)
             if (statement.kind == ir::StatementKind::for_) loop_ir.node(statement.operands[0]).immutable = true;
@@ -162,25 +163,23 @@ void definition_identity() {
         write(position);
         (void)value;
     };
-    auto graph = references.recorded_ir();
-    const auto snapshot = std::find_if(graph.body->nodes.begin(), graph.body->nodes.end(),
-                                       [](const auto &node) { return node.immutable; });
-    check(snapshot != graph.body->nodes.end(), "reference fixture has no immutable definition");
+    auto graph = references.ast_function();
+    const auto snapshot =
+        std::find_if(graph.nodes.begin(), graph.nodes.end(), [](const auto &node) { return node.immutable; });
+    check(snapshot != graph.nodes.end(), "reference fixture has no immutable definition");
     graph.calls.front().arguments.front().node = snapshot->id;
-    check(!ir::validate_recorded(graph), "raw calls passed a definition as a mutable reference");
+    check(!ast::validate(graph), "raw calls passed a definition as a mutable reference");
 
     Callable<void(unsigned &)> unused_reference = [](Var<unsigned> &) {};
     Kernel1D unused = [unused_reference] {
         Var<unsigned> value{0u};
         unused_reference(value);
     };
-    auto unused_graph = unused.recorded_ir();
-    auto callee = std::make_shared<ir::RecordedFunction>(*unused_graph.calls.front().callee);
-    auto body = std::make_shared<ir::Function>(*callee->body);
-    body->node(callee->formals.front().node).immutable = true;
-    callee->body = body;
+    auto unused_graph = unused.ast_function();
+    auto callee = std::make_shared<ast::Function>(*unused_graph.calls.front().callee);
+    callee->node(callee->formals.front().node).immutable = true;
     unused_graph.calls.front().callee = callee;
-    check(!ir::validate_recorded(unused_graph), "unused mutable reference formal accepted definition identity");
+    check(!ast::validate(unused_graph), "unused mutable reference formal accepted definition identity");
 }
 void snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<float4> out) {

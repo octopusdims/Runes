@@ -42,15 +42,16 @@ against the output size does not validate the input's size.
 
 `build_error()` returns `const std::optional<Error>&`. Check it when inspecting
 recording independently; `Device::compile` also propagates it.
-`preparation_diagnostics()` reports recording validation and any requested
-inspection expansion; pipeline compilation diagnostics describe device preparation.
-`ir_function()` provides a const reference to the finalized entry, `ir_ptr()` a
-shared const handle, and `dump_ir()` its textual representation. These lazily provide the expanded entry before optional backend-independent
-compile preparation; standalone code generation consumes the function supplied
-by its caller. `recorded_ir()`,
-`recorded_ir_ptr()`, and `dump_recorded_ir()` expose the source graph with
-independent functions and call sites. `captures()` exposes the entry's stable
-resource bindings separately from its executable IR.
+`ast_function()`, `ast_ptr()` and `dump_ast()` inspect the independent source
+function. `recording()` returns its immutable AST together with the resource
+lease sidecar and recording/validation timings. DSL links only AST and Core.
+
+Use `RecordedKernel::create(kernel.recording())` when a Runtime entry with a
+stable capture layout is needed. Its `ir_function()`, `ir_ptr()` and `dump_ir()`
+lazily provide executable IR; `captures()` exposes retained Runtime bindings.
+For resource-independent offline generation, `ir::lower_entry(kernel.ast_ptr())`
+returns IR and a symbolic layout. Code generators accept only executable IR.
+The compiled pipeline's diagnostics describe actual device preparation.
 
 ## Named records
 
@@ -574,9 +575,9 @@ Callable<void(float&)> increment = [](Var<float> &value) {
 
 Non-void callables must return a compatible value on every reachable path.
 `build_error()` reports recording/validation failures before the callable is
-used; a caller also propagates such failures. `recorded_ir()`,
-`recorded_ir_ptr()`, and `dump_recorded_ir()` inspect the independent source graph;
-`dump_ir()` is an alias for the callable's recorded dump.
+used; a caller also propagates such failures. `ast_function()`, `ast_ptr()`
+and `dump_ast()` inspect the independent source function. `recording()` retains
+its resource leases separately from the AST.
 Recursive call graphs are rejected. Calls must occur during recording and
 cannot share local values across function contexts except through arguments.
 

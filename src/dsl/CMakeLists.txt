@@ -1,6 +1,6 @@
 add_library(runes_dsl builder.cpp tile.cpp)
 add_library(Runes::DSL ALIAS runes_dsl)
-target_link_libraries(runes_dsl PUBLIC Runes::IR)
+target_link_libraries(runes_dsl PUBLIC Runes::AST)
 set_target_properties(runes_dsl PROPERTIES OUTPUT_NAME runes-dsl EXPORT_NAME DSL)
 runes_register_component(runes_dsl)
 

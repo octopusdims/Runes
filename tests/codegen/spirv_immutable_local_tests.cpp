@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include <runes/dsl.hpp>
 #include <runes/codegen/spirv.hpp>
@@ -146,9 +147,10 @@ auto negation_kernel() {
 
 void selection_contracts() {
     const auto kernel = negation_kernel();
-    const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
-    const auto guarded_negation = require(codegen::compile_spirv(kernel.ir_function(), {.immutable_locals = false}));
-    const auto relaxed = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
+    const auto strict = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto guarded_negation =
+        require(codegen::compile_spirv(runes::test::executable(kernel), {.immutable_locals = false}));
+    const auto relaxed = require(codegen::compile_spirv(runes::test::executable(kernel), {.fast_math = true}));
     // Every compute entry keeps one dispatch-bounds guard around its body.
     check(occurrences(strict.assembly, "OpBranchConditional ") == 1 && occurrences(strict.assembly, "OpSelect ") == 2,
           "pure strict scalar/vector negation did not use selection");
@@ -176,14 +178,14 @@ void selection_contracts() {
         output.write(2u, product);
         output.write(3u, extract<0>(extract<0>(matrix.load())));
     };
-    const auto artifact = require(codegen::compile_spirv(guarded.ir_function()));
+    const auto artifact = require(codegen::compile_spirv(runes::test::executable(guarded)));
     check(occurrences(artifact.assembly, "OpBranchConditional ") == 6,
           "selection moved guarded resources, effects or floating arithmetic");
 }
 
 void lowering_contracts() {
     const auto kernel = ordered_kernel();
-    const auto &f = kernel.ir_function();
+    const auto &f = runes::test::executable(kernel);
     const auto hash = ir::stable_hash(f);
     const auto off = require(codegen::compile_spirv(f, {.fast_math = false, .immutable_locals = false}));
     const auto on = require(codegen::compile_spirv(f, {.fast_math = false, .immutable_locals = true}));
@@ -211,8 +213,10 @@ void lowering_contracts() {
               << on.local_storage.function_variables << '\n';
 
     const auto barrier = barrier_kernel();
-    const auto barrier_off = require(codegen::compile_spirv(barrier.ir_function(), {.immutable_locals = false}));
-    const auto barrier_on = require(codegen::compile_spirv(barrier.ir_function(), {.immutable_locals = true}));
+    const auto barrier_off =
+        require(codegen::compile_spirv(runes::test::executable(barrier), {.immutable_locals = false}));
+    const auto barrier_on =
+        require(codegen::compile_spirv(runes::test::executable(barrier), {.immutable_locals = true}));
     check(barrier_on.local_storage.control_flow_fallback && barrier_on.local_storage.eligible > 0 &&
               barrier_on.local_storage.lowered == 0 && barrier_on.words == barrier_off.words,
           "barrier-separated active regions did not retain the original storage lowering");
@@ -224,8 +228,8 @@ void lowering_contracts() {
         out.write(0u, snapshot);
         out.write(1u, cast<float>(occluded(accel, r)));
     };
-    const auto ray_off = require(codegen::compile_spirv(ray.ir_function(), {.immutable_locals = false}));
-    const auto ray_on = require(codegen::compile_spirv(ray.ir_function(), {.immutable_locals = true}));
+    const auto ray_off = require(codegen::compile_spirv(runes::test::executable(ray), {.immutable_locals = false}));
+    const auto ray_on = require(codegen::compile_spirv(runes::test::executable(ray), {.immutable_locals = true}));
     check(ray_on.local_storage.retained == 0 && ray_on.local_storage.lowered > 0 &&
               occurrences(ray_off.assembly, "OpRayQueryInitializeKHR") == 2 &&
               occurrences(ray_on.assembly, "OpRayQueryInitializeKHR") == 2 &&
@@ -234,7 +238,7 @@ void lowering_contracts() {
           "trace storage/effects changed");
 
     // Disabled lowering cannot hide malformed scope/declaration input either.
-    auto invalid = barrier.ir_function();
+    auto invalid = runes::test::executable(barrier);
     invalid.block(invalid.entry_block)
         .statements.insert(invalid.block(invalid.entry_block).statements.begin(),
                            invalid.block(invalid.entry_block).statements.front());
@@ -300,7 +304,7 @@ void native_parity() {
     const auto ordered = ordered_kernel();
     const auto barrier = barrier_kernel();
     for (unsigned fixture = 0; fixture < 2; ++fixture) {
-        const auto source = fixture ? barrier.ir_ptr() : ordered.ir_ptr();
+        const auto source = fixture ? runes::test::executable_ptr(barrier) : runes::test::executable_ptr(ordered);
         const unsigned width = fixture ? 2u : 14u;
         std::array<std::vector<std::uint32_t>, 2> outputs, memories;
         std::array<std::shared_ptr<detail::PipelineImpl>, 2> pipelines;

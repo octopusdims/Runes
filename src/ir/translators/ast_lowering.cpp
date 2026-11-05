@@ -1,7 +1,8 @@
 #include "ast_to_ir.hpp"
+#include "ast/aggregate.hpp"
 #include "ast/statement_payloads.hpp"
 #include "ast/function_hash.hpp"
-#include "ir/integer_folding.hpp"
+#include "core/integer_folding.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -126,7 +127,7 @@ class Inliner {
                 auto &values = result[lane];
                 for (auto x : a[lane]) {
                     for (auto y : b[lane]) {
-                        const auto word = detail::integer_binary_word(n.binary, input, x, y);
+                        const auto word = runes::detail::integer_binary_word(n.binary, input, x, y);
                         if (!word) {
                             complete = false;
                             break;
@@ -270,7 +271,7 @@ class Inliner {
                 if (!result) return {};
                 value.immediate[lane] = *result;
             } else {
-                const auto result = detail::integer_binary_word(n.binary, a->type.scalar, x, y);
+                const auto result = runes::detail::integer_binary_word(n.binary, a->type.scalar, x, y);
                 if (!result) return {};
                 value.immediate[lane] = *result;
             }
@@ -693,7 +694,7 @@ std::expected<TranslatedEntry, Error> lower_entry(const std::shared_ptr<const as
     if (!description) return std::unexpected(description.error());
     try {
         return Inliner{std::move(description->diagnostics), std::move(description->layout), options}.run(
-            *translation::lower_aggregates(function));
+            *ast::detail::lower_aggregates(function));
     } catch (const Failure &e) {
         return std::unexpected(e.error);
     } catch (const std::exception &e) {

@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/codegen/msl_graphics.hpp>
 #include <runes/graphics.hpp>
 #include <runes/backends/interpreter.hpp>
@@ -147,12 +148,13 @@ void branch_condition_codegen() {
         }
     };
     Kernel1D compute = [record](BufferReadWrite<std::uint32_t> output) { output.write(0u, record(output)); };
-    check_source(compute.ir_function(), require(codegen::compile_msl(compute.ir_function())).source);
+    check_source(runes::test::executable(compute),
+                 require(codegen::compile_msl(runes::test::executable(compute))).source);
 
     // Collect only emitted declarations: unreachable statements may contain
     // operands that validation deliberately does not inspect.
     Kernel1D empty = [] {};
-    auto unreachable = empty.ir_function();
+    auto unreachable = runes::test::executable(empty);
     unreachable.blocks.push_back(ir::Block{
         .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
         .statements = {
@@ -178,13 +180,13 @@ void branch_condition_codegen() {
             const auto value = cast<float>(record(resources.template get<"data">()));
             output.color(dsl::make_float4(value, 0.0f, 0.0f, 1.0f));
         });
-    const auto msl = require(
-        codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    const auto msl = require(codegen::compile_graphics_msl(
+        runes::test::executable(vertex), runes::test::executable(fragment), VertexLayout{sizeof(float4)}));
     const auto fragment_start = msl.source.find("fragment float4 runes_fragment_main(");
     if (fragment_start == std::string::npos) { throw std::runtime_error{"missing MSL fragment stage"}; }
     const std::string_view source{msl.source};
-    check_source(vertex.ir_function(), source.substr(0u, fragment_start));
-    check_source(fragment.ir_function(), source.substr(fragment_start));
+    check_source(runes::test::executable(vertex), source.substr(0u, fragment_start));
+    check_source(runes::test::executable(fragment), source.substr(fragment_start));
 }
 
 void texture_access_codegen() {
@@ -206,7 +208,7 @@ void texture_access_codegen() {
     const auto compile = [](const ir::Function &v, const ir::Function &f) {
         return codegen::compile_graphics_msl(v, f, VertexLayout{sizeof(float4)});
     };
-    const auto artifact = require(compile(vertex.ir_function(), fragment.ir_function()));
+    const auto artifact = require(compile(runes::test::executable(vertex), runes::test::executable(fragment)));
     const std::string_view source{artifact.source};
     const auto fragment_start = source.find("fragment float4 runes_fragment_main(");
     if (fragment_start == std::string_view::npos) throw std::runtime_error{"missing MSL fragment stage"};
@@ -218,7 +220,7 @@ void texture_access_codegen() {
     }
     for (const bool vertex_stage : {false, true}) {
         for (const bool writable : {false, true}) {
-            auto v = vertex.ir_function(), f = fragment.ir_function();
+            auto v = runes::test::executable(vertex), f = runes::test::executable(fragment);
             auto &stage = vertex_stage ? v : f;
             if (writable) {
                 stage.parameters[0].access = runes::ResourceAccess::read_write;

@@ -1,27 +1,8 @@
 #include "validation_stages.hpp"
-#include "validation_detail.hpp"
 #include "uniformity.hpp"
 
 namespace runes::ir {
 using namespace validation;
-
-std::expected<void, Error> detail::validate_recorded_resources(const Function &f) {
-    return validate_resource_metadata(f);
-}
-
-std::expected<void, Error> detail::validate_recorded_node_types(const Function &f, const Node &node) {
-    if (auto result = validate_node_types(f, node); !result) {
-        return result;
-    }
-    return validate_node_resources(f, node);
-}
-
-std::expected<void, Error> detail::validate_recorded_statement_types(const Function &f, const Statement &statement) {
-    if (auto result = validate_statement_types(f, statement); !result) {
-        return result;
-    }
-    return validate_statement_resources(f, statement);
-}
 
 std::expected<void, Error> validate(const Function &f) {
     if (f.blocks.empty() || f.entry_block >= f.blocks.size()) {

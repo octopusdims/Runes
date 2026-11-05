@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/completion_source.hpp>
@@ -57,16 +58,17 @@ void binding_layouts() {
         output.write(dispatch_id().x, input.read(dispatch_id().x) * scale.value() +
                                           extract<0>(image.sample_level(sampler, def(float2{0.5f, 0.5f}), 0.0f)));
     };
-    auto artifact = require(codegen::compile_msl(mixed.ir_function()));
+    auto artifact = require(codegen::compile_msl(runes::test::executable(mixed)));
     const std::array<unsigned, 5> slots{0, 1, 0, 0, 2};
     for (std::size_t i = 0; i < slots.size(); ++i) {
-        check(mixed.ir_function().parameters[i].name == "arg" + std::to_string(i), "parameter order is unstable");
+        check(runes::test::executable(mixed).parameters[i].name == "arg" + std::to_string(i),
+              "parameter order is unstable");
         check(artifact.bindings.parameters[i].slot == slots[i], "MSL layout has incorrect physical slots");
     }
     check(artifact.bindings.metadata_buffer_slot == 3, "metadata binding collides with user bindings");
 
     Kernel1D empty = [] {};
-    auto function = empty.ir_function();
+    auto function = runes::test::executable(empty);
     for (int i = 0; i < 20; ++i) {
         function.parameters.push_back({.name = "sampler" + std::to_string(i), .kind = runes::ParameterKind::sampler});
     }
@@ -106,10 +108,10 @@ void ownership(Device &a, Device &b) {
 
 void compilation_contract(Device &device) {
     const auto &impl = device.implementation();
-    auto null = impl->compile({}, {});
+    auto null = impl->compile(std::shared_ptr<const ir::Function>{}, {});
     check(!null && null.error().code == ErrorCode::invalid_program, "null IR reached backend compiler");
     Kernel1D empty = [] {};
-    require(impl->compile(empty.ir_ptr(), {}));
+    require(impl->compile(runes::test::executable_ptr(empty), {}));
     for (const auto group : {ThreadgroupSize{0, 1, 1}, ThreadgroupSize{1, 0, 1}, ThreadgroupSize{1, 1, 0},
                              ThreadgroupSize{device.capabilities().max_threadgroup_size_x + 1, 1, 1}}) {
         const auto invalid = device.compile(empty, {.initial_threadgroup = group});
@@ -127,12 +129,12 @@ void compilation_contract(Device &device) {
     }
     require(cpu.compile(volume, {.initial_threadgroup = {std::numeric_limits<std::uint32_t>::max(), 1, 1}}));
     for (auto entry : {runes::EntryKind::vertex, runes::EntryKind::fragment}) {
-        auto function = std::make_shared<ir::Function>(empty.ir_function());
+        auto function = std::make_shared<ir::Function>(runes::test::executable(empty));
         function->entry = entry;
         auto result = impl->compile(function, {});
         check(!result && result.error().code == ErrorCode::invalid_program, "non-compute IR reached backend compiler");
     }
-    auto malformed = std::make_shared<ir::Function>(empty.ir_function());
+    auto malformed = std::make_shared<ir::Function>(runes::test::executable(empty));
     malformed->entry_block = ir::invalid_block;
     auto result = impl->compile(malformed, {});
     check(!result && result.error().code == ErrorCode::invalid_program, "malformed IR reached backend compiler");

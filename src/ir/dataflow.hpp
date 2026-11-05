@@ -1,8 +1,8 @@
 #pragma once
 
 #include <runes/ir/pipeline.hpp>
-#include "reachable_blocks.hpp"
-#include "integer_folding.hpp"
+#include "core/reachable_blocks.hpp"
+#include "core/integer_folding.hpp"
 #include "snapshot_map.hpp"
 #include "epoch_memo.hpp"
 #include <algorithm>
@@ -524,7 +524,7 @@ class StructuredDataflow {
         : f(function), stats(statistics), options(configuration), mutable_locals(f.nodes.size()),
           pure_memo(f.nodes.size(), -1), force_retain_runtime_(force_retain_runtime), retain_runtime(f.nodes.size()) {
         if (work) specialization_work = work;
-        const auto reachable = structurally_reachable_blocks(f);
+        const auto reachable = runes::detail::structurally_reachable_blocks(f);
         // Private addresses do not escape this call-free IR. Inspect all
         // structurally reachable writes, including loop backedges and either
         // arm, once per pass. Unknown/nonzero writes reject the entire fact;

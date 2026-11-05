@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -130,9 +131,9 @@ void dispatch(Device &device, const Kernel &kernel, Resources &&...resources) {
     if (kernel.build_error()) {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(kernel.ir_function()));
+    require(codegen::compile_spirv(runes::test::executable(kernel)));
 #endif
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -186,7 +187,7 @@ template <typename I> void host_index(I index, bool valid) {
         if (!valid) {
             check_location(*kernel.build_error(), line);
         } else {
-            const auto &ir = kernel.ir_function();
+            const auto &ir = runes::test::executable(kernel);
             bool found = false;
             for (const auto &node : ir.nodes) {
                 if (node.kind == ir::NodeKind::constant && node.type == runes::type_of<U32>() &&
@@ -309,7 +310,7 @@ void captured_buffers(Device &device) {
         memory->write(3, prior + prior);
     };
     check(!kernel.build_error(), "captured buffer host indices did not record");
-    literal_and_effect_ir(kernel.ir_function());
+    literal_and_effect_ir(runes::test::executable(kernel));
     dispatch(device, kernel);
     check(require(memory.download()) == std::vector<U32>{9, 10, 14, 22},
           "captured read snapshot or atomic result was evaluated more than once");
@@ -322,7 +323,7 @@ void captured_buffers(Device &device) {
         memory.write(3, prior + prior);
     };
     check(!explicit_kernel.build_error(), "explicit literal index kernel did not record");
-    literal_and_effect_ir(explicit_kernel.ir_function());
+    literal_and_effect_ir(runes::test::executable(explicit_kernel));
     require(memory.upload(std::span{initial}));
     dispatch(device, explicit_kernel, memory);
     check(require(memory.download()) == std::vector<U32>{9, 10, 14, 22},
@@ -406,7 +407,7 @@ void textures(Device &device) {
         output.write(view, input.read(view));
     };
     dispatch(device, copy, source, target);
-    literal_texture_ir(copy.ir_function(), ir::NodeKind::texture_read);
+    literal_texture_ir(runes::test::executable(copy), ir::NodeKind::texture_read);
     check_pixels(require(target.download()), pixels);
     Kernel1D sample = [](TextureRead<float4> input, SamplerRef sampler, BufferWrite<float4> output) {
         Float2 uv = float2{0.75f, 0.25f};
@@ -417,7 +418,7 @@ void textures(Device &device) {
         output.write(2, input.sample_level(sampler, view, 0.0f));
     };
     dispatch(device, sample, source, sampler, samples);
-    literal_texture_ir(sample.ir_function(), ir::NodeKind::texture_sample_level);
+    literal_texture_ir(runes::test::executable(sample), ir::NodeKind::texture_sample_level);
     check_pixels(require(samples.download()), pixels);
     Kernel1D captured_copy = [source, target] {
         UInt2 coordinate = uint2{1, 0};
@@ -428,7 +429,7 @@ void textures(Device &device) {
         target->write(view, source->read(view));
     };
     dispatch(device, captured_copy);
-    literal_texture_ir(captured_copy.ir_function(), ir::NodeKind::texture_read);
+    literal_texture_ir(runes::test::executable(captured_copy), ir::NodeKind::texture_read);
     check_pixels(require(target.download()), pixels);
     Kernel1D captured_sample = [source, sampler, samples] {
         Float2 uv = float2{0.75f, 0.25f};
@@ -439,7 +440,7 @@ void textures(Device &device) {
         samples->write(2, source->sample_level(sampler, view, 0.0f));
     };
     dispatch(device, captured_sample);
-    literal_texture_ir(captured_sample.ir_function(), ir::NodeKind::texture_sample_level);
+    literal_texture_ir(runes::test::executable(captured_sample), ir::NodeKind::texture_sample_level);
     check_pixels(require(samples.download()), pixels);
 
     for (bool dynamic : {false, true}) {

@@ -49,17 +49,16 @@ namespace detail {
 template <typename Match, typename Otherwise>
 void dispatch_branch(const UInt &tag, std::uint32_t candidate, Match &&match, Otherwise &&otherwise) {
     auto &builder = tag.builder();
-    const auto parent = builder.current_block();
-    const auto statement = builder.function().block(parent).statements.size();
     const auto body = builder.create_block(), fallback = builder.create_block();
     const auto key = builder.literal(runes::type_of<std::uint32_t>(), {candidate, 0, 0, 0});
     const auto condition = builder.binary(runes::BinaryOp::equal, tag.node(), key, runes::type_of<bool>());
     builder.append_statement(
-        ir::Statement{.kind = ir::StatementKind::if_,
-                      .operands = {condition, ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                      .body = body,
-                      .else_body = fallback});
-    builder.recorded_function()->dispatch_cases.push_back({parent, statement, tag.node(), candidate});
+        ast::Statement{.kind = ast::StatementKind::if_,
+                       .operands = {condition, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                       .body = body,
+                       .else_body = fallback,
+                       .dispatch_selector = tag.node(),
+                       .dispatch_tag = candidate});
     builder.push_block(body);
     std::invoke(std::forward<Match>(match));
     builder.pop_block();

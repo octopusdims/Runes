@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <runes/ir.hpp>
+#include <runes/core/resource_lease.hpp>
 #include <runes/runtime/buffer_options.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
@@ -19,7 +20,7 @@ namespace runes {
 class Device;
 namespace detail {
 
-struct ResourceState {
+struct ResourceState : ResourceLifetime {
     std::shared_ptr<DeviceImpl> owner;
     DeviceId device_id{0};
     mutable std::mutex mutex;

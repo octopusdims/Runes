@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/codegen/msl_graphics.hpp>
 #include "../common/backend_device.hpp"
 #include "ir/evaluation_cache.hpp"
@@ -33,9 +34,11 @@ void invalid_scopes() {
         output.write(def(0u), *escaped);
     };
     check(branch.build_error().has_value(), "branch-local expression escaped validation");
-    check(!codegen::compile_msl(branch.ir_function()), "MSL accepted a branch-local escape");
+    check(!ir::lower_entry(branch.ast_ptr()), "AST lowering accepted a branch-local escape");
+    const auto escaped_ir = runes::test::ir_fixture(branch.ast_function());
+    check(!codegen::compile_msl(escaped_ir), "MSL accepted a branch-local escape");
 #ifdef RUNES_TEST_VULKAN
-    check(!codegen::compile_spirv(branch.ir_function()), "SPIR-V accepted a branch-local escape");
+    check(!codegen::compile_spirv(escaped_ir), "SPIR-V accepted a branch-local escape");
 #endif
     Kernel1D loop = [](BufferWrite<std::uint32_t> output) {
         std::optional<Value<std::uint32_t>> escaped;
@@ -60,8 +63,8 @@ void invalid_scopes() {
             }
         };
         check(!valid.build_error(), "use-before-declaration source kernel is invalid");
-        require(ir::validate(valid.ir_function()));
-        auto early = valid.ir_function();
+        require(ir::validate(runes::test::executable(valid)));
+        auto early = runes::test::executable(valid);
         const auto addition = std::find_if(early.nodes.begin(), early.nodes.end(), [](const auto &node) {
             return node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::add;
         });
@@ -88,7 +91,7 @@ void invalid_scopes() {
 #ifdef RUNES_TEST_VULKAN
         check(!codegen::compile_spirv(early), "SPIR-V accepted a use before declaration");
 #endif
-        auto cycle = valid.ir_function();
+        auto cycle = runes::test::executable(valid);
         cycle.node(addition_id).operands[0] = addition_id;
         check(!ir::validate(cycle), "expression cycle escaped validation");
     }
@@ -97,10 +100,11 @@ void invalid_scopes() {
 void entry_returns() {
     Kernel1D valued_return = [] { return_(def(7u)); };
     check(valued_return.build_error().has_value(), "entry accepted a return value");
-    check(!codegen::compile_msl(valued_return.ir_function()),
+    check(!ir::lower_entry(valued_return.ast_ptr()), "AST lowering accepted an entry return value");
+    check(!codegen::compile_msl(runes::test::ir_fixture(valued_return.ast_function())),
           "MSL accepted a return value from a void entry");
     for (const auto entry : {runes::EntryKind::compute, runes::EntryKind::vertex, runes::EntryKind::fragment}) {
-        auto function = valued_return.ir_function();
+        auto function = runes::test::ir_fixture(valued_return.ast_function());
         function.entry = entry;
         function.dimensions = entry == runes::EntryKind::compute ? 1u : 0u;
         const auto invalid = ir::validate(function);
@@ -122,7 +126,7 @@ void entry_returns() {
     }
     Kernel1D void_return = [] { return_(); };
     check(!void_return.build_error(), "void entry return was rejected");
-    require(codegen::compile_msl(void_return.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(void_return)));
 }
 
 void expression_cache_reuse() {
@@ -158,12 +162,12 @@ void shared_expressions(Device &device) {
             for (int i = 0; i < depth; ++i) { value.store(value.load() + value.load()); }
             output.write(def(0u), value.load());
         };
-        const auto nodes = kernel.ir_function().nodes.size();
-        auto msl = require(codegen::compile_msl(kernel.ir_function()));
+        const auto nodes = runes::test::executable(kernel).nodes.size();
+        auto msl = require(codegen::compile_msl(runes::test::executable(kernel)));
         check(msl.source.size() < nodes * 512 + 2048, "MSL expanded a shared DAG exponentially");
         std::cout << "DAG depth=" << depth << " nodes=" << nodes << " MSL_bytes=" << msl.source.size();
 #ifdef RUNES_TEST_VULKAN
-        auto spirv = require(codegen::compile_spirv(kernel.ir_function()));
+        auto spirv = require(codegen::compile_spirv(runes::test::executable(kernel)));
         check(spirv.words.size() < nodes * 128 + 1024, "SPIR-V expanded a shared DAG exponentially");
         std::cout << " SPIRV_words=" << spirv.words.size();
 #endif
@@ -220,8 +224,8 @@ void raster_expressions() {
     using Colors = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<Empty, Colors>(
         [](FragmentInput<Empty>, FragmentOutput<Colors> output) { output.color(float4{1, 0, 0, 1}); });
-    auto msl = require(
-        codegen::compile_graphics_msl(vertex.ir_function(), fragment.ir_function(), VertexLayout{sizeof(float4)}));
+    auto msl = require(codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fragment),
+                                                     VertexLayout{sizeof(float4)}));
     check(msl.source.size() < 20000, "raster MSL expanded a shared DAG exponentially");
 }
 #endif

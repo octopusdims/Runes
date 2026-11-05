@@ -15,14 +15,14 @@ namespace runes::dsl {
 
 class SamplerRef {
   private:
-    detail::FunctionBuilder *_builder{nullptr};
+    detail::RecordingContext *_builder{nullptr};
     std::uint32_t _parameter{0};
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
   public:
     SamplerRef() = delete;
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "resource proxy belongs to a different or expired recording context");
@@ -33,16 +33,16 @@ class SamplerRef {
     }
     [[nodiscard]] const SamplerRef *operator->() const noexcept { return this; }
 
-    SamplerRef(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    SamplerRef(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
 template <typename T, runes::ResourceAccess Access> class TextureArg {
   private:
     static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
-    detail::FunctionBuilder *_builder{nullptr};
+    detail::RecordingContext *_builder{nullptr};
     std::uint32_t _parameter{0};
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
   public:
     using element_type = T;
@@ -50,7 +50,7 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
 
     TextureArg() = delete;
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "resource proxy belongs to a different or expired recording context");
@@ -61,7 +61,7 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
     }
     [[nodiscard]] const TextureArg *operator->() const noexcept { return this; }
 
-    TextureArg(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    TextureArg(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] BuiltinUInt3 size(const std::source_location &where = std::source_location::current()) const {

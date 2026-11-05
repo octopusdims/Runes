@@ -2,7 +2,7 @@
 #include "compiler.hpp"
 #include "resource.hpp"
 #include "thread_pool.hpp"
-#include <runes/ir/recorded_function.hpp>
+#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/command.hpp>
 namespace runes::cpu::internal {
 struct Pipeline final : detail::PipelineImpl {
@@ -30,7 +30,7 @@ struct Pipeline final : detail::PipelineImpl {
 std::expected<void, Error> dispatch(const detail::DispatchCommand &, ThreadPool &);
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures,
+              CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
               unsigned vector_width);
 
 } // namespace runes::cpu::internal

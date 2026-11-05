@@ -1,5 +1,6 @@
 #include <runes/runtime/rhi/device_interface.hpp>
-#include <runes/ir/recorded_function.hpp>
+#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include "ir/uniformity.hpp"
 #include <chrono>
@@ -7,10 +8,19 @@
 
 namespace runes::detail {
 
-std::expected<std::shared_ptr<PipelineImpl>, Error>
-DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                    std::span<const ir::CapturedResource> captures,
-                    std::shared_ptr<const ir::RecordedFunction> recorded) {
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(std::shared_ptr<const ir::Function> function,
+                                                                        CompileOptions options,
+                                                                        std::span<const CaptureBinding> captures) {
+    return prepare(std::move(function), options, captures, nullptr);
+}
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(const RecordedKernel &kernel,
+                                                                        CompileOptions options) {
+    return prepare(kernel.compilation_signature(), options, kernel.captures(), &kernel);
+}
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::shared_ptr<const ir::Function> function,
+                                                                        CompileOptions options,
+                                                                        std::span<const CaptureBinding> captures,
+                                                                        const RecordedKernel *recorded) {
     if (options.diagnostics) *options.diagnostics = {};
     if (!function) {
         return std::unexpected(
@@ -77,10 +87,10 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
                 {capture.parameter_index, buffer->type, buffer->count, buffer->element_size, buffer});
         remaining -= words.size_bytes();
     }
-    if (recorded) {
-        auto entry = ir::finalize_entry(recorded, {.specialize_calls = options.optimize_ir,
-                                                   .capture_layout = captures,
-                                                   .immutable_buffers = immutable_buffers});
+    if (recorded && recorded->recording().function) {
+        auto entry = ir::lower_entry(recorded->recording().function, {.specialize_calls = options.optimize_ir,
+                                                                      .layout = &recorded->entry_layout(),
+                                                                      .immutable_buffers = immutable_buffers});
         if (!entry) return std::unexpected(entry.error());
         function = std::move(entry->function);
         expansion = std::move(entry->diagnostics);
@@ -100,6 +110,7 @@ DeviceImpl::compile(std::shared_ptr<const ir::Function> function, CompileOptions
             {"immutable capture exceeds remaining fact budget", skipped_facts});
     if (expansion) {
         prepared->diagnostics.recorded = expansion->recorded;
+        prepared->diagnostics.recording_ms = recorded->recording().diagnostics.recording_ms;
         prepared->diagnostics.expanded = expansion->expanded;
         prepared->diagnostics.record_validation_ms = expansion->record_validation_ms;
         prepared->diagnostics.expansion_ms = expansion->expansion_ms;

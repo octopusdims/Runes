@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <array>
@@ -52,9 +53,9 @@ void contracts() {
         out.write(0u, a.read(0u));
     };
     check(!fixed.build_error() && !selected.build_error(), "private array recording failed");
-    check(ir::stable_hash(fixed.ir_function()) == ir::stable_hash(selected.ir_function()),
+    check(ir::stable_hash(runes::test::executable(fixed)) == ir::stable_hash(runes::test::executable(selected)),
           "host extent changed static array IR");
-    const auto msl = require(codegen::compile_msl(selected.ir_function()));
+    const auto msl = require(codegen::compile_msl(runes::test::executable(selected)));
     check(msl.source.find("thread float private0[7];") != std::string::npos &&
               msl.source.find("#pragma clang loop unroll(disable)") != std::string::npos &&
               msl.source.find("private0[runes_private_init0] = float{};") != std::string::npos,
@@ -65,7 +66,8 @@ void contracts() {
         out.write(dispatch_id().x, values.read(dispatch_id().x % 4u));
     };
     for (const auto fast_math : {false, true}) {
-        const auto dynamic_msl = require(codegen::compile_msl(dynamic.ir_function(), {.fast_math = fast_math}));
+        const auto dynamic_msl =
+            require(codegen::compile_msl(runes::test::executable(dynamic), {.fast_math = fast_math}));
         check(dynamic_msl.source.find("volatile float runes_expr") != std::string::npos,
               "dynamic private float read lost its materialization boundary");
     }
@@ -75,7 +77,8 @@ void contracts() {
         const auto index = dispatch_id().x % 4u;
         out.write(integers.read(index), vectors.read(index));
     };
-    check(require(codegen::compile_msl(other_types.ir_function())).source.find("volatile ") == std::string::npos,
+    check(require(codegen::compile_msl(runes::test::executable(other_types))).source.find("volatile ") ==
+              std::string::npos,
           "private float workaround changed integer or aggregate reads");
 }
 
@@ -123,8 +126,8 @@ void execution(Device &device) {
             out.write(lane * 3u + 2u, values.read(index));
         };
         check(!kernel.build_error(), "selected extent kernel recording failed");
-        check(kernel.ir_function().private_allocations.size() == 1u &&
-                  kernel.ir_function().private_allocations.front().count == count,
+        check(runes::test::executable(kernel).private_allocations.size() == 1u &&
+                  runes::test::executable(kernel).private_allocations.front().count == count,
               "private array did not retain the exact host extent");
         for (const auto optimize : {false, true}) {
             auto output = device.create_buffer<std::uint32_t>(51u);
@@ -201,7 +204,7 @@ void loop_carried_storage(Device &device) {
         output.write(lane * 3u + 2u, checksum.load());
     };
     check(!kernel.build_error(), "loop-carried private storage did not record");
-    const auto &function = kernel.ir_function();
+    const auto &function = runes::test::executable(kernel);
     check(function.private_allocations.size() == 3u, "loop boundary changed logical allocations");
     for (const auto &allocation : function.private_allocations)
         check(allocation.count == 64u, "loop boundary changed logical capacity");
@@ -234,8 +237,8 @@ void loop_carried_storage(Device &device) {
 
 void unused_private_storage(Device &device) {
     Kernel1D empty = [] { PrivateArray<uint4> unused(64u); };
-    const auto unoptimized = require(ir::prepare_function(empty.ir_ptr(), {.enabled = false}));
-    const auto optimized = require(ir::prepare_function(empty.ir_ptr()));
+    const auto unoptimized = require(ir::prepare_function(runes::test::executable_ptr(empty), {.enabled = false}));
+    const auto optimized = require(ir::prepare_function(runes::test::executable_ptr(empty)));
     check(unoptimized.function->private_allocations.size() == 1u && optimized.function->private_allocations.empty(),
           "unreferenced private storage survived preparation or changed recording");
     Kernel1D kernel = [](BufferWrite<uint4> output, Uniform<unsigned> enabled) {
@@ -252,7 +255,7 @@ void unused_private_storage(Device &device) {
         if_(enabled.value() != 0u, [&] { write_only.write(lane, lane); });
         output.write(lane, values.read(index));
     };
-    const auto kept = require(ir::prepare_function(kernel.ir_ptr()));
+    const auto kept = require(ir::prepare_function(runes::test::executable_ptr(kernel)));
     check(kept.function->private_allocations.size() == 2u && kept.function->private_allocations[0].count == 3u &&
               kept.function->private_allocations[1].count == 1u,
           "private remapping lost a live extent or write-only storage");

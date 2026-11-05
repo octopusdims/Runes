@@ -1,6 +1,6 @@
 #include "normalized.hpp"
-#include <runes/dsl/detail/function_builder.hpp>
-#include <runes/ir/aggregate.hpp>
+#include <runes/dsl/detail/recording_context.hpp>
+#include "ast/aggregate.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -10,8 +10,8 @@
 
 namespace runes::ad::detail {
 namespace {
-using NodeId = ir::NodeId;
-using BlockId = ir::BlockId;
+using NodeId = ast::NodeId;
+using BlockId = ast::BlockId;
 using Scalar = runes::ScalarKind;
 struct Failure {
     Error error;
@@ -20,8 +20,7 @@ struct Failure {
 class Lowering {
     const NormalizedFunction &source;
     const TransformRequest &request;
-    std::shared_ptr<ir::Function> body{std::make_shared<ir::Function>()};
-    std::shared_ptr<ir::RecordedFunction> recorded{std::make_shared<ir::RecordedFunction>()};
+    std::shared_ptr<ast::Function> body{std::make_shared<ast::Function>()};
     TransformReport report;
     enum class Accumulation { empty, known, conditional };
     std::vector<NodeId> primal, derivative, written;
@@ -32,7 +31,7 @@ class Lowering {
     std::vector<const Instruction *> definitions;
     std::size_t statement_count{}, private_slots{};
     SourceLocation location;
-    ir::NodeId source_node{ir::invalid_node};
+    ast::NodeId source_node{ast::invalid_node};
 
     [[noreturn]] void fail(std::string message, ErrorCode code = ErrorCode::unsupported) const {
         throw Failure{Error{.code = code,
@@ -43,7 +42,7 @@ class Lowering {
     void origin(OriginId id) {
         if (id == invalid_origin) {
             location = {};
-            source_node = ir::invalid_node;
+            source_node = ast::invalid_node;
             return;
         }
         const auto &o = source.origins[id];
@@ -52,60 +51,60 @@ class Lowering {
     }
     void origin_value(ValueId id) { origin(source.values[id].origin); }
     static runes::Type type(Scalar scalar) { return {scalar, 1, 1}; }
-    NodeId node(ir::Node value) {
-        if (body->nodes.size() >= request.options.max_generated_nodes || body->nodes.size() >= ir::invalid_node)
+    NodeId node(ast::Node value) {
+        if (body->nodes.size() >= request.options.max_generated_nodes || body->nodes.size() >= ast::invalid_node)
             fail("generated node budget exceeded");
         value.id = static_cast<NodeId>(body->nodes.size());
         value.location = location;
         body->nodes.push_back(std::move(value));
         return body->nodes.back().id;
     }
-    void statement(BlockId block, ir::Statement value) {
+    void statement(BlockId block, ast::Statement value) {
         if (statement_count >= request.options.max_generated_statements) fail("generated statement budget exceeded");
         value.location = location;
         body->blocks[block].statements.push_back(std::move(value));
         ++statement_count;
     }
     BlockId block() {
-        if (body->blocks.size() >= ir::invalid_block || body->blocks.size() > request.options.max_generated_statements)
+        if (body->blocks.size() >= ast::invalid_block || body->blocks.size() > request.options.max_generated_statements)
             fail("generated control block budget exceeded");
         const auto id = static_cast<BlockId>(body->blocks.size());
         body->blocks.push_back({id, {}});
         return id;
     }
     NodeId literal(Scalar scalar, std::uint32_t bits) {
-        return node({.kind = ir::NodeKind::constant, .type = type(scalar), .immediate = {bits, 0, 0, 0}});
+        return node({.kind = ast::NodeKind::constant, .type = type(scalar), .immediate = {bits, 0, 0, 0}});
     }
     NodeId number(float value) { return literal(Scalar::f32, std::bit_cast<std::uint32_t>(value)); }
     NodeId local(Scalar scalar) {
         if (private_slots >= request.options.max_saved_bytes / 4) fail("private scalar storage budget exceeded");
         ++private_slots;
         const auto zero = literal(scalar, 0);
-        const auto result = node({.kind = ir::NodeKind::local, .type = type(scalar)});
-        statement(0, {.kind = ir::StatementKind::declare_local,
-                      .operands = {result, zero, ir::invalid_node, ir::invalid_node}});
+        const auto result = node({.kind = ast::NodeKind::local, .type = type(scalar)});
+        statement(0, {.kind = ast::StatementKind::declare_local,
+                      .operands = {result, zero, ast::invalid_node, ast::invalid_node}});
         return result;
     }
     void assign(BlockId block_id, NodeId output, NodeId value) {
-        statement(block_id, {.kind = ir::StatementKind::assign_local,
-                             .operands = {output, value, ir::invalid_node, ir::invalid_node}});
+        statement(block_id, {.kind = ast::StatementKind::assign_local,
+                             .operands = {output, value, ast::invalid_node, ast::invalid_node}});
     }
     NodeId unary(runes::UnaryOp op, NodeId input) {
-        return node({.kind = ir::NodeKind::unary,
+        return node({.kind = ast::NodeKind::unary,
                      .type = body->node(input).type,
-                     .operands = {input, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                     .operands = {input, ast::invalid_node, ast::invalid_node, ast::invalid_node},
                      .unary = op});
     }
     NodeId binary(runes::BinaryOp op, NodeId a, NodeId b) {
-        return node({.kind = ir::NodeKind::binary,
+        return node({.kind = ast::NodeKind::binary,
                      .type = type(Scalar::f32),
-                     .operands = {a, b, ir::invalid_node, ir::invalid_node},
+                     .operands = {a, b, ast::invalid_node, ast::invalid_node},
                      .binary = op});
     }
     NodeId intrinsic(runes::IntrinsicOp op, NodeId a) {
-        return node({.kind = ir::NodeKind::intrinsic,
+        return node({.kind = ast::NodeKind::intrinsic,
                      .type = type(Scalar::f32),
-                     .operands = {a, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                     .operands = {a, ast::invalid_node, ast::invalid_node, ast::invalid_node},
                      .intrinsic = op});
     }
     NodeId neg(NodeId value) { return unary(runes::UnaryOp::negate, value); }
@@ -113,15 +112,15 @@ class Lowering {
     NodeId mul(NodeId a, NodeId b) { return binary(runes::BinaryOp::multiply, a, b); }
     NodeId div(NodeId a, NodeId b) { return binary(runes::BinaryOp::divide, a, b); }
     NodeId compare(runes::BinaryOp op, NodeId a, NodeId b) {
-        return node({.kind = ir::NodeKind::binary,
+        return node({.kind = ast::NodeKind::binary,
                      .type = type(Scalar::bool_),
-                     .operands = {a, b, ir::invalid_node, ir::invalid_node},
+                     .operands = {a, b, ast::invalid_node, ast::invalid_node},
                      .binary = op});
     }
     NodeId representation(NodeId value) {
-        return node({.kind = ir::NodeKind::bitcast,
+        return node({.kind = ast::NodeKind::bitcast,
                      .type = type(Scalar::u32),
-                     .operands = {value, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
+                     .operands = {value, ast::invalid_node, ast::invalid_node, ast::invalid_node}});
     }
     NodeId selected_second(const Evaluate &e) {
         // Semantic extrema copy one operand exactly. A different result
@@ -141,8 +140,8 @@ class Lowering {
     }
     NodeId choose(BlockId destination, NodeId predicate, NodeId a, NodeId b) {
         const auto result = local(Scalar::f32), yes = block(), no = block();
-        statement(destination, {.kind = ir::StatementKind::if_,
-                                .operands = {predicate, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+        statement(destination, {.kind = ast::StatementKind::if_,
+                                .operands = {predicate, ast::invalid_node, ast::invalid_node, ast::invalid_node},
                                 .body = yes,
                                 .else_body = no});
         assign(yes, result, a);
@@ -152,8 +151,8 @@ class Lowering {
     template <class Yes, class No>
     void reverse_branch(BlockId destination, NodeId predicate, Yes when_yes, No when_no) {
         const auto yes = block(), no = block();
-        statement(destination, {.kind = ir::StatementKind::if_,
-                                .operands = {predicate, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+        statement(destination, {.kind = ast::StatementKind::if_,
+                                .operands = {predicate, ast::invalid_node, ast::invalid_node, ast::invalid_node},
                                 .body = yes,
                                 .else_body = no});
         const auto incoming = accumulated;
@@ -168,13 +167,13 @@ class Lowering {
     std::span<const ValueId> differentiable_operands(const Evaluate &e) const {
         if (source.values[e.result].scalar != Scalar::f32) return {};
         switch (e.kind) {
-        case ir::NodeKind::constant:
+        case ast::NodeKind::constant:
             return {};
-        case ir::NodeKind::unary:
+        case ast::NodeKind::unary:
             return std::span{e.operands}.first(1);
-        case ir::NodeKind::binary:
+        case ast::NodeKind::binary:
             return std::span{e.operands}.first(2);
-        case ir::NodeKind::intrinsic:
+        case ast::NodeKind::intrinsic:
             return std::span{e.operands}.first(runes::intrinsic_arity(e.intrinsic));
         default:
             return {};
@@ -226,8 +225,8 @@ class Lowering {
     // deliberately preserve the supplied value instead of multiplying by 1.
     NodeId weighted(BlockId destination, const Evaluate &e, std::size_t operand, NodeId weight) {
         const auto a = primal[e.operands[0]];
-        if (e.kind == ir::NodeKind::unary && e.unary == runes::UnaryOp::negate) return neg(weight);
-        if (e.kind == ir::NodeKind::binary) {
+        if (e.kind == ast::NodeKind::unary && e.unary == runes::UnaryOp::negate) return neg(weight);
+        if (e.kind == ast::NodeKind::binary) {
             const auto b = primal[e.operands[1]];
             switch (e.binary) {
             case runes::BinaryOp::add:
@@ -242,7 +241,7 @@ class Lowering {
                 fail("unsupported active binary operation");
             }
         }
-        if (e.kind == ir::NodeKind::intrinsic) {
+        if (e.kind == ast::NodeKind::intrinsic) {
             switch (e.intrinsic) {
             case runes::IntrinsicOp::sqrt:
                 return div(mul(weight, number(.5f)), primal[e.result]);
@@ -286,12 +285,12 @@ class Lowering {
         fail("unsupported active scalar operation");
     }
     NodeId primal_expression(const Evaluate &e) {
-        ir::Node result{.kind = e.kind,
-                        .type = type(source.values[e.result].scalar),
-                        .immediate = e.immediate,
-                        .unary = e.unary,
-                        .binary = e.binary,
-                        .intrinsic = e.intrinsic};
+        ast::Node result{.kind = e.kind,
+                         .type = type(source.values[e.result].scalar),
+                         .immediate = e.immediate,
+                         .unary = e.unary,
+                         .binary = e.binary,
+                         .intrinsic = e.intrinsic};
         for (std::size_t i = 0; i != 4; ++i)
             if (e.operands[i] != invalid_value) result.operands[i] = primal[e.operands[i]];
         return node(std::move(result));
@@ -337,22 +336,22 @@ class Lowering {
                 origin_value(e->result);
                 if (!recomputed[e->result]) assign(destination, primal[e->result], primal_expression(*e));
                 if (request.mode == Mode::jvp && live(e->result)) {
-                    NodeId value = ir::invalid_node;
+                    NodeId value = ast::invalid_node;
                     const auto operands = differentiable_operands(*e);
                     for (std::size_t i = 0; i != operands.size(); ++i)
                         if (live(operands[i])) {
                             const auto contribution = weighted(destination, *e, i, derivative[operands[i]]);
-                            value = value == ir::invalid_node ? contribution : add(value, contribution);
+                            value = value == ast::invalid_node ? contribution : add(value, contribution);
                         }
-                    assign(destination, derivative[e->result], value == ir::invalid_node ? number(0.f) : value);
+                    assign(destination, derivative[e->result], value == ast::invalid_node ? number(0.f) : value);
                 }
             } else {
                 const auto &c = std::get<Conditional>(instruction);
                 origin(c.origin);
                 const auto yes = block(), no = block();
                 statement(destination,
-                          {.kind = ir::StatementKind::if_,
-                           .operands = {primal[c.predicate], ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                          {.kind = ast::StatementKind::if_,
+                           .operands = {primal[c.predicate], ast::invalid_node, ast::invalid_node, ast::invalid_node},
                            .body = yes,
                            .else_body = no});
                 forward(c.then_region, yes);
@@ -378,10 +377,11 @@ class Lowering {
         }
         if (state == Accumulation::conditional) {
             const auto yes = block(), no = block();
-            statement(destination, {.kind = ir::StatementKind::if_,
-                                    .operands = {written[target], ir::invalid_node, ir::invalid_node, ir::invalid_node},
-                                    .body = yes,
-                                    .else_body = no});
+            statement(destination,
+                      {.kind = ast::StatementKind::if_,
+                       .operands = {written[target], ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                       .body = yes,
+                       .else_body = no});
             assign(yes, derivative[target], add(derivative[target], contribution));
             assign(no, derivative[target], contribution);
         } else
@@ -405,13 +405,13 @@ class Lowering {
                 origin_value(e->result);
                 const auto propagate = [&](BlockId target) {
                     const auto weight = derivative[e->result];
-                    if (e->kind == ir::NodeKind::intrinsic && (e->intrinsic == runes::IntrinsicOp::ordered_min ||
-                                                               e->intrinsic == runes::IntrinsicOp::ordered_max)) {
+                    if (e->kind == ast::NodeKind::intrinsic && (e->intrinsic == runes::IntrinsicOp::ordered_min ||
+                                                                e->intrinsic == runes::IntrinsicOp::ordered_max)) {
                         const auto predicate = selected_second(*e);
                         reverse_branch(
                             target, predicate, [&](BlockId arm) { accumulate(arm, e->operands[1], weight); },
                             [&](BlockId arm) { accumulate(arm, e->operands[0], weight); });
-                    } else if (e->kind == ir::NodeKind::intrinsic && e->intrinsic == runes::IntrinsicOp::abs) {
+                    } else if (e->kind == ast::NodeKind::intrinsic && e->intrinsic == runes::IntrinsicOp::abs) {
                         const auto a = primal[e->operands[0]];
                         reverse_branch(
                             target, positive(a), [&](BlockId arm) { accumulate(arm, e->operands[0], weight); },
@@ -433,8 +433,8 @@ class Lowering {
                 origin(c.origin);
                 const auto yes = block(), no = block();
                 statement(destination,
-                          {.kind = ir::StatementKind::if_,
-                           .operands = {primal[c.predicate], ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                          {.kind = ast::StatementKind::if_,
+                           .operands = {primal[c.predicate], ast::invalid_node, ast::invalid_node, ast::invalid_node},
                            .body = yes,
                            .else_body = no});
                 const auto incoming = accumulated;
@@ -460,22 +460,22 @@ class Lowering {
         }
     }
     std::vector<NodeId> formal(runes::Type signature) {
-        const auto id = node({.kind = ir::NodeKind::local, .type = signature});
-        recorded->formals.push_back({ir::PassingMode::value, signature, id});
+        const auto id = node({.kind = ast::NodeKind::local, .type = signature});
+        body->formals.push_back({ast::PassingMode::value, signature, id});
         if (signature.lanes == 1) return {id};
         std::vector<NodeId> values;
         for (std::uint32_t lane = 0; lane != signature.lanes; ++lane)
-            values.push_back(node({.kind = ir::NodeKind::extract,
+            values.push_back(node({.kind = ast::NodeKind::extract,
                                    .type = type(signature.scalar),
-                                   .operands = {id, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                   .operands = {id, ast::invalid_node, ast::invalid_node, ast::invalid_node},
                                    .index = lane}));
         return values;
     }
     NodeId pack(runes::Type signature, const std::vector<NodeId> &values) {
         if (signature.lanes == 1) return values[0];
-        ir::Node result{.kind = ir::NodeKind::construct,
-                        .type = signature,
-                        .immediate = {static_cast<std::uint32_t>(values.size()), 0, 0, 0}};
+        ast::Node result{.kind = ast::NodeKind::construct,
+                         .type = signature,
+                         .immediate = {static_cast<std::uint32_t>(values.size()), 0, 0, 0}};
         std::copy(values.begin(), values.end(), result.operands.begin());
         return node(std::move(result));
     }
@@ -487,23 +487,22 @@ class Lowering {
                 const auto id = ids[leaf.first_lane + i];
                 lanes.push_back(differentiated ? tangent(id) : primal[id]);
             }
-            recorded->return_types.push_back(leaf.source_type);
+            body->return_types.push_back(leaf.source_type);
             values.push_back(pack(leaf.source_type, lanes));
         }
     }
 
   public:
     Lowering(const NormalizedFunction &s, const TransformRequest &r)
-        : source(s), request(r), primal(s.values.size(), ir::invalid_node),
-          derivative(s.values.size(), ir::invalid_node), written(s.values.size(), ir::invalid_node),
+        : source(s), request(r), primal(s.values.size(), ast::invalid_node),
+          derivative(s.values.size(), ast::invalid_node), written(s.values.size(), ast::invalid_node),
           accumulated(s.values.size(), Accumulation::empty), active(s.values.size()), needed(s.values.size()),
           expression_cost(s.values.size()), recomputed(s.values.size()), definitions(s.values.size()) {}
     TransformProduct run() {
-        recorded->callable = true;
-        recorded->body = body;
-        recorded->derivative_origin = request.mode == Mode::jvp   ? ir::DerivativeOrigin::jvp
-                                      : request.mode == Mode::vjp ? ir::DerivativeOrigin::vjp
-                                                                  : ir::DerivativeOrigin::grad;
+        body->callable = true;
+        body->derivative_origin = request.mode == Mode::jvp   ? ast::DerivativeOrigin::jvp
+                                  : request.mode == Mode::vjp ? ast::DerivativeOrigin::vjp
+                                                              : ast::DerivativeOrigin::grad;
         report.mode = request.mode;
         report.primal_storage = request.options.primal_storage;
         body->name = request.mode == Mode::jvp ? "ad_jvp" : request.mode == Mode::vjp ? "ad_vjp" : "ad_grad";
@@ -535,7 +534,7 @@ class Lowering {
             origin_value(id);
             if (live(id)) {
                 ++report.active_float_lanes;
-                if (derivative[id] == ir::invalid_node) derivative[id] = local(Scalar::f32);
+                if (derivative[id] == ast::invalid_node) derivative[id] = local(Scalar::f32);
                 if (request.mode != Mode::jvp) {
                     written[id] = local(Scalar::bool_);
                     ++report.saved_predicates;
@@ -555,13 +554,13 @@ class Lowering {
         else
             return_leaves(source.input_leaves, source.inputs, true, returns);
         if (!request.result_type.is_void()) {
-            const auto result = ir::compose_aggregate(request.result_type, returns,
-                                                      [&](ir::Node value) { return node(std::move(value)); });
-            recorded->return_types = {request.result_type};
+            const auto result = ast::detail::compose_aggregate(request.result_type, returns,
+                                                               [&](ast::Node value) { return node(std::move(value)); });
+            body->return_types = {request.result_type};
             returns = {result};
         }
-        recorded->returns.push_back({0, body->blocks[0].statements.size(), std::move(returns), location});
-        statement(0, {.kind = ir::StatementKind::expression});
+        body->returns.push_back({std::move(returns), location});
+        statement(0, {.kind = ast::StatementKind::return_values, .index = 0});
         report.source_functions = source.statistics.source_functions;
         report.source_nodes = source.statistics.source_nodes;
         report.expanded_calls = source.statistics.expanded_calls;
@@ -570,8 +569,8 @@ class Lowering {
         report.generated_nodes = body->nodes.size();
         report.generated_statements = statement_count;
         report.saved_bytes = private_slots * 4;
-        assert(ir::validate_recorded(*recorded).has_value());
-        return {std::move(recorded), report};
+        assert(ast::validate(*body).has_value());
+        return {std::move(body), report};
     }
 };
 } // namespace
@@ -586,9 +585,9 @@ std::expected<TransformProduct, Error> differentiate_and_lower(const NormalizedF
     }
 }
 
-std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const ir::RecordedFunction> source,
+std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const ast::Function> source,
                                                           const TransformRequest &request) {
-    if (dsl::detail::FunctionBuilder::try_current())
+    if (dsl::detail::RecordingContext::try_current())
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "Callable AD transforms must run outside active DSL recording"});
     if (request.mode != Mode::jvp && request.mode != Mode::vjp && request.mode != Mode::grad)
@@ -601,8 +600,8 @@ std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const 
         return type.scalar == runes::ScalarKind::f32 && type.columns == 1 && type.lanes >= 1 && type.lanes <= 4;
     };
     if (source && (source->return_types.size() != 1 || !float_value(source->return_types[0]) ||
-                   std::any_of(source->formals.begin(), source->formals.end(), [&](const ir::FormalParameter &formal) {
-                       return formal.mode != ir::PassingMode::value || !float_value(formal.type);
+                   std::any_of(source->formals.begin(), source->formals.end(), [&](const ast::FormalParameter &formal) {
+                       return formal.mode != ast::PassingMode::value || !float_value(formal.type);
                    })))
         return std::unexpected(Error{
             .code = ErrorCode::unsupported,

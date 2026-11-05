@@ -9,13 +9,13 @@ template <typename T, runes::ResourceAccess Access>
 [[nodiscard]] dsl::TextureArg<T, Access> capture_texture(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::texture, runes::type_of<T>(), Access, std::move(location));
-    return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
+    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
 }
 
 [[nodiscard]] inline dsl::SamplerRef capture_sampler(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::sampler, {}, runes::ResourceAccess::read, std::move(location));
-    return {dsl::detail::FunctionBuilder::current(), parameter, std::in_place};
+    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
 }
 
 // Registration happens at each operation, so read-only captures do not acquire

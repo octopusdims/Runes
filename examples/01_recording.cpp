@@ -14,8 +14,14 @@ int main() {
         });
     };
 
-    std::cout << "--- typed IR ---\n" << add.dump_ir();
-    auto msl = codegen::generate_msl(add.ir_function());
+    std::cout << "--- AST ---\n" << add.dump_ast();
+    auto lowered = ir::lower_entry(add.ast_ptr());
+    if (!lowered) {
+        std::cerr << lowered.error().describe() << '\n';
+        return 1;
+    }
+    std::cout << "--- executable IR ---\n" << ir::dump(*lowered->function);
+    auto msl = codegen::generate_msl(*lowered->function);
     if (!msl) {
         std::cerr << msl.error().describe() << '\n';
         return 1;

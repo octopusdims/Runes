@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "ir/dataflow.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/dsl.hpp>
@@ -286,7 +287,8 @@ void guard_sink(Device &device) {
     };
     const std::array guard_facts{
         facts[0], ir::ImmutableBufferFacts{1, runes::type_of<float>(), 2, {0, std::bit_cast<std::uint32_t>(.2f)}}};
-    auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = guard_facts}));
+    auto prepared =
+        require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = guard_facts}));
     check(prepared.diagnostics.optimizations.value_classes_specialized > 0,
           "guard-sinking fixture did not create a mixed-value guard");
     require(ir::validate(*prepared.function));
@@ -298,8 +300,8 @@ void guard_sink(Device &device) {
     std::array<std::vector<float>, 2> results;
     for (unsigned mode = 0; mode < 2; ++mode) {
         auto output = device.create_buffer<float>(2);
-        auto pipeline = require(
-            device.implementation()->compile(mode ? prepared.function : kernel.ir_ptr(), {.optimize_ir = false}));
+        auto pipeline = require(device.implementation()->compile(
+            mode ? prepared.function : runes::test::executable_ptr(kernel), {.optimize_ir = false}));
         detail::CommandList commands;
         commands.commands.push_back(detail::DispatchCommand{
             pipeline, {tag.binding(), coefficients.binding(), output.binding()}, {2, 1, 1}, {1, 1, 1}});
@@ -1122,10 +1124,10 @@ void lifetime_kernel(Device &device) {
     check(!kernel.build_error(), "domain lifetime recording failed");
     const std::array facts{ir::ImmutableBufferFacts{0, runes::type_of<std::uint32_t>(), count,
                                                     std::vector<std::uint32_t>(words.begin(), words.end())}};
-    auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+    auto prepared = require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
     check(prepared.diagnostics.optimizations.branches_removed > 0, "earlier domain lost after growth");
     auto input = require(device.create_buffer<std::uint32_t>(words));
-    for (auto f : {kernel.ir_ptr(), prepared.function}) {
+    for (auto f : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(count * 2);
         auto pipeline = require(device.implementation()->compile(f, {.optimize_ir = false}));
         detail::CommandList commands;
@@ -1159,7 +1161,8 @@ void range_boundaries(Device &device) {
         const auto &words = ranges[mode];
         const std::array values{std::bit_cast<float>(words[0]), std::bit_cast<float>(words[1])};
         const std::array facts{ir::ImmutableBufferFacts{0, runes::type_of<float>(), 2, {words[0], words[1]}}};
-        auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+        auto prepared =
+            require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
         auto exp_count =
             std::count_if(prepared.function->nodes.begin(), prepared.function->nodes.end(), [](const auto &n) {
                 return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
@@ -1167,7 +1170,7 @@ void range_boundaries(Device &device) {
         if (mode == 0) check(exp_count == 0, "finite upper boundary lost the zero-exponent proof");
         if (mode == 1) check(exp_count != 0, "overflow boundary incorrectly folded zero times infinity");
         auto input = require(device.create_buffer<float>(values));
-        for (auto f : {kernel.ir_ptr(), prepared.function}) {
+        for (auto f : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<float>(2);
             auto pipeline = require(device.implementation()->compile(f, {.optimize_ir = false}));
             detail::CommandList commands;
@@ -1239,7 +1242,8 @@ void run(Device &device) {
             out.write(id * 3u + 2u, mutable_value.load());
         };
         check(!kernel.build_error(), "refinement snapshot recording failed");
-        auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+        auto prepared =
+            require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
         const auto exponentials =
             std::count_if(prepared.function->nodes.begin(), prepared.function->nodes.end(), [](const auto &n) {
                 return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
@@ -1247,7 +1251,7 @@ void run(Device &device) {
         check(different_index ? exponentials > 0 : exponentials == 0,
               "reaching snapshot refinement lost a proof or correlated different indices");
         std::vector<float> reference;
-        for (const auto &function : {kernel.ir_ptr(), prepared.function}) {
+        for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<float>(values.size() * 3);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
             detail::CommandList commands;
@@ -1363,9 +1367,10 @@ void run(Device &device) {
             output.write(id * 4u + 3u, bitcast<std::uint32_t>(number.load() * 0x1p126f));
         };
         check(!kernel.build_error(), "counter contract failed to record");
-        auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+        auto prepared =
+            require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
         std::vector<std::uint32_t> reference;
-        for (const auto &function : {kernel.ir_ptr(), prepared.function}) {
+        for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<std::uint32_t>(input_words.size() * 4);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
             detail::CommandList commands;
@@ -1406,7 +1411,7 @@ void cost_contract(Device &device) {
     };
     check(!kernel.build_error(), "bounded-counter cost fixture did not record");
     const std::array facts{ir::ImmutableBufferFacts{0, runes::type_of<std::uint32_t>(), 3, {1u, 0x00800000u, 17u}}};
-    auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+    auto prepared = require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
     const auto &fallbacks = prepared.diagnostics.optimizations.fallbacks;
     const bool budget = std::any_of(fallbacks.begin(), fallbacks.end(),
                                     [](const auto &item) { return item.reason == "floating-exposure-work-budget"; });
@@ -1416,7 +1421,7 @@ void cost_contract(Device &device) {
         });
     check(!budget && exponentials == 0, "bounded counter still consumes the entire analysis budget");
     auto table = require(device.create_buffer<std::uint32_t>(std::array{1u, 0x00800000u, 17u}));
-    for (const auto &function : {kernel.ir_ptr(), prepared.function}) {
+    for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(3);
         auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
         detail::CommandList commands;
@@ -1462,7 +1467,8 @@ void run(Device &device) {
             out.write(id * 3u + 2u, other);
         };
         check(!kernel.build_error(), "indirect constraint fixture recording failed");
-        auto prepared = require(ir::prepare_function(kernel.ir_ptr(), {.immutable_buffers = facts}));
+        auto prepared =
+            require(ir::prepare_function(runes::test::executable_ptr(kernel), {.immutable_buffers = facts}));
         const auto exponentials =
             std::count_if(prepared.function->nodes.begin(), prepared.function->nodes.end(), [](const auto &n) {
                 return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::exp;
@@ -1470,7 +1476,7 @@ void run(Device &device) {
         check(unrelated ? exponentials > 0 : exponentials == 0,
               "indirect row constraint was lost or applied to a different index");
         std::vector<unsigned> reference;
-        for (const auto &function : {kernel.ir_ptr(), prepared.function}) {
+        for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<unsigned>(18);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
             detail::CommandList commands;

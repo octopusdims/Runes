@@ -8,11 +8,15 @@
 #include <vector>
 
 #include <runes/error.hpp>
-#include <runes/ir/recorded_function.hpp>
+#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/command.hpp>
 #include <runes/runtime/rhi/device_extension.hpp>
 #include <runes/runtime/rhi/stream_interface.hpp>
 #include <runes/runtime/rhi/swapchain_interface.hpp>
+
+namespace runes {
+class RecordedKernel;
+}
 
 namespace runes::detail {
 
@@ -47,8 +51,14 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     create_swapchain(NativeSurface surface, SwapchainOptions options);
     [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> function, CompileOptions options,
-            std::span<const ir::CapturedResource> captures = {},
-            std::shared_ptr<const ir::RecordedFunction> recorded = {});
+            std::span<const CaptureBinding> captures = {});
+    [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error> compile(const RecordedKernel &kernel,
+                                                                              CompileOptions options);
+
+  private:
+    [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
+    prepare(std::shared_ptr<const ir::Function> function, CompileOptions options,
+            std::span<const CaptureBinding> captures, const RecordedKernel *recording);
 
   protected:
     // Receives a non-null, validated compute entry before any backend cache lookup.
@@ -56,7 +66,7 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<PipelineImpl>, Error>
     compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                          std::span<const ir::CapturedResource>) {
+                          std::span<const CaptureBinding>) {
         return compile_impl(std::move(function), options);
     }
 };

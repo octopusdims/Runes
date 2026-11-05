@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/runtime/recorded_kernel.hpp>
 #include <runes/dsl/tile.hpp>
@@ -20,11 +21,11 @@ void require(std::expected<void, Error> result) {
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
-using Builder = dsl::detail::FunctionBuilder;
+using Builder = dsl::detail::RecordingContext;
 ir::NodeId u32(Builder &b, std::uint32_t value) { return b.literal(runes::type_of<std::uint32_t>(), {value, 0, 0, 0}); }
 
 void dynamic_signature(const Device &device) {
-    auto function = std::make_shared<ir::Function>();
+    auto function = std::make_shared<ast::Function>();
     function->blocks.push_back({.id = 0});
     Builder b{function};
     for (unsigned i = 0; i < 16; ++i)
@@ -32,9 +33,9 @@ void dynamic_signature(const Device &device) {
             {"input", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read});
     function->parameters.push_back(
         {"output", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write});
-    auto index = b.builtin(ir::NodeKind::dispatch_id, 0);
+    auto index = b.builtin(ast::NodeKind::dispatch_id, 0);
     auto block = b.create_block();
-    b.append_statement({.kind = ir::StatementKind::if_,
+    b.append_statement({.kind = ast::StatementKind::if_,
                         .operands = {b.binary(runes::BinaryOp::less, index, u32(b, 9), runes::type_of<bool>())},
                         .body = block});
     b.push_block(block);
@@ -44,7 +45,7 @@ void dynamic_signature(const Device &device) {
                           runes::type_of<float>());
     b.buffer_write(16, index, result, {});
     b.pop_block();
-    auto kernel = require(RecordedKernel::create(b.recorded_function()));
+    auto kernel = require(RecordedKernel::create(b.recording()));
     check(kernel.parameter_count() == 17, "runtime signature lost parameters");
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
     auto input = device.create_uninitialized_buffer<float>(9), output = device.create_uninitialized_buffer<float>(9);
@@ -65,7 +66,7 @@ void dynamic_signature(const Device &device) {
 }
 
 void tile_dot(const Device &device) {
-    auto function = std::make_shared<ir::Function>();
+    auto function = std::make_shared<ast::Function>();
     function->blocks.push_back({.id = 0});
     function->parameters = {
         {"a", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
@@ -85,6 +86,7 @@ void tile_dot(const Device &device) {
     auto result = t.local(t.dot(av, bv));
     auto offsets = t.reshape(t.arange(0, 15), {3, 5});
     t.store(offsets, result, mask, [&](auto i, auto v) { b.buffer_write(2, i, v, {}); }, 2);
+    auto executable = require(ir::lower_entry(function)).function;
     const auto native = tile::recognize_native_matmul(t.ir_function(), *function);
     check(native && native->m == 3 && native->n == 5 && native->k == 4, "native tile proof lost complete dot");
     auto modified = t.ir_function();
@@ -95,33 +97,33 @@ void tile_dot(const Device &device) {
     modified.nodes.front().block = 99;
     check(!tile::recognize_native_matmul(modified, *function), "conditional dot bypasses uniformity validation");
     const codegen::MslOptions native_options{.native_tile_matmul = true, .threadgroup_size = 32};
-    const auto native_msl = require(codegen::compile_msl(*function, native_options));
+    const auto native_msl = require(codegen::compile_msl(*executable, native_options));
     check(native_msl.uses_tile_matmul && native_msl.source.find("simdgroup_multiply_accumulate") != std::string::npos,
           "MSL did not retain the native dot and its tail padding");
-    auto portable_function = *function;
+    auto portable_function = *executable;
     portable_function.tile_dots.front().fp16_inputs = false;
     check(!require(codegen::compile_msl(portable_function, native_options)).uses_tile_matmul,
           "native dot quantized FP32 operands without FP16 provenance");
-    check(ir::stable_hash(portable_function) != ir::stable_hash(*function),
+    check(ir::stable_hash(portable_function) != ir::stable_hash(*executable),
           "dot provenance was omitted from cache identity");
-    check(!require(codegen::compile_msl(*function,
+    check(!require(codegen::compile_msl(*executable,
                                         {.native_tile_matmul = true, .threadgroup_size = 32, .max_shared_bytes = 128}))
                .uses_tile_matmul,
           "native dot exceeded its shared-memory budget");
 #ifdef RUNES_TEST_VULKAN
     codegen::SpirvOptions spirv_options;
     spirv_options.native_tile_matmul = codegen::SpirvOptions::TileMatmulMode{16, 16, 16, 32, 32, 32768};
-    const auto native_spirv = require(codegen::compile_spirv(*function, spirv_options));
+    const auto native_spirv = require(codegen::compile_spirv(*executable, spirv_options));
     check(native_spirv.uses_tile_matmul &&
               native_spirv.assembly.find("OpCooperativeMatrixMulAddKHR") != std::string::npos,
           "SPIR-V did not emit a validated cooperative dot");
     check(!require(codegen::compile_spirv(portable_function, spirv_options)).uses_tile_matmul,
           "SPIR-V quantized unproven FP32 inputs");
 #endif
-    auto invalid_function = *function;
+    auto invalid_function = *executable;
     invalid_function.tile_dots.front().shared_a = UINT32_MAX;
     check(!ir::validate(invalid_function), "invalid tile dot storage was accepted");
-    auto kernel = require(RecordedKernel::create(b.recorded_function()));
+    auto kernel = require(RecordedKernel::create(b.recording()));
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
     check(!device.compile(kernel, {.initial_threadgroup = {16, 1, 1}}),
           "tile dot compile accepted a different layout group");
@@ -168,7 +170,7 @@ void failed_event_dependency(const Device &device) {
     require(require(stream.submit(std::move(next))).wait());
 }
 void reshape_storage(const Device &device) {
-    auto function = std::make_shared<ir::Function>();
+    auto function = std::make_shared<ast::Function>();
     function->blocks.push_back({.id = 0});
     function->parameters = {
         {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
@@ -189,18 +191,18 @@ void reshape_storage(const Device &device) {
     store(2, t.reduce(alias, 1, false));
     store(4, t.binary(runes::BinaryOp::add, alias, t.splat(u32(b, 0), {2, 2})));
     // Re-entering a collective must read the current allocation on every iteration.
-    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
-    b.append_statement({.kind = ir::StatementKind::for_,
-                        .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
+    b.append_statement(
+        {.kind = ast::StatementKind::for_, .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
     b.push_block(body);
     store(8, t.reduce(alias, 1, false));
     t.assign(alias, t.splat(u32(b, 7), {2, 2}));
     b.pop_block();
     store(10, t.reduce(local, 0, false));
     auto output = device.create_buffer<std::uint32_t>(11);
-    auto pipeline = require(device.compile(require(RecordedKernel::create(b.recorded_function())),
-                                           {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline =
+        require(device.compile(require(RecordedKernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
     std::array bindings{output.binding()};
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
@@ -209,7 +211,7 @@ void reshape_storage(const Device &device) {
           "reshape collectives and elementwise reads disagree after storage assignment");
 }
 void first_collective_in_loop(const Device &device) {
-    auto function = std::make_shared<ir::Function>();
+    auto function = std::make_shared<ast::Function>();
     function->blocks.push_back({.id = 0});
     function->parameters = {
         {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
@@ -219,10 +221,10 @@ void first_collective_in_loop(const Device &device) {
     // read/write barrier at the first lexical collective in this loop.
     const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
     const auto source = t.local(t.reshape(t.arange(0, 4), {2, 2}));
-    const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
-    b.append_statement({.kind = ir::StatementKind::for_,
-                        .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
+    b.append_statement(
+        {.kind = ast::StatementKind::for_, .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
     b.push_block(body);
     const auto transposed = t.transpose(source);
     t.store(
@@ -236,8 +238,8 @@ void first_collective_in_loop(const Device &device) {
     t.assign(source, t.binary(runes::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
     b.pop_block();
     auto output = device.create_buffer<std::uint32_t>(8);
-    auto pipeline = require(device.compile(require(RecordedKernel::create(b.recorded_function())),
-                                           {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline =
+        require(device.compile(require(RecordedKernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
     std::array bindings{output.binding()};
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));

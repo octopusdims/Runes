@@ -1,10 +1,11 @@
-#include <runes/ir/tile.hpp>
+#include <runes/ast/tile.hpp>
 #include <sstream>
 
 namespace runes::tile {
 std::string Function::dump() const {
-    static constexpr const char *names[]{"splat", "arange", "unary", "binary", "intrinsic", "reshape", "transpose",
-        "load", "store", "sum", "max", "dot", "local", "assign", "cast", "select"};
+    static constexpr const char *names[]{"splat",     "arange", "unary", "binary", "intrinsic", "reshape",
+                                         "transpose", "load",   "store", "sum",    "max",       "dot",
+                                         "local",     "assign", "cast",  "select"};
     std::ostringstream out;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const auto &n = nodes[i];

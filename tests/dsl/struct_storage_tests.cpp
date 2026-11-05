@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/codegen/msl_graphics.hpp>
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/backend_device.hpp"
@@ -177,12 +178,12 @@ void device_storage(Device &device) {
     };
     if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
     for (bool indirect : {false, true}) {
-        auto msl = require(codegen::compile_msl(kernel.ir_function(), {.force_argument_buffer = indirect}));
+        auto msl = require(codegen::compile_msl(runes::test::executable(kernel), {.force_argument_buffer = indirect}));
         check(msl.source.find("void *arg") == std::string::npos && msl.source.find("uchar *arg") != std::string::npos,
               "MSL record storage declaration is invalid");
     }
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(kernel.ir_function()));
+    require(codegen::compile_spirv(runes::test::executable(kernel)));
 #endif
     auto source = initial();
     auto input = require(device.create_buffer<Record>(source));
@@ -209,9 +210,9 @@ void device_storage(Device &device) {
         auto snapshot = source.read(i);
         target.write(i, snapshot);
     };
-    require(codegen::compile_msl(*copy.recorded_ir().body));
+    require(codegen::compile_msl(runes::test::ir_fixture(copy.ast_function())));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(*copy.recorded_ir().body));
+    require(codegen::compile_spirv(runes::test::ir_fixture(copy.ast_function())));
 #endif
     auto copied = require(device.compile(copy));
     run(device, copied(input, input), std::uint32_t(source.size()));
@@ -294,18 +295,19 @@ void field_access(Device &device) {
         check(same(require(records.download()), expected), "named field write changed a neighboring field");
     }
     Kernel1D write_only = [records] { records->at(0u).gain.store(71.f); };
-    check(write_only.captures().size() == 1 &&
-              write_only.captures()[0].descriptor.access == runes::ResourceAccess::write,
+    check(runes::test::bindings(write_only).size() == 1 &&
+              runes::test::bindings(write_only)[0].descriptor.access == runes::ResourceAccess::write,
           "writing a named field acquired read access");
-    for (const auto &node : write_only.ir_function().nodes)
+    for (const auto &node : runes::test::executable(write_only).nodes)
         check(node.kind != ir::NodeKind::buffer_read, "field write read an entire record");
     run(device, require(device.compile(write_only))(), 1);
     expected[0].gain = 71;
     check(same(require(records.download()), expected), "captured field write corrupted other fields");
     Kernel1D read_only = [records](BufferWrite<float> out) { out.write(0u, records->at(0u).gain.load()); };
-    check(read_only.captures().size() == 1 && read_only.captures()[0].descriptor.access == runes::ResourceAccess::read,
+    check(runes::test::bindings(read_only).size() == 1 &&
+              runes::test::bindings(read_only)[0].descriptor.access == runes::ResourceAccess::read,
           "reading a named field acquired write access");
-    auto malformed = std::make_shared<ir::Function>(read_only.ir_function());
+    auto malformed = std::make_shared<ir::Function>(runes::test::executable(read_only));
     for (auto &node : malformed->nodes)
         if (node.kind == ir::NodeKind::buffer_read) {
             ++node.immediate[1];
@@ -315,7 +317,7 @@ void field_access(Device &device) {
     Kernel1D invalid = [records] { (void)records->at(0u).weights[2].load(); };
     check(invalid.build_error().has_value(), "fixed-array field accepted a host out-of-bounds index");
     for (const auto kind : {ir::NodeKind::private_read, ir::NodeKind::uniform_read}) {
-        auto bad = std::make_shared<ir::Function>(*fields.recorded_ir().body);
+        auto bad = std::make_shared<ir::Function>(runes::test::ir_fixture(fields.ast_function()));
         bool changed = false;
         for (auto &node : bad->nodes)
             if (node.kind == kind) {
@@ -398,16 +400,16 @@ void storage_contracts(Device &device) {
     Kernel1D reader = [](BufferRead<Padded> input, BufferWrite<unsigned> output) {
         output.write(0u, input[0u].tag.load());
     };
-    auto pipeline = require(device.compile(require(RecordedKernel::create(reader.ir_function()))));
+    auto pipeline = require(device.compile(require(RecordedKernel::create(runes::test::executable(reader)))));
     auto wrong = device.create_buffer<OtherPadded>(1);
     auto output = device.create_buffer<unsigned>(1);
     std::array bindings{wrong.binding(), output.binding()};
     CommandEncoder commands;
     auto result = commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u);
     check(!result && result.error().code == ErrorCode::invalid_binding, "equal-size different record type was bound");
-    auto different = reader.ir_function();
+    auto different = runes::test::executable(reader);
     different.parameters[0].element_type = runes::type_of<OtherPadded>();
-    check(ir::stable_hash(different) != ir::stable_hash(reader.ir_function()),
+    check(ir::stable_hash(different) != ir::stable_hash(runes::test::executable(reader)),
           "record identity was absent from the cache key");
 
     auto source = initial();
@@ -517,7 +519,7 @@ void indirect_records(Device &device) {
     auto indices = require(device.create_immutable_buffer<Indirect>(rows));
     auto values = require(device.create_immutable_buffer<Entry>(entries));
     auto kernel = record(indices, values);
-    require(codegen::compile_msl(*kernel.recorded_ir().body));
+    require(codegen::compile_msl(runes::test::ir_fixture(kernel.ast_function())));
     for (bool optimize : {false, true}) {
         for (bool facts : {false, true}) {
             CompilationDiagnostics diagnostics;
@@ -609,8 +611,8 @@ void raster_codegen() {
             Value<Record> record{Record{}};
             output.color(make_float4(record.gain, 0.f, 0.f, 1.f));
         });
-    require(runes::codegen::compile_graphics_msl(*vertex.recorded_ir().body, *fragment.recorded_ir().body,
-                                                 VertexLayout{4}));
+    require(runes::codegen::compile_graphics_msl(runes::test::ir_fixture(vertex.ast_function()),
+                                                 runes::test::ir_fixture(fragment.ast_function()), VertexLayout{4}));
 }
 #endif
 } // namespace

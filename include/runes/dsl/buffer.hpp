@@ -17,9 +17,9 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
   private:
     static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "bool buffer elements are not supported in Runes v0.1");
-    detail::FunctionBuilder *_builder{nullptr};
+    detail::RecordingContext *_builder{nullptr};
     std::uint32_t _parameter{0};
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
   public:
     using element_type = T;
@@ -27,7 +27,7 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
 
     BufferArg() = delete;
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "resource proxy belongs to a different or expired recording context");
@@ -82,7 +82,7 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
     }
 
   public:
-    BufferArg(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    BufferArg(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
@@ -92,9 +92,9 @@ template <typename T> using BufferReadWrite = BufferArg<T, runes::ResourceAccess
 
 template <DataType T> class Uniform {
   private:
-    detail::FunctionBuilder *_builder{nullptr};
+    detail::RecordingContext *_builder{nullptr};
     std::uint32_t _parameter{0};
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
   public:
     using element_type = T;
@@ -102,7 +102,7 @@ template <DataType T> class Uniform {
 
     Uniform() = delete;
 
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "resource proxy belongs to a different or expired recording context");
@@ -113,7 +113,7 @@ template <DataType T> class Uniform {
     }
     [[nodiscard]] const Uniform *operator->() const noexcept { return this; }
 
-    Uniform(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    Uniform(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] auto ref() const {

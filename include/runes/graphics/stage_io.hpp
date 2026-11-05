@@ -158,18 +158,17 @@ inline constexpr bool has_color0_v =
 
 class StageIOProxy {
 private:
-    dsl::detail::FunctionBuilder *_builder;
-    std::weak_ptr<const ir::Function> _context;
+  dsl::detail::RecordingContext *_builder;
+  std::weak_ptr<const ast::Function> _context;
 
 protected:
-    [[nodiscard]] dsl::detail::FunctionBuilder &builder() const {
-        return dsl::detail::require_recording_context(
-            _builder, _context,
-            "stage I/O proxy belongs to a different or expired recording context");
-    }
+  [[nodiscard]] dsl::detail::RecordingContext &builder() const {
+      return dsl::detail::require_recording_context(
+          _builder, _context, "stage I/O proxy belongs to a different or expired recording context");
+  }
 
-    explicit StageIOProxy(dsl::detail::FunctionBuilder &builder)
-        : _builder{&builder}, _context{builder.function_ptr()} {}
+  explicit StageIOProxy(dsl::detail::RecordingContext &builder)
+      : _builder{&builder}, _context{builder.function_ptr()} {}
 };
 
 } // namespace detail
@@ -179,53 +178,48 @@ using EmptyIO = StageIO<>;
 template<typename Inputs>
 class VertexInput : private detail::StageIOProxy {
 public:
-    explicit VertexInput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
+  explicit VertexInput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
 
-    template<std::uint32_t Location>
-    [[nodiscard]] auto get(
-        const std::source_location &where = std::source_location::current()) const {
-        using field = typename detail::stage_io_traits<Inputs>::template field<
-            IOSemantic::attribute, Location>;
-        static_assert(!std::is_void_v<field>,
-                      "vertex attribute is not declared in the input contract");
-        using T = typename field::value_type;
-        const auto location = SourceLocation::current(where);
-        auto &context = builder();
-        return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
-                                           location);
-    }
+  template <std::uint32_t Location>
+  [[nodiscard]] auto get(const std::source_location &where = std::source_location::current()) const {
+      using field = typename detail::stage_io_traits<Inputs>::template field<IOSemantic::attribute, Location>;
+      static_assert(!std::is_void_v<field>, "vertex attribute is not declared in the input contract");
+      using T = typename field::value_type;
+      const auto location = SourceLocation::current(where);
+      auto &context = builder();
+      return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
+                                         location);
+  }
 
     [[nodiscard]] dsl::Value<std::uint32_t> vertex_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &context = builder();
-        return dsl::detail::materialize<std::uint32_t>(context,
-            context.builtin(ir::NodeKind::vertex_id, 0u, location), location);
+        return dsl::detail::materialize<std::uint32_t>(context, context.builtin(ast::NodeKind::vertex_id, 0u, location),
+                                                       location);
     }
 
     [[nodiscard]] dsl::Value<std::uint32_t> instance_id(
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &context = builder();
-        return dsl::detail::materialize<std::uint32_t>(context,
-            context.builtin(ir::NodeKind::instance_id, 0u, location), location);
+        return dsl::detail::materialize<std::uint32_t>(
+            context, context.builtin(ast::NodeKind::instance_id, 0u, location), location);
     }
 };
 
 template<typename Outputs>
 class VertexOutput : private detail::StageIOProxy {
 public:
-    explicit VertexOutput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
+  explicit VertexOutput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
 
-    template<typename V>
-        requires(dsl::detail::is_value_v<V> || std::convertible_to<V, float4>)
-    void position(V &&value,
-                  const std::source_location &where = std::source_location::current()) const {
-        static_assert(detail::has_position_v<Outputs>,
-                      "vertex output contract must declare Position");
-        auto expression = dsl::detail::as_value<float4>(std::forward<V>(value));
-        builder().set_position(expression.node(), SourceLocation::current(where));
-    }
+  template <typename V>
+      requires(dsl::detail::is_value_v<V> || std::convertible_to<V, float4>)
+  void position(V &&value, const std::source_location &where = std::source_location::current()) const {
+      static_assert(detail::has_position_v<Outputs>, "vertex output contract must declare Position");
+      auto expression = dsl::detail::as_value<float4>(std::forward<V>(value));
+      builder().set_position(expression.node(), SourceLocation::current(where));
+  }
 
     template<std::uint32_t Location, typename V>
     void set(V &&value,
@@ -245,41 +239,34 @@ public:
 template<typename Inputs>
 class FragmentInput : private detail::StageIOProxy {
 public:
-    explicit FragmentInput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
+  explicit FragmentInput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
 
-    template<std::uint32_t Location>
-    [[nodiscard]] auto get(
-        const std::source_location &where = std::source_location::current()) const {
-        using field = typename detail::stage_io_traits<Inputs>::template field<
-            IOSemantic::varying, Location>;
-        static_assert(!std::is_void_v<field>,
-                      "varying is not declared in the fragment input contract");
-        using T = typename field::value_type;
-        const auto location = SourceLocation::current(where);
-        auto &context = builder();
-        return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
-                                           location);
-    }
+  template <std::uint32_t Location>
+  [[nodiscard]] auto get(const std::source_location &where = std::source_location::current()) const {
+      using field = typename detail::stage_io_traits<Inputs>::template field<IOSemantic::varying, Location>;
+      static_assert(!std::is_void_v<field>, "varying is not declared in the fragment input contract");
+      using T = typename field::value_type;
+      const auto location = SourceLocation::current(where);
+      auto &context = builder();
+      return dsl::detail::materialize<T>(context, context.stage_input(Location, runes::type_of<T>(), location),
+                                         location);
+  }
 };
 
 template<typename Outputs>
 class FragmentOutput : private detail::StageIOProxy {
 public:
-    explicit FragmentOutput(dsl::detail::FunctionBuilder &builder) : StageIOProxy{builder} {}
+  explicit FragmentOutput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
 
-    template<std::uint32_t Attachment = 0u, typename V>
-    void color(V &&value,
-               const std::source_location &where = std::source_location::current()) const {
-        using field = typename detail::stage_io_traits<Outputs>::template field<
-            IOSemantic::color, Attachment>;
-        static_assert(!std::is_void_v<field>,
-                      "color attachment is not declared in the fragment output contract");
-        using T = typename field::value_type;
-        static_assert(std::same_as<T, float4>,
-                      "v0.1 graphics supports float4 color outputs");
-        auto expression = dsl::detail::as_value<T>(std::forward<V>(value));
-        builder().set_color(Attachment, expression.node(), SourceLocation::current(where));
-    }
+  template <std::uint32_t Attachment = 0u, typename V>
+  void color(V &&value, const std::source_location &where = std::source_location::current()) const {
+      using field = typename detail::stage_io_traits<Outputs>::template field<IOSemantic::color, Attachment>;
+      static_assert(!std::is_void_v<field>, "color attachment is not declared in the fragment output contract");
+      using T = typename field::value_type;
+      static_assert(std::same_as<T, float4>, "v0.1 graphics supports float4 color outputs");
+      auto expression = dsl::detail::as_value<T>(std::forward<V>(value));
+      builder().set_color(Attachment, expression.node(), SourceLocation::current(where));
+  }
 };
 
 } // namespace runes::graphics

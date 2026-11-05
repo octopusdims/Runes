@@ -61,7 +61,7 @@ if(TARGET Runes::Vulkan)
 endif()
 if(TARGET Runes::CodegenSPIRV)
     add_executable(runes-spirv-only-consumer spirv.cpp)
-    target_link_libraries(runes-spirv-only-consumer PRIVATE Runes::CodegenSPIRV Runes::DSL)
+    target_link_libraries(runes-spirv-only-consumer PRIVATE Runes::CodegenSPIRV Runes::DSL Runes::ASTToIR)
     runes_add_test(NAME external.spirv_only_consumer COMMAND runes-spirv-only-consumer)
 endif()
 

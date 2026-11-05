@@ -82,8 +82,8 @@ Shader definitions run synchronously during construction. They use the same
 expressions, locals and structured control flow as compute where the stage
 allows them, including independently recorded callables. They expose
 `build_error`, `ir_function`, `ir_ptr`, and `dump_ir` for the finalized entry,
-plus `recorded_ir`, `recorded_ir_ptr`, and `dump_recorded_ir` for the source
-function graph. Closures can capture runtime resources as described in
+plus `ast_function`, `ast_ptr`, `dump_ast` and `recording` for the source
+function and separate binding sidecar. Closures can capture runtime resources as described in
 [resource captures](dsl.md#resource-captures). Writing outputs on every relevant path is the shader author's
 responsibility; declaration compatibility alone does not establish coverage of
 all control-flow paths.

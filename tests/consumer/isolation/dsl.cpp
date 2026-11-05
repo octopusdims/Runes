@@ -18,5 +18,5 @@ int main() {
         output.write(runes::dispatch_id().x, saved.weight + sample.weight.load());
     };
     return identity.build_error() || update.build_error() || kernel.build_error() ||
-           !runes::ir::validate(kernel.ir_function());
+           !runes::ast::validate(kernel.ast_function());
 }

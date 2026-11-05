@@ -1,6 +1,6 @@
 #include "spirv_generator.hpp"
 #include "texture_usage.hpp"
-#include "ir/reachable_blocks.hpp"
+#include "core/reachable_blocks.hpp"
 #include "ir/uniformity.hpp"
 #include <algorithm>
 #include <bit>
@@ -15,7 +15,7 @@ void Generator::classify_locals() {
     immutable_values.resize(count);
     float_atomic_buffers.resize(f.parameters.size());
     std::vector<bool> written(count), initialized(count);
-    const auto reachable = ir::structurally_reachable_blocks(f);
+    const auto reachable = runes::detail::structurally_reachable_blocks(f);
     for (const auto &b : f.blocks)
         if (b.id < reachable.size() && reachable[b.id])
             for (const auto &s : b.statements) {

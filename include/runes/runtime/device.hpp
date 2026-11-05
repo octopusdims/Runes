@@ -171,8 +171,7 @@ class Device {
                                                         kernel.parameter_count(), id());
             !validation)
             return std::unexpected(validation.error());
-        auto compiled =
-            _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
+        auto compiled = _impl->compile(kernel, options);
         if (!compiled) return std::unexpected(compiled.error());
         return RecordedPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
     }
@@ -188,17 +187,18 @@ class Device {
         if (kernel.build_error()) {
             return std::unexpected(*kernel.build_error());
         }
-        if (auto validation = detail::validate_captures(kernel.captures(), *kernel.compilation_signature(),
+        auto recorded = RecordedKernel::create(kernel.recording());
+        if (!recorded) return std::unexpected(recorded.error());
+        if (auto validation = detail::validate_captures(recorded->captures(), *recorded->compilation_signature(),
                                                         std::tuple_size_v<Tuple>, id());
             !validation) {
             return std::unexpected(validation.error());
         }
-        auto compiled =
-            _impl->compile(kernel.compilation_signature(), options, kernel.captures(), kernel.recorded_ir_ptr());
+        auto compiled = _impl->compile(*recorded, options);
         if (!compiled) {
             return std::unexpected(compiled.error());
         }
-        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled), kernel.captures()};
+        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled), recorded->captures()};
     }
 };
 

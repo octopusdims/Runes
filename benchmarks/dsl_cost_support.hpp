@@ -57,7 +57,7 @@ struct Compiled {
 };
 
 struct Program {
-    std::vector<std::shared_ptr<const ir::RecordedFunction>> recorded;
+    std::vector<std::shared_ptr<const ast::Function>> recorded;
     std::vector<std::shared_ptr<const ir::Function>> flat;
     std::size_t capture_count{};
     double construction_us{};
@@ -86,13 +86,14 @@ Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0) {
     return {[factory, verify] {
         const auto start = Clock::now();
         auto kernel = factory();
+        auto entry = require(RecordedKernel::create(kernel.recording()));
         const auto elapsed = microseconds(Clock::now() - start);
         if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
         Program program;
         program.construction_us = elapsed;
-        program.recorded = {kernel.recorded_ir_ptr()};
-        program.flat = {kernel.ir_ptr()};
-        program.capture_count = kernel.captures().size();
+        program.recorded = {kernel.ast_ptr()};
+        program.flat = {entry.ir_ptr()};
+        program.capture_count = entry.captures().size();
         program.compile = [kernel](const Device &device) {
             const auto start = Clock::now();
             auto result = device.compile(kernel, {.fast_math = false});
@@ -105,20 +106,22 @@ Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0) {
     }, setup_us};
 }
 
-inline void count_function(const ir::Function &f, Counts &c) {
+template <typename Function> void count_function(const Function &f, Counts &c) {
+    using NodeKind = decltype(f.nodes.front().kind);
+    using StatementKind = decltype(f.blocks.front().statements.front().kind);
     ++c.functions;
     c.nodes += f.nodes.size(); c.blocks += f.blocks.size(); c.parameters += f.parameters.size();
     c.private_allocations += f.private_allocations.size(); c.shared_allocations += f.shared_allocations.size();
-    for (const auto &node : f.nodes) c.locals += node.kind == ir::NodeKind::local;
+    for (const auto &node : f.nodes) c.locals += node.kind == NodeKind::local;
     for (const auto &block : f.blocks) {
         c.statements += block.statements.size();
         for (const auto &s : block.statements) {
-            c.returns += s.kind == ir::StatementKind::return_;
-            const bool declaration = s.kind == ir::StatementKind::declare_local;
-            const bool assignment = s.kind == ir::StatementKind::assign_local;
+            c.returns += s.kind == StatementKind::return_;
+            const bool declaration = s.kind == StatementKind::declare_local;
+            const bool assignment = s.kind == StatementKind::assign_local;
             c.declarations += declaration; c.assignments += assignment;
             if ((declaration || assignment) && s.operands[1] != ir::invalid_node &&
-                f.node(s.operands[1]).kind == ir::NodeKind::local) {
+                f.node(s.operands[1]).kind == NodeKind::local) {
                 c.local_copy_initializers += declaration;
                 c.local_copy_assignments += assignment;
             }
@@ -128,11 +131,13 @@ inline void count_function(const ir::Function &f, Counts &c) {
 
 inline Counts count_source(const Program &program) {
     Counts result;
-    std::unordered_set<const ir::RecordedFunction *> seen;
-    std::function<void(const ir::RecordedFunction &)> visit = [&](const auto &f) {
+    std::unordered_set<const ast::Function *> seen;
+    std::function<void(const ast::Function &)> visit = [&](const auto &f) {
         if (!seen.insert(&f).second) return;
-        count_function(*f.body, result);
-        result.calls += f.calls.size(); result.returns += f.returns.size(); result.captures += f.captures.size();
+        count_function(f, result);
+        result.calls += f.calls.size();
+        result.returns += f.returns.size();
+        result.captures += f.captures.size();
         for (const auto &call : f.calls) visit(*call.callee);
     };
     for (const auto &f : program.recorded) visit(*f);
@@ -145,9 +150,9 @@ inline Counts count_flat(const Program &program) {
     return result;
 }
 
-inline std::vector<ir::PreparedEntry> finalize(const Program &program) {
-    std::vector<ir::PreparedEntry> result;
-    for (const auto &f : program.recorded) result.push_back(require(ir::finalize_entry(f)));
+inline std::vector<ir::TranslatedEntry> finalize(const Program &program) {
+    std::vector<ir::TranslatedEntry> result;
+    for (const auto &f : program.recorded) result.push_back(require(ir::lower_entry(f)));
     return result;
 }
 

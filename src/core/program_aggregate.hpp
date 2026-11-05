@@ -1,14 +1,14 @@
 #pragma once
 #include <runes/core/program.hpp>
 #include <runes/error.hpp>
-#include "reachable_blocks.hpp"
+#include "core/reachable_blocks.hpp"
 #include <algorithm>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <vector>
 
-namespace runes::ir::detail {
+namespace runes::detail {
 struct Leaf {
     Type type;
     std::uint32_t offset;
@@ -43,7 +43,6 @@ template <typename Function, typename Node, typename Statement> class AggregateL
     std::vector<std::vector<NodeId>> nodes;
     std::vector<bool> mapped;
     std::vector<std::vector<std::uint32_t>> allocations;
-    std::vector<std::vector<std::size_t>> anchors;
     std::vector<bool> reachable;
 
     NodeId append(Node n) {
@@ -157,8 +156,8 @@ template <typename Function, typename Node, typename Statement> class AggregateL
   public:
     explicit AggregateLowering(const Function &f, bool discard_unreachable = false)
         : source{f}, output{std::make_shared<Function>(f)}, nodes(f.nodes.size()), mapped(f.nodes.size()),
-          allocations(f.private_allocations.size()), anchors(f.blocks.size()),
-          reachable(discard_unreachable ? structurally_reachable_blocks(f) : std::vector<bool>{}) {
+          allocations(f.private_allocations.size()),
+          reachable(discard_unreachable ? runes::detail::structurally_reachable_blocks(f) : std::vector<bool>{}) {
         output->nodes.clear();
         output->private_allocations.clear();
         for (std::size_t i = 0; i < f.private_allocations.size(); ++i) {
@@ -229,14 +228,11 @@ template <typename Function, typename Node, typename Statement> class AggregateL
             block.statements.clear();
             if (!reachable.empty() && !reachable[i]) continue;
             for (const auto &s : source.blocks[i].statements) {
-                anchors[i].push_back(block.statements.size());
                 statement(block.statements, s);
             }
         }
         return output;
     }
-
-    std::size_t anchor(BlockId block, std::size_t index) const { return anchors.at(block).at(index); }
 };
 
-} // namespace runes::ir::detail
+} // namespace runes::detail

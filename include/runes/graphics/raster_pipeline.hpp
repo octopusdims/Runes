@@ -39,11 +39,10 @@ template<typename Vertex, typename VertexResources, typename FragmentResources>
 class RenderPipeline {
 private:
     std::shared_ptr<detail::RenderPipelineImpl> _impl;
-    std::vector<ir::CapturedResource> _vertex_captures;
-    std::vector<ir::CapturedResource> _fragment_captures;
+    std::vector<CaptureBinding> _vertex_captures;
+    std::vector<CaptureBinding> _fragment_captures;
     explicit RenderPipeline(std::shared_ptr<detail::RenderPipelineImpl> impl,
-                            std::vector<ir::CapturedResource> vertex_captures,
-                            std::vector<ir::CapturedResource> fragment_captures)
+                            std::vector<CaptureBinding> vertex_captures, std::vector<CaptureBinding> fragment_captures)
         : _impl{std::move(impl)}, _vertex_captures{std::move(vertex_captures)},
           _fragment_captures{std::move(fragment_captures)} {}
     friend class Device;

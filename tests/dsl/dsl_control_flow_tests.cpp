@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include "../common/msl_local_cases.hpp"
 #include <runes/runtime/recorded_kernel.hpp>
@@ -59,7 +60,7 @@ static_assert(!AcceptsWhileCondition<Value<bool>>);
 
 template <typename Kernel> std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
     check(!kernel.build_error(), "control-flow kernel did not record");
-    require(ir::validate(kernel.ir_function()));
+    require(ir::validate(runes::test::executable(kernel)));
     auto output = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -72,33 +73,33 @@ void raw_for_values(Device &device) {
     // Exercise ordinary/SIMD lowering and barrier continuations, with and
     // without optimization. The loops mutate the upper bound and induction local.
     for (const bool barriers : {false, true}) {
-        auto function = std::make_shared<ir::Function>();
+        auto function = std::make_shared<ast::Function>();
         function->blocks.push_back({.id = 0});
         function->parameters = {
             {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
-        dsl::detail::FunctionBuilder b{function};
+        dsl::detail::RecordingContext b{function};
         const auto type = runes::type_of<std::uint32_t>();
         auto literal = [&](unsigned value) { return b.literal(type, {value, 0, 0, 0}); };
         for (unsigned test = 0; test != 2; ++test) {
             const auto end = b.local(type, literal(test == 0 ? 3 : 5), {});
             const auto count = b.local(type, literal(0), {});
-            const auto counter = b.append_node({.kind = ir::NodeKind::local, .type = type});
+            const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = type});
             const auto body = b.create_block();
-            b.append_statement({.kind = ir::StatementKind::for_,
-                                .operands = {counter, literal(0), end, literal(1)}, .body = body});
+            b.append_statement(
+                {.kind = ast::StatementKind::for_, .operands = {counter, literal(0), end, literal(1)}, .body = body});
             b.push_block(body);
             if (barriers) b.barrier({});
             b.assign(count, b.binary(runes::BinaryOp::add, count, literal(1), type), {});
             if (test == 0) b.assign(end, b.binary(runes::BinaryOp::subtract, end, literal(1), type), {});
             if (test == 1) b.assign(counter, b.binary(runes::BinaryOp::add, counter, literal(1), type), {});
             // Continue must still evaluate the current induction and step.
-            b.append_statement({.kind = ir::StatementKind::continue_});
+            b.append_statement({.kind = ast::StatementKind::continue_});
             b.pop_block();
             b.buffer_write(
-                0, b.binary(runes::BinaryOp::add, b.builtin(ir::NodeKind::dispatch_id, 0), literal(test * 4), type),
+                0, b.binary(runes::BinaryOp::add, b.builtin(ast::NodeKind::dispatch_id, 0), literal(test * 4), type),
                 count, {});
         }
-        const auto kernel = require(RecordedKernel::create(b.recorded_function()));
+        const auto kernel = require(RecordedKernel::create(b.recording()));
         for (const bool optimized : {false, true}) {
             auto output = device.create_buffer<std::uint32_t>(8);
             auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimized}));
@@ -351,7 +352,7 @@ void local_assignment_selections(Device &device) {
         output.write(id, value.load());
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
     std::istringstream instructions{artifact.assembly};
     unsigned labels = 0, selects = 0;
     for (std::string line; std::getline(instructions, line);) {
@@ -390,7 +391,7 @@ void guarded_operations(Device &device) {
         output.write(id * 4u + 3u, hash.load());
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
     std::istringstream instructions{artifact.assembly};
     unsigned labels = 0;
     for (std::string line; std::getline(instructions, line);) labels += line.find("OpLabel") != std::string::npos;
@@ -438,7 +439,7 @@ void vector_selection_bits(Device &device) {
         output.write(id * 3u + 2u, bitcast<std::uint32_t>(extract<2>(selected.load())));
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(kernel.ir_function()));
+    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
     check(artifact.assembly.find("OpSelect %v3float") != std::string::npos,
           "vector local assignment did not use OpSelect");
 #endif
@@ -516,14 +517,14 @@ void negate_selection_bits(Device &device) {
         }
         return count;
     };
-    const auto old_source = require(codegen::compile_spirv(reference.ir_function()));
-    const auto new_source = require(codegen::compile_spirv(selected.ir_function()));
+    const auto old_source = require(codegen::compile_spirv(runes::test::executable(reference)));
+    const auto new_source = require(codegen::compile_spirv(runes::test::executable(selected)));
     check(count_op(old_source.assembly, "OpSelectionMerge") == 6u &&
               count_op(new_source.assembly, "OpSelectionMerge") == 3u,
           "native negate selection or its control-flow reference changed");
     check(count_op(old_source.assembly, "OpFNegate") == 5u && count_op(new_source.assembly, "OpFNegate") == 5u,
           "selection changed native negate lowering");
-    const auto fast = require(codegen::compile_spirv(selected.ir_function(), {.fast_math = true}));
+    const auto fast = require(codegen::compile_spirv(runes::test::executable(selected), {.fast_math = true}));
     check(count_op(fast.assembly, "OpSelectionMerge") == 6u && count_op(fast.assembly, "OpFNegate") == 5u,
           "fast-math negation/control flow changed");
     Kernel1D rejected = [](BufferRead<float> input, BufferWrite<float> output) {
@@ -541,7 +542,7 @@ void negate_selection_bits(Device &device) {
         if_(id == 0u, [&] { b.store(extract<0>(extract<0>(-matrix))); });
         output.write(id, b.load());
     };
-    const auto guarded = require(codegen::compile_spirv(rejected.ir_function()));
+    const auto guarded = require(codegen::compile_spirv(runes::test::executable(rejected)));
     check(count_op(guarded.assembly, "OpSelectionMerge") == 5u && count_op(guarded.assembly, "OpFSub") == 3u,
           "resource reads, mutable sequences, FP multiply or matrix negate were speculated");
 #endif

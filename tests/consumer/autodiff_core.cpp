@@ -17,8 +17,10 @@ int main() {
     if (!transformed) { std::cerr << transformed.error().describe() << '\n'; return 1; }
     if (transformed->report().mode != ad::Mode::grad ||
         transformed->report().primal_storage != ad::PrimalStorage::recompute_bounded ||
-        transformed->report().recomputed_primal_lanes == 0 ||
-        transformed->report().generated_nodes == 0 || transformed->dump_ir().empty()) { return 2; }
+        transformed->report().recomputed_primal_lanes == 0 || transformed->report().generated_nodes == 0 ||
+        transformed->dump_ast().empty()) {
+        return 2;
+    }
     // The source Callable is gone; its immutable transformed program remains
     // callable while linking only the installed Autodiff component and Core.
     dsl::Callable<float(float)> use_derivative = [gradient = *transformed](dsl::Float x) {

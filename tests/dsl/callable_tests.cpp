@@ -1,5 +1,7 @@
+#include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include <runes/ir/aggregate.hpp>
+#include "ast/aggregate.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -36,15 +38,15 @@ void call_site_locations() {
     };
     Kernel1D ordinary = [&] { (void)helper(def(2.0f)); };
     check(!explicit_site.build_error() && !ordinary.build_error(), "explicit Callable call site failed recording");
-    const auto &calls = explicit_site.recorded_ir().calls;
+    const auto &calls = explicit_site.ast_function().calls;
     check(calls.size() == 1u && calls[0].location.file == requested.file_name() &&
               calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
               calls[0].location.function == requested.function_name(),
           "call_at lost the supplied caller location");
-    check(explicit_site.ir_function().nodes.size() == ordinary.ir_function().nodes.size() &&
-              explicit_site.ir_function().blocks.size() == ordinary.ir_function().blocks.size(),
+    check(runes::test::executable(explicit_site).nodes.size() == runes::test::executable(ordinary).nodes.size() &&
+              runes::test::executable(explicit_site).blocks.size() == runes::test::executable(ordinary).blocks.size(),
           "call_at changed expanded code instead of only source diagnostics");
-    const auto &sources = explicit_site.preparation_diagnostics().expansion_sources;
+    const auto &sources = runes::test::preparation(explicit_site).expansion_sources;
     check(std::any_of(sources.begin(), sources.end(),
                       [&](const auto &source) {
                           return source.call_site.file == requested.file_name() &&
@@ -82,9 +84,9 @@ template <typename K, typename... A> void dispatch(Device &device, const K &kern
     CommandEncoder commands;
     require(commands.dispatch(pipeline(std::forward<A>(arguments)...), 1u));
     require(require(device.submit(std::move(commands))).wait());
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(kernel.ir_function()));
+    require(codegen::compile_spirv(runes::test::executable(kernel)));
 #endif
 }
 
@@ -114,7 +116,7 @@ void independent_recording(Device &device) {
         output.write(def(3u), x.load());
     };
     check(recorded == 1, "calling a Callable reran its host definition");
-    check(kernel.recorded_ir().calls.size() == 4u, "entry lost its high-level call sites");
+    check(kernel.ast_function().calls.size() == 4u, "entry lost its high-level call sites");
     auto output = device.create_buffer<float>(4);
     dispatch(device, kernel, output);
     check(require(output.download()) == std::vector<float>{5, 4, 6, 7},
@@ -235,10 +237,10 @@ void wide_signatures(Device &device) {
     check(vector[0] == 5.0f && vector[1] == 6.0f && matrix.columns[0][0] == 1.0f && matrix.columns[0][1] == 2.0f &&
               matrix.columns[1][0] == 3.0f && matrix.columns[1][1] == 4.0f,
           "multi-result Callable lost vector/matrix fields");
-    check(copy.recorded_ir().formals.size() == 1 && copy.recorded_ir().return_types.size() == 1 &&
-              copy.recorded_ir().return_types[0].is_aggregate(),
+    check(copy.ast_function().formals.size() == 1 && copy.ast_function().return_types.size() == 1 &&
+              copy.ast_function().return_types[0].is_aggregate(),
           "source IR did not retain the tuple's complete type");
-    const auto lowered = ir::lower_aggregates(copy.recorded_ir_ptr());
+    const auto lowered = ast::detail::lower_aggregates(copy.ast_ptr());
     check(lowered->formals.size() == 6 && lowered->return_types.size() == 6,
           "shared tuple lowering imposed an operand-count limit");
 }
@@ -285,7 +287,8 @@ void capture_order(Device &device) {
     require(second.upload_at(0, 3.0f));
     Callable<float()> inner = [first] { return first->read(0u); };
     Callable<float()> outer = [inner] { return inner(); };
-    check(outer.captures().size() == 1 && outer.captures()[0].resource == first.state(),
+    check(outer.recording().bindings->captures.size() == 1 &&
+              outer.recording().bindings->captures[0].owner() == first.state(),
           "Callable did not retain its transitive capture environment");
     Kernel1D kernel = [first, second, outer](BufferWrite<float> output) {
         auto value = outer();
@@ -293,14 +296,15 @@ void capture_order(Device &device) {
         first->write(0u, value + next);
         output.write(def(0u), value);
     };
-    check(kernel.captures().size() == 2 && kernel.captures()[0].resource == first.state() &&
-              kernel.captures()[1].resource == second.state(),
+    check(runes::test::bindings(kernel).size() == 2 && runes::test::bindings(kernel)[0].resource == first.state() &&
+              runes::test::bindings(kernel)[1].resource == second.state(),
           "captures did not follow nested-call then direct-use order");
-    check(kernel.captures()[0].parameter_index == 1u && kernel.captures()[1].parameter_index == 2u &&
-              kernel.captures()[0].descriptor.access == runes::ResourceAccess::read_write &&
-              kernel.captures()[1].descriptor.access == runes::ResourceAccess::read,
+    check(runes::test::bindings(kernel)[0].parameter_index == 1u &&
+              runes::test::bindings(kernel)[1].parameter_index == 2u &&
+              runes::test::bindings(kernel)[0].descriptor.access == runes::ResourceAccess::read_write &&
+              runes::test::bindings(kernel)[1].descriptor.access == runes::ResourceAccess::read,
           "transitive capture merging changed binding order or access requirements");
-    check(outer.captures()[0].descriptor.access == runes::ResourceAccess::read,
+    check(outer.ast_function().captures[0].descriptor.access == runes::ResourceAccess::read,
           "entry access merging mutated the independently recorded Callable");
     auto output = device.create_buffer<float>(1);
     dispatch(device, kernel, output);
@@ -325,19 +329,19 @@ void specialize_recorded_calls(Device &device) {
         return result.load();
     };
     Kernel1D kernel = [select](BufferWrite<std::uint32_t> out) { out.write(0u, select(def(false))); };
-    check(kernel.preparation_diagnostics().expanded.nodes == 0 &&
-              kernel.preparation_diagnostics().recorded.functions > 1,
+    check(runes::test::entry(kernel).preparation_diagnostics().expanded.nodes == 0 &&
+              runes::test::preparation(kernel).recorded.functions > 1,
           "recording eagerly expanded the call graph");
-    auto specialized = require(
-        ir::finalize_entry(kernel.recorded_ir_ptr(), {.specialize_calls = true, .capture_layout = kernel.captures()}));
+    auto specialized = require(ir::lower_entry(kernel.ast_ptr(), {.specialize_calls = true}));
     check(specialized.function->private_allocations.empty(), "dead nested call still cloned private storage");
-    check(specialized.function->nodes.size() < kernel.ir_function().nodes.size(),
+    check(specialized.function->nodes.size() < runes::test::executable(kernel).nodes.size(),
           "literal call argument did not reduce expansion");
-    check(specialized.captures.size() == kernel.captures().size(),
+    const auto bindings = runes::test::bindings(kernel);
+    check(specialized.layout.capture_indices.size() == bindings.size(),
           "call pruning changed the public captured binding layout");
-    for (unsigned i = 0; i < specialized.captures.size(); ++i)
-        check(specialized.captures[i].resource == kernel.captures()[i].resource &&
-                  specialized.captures[i].parameter_index == kernel.captures()[i].parameter_index,
+    for (unsigned i = 0; i < bindings.size(); ++i)
+        check(specialized.layout.capture_indices[i] == bindings[i].parameter_index &&
+                  runes::test::bindings(kernel)[i].resource == bindings[i].resource,
               "call pruning reordered a live capture");
     auto output = device.create_buffer<std::uint32_t>(1);
     dispatch(device, kernel, output);
@@ -351,7 +355,7 @@ void specialize_recorded_calls(Device &device) {
     auto table_pipeline = require(device.compile(from_table, {.diagnostics = &table_report}));
     check(table_report.preparation.expanded.private_allocations == 0,
           "immutable argument facts arrived only after unreachable call expansion");
-    check(from_table.preparation_diagnostics().expanded.nodes == 0,
+    check(runes::test::entry(from_table).preparation_diagnostics().expanded.nodes == 0,
           "compilation eagerly requested the generic expanded inspection IR");
     auto table_output = device.create_buffer<std::uint32_t>(2);
     CommandEncoder table_commands;
@@ -453,15 +457,13 @@ void specialize_recorded_calls(Device &device) {
         const auto divisor = divisors->read(dispatch_id().x);
         if_(4u / divisor == 9u, [&] { out.write(0u, expensive()); });
     };
-    const auto divisor_layout = trapping_bound.captures();
+    const auto divisor_layout = runes::test::bindings(trapping_bound);
     ir::ImmutableBufferFacts divisor_facts{.parameter_index = divisor_layout[0].parameter_index,
                                            .type = runes::type_of<std::uint32_t>(),
                                            .count = 2,
                                            .words = {0u, 2u}};
-    const auto trapping_expansion = require(
-        ir::finalize_entry(trapping_bound.recorded_ir_ptr(), {.specialize_calls = true,
-                                                              .capture_layout = divisor_layout,
-                                                              .immutable_buffers = std::span{&divisor_facts, 1}}));
+    const auto trapping_expansion = require(ir::lower_entry(
+        trapping_bound.ast_ptr(), {.specialize_calls = true, .immutable_buffers = std::span{&divisor_facts, 1}}));
     check(trapping_expansion.function->private_allocations.size() == 1,
           "potential integer division error was used to prune a recorded call");
 
@@ -519,17 +521,14 @@ void specialize_recorded_calls(Device &device) {
         out.write(dispatch_id().x, make_uint2(bitcast<std::uint32_t>(numeric_underflow(extract<0>(row))),
                                               bitcast<std::uint32_t>(bit_underflow(extract<1>(row)))));
     };
-    const auto integer_layout = floating_consumers.captures();
+    const auto integer_layout = runes::test::bindings(floating_consumers);
     const ir::ImmutableBufferFacts integer_facts{.parameter_index = integer_layout[0].parameter_index,
                                                  .type = runes::type_of<uint2>(),
                                                  .count = 1,
                                                  .words = {1u, 0x00800000u}};
-    const auto floating_expansion = require(
-        ir::finalize_entry(floating_consumers.recorded_ir_ptr(), {.specialize_calls = true,
-                                                                  .capture_layout = integer_layout,
-                                                                  .immutable_buffers = std::span{&integer_facts, 1}}));
-    const auto floating_generic = require(ir::finalize_entry(
-        floating_consumers.recorded_ir_ptr(), {.specialize_calls = false, .capture_layout = integer_layout}));
+    const auto floating_expansion = require(ir::lower_entry(
+        floating_consumers.ast_ptr(), {.specialize_calls = true, .immutable_buffers = std::span{&integer_facts, 1}}));
+    const auto floating_generic = require(ir::lower_entry(floating_consumers.ast_ptr(), {.specialize_calls = false}));
     check(ir::stable_hash(*floating_expansion.function) == ir::stable_hash(*floating_generic.function),
           "argument propagation materialized an integer fact consumed by floating arithmetic");
     const auto floating_pipeline = require(device.compile(floating_consumers));
@@ -561,17 +560,15 @@ void specialize_recorded_calls(Device &device) {
         const Bool saved = true;
         if_(saved == def(true), [&] { out.write(0u, expensive()); });
     };
-    auto boolean_graph = std::make_shared<ir::RecordedFunction>(boolean_words.recorded_ir());
-    auto boolean_body = std::make_shared<ir::Function>(*boolean_graph->body);
+    auto boolean_graph = std::make_shared<ast::Function>(boolean_words.ast_function());
+    auto boolean_body = boolean_graph;
     bool changed = false;
     for (auto &node : boolean_body->nodes)
-        if (!changed && node.kind == ir::NodeKind::constant && node.type.is_bool() && node.immediate[0]) {
+        if (!changed && node.kind == ast::NodeKind::constant && node.type.is_bool() && node.immediate[0]) {
             node.immediate[0] = 2u; // Every nonzero boolean word denotes true.
             changed = true;
         }
-    boolean_graph->body = boolean_body;
-    auto boolean_expanded = require(
-        ir::finalize_entry(boolean_graph, {.specialize_calls = true, .capture_layout = boolean_words.captures()}));
+    auto boolean_expanded = require(ir::lower_entry(boolean_graph, {.specialize_calls = true}));
     check(changed && boolean_expanded.function->private_allocations.size() == 1,
           "call specialization compared boolean words instead of their truth values");
 }
@@ -582,36 +579,34 @@ void source_resource_contracts() {
     };
     Kernel1D entry = [writer](BufferReadWrite<std::uint32_t> data) { writer(data); };
     const auto corrupt_writer = [&](auto &&change) {
-        auto graph = std::make_shared<ir::RecordedFunction>(writer.recorded_ir());
-        auto body = std::make_shared<ir::Function>(*graph->body);
+        auto graph = std::make_shared<ast::Function>(writer.ast_function());
+        auto body = graph;
         change(*body);
-        graph->body = std::move(body);
         return graph;
     };
 
     auto readonly_writer =
-        corrupt_writer([](ir::Function &body) { body.parameters[0].access = runes::ResourceAccess::read; });
-    check(!ir::validate_recorded(*readonly_writer), "Callable source accepted a write through its read-only formal");
-    auto readonly_entry = std::make_shared<ir::RecordedFunction>(entry.recorded_ir());
+        corrupt_writer([](ast::Function &body) { body.parameters[0].access = runes::ResourceAccess::read; });
+    check(!ast::validate(*readonly_writer), "Callable source accepted a write through its read-only formal");
+    auto readonly_entry = std::make_shared<ast::Function>(entry.ast_function());
     readonly_entry->calls[0].callee = readonly_writer;
-    check(!ir::finalize_entry(readonly_entry),
-          "writable actual argument concealed a read-only Callable source violation");
+    check(!ir::lower_entry(readonly_entry), "writable actual argument concealed a read-only Callable source violation");
 
-    auto invalid_index = corrupt_writer([](ir::Function &body) {
+    auto invalid_index = corrupt_writer([](ast::Function &body) {
         for (auto &block : body.blocks) {
             for (auto &statement : block.statements) {
-                if (statement.kind == ir::StatementKind::buffer_write) {
+                if (statement.kind == ast::StatementKind::buffer_write) {
                     statement.index = static_cast<std::uint32_t>(body.parameters.size());
                 }
             }
         }
     });
-    check(!ir::validate_recorded(*invalid_index), "Callable source accepted an out-of-range resource parameter");
-    auto invalid_kind = corrupt_writer([](ir::Function &body) {
+    check(!ast::validate(*invalid_index), "Callable source accepted an out-of-range resource parameter");
+    auto invalid_kind = corrupt_writer([](ast::Function &body) {
         body.parameters[0].kind = runes::ParameterKind::uniform;
         body.parameters[0].access = runes::ResourceAccess::read;
     });
-    check(!ir::validate_recorded(*invalid_kind), "Callable source accepted a buffer write to a uniform parameter");
+    check(!ast::validate(*invalid_kind), "Callable source accepted a buffer write to a uniform parameter");
 
     Callable<std::uint32_t()> first = [] {
         Array<std::uint32_t, 1> data;
@@ -628,21 +623,20 @@ void source_resource_contracts() {
         auto b = second();
         output.write(def(0u), a + b);
     };
-    auto bad_first = std::make_shared<ir::RecordedFunction>(first.recorded_ir());
-    auto first_body = std::make_shared<ir::Function>(*bad_first->body);
+    auto bad_first = std::make_shared<ast::Function>(first.ast_function());
+    auto first_body = bad_first;
     for (auto &node : first_body->nodes) {
-        if (node.kind == ir::NodeKind::private_read) {
+        if (node.kind == ast::NodeKind::private_read) {
             node.index = static_cast<std::uint32_t>(first_body->private_allocations.size());
         }
     }
-    bad_first->body = std::move(first_body);
-    check(!ir::validate_recorded(*bad_first), "Callable source accepted a private allocation outside its own function");
-    auto bad_arrays = std::make_shared<ir::RecordedFunction>(arrays.recorded_ir());
+    check(!ast::validate(*bad_first), "Callable source accepted a private allocation outside its own function");
+    auto bad_arrays = std::make_shared<ast::Function>(arrays.ast_function());
     bad_arrays->calls[0].callee = bad_first;
-    check(!ir::finalize_entry(bad_arrays), "later callee allocation concealed a source allocation remapping error");
+    check(!ir::lower_entry(bad_arrays), "later callee allocation concealed a source allocation remapping error");
 }
 
-void recorded_anchor_contracts() {
+void ast_payload_contracts() {
     Callable<void(std::uint32_t &)> increment = [](Var<std::uint32_t> &value) { value += 1u; };
     Callable<void(std::uint32_t &, bool)> branch = [increment](Var<std::uint32_t> &value, Bool condition) {
         if_else(
@@ -661,68 +655,79 @@ void recorded_anchor_contracts() {
         for (unsigned i = 0; i < 128; ++i) branch(value, def(i % 2 == 0));
         output.write(0u, value.load());
     };
-    auto shuffled_branch = std::make_shared<ir::RecordedFunction>(branch.recorded_ir());
-    std::reverse(shuffled_branch->calls.begin(), shuffled_branch->calls.end());
-    std::reverse(shuffled_branch->returns.begin(), shuffled_branch->returns.end());
-    auto shuffled_entry = std::make_shared<ir::RecordedFunction>(entry.recorded_ir());
-    std::reverse(shuffled_entry->calls.begin(), shuffled_entry->calls.end());
-    for (auto &call : shuffled_entry->calls) call.callee = shuffled_branch;
-    require(ir::validate_recorded(*shuffled_entry));
-    const auto original = require(ir::finalize_entry(entry.recorded_ir_ptr()));
-    const auto shuffled = require(ir::finalize_entry(shuffled_entry));
-    check(ir::stable_hash(*original.function) == ir::stable_hash(*shuffled.function),
-          "call/return metadata order changed expansion or confused anchors in different blocks");
-
-    const auto reject = [&](auto mutate, const char *message, SourceLocation location) {
-        auto graph = branch.recorded_ir();
-        mutate(graph);
-        const auto result = ir::validate_recorded(graph);
-        check(!result && result.error().code == ErrorCode::invalid_program && result.error().message == message &&
-                  result.error().location.file == location.file && result.error().location.line == location.line,
-              "malformed call/return anchor changed its diagnostic or location");
+    const auto reverse_payloads = [](ast::Function &function) {
+        std::reverse(function.calls.begin(), function.calls.end());
+        std::reverse(function.returns.begin(), function.returns.end());
+        for (auto &block : function.blocks)
+            for (auto &statement : block.statements) {
+                if (statement.kind == ast::StatementKind::call)
+                    statement.index = static_cast<unsigned>(function.calls.size() - 1 - statement.index);
+                if (statement.kind == ast::StatementKind::return_values)
+                    statement.index = static_cast<unsigned>(function.returns.size() - 1 - statement.index);
+            }
     };
-    const SourceLocation duplicate_location{.file = "duplicate-anchor", .line = 42};
-    reject(
-        [&](ir::RecordedFunction &graph) {
-            auto duplicate = graph.calls.front();
-            duplicate.location = duplicate_location;
-            graph.calls.push_back(std::move(duplicate));
-        },
-        "recorded call/return anchors overlap", duplicate_location);
-    reject(
-        [&](ir::RecordedFunction &graph) {
-            auto duplicate = graph.returns.front();
-            duplicate.location = duplicate_location;
-            graph.returns.push_back(std::move(duplicate));
-        },
-        "recorded call/return anchors overlap", duplicate_location);
-    reject(
-        [](ir::RecordedFunction &graph) {
-            const auto &call = graph.calls.front();
-            graph.returns.push_back({call.block, call.statement, {}, {}});
-        },
-        "recorded call/return anchors overlap", branch.recorded_ir().calls.front().location);
-    for (bool invalid_block : {false, true}) {
+    auto shuffled_branch = std::make_shared<ast::Function>(branch.ast_function());
+    reverse_payloads(*shuffled_branch);
+    auto shuffled_entry = std::make_shared<ast::Function>(entry.ast_function());
+    reverse_payloads(*shuffled_entry);
+    for (auto &call : shuffled_entry->calls) call.callee = shuffled_branch;
+    require(ast::validate(*shuffled_entry));
+    const auto original = require(ir::lower_entry(entry.ast_ptr()));
+    const auto shuffled = require(ir::lower_entry(shuffled_entry));
+    check(ir::stable_hash(*original.function) == ir::stable_hash(*shuffled.function),
+          "payload storage order changed structured execution order");
+    const SourceLocation location{.file = "invalid-payload", .line = 42};
+    const auto reject = [&](auto mutate, const char *message, bool located) {
+        auto graph = branch.ast_function();
+        mutate(graph);
+        const auto result = ast::validate(graph);
+        check(!result && result.error().code == ErrorCode::invalid_program && result.error().message == message,
+              "malformed direct call/return payload diagnostic changed");
+        if (located)
+            check(result.error().location.file == location.file && result.error().location.line == location.line,
+                  "invalid payload lost its statement source location");
+    };
+    reject([](auto &graph) { graph.calls.push_back(graph.calls.front()); }, "call/return payload has no statement",
+           false);
+    reject([](auto &graph) { graph.returns.push_back(graph.returns.front()); }, "call/return payload has no statement",
+           false);
+    for (auto kind : {ast::StatementKind::call, ast::StatementKind::return_values}) {
         reject(
-            [&](ir::RecordedFunction &graph) {
-                auto invalid = graph.calls.front();
-                invalid.location = duplicate_location;
-                if (invalid_block)
-                    invalid.block = ir::invalid_block;
-                else
-                    invalid.statement = static_cast<std::size_t>(-1);
-                graph.calls.push_back(std::move(invalid));
+            [&](auto &graph) {
+                for (auto &block : graph.blocks)
+                    for (const auto &statement : block.statements)
+                        if (statement.kind == kind) {
+                            auto duplicate = statement;
+                            duplicate.location = location;
+                            block.statements.push_back(duplicate);
+                            return;
+                        }
             },
-            "recorded call/return has an invalid statement anchor", duplicate_location);
+            "call/return payload is used more than once", true);
+        reject(
+            [&](auto &graph) {
+                for (auto &block : graph.blocks)
+                    for (auto &statement : block.statements)
+                        if (statement.kind == kind) {
+                            statement.index = ~0u;
+                            statement.location = location;
+                            return;
+                        }
+            },
+            kind == ast::StatementKind::call ? "call statement has an invalid payload"
+                                             : "return statement has an invalid payload",
+            true);
     }
     reject(
-        [](ir::RecordedFunction &graph) {
-            auto body = std::make_shared<ir::Function>(*graph.body);
-            const auto &call = graph.calls.front();
-            body->block(call.block).statements[call.statement].kind = ir::StatementKind::break_;
-            graph.body = std::move(body);
+        [](auto &graph) {
+            for (auto &block : graph.blocks)
+                for (auto &statement : block.statements)
+                    if (statement.kind == ast::StatementKind::call) {
+                        statement.kind = ast::StatementKind::barrier;
+                        return;
+                    }
         },
-        "recorded call/return anchor was modified", branch.recorded_ir().calls.front().location);
+        "call/return payload has no statement", false);
 }
 
 void lazy_compilation(Device &device) {
@@ -730,20 +735,21 @@ void lazy_compilation(Device &device) {
     const auto input = require(device.create_immutable_buffer<unsigned>(data));
     Callable<unsigned()> helper = [input] { return input->read(0u); };
     Kernel1D kernel = [helper](BufferWrite<unsigned> out) { out.write(0u, helper()); };
-    check(!kernel.build_error() && kernel.preparation_diagnostics().expanded.nodes == 0 &&
-              kernel.captures().size() == 1,
+    auto inspected = require(RecordedKernel::create(kernel.recording()));
+    check(!kernel.build_error() && inspected.preparation_diagnostics().expanded.nodes == 0 &&
+              inspected.captures().size() == 1,
           "recording expanded calls or lost transitive captures");
     auto output = device.create_buffer<unsigned>(1);
     CompilationDiagnostics report;
     const auto pipeline = require(device.compile(kernel, {.diagnostics = &report}));
-    check(kernel.preparation_diagnostics().expanded.nodes == 0 && report.preparation.expanded.nodes > 0,
+    check(inspected.preparation_diagnostics().expanded.nodes == 0 && report.preparation.expanded.nodes > 0,
           "compilation requested the separate generic inspection expansion");
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download_at(0)) == 19u, "lazy compilation lost a captured resource");
-    require(codegen::compile_msl(kernel.ir_function()));
-    check(kernel.preparation_diagnostics().expanded.nodes > 0, "inspection did not finalize executable IR");
+    require(codegen::compile_msl(inspected.ir_function()));
+    check(inspected.preparation_diagnostics().expanded.nodes > 0, "inspection did not finalize executable IR");
 }
 
 void diagnostics() {
@@ -785,18 +791,15 @@ void diagnostics() {
     check(!foreign_capture.build_error() && foreign_rejected,
           "Callable accepted a Var captured from another recording context");
     Callable<float(float)> borrowed = [](const Float &value) { return value + 1.0f; };
-    check(!borrowed.build_error() && borrowed.recorded_ir().formals[0].mode == ir::PassingMode::value,
+    check(!borrowed.build_error() && borrowed.ast_function().formals[0].mode == ast::PassingMode::value,
           "const Value reference did not remain a by-value Callable formal");
     Callable<float(float)> valid = [](Float value) { return value; };
-    auto graph = std::make_shared<ir::RecordedFunction>(valid.recorded_ir());
-    auto body = std::make_shared<ir::Function>(*graph->body);
-    auto result = static_cast<ir::NodeId>(body->nodes.size());
-    body->nodes.push_back(ir::Node{.id = result, .kind = ir::NodeKind::local, .type = runes::type_of<float>()});
-    const auto anchor = body->blocks[0].statements.size();
-    body->blocks[0].statements.push_back(ir::Statement{.kind = ir::StatementKind::expression});
-    graph->body = body;
-    graph->calls.push_back({0, anchor, graph, {{ir::PassingMode::value, graph->formals[0].node, 0}}, {result}, {}});
-    check(!ir::validate_recorded(*graph), "recursive Callable graph was accepted");
+    auto graph = std::make_shared<ast::Function>(valid.ast_function());
+    const auto result = static_cast<ast::NodeId>(graph->nodes.size());
+    graph->nodes.push_back({.id = result, .kind = ast::NodeKind::local, .type = runes::type_of<float>()});
+    graph->blocks[0].statements.push_back({.kind = ast::StatementKind::call, .index = 0});
+    graph->calls.push_back({graph, {{ast::PassingMode::value, graph->formals[0].node, 0}}, {result}, {}, {}});
+    check(!ast::validate(*graph), "recursive Callable graph was accepted");
     graph->calls.clear(); // release the deliberately malformed test cycle
 }
 } // namespace
@@ -809,7 +812,7 @@ int main(int argc, char **argv) {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         source_resource_contracts();
-        recorded_anchor_contracts();
+        ast_payload_contracts();
         call_site_locations();
         expansion_limit_locations();
         diagnostics();

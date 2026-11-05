@@ -9,22 +9,22 @@
 namespace runes::dsl {
 template <DataType T> class Var;
 namespace detail {
-template <DataType T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &, ir::NodeId);
+template <DataType T> [[nodiscard]] Var<T> adopt_var(RecordingContext &, ast::NodeId);
 template <DataType T> struct variable_fields {
-    FunctionBuilder &builder;
-    ir::NodeId node;
+    RecordingContext &builder;
+    ast::NodeId node;
     template <auto Member> auto get() const {
         using Field = std::remove_cvref_t<decltype(std::declval<T>().*Member)>;
         return adopt_var<Field>(builder, builder.field(node, member_index<T, Member>()));
     }
 };
-template <DataType T> ir::NodeId default_variable(FunctionBuilder &b, const SourceLocation &where) {
+template <DataType T> ast::NodeId default_variable(RecordingContext &b, const SourceLocation &where) {
     if constexpr (AggregateType<T>)
         return b.local(runes::type_of<T>(), value_literal_node(b, T{}, where), where);
     else
         return b.local(runes::type_of<T>(), std::nullopt, where);
 }
-template <DataType T, typename U> ir::NodeId initialized_variable(U &&initial, const SourceLocation &where) {
+template <DataType T, typename U> ast::NodeId initialized_variable(U &&initial, const SourceLocation &where) {
     auto value = as_value<T>(std::forward<U>(initial));
     return value.builder().local(runes::type_of<T>(), value.node(), where);
 }
@@ -32,19 +32,19 @@ template <DataType T, typename U> ir::NodeId initialized_variable(U &&initial, c
 // Noncopyable position handle. Move construction transfers the handle;
 // assignment writes device state and reading it as a Value records a snapshot.
 template <DataType T> class Var : public detail::named_fields<T, Var> {
-    detail::FunctionBuilder *_builder{nullptr};
-    ir::NodeId _node{ir::invalid_node};
-    std::weak_ptr<const ir::Function> _context;
-    Var(detail::FunctionBuilder &b, ir::NodeId node)
+    detail::RecordingContext *_builder{nullptr};
+    ast::NodeId _node{ast::invalid_node};
+    std::weak_ptr<const ast::Function> _context;
+    Var(detail::RecordingContext &b, ast::NodeId node)
         : detail::named_fields<T, Var>{detail::variable_fields<T>{b, node}}, _builder{&b}, _node{node},
           _context{b.function_ptr()} {}
-    template <DataType U> friend Var<U> detail::adopt_var(detail::FunctionBuilder &, ir::NodeId);
+    template <DataType U> friend Var<U> detail::adopt_var(detail::RecordingContext &, ast::NodeId);
 
   public:
     using value_type = T;
     explicit Var(const std::source_location &where = std::source_location::current())
-        : Var{detail::FunctionBuilder::current(),
-              detail::default_variable<T>(detail::FunctionBuilder::current(), SourceLocation::current(where))} {}
+        : Var{detail::RecordingContext::current(),
+              detail::default_variable<T>(detail::RecordingContext::current(), SourceLocation::current(where))} {}
     Var(const Var &) = delete;
     Var &operator=(const Var &value) {
         store(value);
@@ -52,7 +52,7 @@ template <DataType T> class Var : public detail::named_fields<T, Var> {
     }
     Var(Var &&v) noexcept
         : detail::named_fields<T, Var>{static_cast<detail::named_fields<T, Var> &&>(v)},
-          _builder{std::exchange(v._builder, nullptr)}, _node{std::exchange(v._node, ir::invalid_node)},
+          _builder{std::exchange(v._builder, nullptr)}, _node{std::exchange(v._node, ast::invalid_node)},
           _context{std::move(v._context)} {}
     Var &operator=(Var &&value) { return *this = static_cast<const Var &>(value); }
     template <typename U>
@@ -64,17 +64,16 @@ template <DataType T> class Var : public detail::named_fields<T, Var> {
     template <typename U>
         requires(detail::field_initializable<T, U>() && !std::same_as<std::remove_cvref_t<U>, Var>)
     Var(U &&initial, const std::source_location &where = std::source_location::current())
-        : Var{detail::FunctionBuilder::current(),
+        : Var{detail::RecordingContext::current(),
               detail::initialized_variable<T>(std::forward<U>(initial), SourceLocation::current(where))} {}
     template <typename... U>
         requires(detail::aggregate_initializable<T, U...>())
     explicit Var(U &&...fields) : Var{Value<T>{std::forward<U>(fields)...}} {}
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
-        return detail::require_recording_context(
-            _node == ir::invalid_node ? nullptr : _builder, _context,
-            "variable belongs to a different or expired recording context");
+    [[nodiscard]] detail::RecordingContext &builder() const {
+        return detail::require_recording_context(_node == ast::invalid_node ? nullptr : _builder, _context,
+                                                 "variable belongs to a different or expired recording context");
     }
-    [[nodiscard]] ir::NodeId node() const {
+    [[nodiscard]] ast::NodeId node() const {
         (void)builder();
         return _node;
     }
@@ -104,7 +103,7 @@ template <auto Member, RegisteredStruct T> [[nodiscard]] auto field(const Var<T>
 }
 
 namespace detail {
-template <DataType T> [[nodiscard]] Var<T> adopt_var(FunctionBuilder &b, ir::NodeId node) { return Var<T>{b, node}; }
+template <DataType T> [[nodiscard]] Var<T> adopt_var(RecordingContext &b, ast::NodeId node) { return Var<T>{b, node}; }
 template <DataType T> struct is_var<Var<T>> : std::true_type {};
 template <DataType T> struct dsl_value_type<Var<T>> {
     using type = T;

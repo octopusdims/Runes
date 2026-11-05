@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <array>
@@ -13,6 +14,15 @@ struct DispatchResult {
 RUNES_STRUCT(DispatchResult, value, visits);
 
 namespace {
+template <typename Function> auto candidates(Function &function) {
+    using Statement = std::conditional_t<std::is_const_v<Function>, const ast::Statement, ast::Statement>;
+    std::vector<Statement *> result;
+    for (auto &block : function.blocks)
+        for (auto &statement : block.statements)
+            if (statement.dispatch_selector != ast::invalid_node) result.push_back(&statement);
+    return result;
+}
+
 enum class Algorithm : unsigned { First = 3u, Second = 9u };
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
@@ -56,7 +66,7 @@ void contracts() {
                           })));
     };
     check(!each_once.build_error() && recorded == 3u, "dispatch did not record each body once");
-    require(codegen::compile_msl(each_once.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(each_once)));
 
     const auto registry = [] {
         const std::array tags{7u, 7u};
@@ -80,12 +90,13 @@ void contracts() {
                           })));
     };
     check(!selected.build_error() && recorded == 2, "registry recorded an absent implementation or lost default");
-    check(selected.recorded_ir().dispatch_cases.size() == 1 && selected.recorded_ir().dispatch_cases.front().tag == 7,
+    check(candidates(selected.ast_function()).size() == 1 &&
+              candidates(selected.ast_function()).front()->dispatch_tag == 7,
           "recorded graph lost finite candidate identity");
-    auto malformed = selected.recorded_ir();
-    malformed.dispatch_cases.front().tag = 9u;
-    check(!ir::validate_recorded(malformed), "candidate metadata disagreed with its recorded test");
-    require(codegen::compile_msl(selected.ir_function()));
+    auto malformed = selected.ast_function();
+    candidates(malformed).front()->dispatch_tag = 9u;
+    check(!ast::validate(malformed), "candidate metadata disagreed with its recorded test");
+    require(codegen::compile_msl(runes::test::executable(selected)));
 }
 void execution(Device &device) {
     const std::array tags{0u, 3u, 9u, 17u, 0xffffffffu, 3u, 9u};
@@ -211,9 +222,9 @@ void tagged_execution(Device &device) {
     };
     check(!kernel.build_error() && bodies == 1 && fallbacks == 1,
           "compile-time dispatch did not record the admitted body and fallback exactly once");
-    check(kernel.recorded_ir().dispatch_cases.size() == 3,
+    check(candidates(kernel.ast_function()).size() == 3,
           "compile-time dispatch lost candidate metadata or recorded an excluded tag");
-    require(codegen::compile_msl(kernel.ir_function()));
+    require(codegen::compile_msl(runes::test::executable(kernel)));
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(tags.size());
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize, .immutable_fact_bytes = 0}));

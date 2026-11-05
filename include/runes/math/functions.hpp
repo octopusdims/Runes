@@ -51,7 +51,7 @@ template <runes::IntrinsicOp Op, FloatMathValue X>
     const auto location = SourceLocation::current(where);
     auto &builder = x.builder();
     return materialize<R>(builder,
-                          builder.intrinsic(Op, {x.node(), ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                          builder.intrinsic(Op, {x.node(), ast::invalid_node, ast::invalid_node, ast::invalid_node},
                                             runes::type_of<R>(), location),
                           location);
 }
@@ -64,10 +64,10 @@ template <runes::IntrinsicOp Op, typename Y, typename X>
     auto b = detail::as_value<T>(std::forward<X>(x));
     auto &builder = a.builder();
     const auto location = SourceLocation::current(where);
-    return detail::materialize<T>(
-        builder,
-        builder.intrinsic(Op, {a.node(), b.node(), ir::invalid_node, ir::invalid_node}, runes::type_of<T>(), location),
-        location);
+    return detail::materialize<T>(builder,
+                                  builder.intrinsic(Op, {a.node(), b.node(), ast::invalid_node, ast::invalid_node},
+                                                    runes::type_of<T>(), location),
+                                  location);
 }
 
 } // namespace detail
@@ -139,7 +139,7 @@ template <typename A, typename B, typename C>
     return detail::materialize<T>(
         builder,
         builder.intrinsic(runes::IntrinsicOp::fma,
-                          {operands[0].node(), operands[1].node(), operands[2].node(), ir::invalid_node},
+                          {operands[0].node(), operands[1].node(), operands[2].node(), ast::invalid_node},
                           runes::type_of<T>(), location),
         location);
 }

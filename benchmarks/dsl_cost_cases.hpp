@@ -250,7 +250,7 @@ inline Fixture graphics_fixture(const Device &device) {
         if (fragment.build_error()) throw std::runtime_error{fragment.build_error()->describe()};
         Program p;
         p.construction_us = elapsed;
-        p.recorded = {vertex.recorded_ir_ptr(), fragment.recorded_ir_ptr()};
+        p.recorded = {vertex.ast_ptr(), fragment.ast_ptr()};
         p.flat = {vertex.ir_ptr(), fragment.ir_ptr()};
         p.capture_count = vertex.captures().size() + fragment.captures().size();
         p.layout = textured_vertex_layout();

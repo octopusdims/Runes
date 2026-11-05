@@ -1,9 +1,9 @@
 #include <runes/ir/aggregate.hpp>
 #include <runes/ir/pipeline.hpp>
-#include "reachable_blocks.hpp"
+#include "core/reachable_blocks.hpp"
 #include "dataflow.hpp"
 #include "epoch_memo.hpp"
-#include "integer_folding.hpp"
+#include "core/integer_folding.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -52,7 +52,8 @@ class Optimizer {
     bool fold_binary(const Node &n, const Node &a, const Node &b, std::array<std::uint32_t, 4> &out) const {
         if (!integer_or_bool(a.type)) return false;
         for (unsigned i = 0; i < n.type.lanes; ++i) {
-            const auto word = detail::integer_binary_word(n.binary, a.type.scalar, a.immediate[i], b.immediate[i]);
+            const auto word =
+                runes::detail::integer_binary_word(n.binary, a.type.scalar, a.immediate[i], b.immediate[i]);
             if (!word) return false;
             out[i] = *word;
         }
@@ -392,7 +393,7 @@ class Optimizer {
         for (NodeId i = 0; i < aliases.size(); ++i) aliases[i] = i;
         // Unreferenced blocks may carry operands validate() does not check.
         // Count writes only in the structural entry tree, in block-id order.
-        const auto reachable = structurally_reachable_blocks(f);
+        const auto reachable = runes::detail::structurally_reachable_blocks(f);
         for (const auto &b : f.blocks)
             if (b.id < reachable.size() && reachable[b.id])
                 for (const auto &s : b.statements) {

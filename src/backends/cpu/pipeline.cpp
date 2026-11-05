@@ -166,7 +166,7 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
 
 std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const ir::CapturedResource> captures,
+              CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
               unsigned vector_width) {
 
     auto pipeline = std::make_shared<Pipeline>();

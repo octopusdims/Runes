@@ -1,10 +1,10 @@
 #pragma once
 
-#include <runes/ir.hpp>
+#include <runes/core/program.hpp>
 #include <bit>
 #include <optional>
 
-namespace runes::ir::detail {
+namespace runes::detail {
 
 // Integer arithmetic uses the IR's 32-bit wrapping and logical-shift rules.
 // An erroneous operation supplies no fact; callers must retain its evaluation.
@@ -59,4 +59,4 @@ inline std::optional<std::uint32_t> integer_binary_word(BinaryOp op, ScalarKind 
     return {};
 }
 
-} // namespace runes::ir::detail
+} // namespace runes::detail

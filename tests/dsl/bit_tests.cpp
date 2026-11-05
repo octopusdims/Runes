@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -46,7 +47,7 @@ void contracts() {
         out.write(1u, bitcast<std::uint32_t>(bitcast<float>(x)));
     };
     check(!kernel.build_error(), "bit operations recording failed");
-    const auto &f = kernel.ir_function();
+    const auto &f = runes::test::executable(kernel);
     const auto shift = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &n) {
                            return n.kind == ir::NodeKind::binary && n.binary == runes::BinaryOp::shift_right;
                        })->id;
@@ -75,7 +76,7 @@ void contracts() {
     std::swap(statements[0], statements[1]);
     check(!ir::validate(invalid), "shift source use before declaration accepted");
     Kernel1D addition = [](BufferWrite<float> out) { out.write(0u, def(1.f) + 2.f); };
-    invalid = addition.ir_function();
+    invalid = runes::test::executable(addition);
     for (auto &n : invalid.nodes) {
         if (n.kind == ir::NodeKind::binary) {
             n.binary = runes::BinaryOp::shift_left;
@@ -83,11 +84,11 @@ void contracts() {
     }
     check(!ir::validate(invalid), "f32 shift accepted");
     Kernel1D shift_only = [](BufferWrite<std::uint32_t> out) { out.write(0u, def(1u) >> 32u); };
-    const auto msl_shift = require(codegen::compile_msl(shift_only.ir_function()));
+    const auto msl_shift = require(codegen::compile_msl(runes::test::executable(shift_only)));
     check(msl_shift.source.find(">> (32u & 31u)") != std::string::npos,
           "MSL did not mask shift count");
     Kernel1D bit_only = [](BufferWrite<float> out) { out.write(0u, bitcast<float>(def(1u))); };
-    const auto msl_bits = require(codegen::compile_msl(bit_only.ir_function()));
+    const auto msl_bits = require(codegen::compile_msl(runes::test::executable(bit_only)));
     check(msl_bits.source.find("as_type<float>") != std::string::npos,
           "MSL bitcast lowering missing");
 #ifdef RUNES_TEST_VULKAN

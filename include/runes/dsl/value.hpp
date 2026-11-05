@@ -2,14 +2,14 @@
 #include <source_location>
 #include <type_traits>
 #include <utility>
-#include <runes/dsl/detail/function_builder.hpp>
+#include <runes/dsl/detail/recording_context.hpp>
 
 namespace runes::dsl {
 template <DataType T> class Value;
 template <DataType T> class Var;
 namespace detail {
 template <DataType T>
-[[nodiscard]] ir::NodeId value_literal_node(FunctionBuilder &b, const T &value, const SourceLocation &where) {
+[[nodiscard]] ast::NodeId value_literal_node(RecordingContext &b, const T &value, const SourceLocation &where) {
     if constexpr (AggregateType<T>) {
         auto result = b.literal(runes::type_of<T>(), {}, where);
         for_each_field(value, [&](std::size_t index, const auto &field) {
@@ -18,7 +18,7 @@ template <DataType T>
         return result;
     } else if constexpr (is_float_matrix_v<T>) {
         constexpr auto n = is_float_matrix<T>::size;
-        std::array<ir::NodeId, 4> columns{ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node};
+        std::array<ast::NodeId, 4> columns{ast::invalid_node, ast::invalid_node, ast::invalid_node, ast::invalid_node};
         for (std::size_t i = 0; i < n; ++i) {
             columns[i] = b.literal(runes::type_of<FloatVec<n>>(), literal_words(value.columns[i]), where);
         }
@@ -27,7 +27,7 @@ template <DataType T>
         return b.literal(runes::type_of<T>(), literal_words(value), where);
     }
 }
-template <DataType T> [[nodiscard]] Value<T> adopt_value(FunctionBuilder &, ir::NodeId);
+template <DataType T> [[nodiscard]] Value<T> adopt_value(RecordingContext &, ast::NodeId);
 template <typename T, bool = runes::detail::tuple_data<T>::value> struct tuple_extent {};
 template <typename T> struct tuple_extent<T, true> {
     static constexpr std::size_t size = std::tuple_size_v<T>;
@@ -42,8 +42,8 @@ struct named_fields<T, Handle, true> : struct_traits<T>::template member_views<H
     explicit named_fields(Factory factory) : struct_traits<T>::template member_views<Handle>{factory} {}
 };
 template <DataType T> struct value_fields {
-    FunctionBuilder &builder;
-    ir::NodeId node;
+    RecordingContext &builder;
+    ast::NodeId node;
     template <auto Member> auto get() const {
         using Field = std::remove_cvref_t<decltype(std::declval<T>().*Member)>;
         return adopt_value<Field>(builder, builder.field(node, member_index<T, Member>()));
@@ -79,42 +79,41 @@ template <typename T, typename... U> consteval bool aggregate_initializable() {
             return (field_initializable<aggregate_element_t<T, I>, U>() && ...);
         }(std::index_sequence_for<U...>{});
 }
-template <AggregateType T, typename... U> ir::NodeId aggregate_value_node(FunctionBuilder &, U &&...);
+template <AggregateType T, typename... U> ast::NodeId aggregate_value_node(RecordingContext &, U &&...);
 } // namespace detail
 // Immutable device-value snapshot. Copy/move only copies the recording handle.
 template <DataType T> class Value : public detail::named_fields<T, Value> {
-    detail::FunctionBuilder *_builder{nullptr};
-    ir::NodeId _node{ir::invalid_node};
-    std::weak_ptr<const ir::Function> _context;
-    Value(detail::FunctionBuilder &b, ir::NodeId node)
+    detail::RecordingContext *_builder{nullptr};
+    ast::NodeId _node{ast::invalid_node};
+    std::weak_ptr<const ast::Function> _context;
+    Value(detail::RecordingContext &b, ast::NodeId node)
         : detail::named_fields<T, Value>{detail::value_fields<T>{b, node}}, _builder{&b}, _node{node},
           _context{b.function_ptr()} {}
-    template <DataType U> friend Value<U> detail::adopt_value(detail::FunctionBuilder &, ir::NodeId);
+    template <DataType U> friend Value<U> detail::adopt_value(detail::RecordingContext &, ast::NodeId);
 
   public:
     using value_type = T;
     Value() : Value{T{}} {}
     Value(const T &literal, const std::source_location &where = std::source_location::current())
-        : Value{detail::FunctionBuilder::current(),
-                detail::value_literal_node(detail::FunctionBuilder::current(), literal,
+        : Value{detail::RecordingContext::current(),
+                detail::value_literal_node(detail::RecordingContext::current(), literal,
                                            SourceLocation::current(where))} {}
     Value(const Var<T> &position, const std::source_location &where = std::source_location::current())
         : Value{position.load(where)} {}
     template <typename... U>
         requires(detail::aggregate_initializable<T, U...>())
     Value(U &&...fields)
-        : Value{detail::FunctionBuilder::current(),
-                detail::aggregate_value_node<T>(detail::FunctionBuilder::current(), std::forward<U>(fields)...)} {}
+        : Value{detail::RecordingContext::current(),
+                detail::aggregate_value_node<T>(detail::RecordingContext::current(), std::forward<U>(fields)...)} {}
     Value(const Value &) = default;
     Value(Value &&) noexcept = default;
     Value &operator=(const Value &) = delete;
     Value &operator=(Value &&) = delete;
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
-        return detail::require_recording_context(
-            _node == ir::invalid_node ? nullptr : _builder, _context,
-            "value is invalid or belongs to a different recording context");
+    [[nodiscard]] detail::RecordingContext &builder() const {
+        return detail::require_recording_context(_node == ast::invalid_node ? nullptr : _builder, _context,
+                                                 "value is invalid or belongs to a different recording context");
     }
-    [[nodiscard]] ir::NodeId node() const {
+    [[nodiscard]] ast::NodeId node() const {
         (void)builder();
         return _node;
     }
@@ -144,7 +143,7 @@ template <auto Member, RegisteredStruct T> [[nodiscard]] auto field(const Value<
 }
 
 namespace detail {
-template <DataType T> [[nodiscard]] Value<T> adopt_value(FunctionBuilder &b, ir::NodeId node) {
+template <DataType T> [[nodiscard]] Value<T> adopt_value(RecordingContext &b, ast::NodeId node) {
     return Value<T>{b, node};
 }
 template <DataType T> struct is_value<Value<T>> : std::true_type {};
@@ -153,11 +152,11 @@ template <DataType T> struct dsl_value_type<Value<T>> {
 };
 template <DataType T>
 [[nodiscard]] Value<T> literal_value(const T &v, SourceLocation location = SourceLocation::current()) {
-    auto &b = FunctionBuilder::current();
+    auto &b = RecordingContext::current();
     return adopt_value<T>(b, value_literal_node(b, v, location));
 }
 template <DataType T>
-[[nodiscard]] Value<T> materialize(FunctionBuilder &b, ir::NodeId node, SourceLocation location = {}) {
+[[nodiscard]] Value<T> materialize(RecordingContext &b, ast::NodeId node, SourceLocation location = {}) {
     // Immutable snapshot anchor: this local is never exposed as a Var.
     return adopt_value<T>(b, b.definition(runes::type_of<T>(), node, std::move(location)));
 }
@@ -171,7 +170,7 @@ template <DataType T, typename U>
     else
         return literal_value<T>(static_cast<T>(std::forward<U>(v)));
 }
-template <AggregateType T, typename... U> ir::NodeId aggregate_value_node(FunctionBuilder &b, U &&...fields) {
+template <AggregateType T, typename... U> ast::NodeId aggregate_value_node(RecordingContext &b, U &&...fields) {
     auto result = b.literal(runes::type_of<T>(), {}, {});
     auto tuple = std::forward_as_tuple(std::forward<U>(fields)...);
     [&]<std::size_t... I>(std::index_sequence<I...>) {

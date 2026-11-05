@@ -8,14 +8,14 @@
 namespace runes::dsl {
 
 class AccelRef {
-    detail::FunctionBuilder *_builder;
+    detail::RecordingContext *_builder;
     std::uint32_t _parameter;
-    std::weak_ptr<const ir::Function> _context;
+    std::weak_ptr<const ast::Function> _context;
 
   public:
-    AccelRef(detail::FunctionBuilder &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    AccelRef(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
-    [[nodiscard]] detail::FunctionBuilder &builder() const {
+    [[nodiscard]] detail::RecordingContext &builder() const {
         return detail::require_recording_context(
             _builder, _context,
             "acceleration structure proxy belongs to a different or expired recording context");

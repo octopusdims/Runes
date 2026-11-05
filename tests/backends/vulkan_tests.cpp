@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include "backends/vulkan/vulkan_device.hpp"
 #include "backends/vulkan/vulkan_resource.hpp"
@@ -510,7 +511,7 @@ void constants_and_layout(Device device) {
     Kernel1D constants = [bits](BufferWrite<float> out) {
         for (unsigned i = 0; i < bits.size(); ++i) out.write(def(i), std::bit_cast<float>(bits[i]));
     };
-    auto artifact = require(codegen::compile_spirv(constants.ir_function()));
+    auto artifact = require(codegen::compile_spirv(runes::test::executable(constants)));
     check(artifact.entry == runes::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
               artifact.assembly.find("LocalSizeId") != std::string::npos,
           "missing SPIR-V reflection");
@@ -714,8 +715,8 @@ void pipeline_resource_limits(Device device) {
     using Output = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<EmptyIO, Output>(
         [](FragmentInput<EmptyIO>, FragmentOutput<Output> out) { out.color(dsl::make_float4(1.f, 1.f, 1.f, 1.f)); });
-    auto va = require(codegen::compile_spirv(vertex.ir_function()));
-    auto fa = require(codegen::compile_spirv(fragment.ir_function()));
+    auto va = require(codegen::compile_spirv(runes::test::executable(vertex)));
+    auto fa = require(codegen::compile_spirv(runes::test::executable(fragment)));
     auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
     auto &limit = native->properties.limits.maxDescriptorSetStorageBuffers;
     const auto previous = limit;
@@ -744,8 +745,8 @@ void strict_float_controls(Device device) {
         const auto i = dispatch_id().x;
         output.write(i, exp(input.read(i)));
     };
-    const auto strict = require(codegen::compile_spirv(kernel.ir_function()));
-    const auto relaxed = require(codegen::compile_spirv(kernel.ir_function(), {.fast_math = true}));
+    const auto strict = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto relaxed = require(codegen::compile_spirv(runes::test::executable(kernel), {.fast_math = true}));
     check(strict.uses_strict_float32 && !relaxed.uses_strict_float32,
           "SPIR-V float-control requirements must follow the requested math policy");
     struct Restore {
@@ -772,8 +773,8 @@ void initial_workgroup(Device device) {
         const auto i = dispatch_id();
         out.write(i.y * 16u + i.x, i.x + i.y * 16u);
     };
-    const auto implementation =
-        require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {8, 8, 1}}));
+    const auto implementation = require(
+        device.implementation()->compile(runes::test::executable_ptr(kernel), {.initial_threadgroup = {8, 8, 1}}));
     const auto compiled = std::dynamic_pointer_cast<vulkan::VulkanPipeline>(implementation);
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
     check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8, 8, 1}),
@@ -783,7 +784,8 @@ void initial_workgroup(Device device) {
     require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16), {8, 8, 1}));
     require(require(device.submit(std::move(commands))).wait());
     check(compiled->variants.size() == 1, "first dispatch repeated pipeline creation");
-    auto second = require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {4, 4, 1}}));
+    auto second = require(
+        device.implementation()->compile(runes::test::executable_ptr(kernel), {.initial_threadgroup = {4, 4, 1}}));
     check(second == implementation && compiled->variants.size() == 2 && compiled->variants.contains({4, 4, 1}),
           "cache hit must prepare the requested variant on the shared pipeline");
     check(!device.compile(kernel, {.initial_threadgroup = {0, 8, 1}}), "zero workgroup accepted at compile time");

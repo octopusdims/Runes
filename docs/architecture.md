@@ -18,8 +18,10 @@ component list, including optional extensions, is in [the build manual](build.md
 | Layer | Responsibility | Source locations |
 | --- | --- | --- |
 | Core | Host types, layouts, math, error formatting and version | `include/runes/core.hpp`, `src/core` |
-| IR | Representation, validation, recorded graph expansion and optimization | `include/runes/ir.hpp`, `include/runes/ir`, `src/ir` |
-| DSL | C++ recording, builder and Tile lowering | `include/runes/dsl`, `src/dsl` |
+| AST | Independent source functions, calls, returns, validation and Tile graphs | `include/runes/ast`, `src/ast` |
+| ASTToIR | Entry description, symbolic layout and call expansion | `include/runes/ir/translators`, `src/ir/translators` |
+| IR | Executable representation, validation, optimization and hashing | `include/runes/ir.hpp`, `include/runes/ir`, `src/ir` |
+| DSL | C++ recording, scopes and resource lease sidecars | `include/runes/dsl`, `src/dsl` |
 | Runtime | Resources, compilation, diagnostics, commands, streams and completion | `include/runes/runtime`, `src/runtime` |
 | CodegenMSL / CodegenSPIRV | Offline generation, validation and reflection | `include/runes/codegen`, `src/codegen` |
 | Graphics | Portable raster recording, validation and extension interfaces | `include/runes/graphics`, `src/graphics` |
@@ -38,7 +40,11 @@ public resource templates remains in `include/runes/interop/detail`.
 ```mermaid
 graph TD
     IR --> Core
-    DSL --> IR
+    AST --> Core
+    DSL --> AST
+    ASTToIR --> AST
+    ASTToIR --> IR
+    Runtime --> ASTToIR
     Runtime --> DSL
     Runtime --> Threads
     CodegenMSL --> IR
@@ -68,19 +74,16 @@ Large implementation files share private declarations within their existing
 source directories and CMake components. These declarations are not installed
 under `include/runes` and do not introduce additional components.
 
-- `src/ir/type.cpp` implements type formatting and sizes; `ir.cpp` implements
-  dumps and structural hashing. Core owns error formatting. `aggregate.cpp` lowers
-  registered structures and tuples before call expansion. `validation.cpp` keeps
-  the validation entry point and recorded-IR
-  wrappers; `validation_resources.cpp`, `validation_types.cpp`,
-  `validation_control_flow.cpp` and `validation_uniformity.cpp` implement the
-  existing checks declared in `validation_stages.hpp`.
-- `recorded_function.cpp` describes and dumps recorded entries;
-  `recorded_validation.cpp` checks the graph and scopes;
-  `recorded_expansion.cpp` expands calls. `recorded_sites.hpp` shares site indexing
-  and failure representation. Dataflow retains one pass state and work budget in
-  `dataflow.hpp`, with methods in `dataflow.cpp`, `dataflow_facts.cpp`,
-  `dataflow_exposure.cpp` and `dataflow_specialization.cpp`.
+- Core owns shared type/layout/operation descriptions and the opaque resource
+  lease. AST owns independent indexed nodes, statements and blocks; its builder
+  records direct call and return statements without executable-IR anchors.
+- `src/ir/ir.cpp` implements executable dumps and structural hashing.
+  `validation_*.cpp` retain the executable checks. AST validation checks source
+  scopes, signatures, recursion and uniformity independently.
+- `src/ir/translators` describes entry signatures and expands source calls.
+  AST and IR share private primitive validation and aggregate utilities through
+  Core; neither representation depends on the other. Dataflow retains one
+  pass state and work budget across its implementation files.
 - Runtime's `device.cpp`, `stream.cpp`, `command_encoder.cpp` and `submission.cpp`
   implement their typed interfaces. `rhi/` owns device identity, command checks,
   dependency construction, submission ordering, resource transfers and completion.
@@ -144,16 +147,16 @@ and clears values for each top-level expression use.
 Host C++ definition
         |
         v
-FunctionBuilder -> ir::RecordedFunction graph + captured resource bindings
+DSL RecordingContext -> ast::Function + independent resource lease sidecar
         |
         v
-describe_entry -> validated recorded graph + stable capture layout
+Runtime capture collection -> describe_entry + symbolic parameter layout
         |
         v
 Device::compile -> immutable facts + call-site argument propagation
         |
         v
-ir::finalize_entry -> call-free ir::Function -> shared IR preparation
+ir::lower_entry -> call-free ir::Function -> shared IR preparation
                                             +-----------+------------+
                                             |           |            |
                                        Interpreter     MSL         SPIR-V
@@ -171,7 +174,7 @@ Resources + typed pipeline bindings -> CommandEncoder -> CommandList
                                       readback publication -> Completion
 ```
 
-The active `FunctionBuilder` is thread-local. `BuilderScope` establishes and
+The active DSL `RecordingContext` is thread-local; it uses AST `FunctionBuilder`. `BuilderScope` establishes and
 restores it while synchronous kernel/shader/callable construction runs. Resource
 parameters are recorded in deterministic left-to-right order. An immutable
 `Value<T>` identifies a snapshot; copies and moves record no IR. A noncopyable
@@ -193,17 +196,21 @@ or callable construction and the host call sequence determine that count.
 
 A `Callable` records once in its own builder and owns an immutable source
 function graph. Calls reference that graph with value, reference, or resource
-arguments, and each function has its own return domain. Compute kernel
-construction validates the graph and collects its stable transitive capture
-layout without expanding calls. `Device::compile` supplies immutable resource
-facts and propagates known actual arguments before expanding reachable calls.
-`ir::finalize_entry` remaps locals/resources, lowers callable returns, and
-validates the resulting `ir::Function`. `ir_function()` lazily supplies the
-generic expanded form for inspection; requesting it does not replace the
-recorded graph used by compilation. `compilation_signature()` exposes resource
-parameters only and is not executable IR. `RecordedKernel` follows the same
-rules, including retained capture ownership. Raster entry construction retains its
-existing finalization path. All backends consume call-free prepared entries.
+arguments, and each function has its own return domain. Kernel construction
+validates AST without creating executable IR. Its independent binding sidecar
+retains opaque Core leases; the AST stores only capture slots and descriptors.
+Runtime collects bindings by function instance and local slot, deduplicates
+resource identity, merges access and validates device ownership. Resource
+addresses never enter a program hash.
+
+`Device::compile` supplies immutable resource facts and propagates known actual
+arguments before expanding reachable calls. `ir::lower_entry` remaps locals and
+resources, lowers callable returns, and validates the resulting `ir::Function`.
+`RecordedKernel::create(recording)` exposes the Runtime capture layout and a
+concurrent-safe lazy `ir_function()`/`ir_ptr()` inspection path. It also accepts
+an independently constructed `ir::Function`. Its signature contains parameters
+only and is not executable IR. Raster construction uses the same translator.
+All backends consume call-free prepared entries.
 There is no native device call ABI for `Callable`. Registered records use the
 canonical storage layout described in [structure contracts](structs.md).
 
@@ -287,26 +294,25 @@ Stage-specific nodes/statements are constrained by validation and the target
 emitter. The IR contains logical resource meaning; it does not contain Metal
 buffer/texture/sampler slot numbers or native resource handles.
 
-`include/runes/ir/recorded_function.hpp` defines the source graph above that IR:
+The independent source AST is defined in `include/runes/ast/function.hpp`:
 
 | Type | Representation |
 | --- | --- |
-| `RecordedFunction` | Immutable body, formal parameters, result types, call/return sites and transitive captured resources |
-| `FormalParameter`, `CallArgument` | Value/reference/resource passing mode with typed local or logical resource references |
-| `CallSite`, `ReturnSite` | Source statement anchors, callee ownership, arguments/results and source locations |
-| `CapturedResource` | Retained resource ownership, descriptor, device identity and logical parameter index |
-| `PreparedEntry` | Finalized `Function` and the entry's separate captured bindings |
+| `ast::Function` | Indexed nodes, structured blocks, formal parameters, returns and symbolic captures |
+| `ast::FormalParameter`, `ast::CallArgument` | Typed value/reference/resource passing contracts |
+| `ast::Call`, `ast::Return` | Direct statement payloads containing callee, arguments and values |
+| `ast::CaptureSlot` | A resource descriptor and its local logical parameter index |
+| `dsl::Recording` | Immutable source function plus an independent resource lease sidecar |
+| `ir::TranslatedEntry` | Executable IR, symbolic layout and translation diagnostics |
 
-The recorded body can contain call/return anchors that are not executable entry
-IR. Do not pass `recorded_ir().body` directly to a backend or code generator.
-Use an entry's `ir_function()`/`ir_ptr()`, or call `ir::finalize_entry` on a
-recorded entry and retain both parts of `PreparedEntry`. IR holds capture
-ownership through an opaque forward-declared resource state; allocation,
-device validation and binding remain Runtime responsibilities.
+AST has no executable IR member or base class and retains no Runtime resources.
+`ir::describe_entry` validates source and returns only its signature/layout;
+`ir::lower_entry` creates executable IR. Runtime retains bindings separately,
+so an offline translator never dereferences device state.
 
 ## Validation and diagnostics
 
-`ir::validate_recorded` checks independent callable signatures, argument/result
+`ast::validate` checks independent callable signatures, argument/result
 contracts, reachable return paths and graph dependencies, rejecting recursion.
 Entry finalization lowers each callable return into local result/control state,
 so it cannot return from the caller. Returns through nested loops leave those
@@ -344,15 +350,16 @@ failure model.
 
 `SourceLocation` carries file, line, column and function. `Error` can also carry
 an IR node ID and generated source. `ir::dump` and kernel `dump_ir` provide a
-human-readable finalized-entry representation. `ir::dump_recorded` and an
-entry's `dump_recorded_ir` retain independent functions/call sites for debugging.
+human-readable executable representation. `ast::dump` and the DSL
+`dump_ast()` API retain independent source functions and direct call statements.
 Source locations do not enter the structural cache hash.
 
 ## Preparation diagnostics
 
-`Kernel1D/2D/3D::preparation_diagnostics()` initially exposes recording and graph
-validation metrics. After `ir_function()` it also includes generic expansion
-metrics and explicit Callable contributions. `CompileOptions::diagnostics`
+`Kernel1D/2D/3D::recording().diagnostics` exposes construction and AST validation
+timings. `RecordedKernel::preparation_diagnostics()` initially describes the
+source graph and, after lazy IR inspection, also reports expansion metrics and
+Callable contributions. `CompileOptions::diagnostics`
 reports the actual compilation's expansion, shared optimization, and inclusive
 backend wall time/cache information; that time also
 includes driver compilation and specialization, so it is not shader-only time.
@@ -451,7 +458,7 @@ without executing a Metal device.
 These entry points consume prepared `ir::Function` values, including those
 returned by a kernel's `ir_function()`. Standalone SPIR-V and graphics MSL
 generation use the same finalized-entry contract. Offline tools that construct
-source function graphs must first use `ir::finalize_entry`; direct generation
+source function graphs must first use `ir::lower_entry`; direct generation
 does not replay host definitions or implicitly bind captured resources.
 
 `BindingLayout::parameters` parallels logical IR parameters; each

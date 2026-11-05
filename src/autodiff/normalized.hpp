@@ -18,7 +18,7 @@ struct CallFrame {
 };
 struct Origin {
     SourceLocation location;
-    ir::NodeId source_node{ir::invalid_node};
+    ast::NodeId source_node{ast::invalid_node};
     std::uint32_t source_function{};
     std::uint32_t call_path{~std::uint32_t{0}};
 };
@@ -34,7 +34,7 @@ struct ValueInfo {
 };
 struct Evaluate {
     ValueId result{invalid_value};
-    ir::NodeKind kind{ir::NodeKind::constant};
+    ast::NodeKind kind{ast::NodeKind::constant};
     std::array<ValueId, 4> operands{invalid_value, invalid_value, invalid_value, invalid_value};
     std::array<std::uint32_t, 4> immediate{};
     runes::UnaryOp unary{runes::UnaryOp::negate};
@@ -63,8 +63,8 @@ struct NormalizedFunction {
     RegionId entry{invalid_region};
     NormalizationStatistics statistics;
 };
-[[nodiscard]] std::expected<NormalizedFunction, Error> normalize_pure_callable(
-    const std::shared_ptr<const ir::RecordedFunction> &, const TransformOptions &);
+[[nodiscard]] std::expected<NormalizedFunction, Error>
+normalize_pure_callable(const std::shared_ptr<const ast::Function> &, const TransformOptions &);
 [[nodiscard]] std::expected<void, Error> validate_normalized(const NormalizedFunction &);
 [[nodiscard]] std::expected<TransformProduct, Error> differentiate_and_lower(
     const NormalizedFunction &, const TransformRequest &);

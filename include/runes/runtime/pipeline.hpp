@@ -29,9 +29,9 @@ class BoundKernel {
 
 class RecordedPipeline {
     std::shared_ptr<detail::PipelineImpl> _impl;
-    std::vector<ir::CapturedResource> _captures;
+    std::vector<CaptureBinding> _captures;
     std::size_t _explicit_count{};
-    RecordedPipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<ir::CapturedResource> captures,
+    RecordedPipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures,
                      std::size_t count)
         : _impl{std::move(impl)}, _captures{std::move(captures)}, _explicit_count{count} {}
     friend class Device;
@@ -60,8 +60,8 @@ template <unsigned Dimensions, typename ParameterTuple> class ComputePipeline;
 template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dimensions, std::tuple<Parameters...>> {
   private:
     std::shared_ptr<detail::PipelineImpl> _impl;
-    std::vector<ir::CapturedResource> _captures;
-    explicit ComputePipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<ir::CapturedResource> captures)
+    std::vector<CaptureBinding> _captures;
+    explicit ComputePipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures)
         : _impl{std::move(impl)}, _captures{std::move(captures)} {}
     friend class Device;
 
