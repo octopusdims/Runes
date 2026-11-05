@@ -1,5 +1,5 @@
 #include <runes/codegen/msl.hpp>
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include "msl_expression.hpp"
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"

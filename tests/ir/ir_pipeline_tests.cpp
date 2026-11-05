@@ -1,7 +1,7 @@
 #include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/artifact_snapshot.hpp"
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include <runes/ir/translators/ast2ir.hpp>
 #include <runes/codegen/msl.hpp>
 #include <runes/dsl.hpp>

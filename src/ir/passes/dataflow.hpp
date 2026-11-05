@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include "core/reachable_blocks.hpp"
 #include "core/integer_folding.hpp"
 #include "snapshot_map.hpp"

@@ -1,4 +1,4 @@
-#include "ir/snapshot_map.hpp"
+#include "ir/passes/snapshot_map.hpp"
 #include <array>
 #include <cstdint>
 #include <iostream>

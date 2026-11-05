@@ -84,7 +84,7 @@ void immutable_reads(const Device &device) {
     for (unsigned mode = 0; mode < 2; ++mode) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = mode != 0u, .diagnostics = &diagnostics}));
         if (mode && diagnostics.preparation.optimizations.immutable_reads_reused == 0) {
-            std::cerr << ir::dump_diagnostics(diagnostics.preparation) << ir::dump(*pipeline.prepared_ir());
+            std::cerr << runes::dump_diagnostics(diagnostics.preparation) << ir::dump(*pipeline.prepared_ir());
         }
         run(device, pipeline(output), 4u);
         results[mode] = require(output.download());

@@ -22,7 +22,7 @@ class Inliner {
     EntryLayout layout;
     ast::detail::FunctionHash source_hashes;
     std::size_t statement_count{0};
-    PreparationDiagnostics diagnostics;
+    TranslationDiagnostics diagnostics;
     ASTToIROptions options;
     // Only literal values are tracked. A saved Value remains a value, never a
     // deferred expression that can observe a later write to its source Var.
@@ -662,7 +662,7 @@ class Inliner {
     }
 
   public:
-    explicit Inliner(PreparationDiagnostics report, EntryLayout symbols, ASTToIROptions settings)
+    explicit Inliner(TranslationDiagnostics report, EntryLayout symbols, ASTToIROptions settings)
         : layout{std::move(symbols)}, diagnostics{std::move(report)}, options{settings} {}
     ASTToIRResult run(const ast::Function &source) {
         if (source.callable) {

@@ -1,0 +1,120 @@
+#include <runes/ir/passes/aggregate.hpp>
+#include <runes/ir/passes/pipeline.hpp>
+#include "pass.hpp"
+#include "epoch_memo.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <functional>
+#include <limits>
+#include <sstream>
+
+namespace runes::ir {
+namespace {
+using Clock = std::chrono::steady_clock;
+double milliseconds(Clock::time_point begin) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+}
+} // namespace
+
+StageMetrics measure(const Function &f) {
+    StageMetrics result{.functions = 1,
+                        .nodes = f.nodes.size(),
+                        .blocks = f.blocks.size(),
+                        .parameters = f.parameters.size(),
+                        .private_allocations = f.private_allocations.size(),
+                        .shared_allocations = f.shared_allocations.size()};
+    for (const auto &n : f.nodes)
+        if (n.kind == NodeKind::local) ++result.locals;
+    for (const auto &b : f.blocks) result.statements += b.statements.size();
+    for (const auto &a : f.private_allocations) result.private_bytes += a.element_type.size_bytes() * a.count;
+    for (const auto &a : f.shared_allocations) result.shared_bytes += a.element_type.size_bytes() * a.count;
+    return result;
+}
+std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> f,
+                                                        OptimizationOptions options) try {
+    if (!f)
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_program, .message = "IR preparation requires a function"});
+    PreparedFunction result;
+    result.diagnostics.optimization_enabled = options.enabled;
+    result.diagnostics.expanded = measure(*f);
+    auto begin = Clock::now();
+    if (auto valid = validate(*f); !valid) return std::unexpected(valid.error());
+    result.diagnostics.expanded_validation_ms = milliseconds(begin);
+    f = lower_aggregates(f);
+    if (options.enabled) {
+        begin = Clock::now();
+        auto optimized = std::make_shared<Function>(*f);
+        detail::PassContext context{*optimized, result.diagnostics.optimizations, options};
+        detail::PassPipeline pipeline{context, result.diagnostics};
+        // Literal-only pruning precedes flow environments and FP preflight.
+        pipeline.run({"initial-constant-cfg-dce", detail::cleanup}, 0);
+        const detail::Pass iteration[] = {{"structured-dataflow", detail::structured_dataflow},
+                                          {"constant-cfg-dce", detail::cleanup}};
+        pipeline.fixed_point(iteration, 4);
+        result.diagnostics.optimization_ms = milliseconds(begin);
+        begin = Clock::now();
+        if (auto valid = validate(*optimized); !valid) {
+            auto error = valid.error();
+            error.generated_source = dump(*optimized);
+            return std::unexpected(std::move(error));
+        }
+        result.diagnostics.optimized_validation_ms = milliseconds(begin);
+        result.function = std::move(optimized);
+    } else
+        result.function = std::move(f);
+    result.diagnostics.optimized = measure(*result.function);
+    return result;
+} catch (const detail::MemoEpochExhausted &) {
+    return std::unexpected(
+        Error{.code = ErrorCode::compilation_failed, .message = "shared preparation memo epoch limit exceeded"});
+}
+std::string dump_diagnostics(const OptimizationDiagnostics &d) {
+    std::ostringstream out;
+    out << "IR preparation optimize=" << d.optimization_enabled << '\n';
+    auto stage = [&](const char *name, const StageMetrics &m) {
+        out << name << ": functions=" << m.functions << " nodes=" << m.nodes << " locals=" << m.locals
+            << " blocks=" << m.blocks << " statements=" << m.statements << " parameters=" << m.parameters
+            << " private=" << m.private_allocations << '/' << m.private_bytes << "B shared=" << m.shared_allocations
+            << '/' << m.shared_bytes << "B\n";
+    };
+    stage("expanded", d.expanded);
+    stage("optimized", d.optimized);
+    out << "milliseconds: expanded_validate=" << d.expanded_validation_ms << " optimize=" << d.optimization_ms
+        << " optimized_validate=" << d.optimized_validation_ms << '\n';
+    out << "pipeline: iterations=" << d.iterations << " exit=" << to_string(d.exit_reason) << '\n';
+    out << "optimizations: copy_candidates=" << d.optimizations.copy_candidates
+        << " copies=" << d.optimizations.copies_propagated << " constants=" << d.optimizations.constants_folded
+        << " branches=" << d.optimizations.branches_removed
+        << " dead_statements=" << d.optimizations.dead_statements_removed
+        << " dead_nodes=" << d.optimizations.dead_nodes_removed
+        << " dead_blocks=" << d.optimizations.dead_blocks_removed << " reused=" << d.optimizations.expressions_reused
+        << " table_components=" << d.optimizations.table_components_folded
+        << " value_classes=" << d.optimizations.value_classes_specialized
+        << " fact_bytes=" << d.optimizations.fact_bytes << " budget_fallbacks=" << d.optimizations.budget_fallbacks
+        << " dataflow_iterations=" << d.optimizations.dataflow_iterations
+        << " private_reads=" << d.optimizations.private_reads_forwarded
+        << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
+    for (const auto &pass : d.optimization_passes)
+        out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms
+            << " nodes=" << pass.before.nodes << "->" << pass.after.nodes << " statements=" << pass.before.statements
+            << "->" << pass.after.statements << " constants=" << pass.constants_folded
+            << " branches=" << pass.branches_removed << " dead_nodes=" << pass.dead_nodes_removed
+            << " dead_statements=" << pass.dead_statements_removed << " reused=" << pass.expressions_reused
+            << " private_forwarded=" << pass.private_reads_forwarded << " changed=" << pass.changed
+            << " exit=" << to_string(pass.exit_reason) << " immutable_reused=" << pass.immutable_reads_reused << '\n';
+    for (const auto &fallback : d.optimizations.fallbacks)
+        out << "fallback: " << fallback.reason << " count=" << fallback.count << '\n';
+    return out.str();
+}
+std::uint64_t preparation_cache_hash(const Function &f, bool optimize_ir, bool fast_math, std::uint64_t context) {
+    auto hash = stable_hash(f);
+    auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
+    mix(optimize_ir);
+    mix(fast_math);
+    mix(context);
+    return hash;
+}
+} // namespace runes::ir

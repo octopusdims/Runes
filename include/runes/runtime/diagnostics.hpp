@@ -1,11 +1,29 @@
 #pragma once
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/translators/diagnostics.hpp>
 #include <runes/codegen/diagnostics.hpp>
 #include <optional>
 
 namespace runes {
+struct PreparationDiagnostics {
+    bool optimization_enabled{};
+    ir::StageMetrics recorded, expanded, optimized;
+    // Frontend definition invocation; separate from validation and expansion.
+    double recording_ms{}, record_validation_ms{}, expansion_ms{}, expanded_validation_ms{};
+    // Validation of the newly expanded recorded graph, before prepare_function.
+    double finalization_validation_ms{};
+    double optimization_ms{}, optimized_validation_ms{};
+    ir::OptimizationStatistics optimizations;
+    std::vector<ir::OptimizationPassDiagnostics> optimization_passes;
+    std::vector<ir::ExpansionContribution> expansion_sources;
+    unsigned iterations{};
+    ir::PipelineExitReason exit_reason{ir::PipelineExitReason::disabled};
+    void merge(ir::TranslationDiagnostics);
+    void merge(ir::OptimizationDiagnostics);
+};
+[[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &);
+
 struct CompilationDiagnostics {
-    ir::PreparationDiagnostics preparation;
+    PreparationDiagnostics preparation;
     // Inclusive compile_impl wall time: backend codegen, driver compilation,
     // pipeline specialization and cache lookup. It is not shader-only timing.
     double backend_lowering_ms{};

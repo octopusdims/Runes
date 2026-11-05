@@ -1,6 +1,6 @@
 #pragma once
 #include <runes/ast/function.hpp>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/translators/diagnostics.hpp>
 
 namespace runes::ir {
 
@@ -20,7 +20,7 @@ struct ASTToIROptions {
 struct ASTToIRResult {
     std::shared_ptr<const Function> function;
     EntryLayout layout;
-    PreparationDiagnostics diagnostics;
+    TranslationDiagnostics diagnostics;
 };
 
 // Description validates the AST and returns a signature without executable

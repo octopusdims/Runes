@@ -283,7 +283,18 @@ underflow parity and a non-rendering budget/optimized-cost fixture cover the
 contract on each executing backend. The preparation policy distinguishes this
 revised budget behavior in cache identities.
 
-`PreparationDiagnostics::optimization_passes` records pass names, iterations,
-elapsed time, before/after sizes, and elimination/reuse counters.
+The public optimization entry is `runes/ir/passes/pipeline.hpp`. The pipeline
+runs `initial-constant-cfg-dce`, then at most four rounds of
+`structured-dataflow` followed by `constant-cfg-dce`, and validates the result.
+All rounds share the original growth allowance and specialization work budget.
+Exhausting floating-exposure inspection retains the conservative runtime policy
+for the rest of that preparation. A preparation-local analysis cache invalidates
+analyses after a changed pass unless that pass explicitly preserves them.
+
+`OptimizationDiagnostics::optimization_passes` records pass names, iterations,
+elapsed time, before/after sizes, elimination/reuse counters, whether IR changed,
+budget exhaustion and the pass exit reason. The pipeline reports convergence,
+its iteration limit or disabled optimization separately. Runtime also exposes
+these values in `PreparationDiagnostics` alongside recording and translation.
 `OptimizationStatistics::fallbacks` records aggregated reasons for rejected
 proofs and exhausted budgets. `dump_diagnostics` includes both.

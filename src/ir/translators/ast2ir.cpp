@@ -1,3 +1,4 @@
+#include <sstream>
 #include "ast2ir.hpp"
 #include "ast/statement_payloads.hpp"
 #include "ir/validation_stages.hpp"
@@ -286,5 +287,20 @@ std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const a
     } catch (const std::exception &failure) {
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = failure.what()});
     }
+}
+} // namespace runes::ir
+
+namespace runes::ir {
+std::string dump_diagnostics(const TranslationDiagnostics &d) {
+    std::ostringstream out;
+    out << "AST translation: functions=" << d.recorded.functions << " nodes=" << d.recorded.nodes
+        << "->" << d.expanded.nodes << " statements=" << d.recorded.statements << "->" << d.expanded.statements
+        << " validate_ms=" << d.record_validation_ms << " expand_ms=" << d.expansion_ms
+        << " final_validate_ms=" << d.expanded_validation_ms << '\n';
+    for (const auto &s : d.expansion_sources)
+        out << "source " << s.function << " hash=" << s.recorded_hash << " calls=" << s.invocations
+            << " nodes=" << s.nodes << " statements=" << s.statements << " private=" << s.private_allocations
+            << " at " << s.call_site.file << ':' << s.call_site.line << '\n';
+    return out.str();
 }
 } // namespace runes::ir

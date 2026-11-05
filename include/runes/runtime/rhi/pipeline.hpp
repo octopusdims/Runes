@@ -11,7 +11,7 @@
 #include <string>
 
 #include <runes/ir.hpp>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
 namespace runes {

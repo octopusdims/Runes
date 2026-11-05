@@ -1,23 +1,10 @@
-#include <runes/ir/aggregate.hpp>
-#include <runes/ir/pipeline.hpp>
-#include "core/reachable_blocks.hpp"
-#include "dataflow.hpp"
-#include "epoch_memo.hpp"
+#include "pass.hpp"
 #include "core/integer_folding.hpp"
-
 #include <algorithm>
-#include <bit>
-#include <chrono>
 #include <functional>
-#include <limits>
-#include <sstream>
 
-namespace runes::ir {
+namespace runes::ir::detail {
 namespace {
-using Clock = std::chrono::steady_clock;
-double milliseconds(Clock::time_point begin) {
-    return std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
-}
 bool integer_or_bool(Type t) { return !t.is_matrix() && (t.is_integer() || t.is_bool()); }
 bool terminates(StatementKind k) {
     return k == StatementKind::return_ || k == StatementKind::break_ || k == StatementKind::continue_;
@@ -387,13 +374,13 @@ class Optimizer {
     }
 
   public:
-    Optimizer(Function &function, OptimizationStatistics &statistics)
+    Optimizer(Function &function, OptimizationStatistics &statistics, AnalysisCache &analyses)
         : f{function}, stats{statistics}, writes(f.nodes.size()), initializers(f.nodes.size(), invalid_node),
           aliases(f.nodes.size()), visited(f.nodes.size()), pure_memo(f.nodes.size(), -1) {
         for (NodeId i = 0; i < aliases.size(); ++i) aliases[i] = i;
         // Unreferenced blocks may carry operands validate() does not check.
         // Count writes only in the structural entry tree, in block-id order.
-        const auto reachable = runes::detail::structurally_reachable_blocks(f);
+        const auto &reachable = analyses.reachable_blocks(f);
         for (const auto &b : f.blocks)
             if (b.id < reachable.size() && reachable[b.id])
                 for (const auto &s : b.statements) {
@@ -416,163 +403,8 @@ class Optimizer {
 };
 } // namespace
 
-StageMetrics measure(const Function &f) {
-    StageMetrics result{.functions = 1,
-                        .nodes = f.nodes.size(),
-                        .blocks = f.blocks.size(),
-                        .parameters = f.parameters.size(),
-                        .private_allocations = f.private_allocations.size(),
-                        .shared_allocations = f.shared_allocations.size()};
-    for (const auto &n : f.nodes)
-        if (n.kind == NodeKind::local) ++result.locals;
-    for (const auto &b : f.blocks) result.statements += b.statements.size();
-    for (const auto &a : f.private_allocations) result.private_bytes += a.element_type.size_bytes() * a.count;
-    for (const auto &a : f.shared_allocations) result.shared_bytes += a.element_type.size_bytes() * a.count;
-    return result;
+
+PassResult cleanup(PassContext &context) {
+    return {.changed = Optimizer{context.function, context.statistics, context.analyses}.run()};
 }
-std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> f,
-                                                        OptimizationOptions options) try {
-    if (!f)
-        return std::unexpected(
-            Error{.code = ErrorCode::invalid_program, .message = "IR preparation requires a function"});
-    PreparedFunction result;
-    result.diagnostics.optimization_enabled = options.enabled;
-    result.diagnostics.expanded = measure(*f);
-    auto begin = Clock::now();
-    if (auto valid = validate(*f); !valid) return std::unexpected(valid.error());
-    result.diagnostics.expanded_validation_ms = milliseconds(begin);
-    f = lower_aggregates(f);
-    if (options.enabled) {
-        begin = Clock::now();
-        auto optimized = std::make_shared<Function>(*f);
-        const auto initial_metrics = measure(*optimized);
-        const auto relative_budget = [&](std::size_t count) {
-            const auto percentage = static_cast<std::uint64_t>(options.max_growth_percent);
-            const auto limit = std::numeric_limits<std::size_t>::max();
-            const auto whole = count / 100;
-            const auto remainder = (count % 100) * percentage / 100;
-            if (percentage && whole > (limit - remainder) / percentage) return limit;
-            return static_cast<std::size_t>(whole * percentage + remainder);
-        };
-        const auto node_budget = std::min(options.max_added_nodes, relative_budget(initial_metrics.nodes));
-        const auto statement_budget =
-            std::min(options.max_added_statements, relative_budget(initial_metrics.statements));
-        auto run_pass = [&](const char *name, unsigned iteration, auto &&run) {
-            const auto prior = result.diagnostics.optimizations;
-            OptimizationPassDiagnostics pass{.name = name, .iteration = iteration, .before = measure(*optimized)};
-            const auto started = Clock::now();
-            const auto changed = run();
-            pass.elapsed_ms = milliseconds(started);
-            pass.after = measure(*optimized);
-            const auto &current = result.diagnostics.optimizations;
-            pass.constants_folded = current.constants_folded - prior.constants_folded;
-            pass.branches_removed = current.branches_removed - prior.branches_removed;
-            pass.dead_nodes_removed = current.dead_nodes_removed - prior.dead_nodes_removed;
-            pass.dead_statements_removed = current.dead_statements_removed - prior.dead_statements_removed;
-            pass.expressions_reused = current.expressions_reused - prior.expressions_reused;
-            pass.private_reads_forwarded = current.private_reads_forwarded - prior.private_reads_forwarded;
-            pass.immutable_reads_reused = current.immutable_reads_reused - prior.immutable_reads_reused;
-            result.diagnostics.optimization_passes.push_back(std::move(pass));
-            return changed;
-        };
-        // Prune branches and unused values using only the original literals
-        // before constructing flow environments. This does not expose new
-        // immutable floating-point facts, which still require the preflight.
-        run_pass("initial-constant-cfg-dce", 0,
-                 [&] { return Optimizer{*optimized, result.diagnostics.optimizations}.run(); });
-        // Recompute writes after branch pruning. Forward value propagation uses
-        // statement-time environments and never rewrites a saved memory read.
-        // Once inspection exhausts its budget, retain the conservative policy
-        // for this preparation instead of repeating work that supplied no proof.
-        bool retain_runtime_after_budget = false;
-        detail::SpecializationWorkBudget specialization_work;
-        for (unsigned iteration = 0; iteration < 4; ++iteration) {
-            auto iteration_options = options;
-            const auto &statistics = result.diagnostics.optimizations;
-            iteration_options.max_added_nodes =
-                node_budget - std::min(node_budget, statistics.specialization_nodes_added);
-            iteration_options.max_added_statements =
-                statement_budget - std::min(statement_budget, statistics.specialization_statements_added);
-            iteration_options.max_growth_percent = 100;
-            const auto flow_changed = run_pass("structured-dataflow", iteration, [&] {
-                detail::StructuredDataflow flow{*optimized, result.diagnostics.optimizations, iteration_options,
-                                                retain_runtime_after_budget, &specialization_work};
-                const auto changed = flow.run();
-                retain_runtime_after_budget |= flow.exposure_budget_exhausted();
-                return changed;
-            });
-            const auto cfg_changed = run_pass("constant-cfg-dce", iteration, [&] {
-                return Optimizer{*optimized, result.diagnostics.optimizations}.run();
-            });
-            if (!flow_changed && !cfg_changed) break;
-        }
-        result.diagnostics.optimization_ms = milliseconds(begin);
-        begin = Clock::now();
-        if (auto valid = validate(*optimized); !valid) {
-            auto error = valid.error();
-            error.generated_source = dump(*optimized);
-            return std::unexpected(std::move(error));
-        }
-        result.diagnostics.optimized_validation_ms = milliseconds(begin);
-        result.function = std::move(optimized);
-    } else
-        result.function = std::move(f);
-    result.diagnostics.optimized = measure(*result.function);
-    return result;
-} catch (const detail::MemoEpochExhausted &) {
-    return std::unexpected(
-        Error{.code = ErrorCode::compilation_failed, .message = "shared preparation memo epoch limit exceeded"});
-}
-std::string dump_diagnostics(const PreparationDiagnostics &d) {
-    std::ostringstream out;
-    out << "IR preparation optimize=" << d.optimization_enabled << '\n';
-    auto stage = [&](const char *name, const StageMetrics &m) {
-        out << name << ": functions=" << m.functions << " nodes=" << m.nodes << " locals=" << m.locals
-            << " blocks=" << m.blocks << " statements=" << m.statements << " parameters=" << m.parameters
-            << " private=" << m.private_allocations << '/' << m.private_bytes << "B shared=" << m.shared_allocations
-            << '/' << m.shared_bytes << "B\n";
-    };
-    stage("recorded", d.recorded);
-    stage("expanded", d.expanded);
-    stage("optimized", d.optimized);
-    out << "milliseconds: record=" << d.recording_ms << " record_validate=" << d.record_validation_ms
-        << " expand=" << d.expansion_ms << " finalization_validate=" << d.finalization_validation_ms
-        << " expanded_validate=" << d.expanded_validation_ms << " optimize=" << d.optimization_ms
-        << " optimized_validate=" << d.optimized_validation_ms << '\n';
-    out << "optimizations: copy_candidates=" << d.optimizations.copy_candidates
-        << " copies=" << d.optimizations.copies_propagated << " constants=" << d.optimizations.constants_folded
-        << " branches=" << d.optimizations.branches_removed
-        << " dead_statements=" << d.optimizations.dead_statements_removed
-        << " dead_nodes=" << d.optimizations.dead_nodes_removed
-        << " dead_blocks=" << d.optimizations.dead_blocks_removed << " reused=" << d.optimizations.expressions_reused
-        << " table_components=" << d.optimizations.table_components_folded
-        << " value_classes=" << d.optimizations.value_classes_specialized
-        << " fact_bytes=" << d.optimizations.fact_bytes << " budget_fallbacks=" << d.optimizations.budget_fallbacks
-        << " dataflow_iterations=" << d.optimizations.dataflow_iterations
-        << " private_reads=" << d.optimizations.private_reads_forwarded
-        << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
-    for (const auto &pass : d.optimization_passes)
-        out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms
-            << " nodes=" << pass.before.nodes << "->" << pass.after.nodes << " statements=" << pass.before.statements
-            << "->" << pass.after.statements << " constants=" << pass.constants_folded
-            << " branches=" << pass.branches_removed << " dead_nodes=" << pass.dead_nodes_removed
-            << " dead_statements=" << pass.dead_statements_removed << " reused=" << pass.expressions_reused
-            << " private_forwarded=" << pass.private_reads_forwarded
-            << " immutable_reused=" << pass.immutable_reads_reused << '\n';
-    for (const auto &fallback : d.optimizations.fallbacks)
-        out << "fallback: " << fallback.reason << " count=" << fallback.count << '\n';
-    for (const auto &s : d.expansion_sources)
-        out << "source " << s.function << " hash=" << s.recorded_hash << " calls=" << s.invocations
-            << " nodes=" << s.nodes << " statements=" << s.statements << " private=" << s.private_allocations << " at "
-            << s.call_site.file << ':' << s.call_site.line << '\n';
-    return out.str();
-}
-std::uint64_t preparation_cache_hash(const Function &f, bool optimize_ir, bool fast_math, std::uint64_t context) {
-    auto hash = stable_hash(f);
-    auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
-    mix(optimize_ir);
-    mix(fast_math);
-    mix(context);
-    return hash;
-}
-} // namespace runes::ir
+} // namespace runes::ir::detail

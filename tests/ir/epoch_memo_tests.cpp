@@ -1,4 +1,4 @@
-#include "ir/epoch_memo.hpp"
+#include "ir/passes/epoch_memo.hpp"
 #include <array>
 #include <iostream>
 #include <stdexcept>

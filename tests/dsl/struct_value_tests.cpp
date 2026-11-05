@@ -4,7 +4,7 @@
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include <iostream>
 #include <optional>
 

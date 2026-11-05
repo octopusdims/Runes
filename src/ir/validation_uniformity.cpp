@@ -1,6 +1,6 @@
 #include "validation_stages.hpp"
 #include "uniformity.hpp"
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 
 #include <bit>
 #include <functional>

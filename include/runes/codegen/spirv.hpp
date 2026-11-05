@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 #include <runes/ir.hpp>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 
 namespace runes::codegen {
 

@@ -1,6 +1,6 @@
 #include <runes/codegen/msl_graphics.hpp>
 #include <runes/graphics/device_interface.hpp>
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include "msl_expression.hpp"
 #include "texture_usage.hpp"
 

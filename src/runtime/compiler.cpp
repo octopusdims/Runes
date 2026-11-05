@@ -29,7 +29,7 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "compute compilation requires a compute entry"});
     }
-    std::optional<ir::PreparationDiagnostics> expansion;
+    std::optional<ir::TranslationDiagnostics> expansion;
     const auto group = options.initial_threadgroup;
     const auto limits = capabilities();
     if (!group.x || !group.y || !group.z || group.x > limits.max_threadgroup_size_x ||
@@ -107,22 +107,20 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
     if (skipped_facts)
         prepared->diagnostics.optimizations.fallbacks.push_back(
             {"immutable capture exceeds remaining fact budget", skipped_facts});
-    if (expansion) {
-        prepared->diagnostics.recorded = expansion->recorded;
-        prepared->diagnostics.recording_ms = recorded->recording().diagnostics.recording_ms;
-        prepared->diagnostics.expanded = expansion->expanded;
-        prepared->diagnostics.record_validation_ms = expansion->record_validation_ms;
-        prepared->diagnostics.expansion_ms = expansion->expansion_ms;
-        prepared->diagnostics.finalization_validation_ms = expansion->expanded_validation_ms;
-        prepared->diagnostics.expansion_sources = std::move(expansion->expansion_sources);
-    }
     for (const auto &dot : prepared->function->tile_dots) {
         if (group.x != dot.group_size || group.y != 1 || group.z != 1)
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "tile dot compilation requires its recorded one-dimensional threadgroup size"});
     }
-    if (options.diagnostics) options.diagnostics->preparation = std::move(prepared->diagnostics);
+    if (options.diagnostics) {
+        auto &diagnostics = options.diagnostics->preparation;
+        diagnostics.merge(std::move(prepared->diagnostics));
+        if (expansion) {
+            diagnostics.merge(std::move(*expansion));
+            diagnostics.recording_ms = recorded->recording().diagnostics.recording_ms;
+        }
+    }
     // Leave ordinary kernels on their existing path; optional capability
     // discovery is only required when prepared IR actually contains subgroups.
     if (ir::has_subgroup_nodes(*prepared->function)) {

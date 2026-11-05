@@ -244,7 +244,7 @@ template <typename Definition> std::vector<CaptureBinding> bindings(const Defini
     else
         return entry(kernel).captures();
 }
-template <typename Definition> ir::PreparationDiagnostics preparation(const Definition &kernel) {
+template <typename Definition> PreparationDiagnostics preparation(const Definition &kernel) {
     if constexpr (requires { kernel.preparation_diagnostics(); })
         return kernel.preparation_diagnostics();
     else {

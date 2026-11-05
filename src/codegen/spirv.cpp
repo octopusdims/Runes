@@ -1,5 +1,5 @@
 #include "spirv_generator.hpp"
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include <spirv-tools/libspirv.hpp>
 
 namespace runes::codegen {

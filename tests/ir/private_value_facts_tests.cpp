@@ -1,4 +1,4 @@
-#include "ir/dataflow.hpp"
+#include "ir/passes/dataflow.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/dsl.hpp>
 #include <runes/dsl/tile.hpp>

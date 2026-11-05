@@ -108,7 +108,7 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
         if (!description) return std::unexpected(description.error());
         kernel._function = std::move(description->function);
         kernel._layout = std::move(description->layout);
-        kernel._diagnostics = std::move(description->diagnostics);
+        kernel._diagnostics.merge(std::move(description->diagnostics));
         kernel._diagnostics.recording_ms = recording.diagnostics.recording_ms;
         kernel._captures = std::move(collector.captures);
         kernel._recording = std::move(recording);
@@ -132,7 +132,7 @@ std::shared_ptr<const ir::Function> Kernel::ir_ptr() const {
         auto lowered = ir::lower_entry(_recording.ast, {.layout = &_layout});
         if (!lowered) throw ast::BuildFailure{lowered.error()};
         _expansion->function = std::move(lowered->function);
-        _expansion->diagnostics = std::move(lowered->diagnostics);
+        _expansion->diagnostics.merge(std::move(lowered->diagnostics));
         _expansion->diagnostics.recording_ms = _diagnostics.recording_ms;
         _expansion->ready.store(true, std::memory_order_release);
     });

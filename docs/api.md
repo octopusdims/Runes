@@ -131,6 +131,9 @@ are optional and link `Runes::RayTracing`.
 | `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `runes::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
 | `runes/ast/expression.hpp`, `runes/ast/statement.hpp`, `runes/ast/function.hpp`, `runes/ast/function_builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
 | `runes/ir/translators/ast2ir.hpp` | `ir::EntryLayout`, `ASTToIROptions`, `ASTToIRResult`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
+| `runes/ir/translators/diagnostics.hpp` | `ir::TranslationDiagnostics`, source expansion contributions | [Translation](architecture.md#recording-and-execution-flow) |
+| `runes/ir/passes/pipeline.hpp` | `ir::prepare_function`, `OptimizationOptions`, `OptimizationDiagnostics`, pass and fixed-point exit reasons | [Optimization](optimization.md) |
+| `runes/runtime/diagnostics.hpp` | `PreparationDiagnostics`, `CompilationDiagnostics`, combined phase reports | [Diagnostics](runtime.md#errors-and-diagnostics) |
 | `runes/runtime/kernel.hpp` | `Kernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |
 | `runes/ast/tile.hpp`, `runes/dsl/tile.hpp` | Symbolic Tile graph, validation and `tile::Builder`; buffer parameters with optional scalar bases | [Source functions](architecture.md#ir-structure) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |

@@ -1,6 +1,6 @@
 #include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include "ast/aggregate.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>

@@ -9,13 +9,6 @@ struct StageMetrics {
     std::size_t functions{}, nodes{}, locals{}, blocks{}, statements{}, parameters{};
     std::size_t private_allocations{}, private_bytes{}, shared_allocations{}, shared_bytes{};
 };
-struct ExpansionContribution {
-    std::string function;
-    std::uint64_t recorded_hash{};
-    // First invocation location; counters aggregate this recorded definition.
-    SourceLocation call_site;
-    std::size_t invocations{}, nodes{}, statements{}, private_allocations{};
-};
 struct OptimizationStatistics {
     // Initialized locals whose folded initializer is a constant or local,
     // counted before the no-write proof rejects unsafe propagation.
@@ -32,25 +25,28 @@ struct OptimizationStatistics {
     };
     std::vector<Fallback> fallbacks;
 };
+enum class PassExitReason { unchanged, changed, budget_exhausted };
+enum class PipelineExitReason { disabled, converged, iteration_limit };
+[[nodiscard]] const char *to_string(PassExitReason) noexcept;
+[[nodiscard]] const char *to_string(PipelineExitReason) noexcept;
 struct OptimizationPassDiagnostics {
     std::string name;
     unsigned iteration{};
     double elapsed_ms{};
     StageMetrics before, after;
+    bool changed{}, budget_exhausted{};
+    PassExitReason exit_reason{PassExitReason::unchanged};
     std::size_t constants_folded{}, branches_removed{}, dead_nodes_removed{}, dead_statements_removed{};
     std::size_t expressions_reused{}, private_reads_forwarded{}, immutable_reads_reused{};
 };
-struct PreparationDiagnostics {
+struct OptimizationDiagnostics {
     bool optimization_enabled{};
-    StageMetrics recorded, expanded, optimized;
-    // Frontend definition invocation; separate from validation and expansion.
-    double recording_ms{}, record_validation_ms{}, expansion_ms{}, expanded_validation_ms{};
-    // Validation of the newly expanded recorded graph, before prepare_function.
-    double finalization_validation_ms{};
-    double optimization_ms{}, optimized_validation_ms{};
+    StageMetrics expanded, optimized;
+    double expanded_validation_ms{}, optimization_ms{}, optimized_validation_ms{};
     OptimizationStatistics optimizations;
     std::vector<OptimizationPassDiagnostics> optimization_passes;
-    std::vector<ExpansionContribution> expansion_sources;
+    unsigned iterations{};
+    PipelineExitReason exit_reason{PipelineExitReason::disabled};
 };
 // Runtime supplies these facts only for storage that cannot be mutated. Words
 // contain count rows of type.scalar_count() semantic lanes, without ABI padding.
@@ -73,7 +69,7 @@ struct OptimizationOptions {
 };
 struct PreparedFunction {
     std::shared_ptr<const Function> function;
-    PreparationDiagnostics diagnostics;
+    OptimizationDiagnostics diagnostics;
 };
 
 [[nodiscard]] StageMetrics measure(const Function &function);
@@ -86,7 +82,7 @@ struct PreparedFunction {
 // Floating-point expression order is preserved.
 [[nodiscard]] std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> function,
                                                                       OptimizationOptions options = {});
-[[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &diagnostics);
+[[nodiscard]] std::string dump_diagnostics(const OptimizationDiagnostics &diagnostics);
 [[nodiscard]] std::uint64_t preparation_cache_hash(const Function &function, bool optimize_ir, bool fast_math,
                                                    std::uint64_t context = 0);
 

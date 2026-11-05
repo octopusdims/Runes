@@ -29,8 +29,10 @@ component list, including optional extensions, is in [the build manual](build.md
 | Interpreter / CPU / Metal / Vulkan | Backend resources, compilation and execution | `src/backends/<backend>` |
 | RayTracing / Interop / GUI / Autodiff | Optional extension contracts and implementations | Corresponding source modules |
 
-Each main source module owns its CMake targets and dependencies. Files within IR,
-Codegen and each backend are flat; prefixes identify specialized implementations.
+Each main source module owns its CMake targets and dependencies. IR keeps its
+representation and validation files at the module root, with flat `translators/`
+and `passes/` directories at those responsibility boundaries. Codegen and each
+backend remain flat; prefixes identify specialized implementations.
 Runtime RHI is a distinct interface boundary. Public template implementation
 headers are flat within their owning module. Private cross-module headers
 use the build-only source include root and are never installed. Interop registry
@@ -82,8 +84,16 @@ under `include/runes` and do not introduce additional components.
   scopes, signatures, recursion and uniformity independently.
 - `src/ir/translators` describes entry signatures and expands source calls.
   AST and IR share private primitive validation and aggregate utilities through
-  Core; neither representation depends on the other. Dataflow retains one
-  pass state and work budget across its implementation files.
+  Core; neither representation depends on the other.
+- `src/ir/passes` owns aggregate lowering, constant/control-flow cleanup and
+  structured dataflow. A preparation context owns the growth/work budgets and
+  analysis cache across the ordered, bounded fixed-point group. Dataflow remains
+  one Pass across its implementation files. Changed passes explicitly invalidate
+  analyses unless they declare preservation. Codegen owns target legalization.
+- IR's `OptimizationDiagnostics` reports executable validation and optimization.
+  The translator's `TranslationDiagnostics` reports source validation, expansion
+  and call contributions. Runtime's `PreparationDiagnostics` combines these with
+  recording times; offline generators and IR need no AST or Runtime dependency.
 - Runtime's `device.cpp`, `stream.cpp`, `command_encoder.cpp` and `submission.cpp`
   implement their typed interfaces. `rhi/` owns device identity, command checks,
   dependency construction, submission ordering, resource transfers and completion.

@@ -35,6 +35,11 @@ add_executable(runes-epoch-memo-tests ir/epoch_memo_tests.cpp)
 target_compile_features(runes-epoch-memo-tests PRIVATE cxx_std_23)
 runes_add_test(NAME runes.epoch_memo COMMAND runes-epoch-memo-tests)
 
+add_executable(runes-pass-pipeline-tests ir/pass_pipeline_tests.cpp)
+target_link_libraries(runes-pass-pipeline-tests PRIVATE Runes::IR)
+target_include_directories(runes-pass-pipeline-tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+runes_add_test(NAME runes.pass_pipeline COMMAND runes-pass-pipeline-tests)
+
 add_executable(runes-ir-compact-tests ir/ir_compact_tests.cpp)
 target_link_libraries(runes-ir-compact-tests PRIVATE Runes::IR)
 runes_add_test(NAME runes.ir_compact COMMAND runes-ir-compact-tests)

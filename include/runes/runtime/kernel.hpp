@@ -4,6 +4,7 @@
 #include <runes/dsl/function.hpp>
 #include <runes/ir/translators/ast2ir.hpp>
 #include <runes/runtime/capture_binding.hpp>
+#include <runes/runtime/diagnostics.hpp>
 
 namespace runes {
 // Runtime retains resources independently of the immutable AST. Direct IR
@@ -12,13 +13,13 @@ class Kernel {
     std::shared_ptr<const ir::Function> _function;
     dsl::Function _recording;
     ir::EntryLayout _layout;
-    ir::PreparationDiagnostics _diagnostics;
+    PreparationDiagnostics _diagnostics;
     std::vector<CaptureBinding> _captures;
     std::size_t _explicit_count{};
     struct Expansion {
         std::once_flag once;
         std::shared_ptr<const ir::Function> function;
-        ir::PreparationDiagnostics diagnostics;
+        PreparationDiagnostics diagnostics;
         std::atomic<bool> ready{false};
     };
     std::shared_ptr<Expansion> _expansion = std::make_shared<Expansion>();
@@ -30,7 +31,7 @@ class Kernel {
     [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const;
     [[nodiscard]] std::shared_ptr<const ir::Function> compilation_signature() const noexcept { return _function; }
-    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept {
+    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept {
         return _expansion->ready.load(std::memory_order_acquire) ? _expansion->diagnostics : _diagnostics;
     }
     [[nodiscard]] const dsl::Function &recording() const noexcept { return _recording; }

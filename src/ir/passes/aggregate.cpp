@@ -1,4 +1,4 @@
-#include <runes/ir/aggregate.hpp>
+#include <runes/ir/passes/aggregate.hpp>
 #include "core/program_aggregate.hpp"
 
 #include <algorithm>

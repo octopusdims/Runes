@@ -14,7 +14,7 @@
 #include <runes/graphics/stage_io.hpp>
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 
 namespace runes::graphics {
 
@@ -25,7 +25,7 @@ private:
     dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
-    ir::PreparationDiagnostics _preparation_diagnostics;
+    PreparationDiagnostics _preparation_diagnostics;
 
 public:
     using input_contract = Inputs;
@@ -84,7 +84,7 @@ public:
         }
     }
 
-    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
+    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
@@ -110,7 +110,7 @@ private:
     dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
-    ir::PreparationDiagnostics _preparation_diagnostics;
+    PreparationDiagnostics _preparation_diagnostics;
 
 public:
     using input_contract = Inputs;
@@ -169,7 +169,7 @@ public:
         }
     }
 
-    [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
+    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }

@@ -2,7 +2,7 @@
 // Oracle generator SHA-256: ba7abe60a3ac07ab56d7d44b729b4c32db48b41f497e29fc82fd0246b7e8b2d3
 // Oracle output SHA-256: 59e9191445df83ff8abb3aa1287c26f40cea79e3b84c2be6e86aae11c8894913
 // Upstream header SHA-256: 17973c0dc49d9854ca26caa191f0e12f7a424b68858d9a78de3860d959d85e4b
-#include "ir/semantic_word_hash.hpp"
+#include "ir/passes/semantic_word_hash.hpp"
 #include <array>
 #include <cstdint>
 #include <iostream>

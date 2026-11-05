@@ -2,7 +2,7 @@
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/compute_features.hpp>
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif

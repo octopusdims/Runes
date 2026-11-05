@@ -1,4 +1,4 @@
-#include <runes/ir/pipeline.hpp>
+#include <runes/ir/passes/pipeline.hpp>
 #include <runes/backends/interpreter.hpp>
 #include <algorithm>
 #include <array>
