@@ -1,4 +1,5 @@
 #include <runes/dsl.hpp>
+#include <runes/dsl/tile.hpp>
 
 struct Sample {
     float weight{3.0f};
@@ -16,6 +17,11 @@ int main() {
         const auto saved = identity(sample.load());
         update(sample);
         output.write(runes::dispatch_id().x, saved.weight + sample.weight.load());
+        runes::tile::Builder tiles{output.builder(), 1};
+        const auto value = runes::def(1.f);
+        const auto mask = runes::def(true);
+        const auto indices = tiles.arange(0, 1);
+        tiles.store(indices, tiles.splat(value.node(), {1}), tiles.splat(mask.node(), {1}), output.parameter());
     };
     return identity.build_error() || update.build_error() || kernel.build_error() ||
            !runes::ast::validate(kernel.ast_function());

@@ -1,4 +1,4 @@
-add_library(runes_ast function.cpp hash.cpp dump.cpp aggregate.cpp tile.cpp tile_analysis.cpp function_builder.cpp validation.cpp validation_uniformity.cpp)
+add_library(runes_ast function.cpp hash.cpp dump.cpp aggregate.cpp tile.cpp tile_analysis.cpp tile_validation.cpp function_builder.cpp validation.cpp validation_uniformity.cpp)
 add_library(Runes::AST ALIAS runes_ast)
 target_link_libraries(runes_ast PUBLIC Runes::Core)
 set_target_properties(runes_ast PROPERTIES OUTPUT_NAME runes-ast EXPORT_NAME AST)

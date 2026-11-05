@@ -8,6 +8,9 @@
 #endif
 #include <runes/runtime/rhi/completion_source.hpp>
 #include <iostream>
+#include <bit>
+#include <cmath>
+#include <limits>
 
 using namespace runes;
 namespace {
@@ -73,27 +76,25 @@ void tile_dot(const Device &device) {
         {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
     Builder b{function};
-    tile::Lowering t{b, 32};
+    tile::Builder t{b, 32};
     auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto ai = t.reshape(t.arange(0, 12), {3, 4}), bi = t.reshape(t.arange(0, 20), {4, 5});
     auto zero = b.literal(runes::type_of<float>(), {});
-    auto av = t.load(
-        ai, mask, zero, runes::type_of<float>(),
-        [&](auto i) { return b.buffer_read(0, i, runes::type_of<float>(), {}); }, 0, true);
-    auto bv = t.load(
-        bi, mask, zero, runes::type_of<float>(),
-        [&](auto i) { return b.buffer_read(1, i, runes::type_of<float>(), {}); }, 1, true);
+    auto av = t.load(ai, mask, zero, 0, true);
+    auto bv = t.load(bi, mask, zero, 1, true);
     auto result = t.local(t.dot(av, bv));
     auto offsets = t.reshape(t.arange(0, 15), {3, 5});
-    t.store(offsets, result, mask, [&](auto i, auto v) { b.buffer_write(2, i, v, {}); }, 2);
+    t.store(offsets, result, mask, 2);
+    check(function->private_allocations.empty() && function->shared_allocations.empty() && function->tile_dots.empty(),
+          "DSL expanded Tile operations before translation");
     auto executable = require(ir::lower_entry(function)).function;
-    const auto native = tile::recognize_native_matmul(t.ir_function(), *function);
+    const auto native = tile::recognize_native_matmul(t.function(), *function);
     check(native && native->m == 3 && native->n == 5 && native->k == 4, "native tile proof lost complete dot");
-    auto modified = t.ir_function();
+    auto modified = t.function();
     for (auto &node : modified.nodes)
         if (node.op == tile::Op::load) node.fp16_storage = false;
     check(!tile::recognize_native_matmul(modified, *function), "FP32 dot incorrectly selects FP16 native arithmetic");
-    modified = t.ir_function();
+    modified = t.function();
     modified.nodes.front().block = 99;
     check(!tile::recognize_native_matmul(modified, *function), "conditional dot bypasses uniformity validation");
     const codegen::MslOptions native_options{.native_tile_matmul = true, .threadgroup_size = 32};
@@ -150,7 +151,7 @@ void tile_dot(const Device &device) {
             for (unsigned k = 0; k < 4; ++k) expected += aa[m * 4 + k] * bvalues[k * 5 + n];
             check(values[m * 5 + n] == expected, "blocked dot differs from independent reference");
         }
-    check(t.ir_function().dump().find("tile.dot") != std::string::npos, "tile dump omitted dot");
+    check(t.function().dump().find("tile.dot") != std::string::npos, "tile dump omitted dot");
     check(runes::type_of<float4>().lanes == 4, "tile lowering changed scalar/vector type contract");
 }
 void failed_event_dependency(const Device &device) {
@@ -175,7 +176,7 @@ void reshape_storage(const Device &device) {
     function->parameters = {
         {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
     Builder b{function};
-    tile::Lowering t{b, 4};
+    tile::Builder t{b, 4};
     const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     const auto local = t.local(t.arange(0, 4));
     const auto alias = t.reshape(local, {2, 2});
@@ -183,8 +184,7 @@ void reshape_storage(const Device &device) {
         const auto shape = t.value(value).shape;
         unsigned size = 1;
         for (const auto extent : shape) size *= extent;
-        t.store(t.reshape(t.arange(offset, offset + size), shape), value, mask,
-                [&](auto i, auto v) { b.buffer_write(0, i, v, {}); }, 0);
+        t.store(t.reshape(t.arange(offset, offset + size), shape), value, mask, 0);
     };
     store(0, t.reduce(alias, 1, false));
     t.assign(local, t.splat(u32(b, 10), {4}));
@@ -215,7 +215,7 @@ void first_collective_in_loop(const Device &device) {
     function->parameters = {
         {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
     Builder b{function};
-    tile::Lowering t{b, 4};
+    tile::Builder t{b, 4};
     // Full-shape operands add no broadcast barriers that could hide a missing
     // read/write barrier at the first lexical collective in this loop.
     const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
@@ -226,14 +226,8 @@ void first_collective_in_loop(const Device &device) {
         {.kind = ast::StatementKind::for_, .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
     b.push_block(body);
     const auto transposed = t.transpose(source);
-    t.store(
-        t.reshape(t.arange(0, 4), {2, 2}), transposed, mask,
-        [&](auto i, auto value) {
-            const auto offset =
-                b.binary(runes::BinaryOp::multiply, counter, u32(b, 4), runes::type_of<std::uint32_t>());
-            b.buffer_write(0, b.binary(runes::BinaryOp::add, i, offset, runes::type_of<std::uint32_t>()), value, {});
-        },
-        0);
+    const auto offset = b.binary(runes::BinaryOp::multiply, counter, u32(b, 4), runes::type_of<std::uint32_t>());
+    t.store(t.reshape(t.arange(0, 4), {2, 2}), transposed, mask, 0, offset);
     t.assign(source, t.binary(runes::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
     b.pop_block();
     auto output = device.create_buffer<std::uint32_t>(8);
@@ -244,6 +238,76 @@ void first_collective_in_loop(const Device &device) {
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>{0, 2, 1, 3, 1, 3, 2, 4},
           "loop iteration overwrote transfer scratch before the previous collective finished reading");
+}
+void tile_operations(const Device &device) {
+    auto function = std::make_shared<ast::Function>();
+    function->parameters = {{"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read},
+                            {"output", ParameterKind::buffer, type_of<float>(), ResourceAccess::write},
+                            {"integer", ParameterKind::buffer, type_of<std::uint32_t>(), ResourceAccess::write}};
+    Builder b{function};
+    tile::Builder t{b, 4};
+    const auto offsets = t.arange(0, 4);
+    const auto mask = t.splat(b.literal(type_of<bool>(), {1}), {4});
+    const auto zero = b.literal(type_of<float>(), {});
+    const auto values = t.load(offsets, mask, zero, 0);
+    tile::Builder single_lane{b, 1};
+    const auto final_index = single_lane.arange(10, 11);
+    const auto final_value = single_lane.splat(b.literal(type_of<float>(), {std::bit_cast<std::uint32_t>(42.f)}), {1});
+    const auto final_mask = single_lane.splat(b.literal(type_of<bool>(), {1}), {1});
+    const auto roots = t.intrinsic(IntrinsicOp::sqrt, values);
+    const auto negative = t.unary(UnaryOp::negate, roots);
+    const auto three = t.splat(b.literal(type_of<float>(), {std::bit_cast<std::uint32_t>(3.f)}), {4});
+    const auto selected = t.select(t.binary(BinaryOp::less, roots, three), negative, values);
+    t.store(offsets, selected, mask, 1);
+    const auto one_mask = t.splat(b.literal(type_of<bool>(), {1}), {1});
+    t.store(t.arange(4, 5), t.reduce(values, 0, true), one_mask, 1);
+    t.store(t.arange(5, 6), t.reduce(values, 0, false), one_mask, 1);
+    const auto no = t.splat(b.literal(type_of<bool>(), {}), {4});
+    const auto fill = b.literal(type_of<float>(), {std::bit_cast<std::uint32_t>(7.f)});
+    const auto masked = t.load(t.arange(100, 104), no, fill, 0);
+    t.store(t.arange(6, 10), masked, mask, 1);
+    t.store(offsets, t.cast(roots, type_of<std::uint32_t>()), mask, 2);
+    single_lane.store(final_index, final_value, final_mask, 1);
+    auto input = require(device.create_buffer<float>(std::array{1.f, 4.f, 9.f, 16.f}));
+    auto output = device.create_buffer<float>(11);
+    auto integer = device.create_buffer<std::uint32_t>(4);
+    auto kernel = require(Kernel::create(b.recording()));
+    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    const std::array bindings{input.binding(), output.binding(), integer.binding()};
+    CommandEncoder commands;
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()) == std::vector<float>{-1, -2, 9, 16, 16, 30, 7, 7, 7, 7, 42},
+          "Tile arithmetic, select, reductions or masked out-of-bounds load changed");
+    check(require(integer.download()) == std::vector<std::uint32_t>{1, 2, 3, 4}, "Tile cast changed");
+}
+void tile_special_values(const Device &device) {
+    auto function = std::make_shared<ast::Function>();
+    function->parameters = {{"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read},
+                            {"output", ParameterKind::buffer, type_of<float>(), ResourceAccess::write}};
+    Builder b{function};
+    tile::Builder t{b, 4};
+    const auto offsets = t.arange(0, 4);
+    const auto mask = t.splat(b.literal(type_of<bool>(), {1}), {4});
+    const auto values = t.load(offsets, mask, b.literal(type_of<float>(), {}), 0);
+    t.store(offsets, values, mask, 1);
+    const auto scalar_mask = t.splat(b.literal(type_of<bool>(), {1}), {1});
+    t.store(t.arange(4, 5), t.reduce(values, 0, true), scalar_mask, 1);
+    t.store(t.arange(5, 6), t.reduce(values, 0, false), scalar_mask, 1);
+    auto input = require(device.create_buffer<float>(std::array{-0.f, std::numeric_limits<float>::infinity(),
+                                                                std::numeric_limits<float>::quiet_NaN(),
+                                                                -std::numeric_limits<float>::infinity()}));
+    auto output = device.create_buffer<float>(6);
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    const std::array bindings{input.binding(), output.binding()};
+    CommandEncoder commands;
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto result = require(output.download());
+    check(std::bit_cast<std::uint32_t>(result[0]) == 0x80000000u && std::isinf(result[1]) && result[1] > 0 &&
+              std::isnan(result[2]) && std::isinf(result[3]) && result[3] < 0 && std::isnan(result[4]) &&
+              std::isnan(result[5]),
+          "Tile lowering changed NaN, infinity or negative-zero behavior");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -257,6 +321,8 @@ int main(int argc, char **argv) {
         tile_dot(*device);
         reshape_storage(*device);
         first_collective_in_loop(*device);
+        tile_operations(*device);
+        tile_special_values(*device);
         failed_event_dependency(*device);
         std::cout << "recorded signatures, tile lowering and event dependencies passed\n";
     } catch (const std::exception &error) {

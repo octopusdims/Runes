@@ -1,4 +1,6 @@
 #include <runes/ast/tile.hpp>
+#include <runes/ast/function.hpp>
+#include <functional>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -81,6 +83,8 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
         for (const auto &block : scalar.blocks)
             for (const auto &s : block.statements) {
                 if (s.kind == ast::StatementKind::return_) throw Unsupported{};
+                if (s.kind == ast::StatementKind::call || s.kind == ast::StatementKind::texture_write)
+                    throw Unsupported{};
                 if (s.kind == ast::StatementKind::declare_local) initializers[s.operands[0]] = s.operands[1];
                 if (s.kind == ast::StatementKind::assign_local) initializers[s.operands[0]] = ast::invalid_expr;
                 stores += s.kind == ast::StatementKind::buffer_write;
@@ -112,6 +116,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
         std::optional<NativeMatmul> plan;
         unsigned tile_stores = 0;
         for (const auto &node : tiles.nodes) {
+            if (node.group_size != tiles.group_size) throw Unsupported{};
             if (node.block != scalar.entry_block) throw Unsupported{};
             Symbol result{.shape = node.shape};
             const auto operand = [&](unsigned i) -> const Symbol & { return symbols.at(node.operands.at(i)); };
@@ -121,7 +126,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
                 break;
             case Op::arange:
                 result.numbers.resize(size(node.shape));
-                std::iota(result.numbers.begin(), result.numbers.end(), double(std::stoul(node.detail)));
+                std::iota(result.numbers.begin(), result.numbers.end(), double(node.code));
                 break;
             case Op::reshape:
             case Op::local:
@@ -134,7 +139,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
             case Op::cast:
                 throw Unsupported{};
             case Op::binary: {
-                const auto op = static_cast<runes::BinaryOp>(std::stoul(node.detail));
+                const auto op = static_cast<runes::BinaryOp>(node.code);
                 const auto &a = operand(0), &b = operand(1);
                 if ((op == runes::BinaryOp::greater && a.kind == Kind::matrix && all(b, 0)) ||
                     (op == runes::BinaryOp::less && b.kind == Kind::matrix && all(a, 0)))
@@ -149,6 +154,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
                 break;
             }
             case Op::load:
+                if (node.base != ast::invalid_expr) throw Unsupported{};
                 if (operand(0).shape != node.shape || !linear(operand(0)) || !all(operand(1), 1)) throw Unsupported{};
                 result.kind = Kind::loaded;
                 result.parameter = node.parameter;
@@ -169,6 +175,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
                 result.kind = Kind::relu;
                 break;
             case Op::store:
+                if (node.base != ast::invalid_expr) throw Unsupported{};
                 if (!plan || ++tile_stores != 1 || operand(0).shape != node.shape || !linear(operand(0)) ||
                     !all(operand(2), 1) || (operand(1).kind != Kind::matrix && operand(1).kind != Kind::relu) ||
                     node.shape != Shape{plan->m, plan->n})
@@ -182,9 +189,7 @@ std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const
             if (node.result != symbols.size()) throw Unsupported{};
             symbols.push_back(std::move(result));
         }
-        if (!plan || tile_stores != 1 || !tiles.group_size ||
-            stores != (std::size_t(plan->m) * plan->n + tiles.group_size - 1) / tiles.group_size)
-            return {};
+        if (!plan || tile_stores != 1 || !tiles.group_size || stores != 0) return {};
         return plan;
     } catch (const Unsupported &) {
         return {};

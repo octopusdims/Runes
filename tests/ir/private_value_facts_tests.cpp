@@ -408,18 +408,14 @@ void tile_output(Device &device) {
         {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
     dsl::detail::Recorder builder{recorded};
-    tile::Lowering lowering{builder, 32};
+    tile::Builder lowering{builder, 32};
     auto mask = lowering.splat(builder.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto offsets = lowering.reshape(lowering.arange(0, 1), {1, 1});
     auto zero = builder.literal(runes::type_of<float>(), {});
-    auto a = lowering.load(
-        offsets, mask, zero, runes::type_of<float>(),
-        [&](auto i) { return builder.buffer_read(0, i, runes::type_of<float>(), {}); }, 0, true);
-    auto b = lowering.load(
-        offsets, mask, zero, runes::type_of<float>(),
-        [&](auto i) { return builder.buffer_read(1, i, runes::type_of<float>(), {}); }, 1, true);
+    auto a = lowering.load(offsets, mask, zero, 0, true);
+    auto b = lowering.load(offsets, mask, zero, 1, true);
     auto result = lowering.local(lowering.dot(a, b));
-    lowering.store(offsets, result, mask, [&](auto i, auto v) { builder.buffer_write(2, i, v, {}); }, 2);
+    lowering.store(offsets, result, mask, 2);
     auto function = require(ir::lower_entry(recorded)).function;
     require(ir::validate(*function));
     check(!function->tile_dots.empty(), "tile output fixture omitted the native output allocation");

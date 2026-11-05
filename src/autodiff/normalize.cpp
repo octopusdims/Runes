@@ -242,7 +242,7 @@ class Normalizer {
             fail("higher-order differentiation of a generated Callable is unsupported");
         if (!source.captures.empty() || !source.parameters.empty())
             fail("resource parameters and captures are unsupported");
-        if (!source.private_allocations.empty() || !source.shared_allocations.empty())
+        if (!source.private_allocations.empty() || !source.shared_allocations.empty() || !source.tiles.nodes.empty())
             fail("private/shared allocations are unsupported");
         add_checked(result.statistics.source_nodes, source.nodes.size(), options.max_source_nodes, "source node");
         if (sources.size() >= invalid_value || sources.size() >= options.max_generated_statements)

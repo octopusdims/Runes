@@ -20,6 +20,26 @@ class FunctionHash {
         auto byte = [&](std::uint8_t value) { result = (result ^ value) * 1099511628211ull; };
         runes::detail::ProgramEncoder encoder{byte};
         encoder.program(function);
+        if (!function.tiles.nodes.empty()) {
+            encoder.integer(function.tiles.group_size);
+            encoder.integer(static_cast<std::uint64_t>(function.tiles.nodes.size()));
+            for (const auto &node : function.tiles.nodes) {
+                byte(static_cast<std::uint8_t>(node.op));
+                encoder.type(node.element_type);
+                encoder.integer(static_cast<std::uint64_t>(node.shape.size()));
+                for (auto extent : node.shape) encoder.integer(extent);
+                encoder.integer(static_cast<std::uint64_t>(node.operands.size()));
+                for (auto operand : node.operands) encoder.integer(operand);
+                encoder.integer(node.result);
+                encoder.integer(node.parameter);
+                encoder.integer(node.scalar);
+                encoder.integer(node.base);
+                encoder.integer(node.code);
+                encoder.integer(node.group_size);
+                encoder.integer(node.block);
+                byte(node.fp16_storage);
+            }
+        }
         byte(function.callable);
         byte(static_cast<std::uint8_t>(function.derivative_origin));
         encoder.integer(static_cast<std::uint64_t>(function.formals.size()));

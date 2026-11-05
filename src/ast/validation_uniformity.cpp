@@ -13,7 +13,9 @@ bool recorded_synchronization(const Function &function, SynchronizationMap &know
                                        [](const auto &node) { return node.kind == ExpressionKind::subgroup_sum; });
     for (const auto &block : function.blocks)
         for (const auto &statement : block.statements)
-            synchronization |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot;
+            synchronization |=
+                statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot ||
+                (statement.kind == StatementKind::tile && function.tiles.nodes[statement.index].collective);
     for (const auto &call : function.calls) synchronization |= recorded_synchronization(*call.callee, known);
     known.emplace(&function, synchronization);
     return synchronization;
@@ -150,6 +152,7 @@ class UniformityValidator {
             const auto &statement = statements[i];
             if (const auto *call = call_at(id, i)) found |= _synchronization->at(call->callee.get());
             found |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot ||
+                     (statement.kind == StatementKind::tile && _function.tiles.nodes[statement.index].collective) ||
                      (statement.kind == StatementKind::expression && statement.operands[0] != invalid_expr &&
                       (_function.node(statement.operands[0]).kind == ExpressionKind::subgroup_sum)) ||
                      contains_barrier(statement.body) || contains_barrier(statement.else_body);
@@ -286,6 +289,10 @@ class UniformityValidator {
                 if (!result.converged) {
                     return fail(statement, "threadgroup barrier requires provably uniform control flow");
                 }
+                break;
+            case StatementKind::tile:
+                if (_function.tiles.nodes[statement.index].collective && !result.converged)
+                    return fail(statement, "tile collective requires provably uniform control flow");
                 break;
             case StatementKind::tile_dot: {
                 if (!result.converged) return fail(statement, "tile dot requires provably uniform control flow");

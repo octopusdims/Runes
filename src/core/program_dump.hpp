@@ -82,6 +82,7 @@ template <typename StatementKind> [[nodiscard]] std::string_view statement_kind_
     if constexpr (requires { StatementKind::call; }) {
         if (kind == StatementKind::call) return "call";
         if (kind == StatementKind::return_values) return "return_values";
+        if (kind == StatementKind::tile) return "tile";
     }
     switch (kind) {
     case StatementKind::declare_local:
@@ -278,6 +279,7 @@ template <typename Function> std::string dump_program(const Function &f) {
                 out << " [location=" << stmt.index << ']';
             }
             if constexpr (requires { f.calls; }) {
+                if (stmt.kind == StatementKind::tile) out << " [operation=" << stmt.index << ']';
                 if (stmt.kind == StatementKind::call && stmt.index < f.calls.size()) {
                     const auto &call = f.calls[stmt.index];
                     out << " @" << (call.callee ? call.callee->name : "<empty>");

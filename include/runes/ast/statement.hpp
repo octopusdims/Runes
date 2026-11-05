@@ -30,6 +30,7 @@ enum class StatementKind : std::uint8_t {
     tile_dot,
     call,
     return_values,
+    tile,
 };
 
 // for_ operands are {induction local, begin, end, step}. Begin initializes the

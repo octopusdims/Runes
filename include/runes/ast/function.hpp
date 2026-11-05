@@ -11,6 +11,7 @@
 
 #include <runes/error.hpp>
 #include <runes/ast/statement.hpp>
+#include <runes/ast/tile.hpp>
 
 namespace runes::ast {
 
@@ -66,6 +67,7 @@ struct Function {
     std::vector<SharedAllocation> shared_allocations;
     BlockId entry_block{0};
     std::vector<TileDot> tile_dots;
+    tile::Function tiles;
     bool callable{};
     std::vector<FormalParameter> formals;
     std::vector<Type> return_types;

@@ -79,6 +79,12 @@ class ScopeValidator {
         for (std::size_t i = 0; i < statements.size(); ++i) {
             const auto &s = statements[i];
             const auto site = sites.at(id, i);
+            if (s.kind == StatementKind::tile) {
+                const auto &operation = function.tiles.nodes.at(s.index);
+                use(operation.scalar);
+                use(operation.base);
+                continue;
+            }
             if (const auto *call = site.call) {
                 for (const auto &argument : call->arguments) {
                     if (argument.mode != PassingMode::resource) {
@@ -224,6 +230,8 @@ class GraphValidator {
             }
             for (std::size_t j = 0; j < body.blocks[i].statements.size(); ++j) {
                 const auto &s = body.blocks[i].statements[j];
+                if (s.kind == StatementKind::tile && s.index >= f.tiles.nodes.size())
+                    fail("tile statement has an invalid operation", s.location);
                 const auto site = sites.at(static_cast<BlockId>(i), j);
                 if (site.call || site.returned) {
                     if (s.body != invalid_block || s.else_body != invalid_block ||
@@ -237,7 +245,7 @@ class GraphValidator {
                         fail("recorded statement references an invalid node", s.location);
                     }
                 }
-                if (!site.call && !site.returned) {
+                if (!site.call && !site.returned && s.kind != StatementKind::tile) {
                     if (auto valid = validate_statement(body, s); !valid) {
                         throw Failure{valid.error()};
                     }
@@ -254,6 +262,7 @@ class GraphValidator {
         if (std::find(call_uses.begin(), call_uses.end(), 0u) != call_uses.end() ||
             std::find(return_uses.begin(), return_uses.end(), 0u) != return_uses.end())
             fail("call/return payload has no statement");
+        if (auto valid = tile::validate(f); !valid) throw Failure{valid.error()};
         std::vector<ExprId> collective_nodes;
         for (std::size_t i = 0; i < body.nodes.size(); ++i) {
             if (body.nodes[i].id != i) {

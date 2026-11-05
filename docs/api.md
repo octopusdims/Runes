@@ -132,6 +132,7 @@ are optional and link `Runes::RayTracing`.
 | `runes/ast/expression.hpp`, `runes/ast/statement.hpp`, `runes/ast/function.hpp`, `runes/ast/function_builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
 | `runes/ir/translators/ast2ir.hpp` | `ir::EntryLayout`, `ASTToIROptions`, `ASTToIRResult`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
 | `runes/runtime/kernel.hpp` | `Kernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |
+| `runes/ast/tile.hpp`, `runes/dsl/tile.hpp` | Symbolic Tile graph, validation and `tile::Builder`; buffer parameters with optional scalar bases | [Source functions](architecture.md#ir-structure) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
 | `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |
 

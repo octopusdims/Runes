@@ -310,6 +310,16 @@ AST has no executable IR member or base class and retains no Runtime resources.
 `ir::lower_entry` creates executable IR. Runtime retains bindings separately,
 so an offline translator never dereferences device state.
 
+Tile operations are part of the AST. `tile::Builder` records shapes, element
+types, scalar inputs, symbolic buffer parameters and structured operation sites.
+AST validation checks those contracts and collective uniformity without allocating
+scalar scratch storage. The translator expands operations before aggregate
+lowering and call expansion, preserving the scalar recording order and the
+barriers around shared scratch transfers. Backends inspect only the resulting
+IR and its native dot descriptors. Buffer loads and stores take a parameter index
+and an optional scalar base; recording never retains host callbacks for later
+translation. Callable AD continues to reject Tile storage and collectives.
+
 ## Validation and diagnostics
 
 `ast::validate` checks independent callable signatures, argument/result

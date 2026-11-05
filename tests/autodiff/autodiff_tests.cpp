@@ -5,6 +5,7 @@
 #include <runes/autodiff/transform.hpp>
 #include <runes/compute.hpp>
 #include <runes/dsl/subgroup.hpp>
+#include <runes/dsl/tile.hpp>
 #include <runes/math.hpp>
 
 #include <algorithm>
@@ -844,6 +845,12 @@ void unsupported_sources(Device &device) {
                return x;
            }},
            "unused shared allocation", false);
+    reject(Callable<float(float)>{[](Float x) {
+               tile::Builder tiles{dsl::detail::Recorder::current(), 4};
+               (void)tiles.splat(x.node(), {4});
+               return x;
+           }},
+           "symbolic Tile storage", false);
     reject(Callable<float(float)>{[](Float x) {
                Var<float> y = x;
                while_([&] { return y.load() < 2.f; }, [&] { y.store(y.load() + 1.f); });

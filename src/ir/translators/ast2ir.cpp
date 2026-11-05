@@ -199,7 +199,7 @@ Statement translate_statement(const ast::Statement &source) {
 }
 StageMetrics measure(const ast::Function &f) {
     StageMetrics result{.functions = 1,
-                        .nodes = f.nodes.size(),
+                        .nodes = f.nodes.size() + f.tiles.nodes.size(),
                         .blocks = f.blocks.size(),
                         .parameters = f.parameters.size(),
                         .private_allocations = f.private_allocations.size(),

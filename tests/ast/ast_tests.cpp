@@ -138,6 +138,61 @@ void field_uniformity() {
         if (!result) check(result.error().code == ErrorCode::divergent_barrier, "wrong synchronization error");
     }
 }
+void tile_graph() {
+    auto function = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{function};
+    function->tiles.group_size = 4;
+    const auto scalar = builder.literal(type_of<std::uint32_t>(), {7});
+    const auto value = tile::append(builder, {.op = tile::Op::splat, .shape = {2, 2}, .scalar = scalar});
+    (void)tile::append(builder, {.op = tile::Op::transpose, .operands = {value}});
+    valid(*function);
+    check(function->nodes.size() == 1 && function->blocks.size() == 1 && function->private_allocations.empty() &&
+              function->shared_allocations.empty(),
+          "Tile recording expanded scalar storage or control flow");
+    check(function->blocks[0].statements[1].kind == ast::StatementKind::tile && function->tiles.nodes[1].collective,
+          "Tile collective has no explicit AST operation");
+    const auto hash = ast::stable_hash(*function);
+    auto changed = *function;
+    changed.tiles.nodes[0].location.file = "relocated.cpp";
+    check(ast::stable_hash(changed) == hash, "Tile source location entered structural hash");
+    changed.tiles.nodes[0].shape = {4, 1};
+    check(ast::stable_hash(changed) != hash && !ast::validate(changed), "Tile shape change was not checked");
+    changed = *function;
+    changed.tiles.nodes[1].collective = false;
+    check(!ast::validate(changed), "forged Tile collective metadata was accepted");
+    changed = *function;
+    changed.tiles.nodes[1].group_size = 1;
+    check(!ast::validate(changed), "incompatible Tile blocked layouts were accepted");
+    changed = *function;
+    changed.tiles.nodes[1].statement_counts[0] = 0;
+    check(!ast::validate(changed), "misplaced Tile checkpoint was accepted");
+    changed = *function;
+    changed.tiles.nodes[0].scalar = ast::invalid_expr;
+    check(!ast::validate(changed), "invalid Tile scalar was accepted");
+    changed = *function;
+    changed.tiles.values[0] = 1;
+    check(!ast::validate(changed), "invalid Tile value index was accepted");
+    changed = *function;
+    changed.blocks[0].statements[1].index = 0;
+    check(!ast::validate(changed), "repeated Tile operation was accepted");
+    for (bool collective : {false, true}) {
+        auto entry = std::make_shared<ast::Function>();
+        ast::FunctionBuilder b{entry};
+        entry->tiles.group_size = 4;
+        const auto lane = b.builtin(ast::ExpressionKind::thread_id, 0);
+        const auto zero = b.literal(type_of<std::uint32_t>(), {});
+        const auto condition = b.binary(BinaryOp::equal, lane, zero, type_of<bool>());
+        const auto arm = b.create_block();
+        b.append_statement({.kind = ast::StatementKind::if_, .operands = {condition}, .body = arm});
+        b.push_block(arm);
+        const auto v = tile::append(b, {.op = tile::Op::splat, .shape = {2, 2}, .scalar = lane});
+        if (collective) (void)tile::append(b, {.op = tile::Op::transpose, .operands = {v}});
+        b.pop_block();
+        const auto result = ast::validate(*entry);
+        check(bool(result) != collective, "Tile uniformity did not distinguish pointwise operations and collectives");
+        if (!result) check(result.error().code == ErrorCode::divergent_barrier, "wrong Tile synchronization error");
+    }
+}
 } // namespace
 int main() {
     try {
@@ -145,6 +200,7 @@ int main() {
         captures();
         references_and_recursion();
         field_uniformity();
+        tile_graph();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -1,4 +1,5 @@
 #include "ast2ir.hpp"
+#include "tile.hpp"
 #include "ast/aggregate.hpp"
 #include "ast/statement_payloads.hpp"
 #include "ast/function_hash.hpp"
@@ -694,7 +695,7 @@ std::expected<ASTToIRResult, Error> lower_entry(const std::shared_ptr<const ast:
     if (!description) return std::unexpected(description.error());
     try {
         return Inliner{std::move(description->diagnostics), std::move(description->layout), options}.run(
-            *ast::detail::lower_aggregates(function));
+            *ast::detail::lower_aggregates(translation::expand_tiles(function)));
     } catch (const Failure &e) {
         return std::unexpected(e.error);
     } catch (const std::exception &e) {

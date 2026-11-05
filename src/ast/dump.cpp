@@ -9,6 +9,7 @@ std::string dump(const Function &function) {
         if (!seen.insert(&f).second) return;
         result += f.callable ? "callable " : "entry ";
         result += runes::detail::dump_program(f);
+        if (!f.tiles.nodes.empty()) result += f.tiles.dump();
         for (const auto &call : f.calls)
             if (call.callee) self(self, *call.callee);
     };

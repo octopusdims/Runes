@@ -128,6 +128,47 @@ void aggregate_aliases(const Device &device) {
               "aggregate lowering changed overlapping assignments or return snapshots");
     }
 }
+void tile_calls(const Device &device) {
+    const auto type = type_of<std::uint32_t>();
+    auto child = std::make_shared<ast::Function>();
+    child->parameters.push_back({"output", ParameterKind::buffer, type, ResourceAccess::write});
+    child->tiles.group_size = 1;
+    ast::FunctionBuilder callee{child};
+    callee.set_callable({type_of<SwapPair>()});
+    callee.add_resource_parameter(0);
+    const auto input = callee.add_value_parameter(type, false);
+    const auto offset = callee.add_value_parameter(type, false);
+    const auto tile_value = tile::append(callee, {.op = tile::Op::splat, .shape = {1, 1}, .scalar = input});
+    const auto transposed = tile::append(callee, {.op = tile::Op::transpose, .operands = {tile_value}});
+    const auto indices = tile::append(callee, {.op = tile::Op::splat, .shape = {1, 1}, .scalar = offset});
+    const auto true_value = callee.literal(type_of<bool>(), {1});
+    const auto mask = tile::append(callee, {.op = tile::Op::splat, .shape = {1, 1}, .scalar = true_value});
+    (void)tile::append(callee, {.op = tile::Op::store, .operands = {indices, transposed, mask}, .parameter = 0});
+    auto pair = callee.literal(type_of<SwapPair>(), {});
+    pair = callee.insert_field(pair, 0, input);
+    pair = callee.insert_field(pair, 1, callee.binary(BinaryOp::add, input, callee.literal(type, {1}), type));
+    callee.return_values({pair});
+    auto source = std::make_shared<ast::Function>();
+    source->parameters = child->parameters;
+    ast::FunctionBuilder builder{source};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto returned = builder.call(child, {{ast::PassingMode::resource, ast::invalid_expr, 0},
+                                                   {ast::PassingMode::value, builder.literal(type, {5 + 4 * i})},
+                                                   {ast::PassingMode::value, builder.literal(type, {i})}})[0];
+        builder.buffer_write(0, builder.literal(type, {i + 2}), builder.field(returned, 1), {});
+    }
+    const auto hash = ast::stable_hash(*source);
+    for (bool optimize : {false, true}) {
+        auto lowered = require(ir::lower_entry(source));
+        auto output = device.create_buffer<std::uint32_t>(4);
+        const std::array bindings{output.binding()};
+        dispatch(device, *lowered.function, bindings, optimize);
+        check(require(output.download()) == std::vector<std::uint32_t>{5, 9, 6, 10},
+              "Tile expansion changed shared Callable resources, formals or aggregate return values");
+        check(ast::stable_hash(*source) == hash && child->private_allocations.empty(),
+              "Tile expansion mutated its shared source Callable");
+    }
+}
 } // namespace
 int main() {
     try {
@@ -135,6 +176,7 @@ int main() {
         call_snapshots(device);
         symbolic_capture_layout(device);
         aggregate_aliases(device);
+        tile_calls(device);
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
