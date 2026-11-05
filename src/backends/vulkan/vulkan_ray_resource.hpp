@@ -5,7 +5,7 @@
 
 namespace runes::vulkan {
 
-struct VulkanAccelerationStructure final : detail::AccelerationStructureState {
+struct VulkanAccelerationStructure final : rhi::AccelerationStructureState {
     std::shared_ptr<NativeDevice> native;
     std::shared_ptr<VulkanBuffer> storage;
     VkAccelerationStructureKHR handle{};

@@ -5,8 +5,8 @@
 
 namespace runes::interpreter::internal {
 
-class InterpreterPipeline final : public detail::PipelineImpl {
-public:
+class InterpreterPipeline final : public rhi::PipelineImpl {
+  public:
     LaneStateLayout lane_state;
     std::vector<StatementRange> segments;
     bool resumable{false};

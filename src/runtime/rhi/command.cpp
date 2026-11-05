@@ -6,7 +6,7 @@
 #include <optional>
 #include <unordered_map>
 
-namespace runes::detail {
+namespace runes::rhi {
 namespace {
 Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 
@@ -288,4 +288,4 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
     return {};
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

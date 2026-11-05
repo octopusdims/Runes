@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     auto fast_add_pipeline = require(
         device.compile(add, CompileOptions{.fast_math = true}),
         "compile fast-math add variant");
-    if (device.implementation()->kind() == detail::BackendKind::metal &&
+    if (device.implementation()->kind() == rhi::BackendKind::metal &&
         fast_add_pipeline.generated_source() != add_pipeline.generated_source()) {
         std::cerr << "compile options unexpectedly changed structural MSL\n";
         return 1;

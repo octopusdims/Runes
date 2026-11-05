@@ -1,6 +1,6 @@
 #include <runes/runtime/rhi/completion.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 namespace {
 // User exceptions must never unwind through a GPU completion handler or CPU worker.
 void invoke_callback_safely(const CompletionCallback &callback,
@@ -87,4 +87,4 @@ std::expected<SubmissionProfile, Error> Completion::profile() const {
     return **_result;
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

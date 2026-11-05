@@ -22,20 +22,20 @@ void require(std::expected<void, Error> value) {
 struct Probe {
     bool available{true};
     unsigned encoded{0}, acquired{0};
-    std::vector<detail::ResourceDependency> dependencies;
+    std::vector<rhi::ResourceDependency> dependencies;
 };
-class MockPresent final : public detail::ExtensionCommand {
-    std::shared_ptr<detail::SwapchainImpl> _chain;
-    std::shared_ptr<detail::TextureState> _image;
+class MockPresent final : public rhi::ExtensionCommand {
+    std::shared_ptr<rhi::SwapchainImpl> _chain;
+    std::shared_ptr<rhi::TextureState> _image;
     std::shared_ptr<Probe> _probe;
 
   public:
-    MockPresent(std::shared_ptr<detail::SwapchainImpl> chain, std::shared_ptr<detail::TextureState> image,
+    MockPresent(std::shared_ptr<rhi::SwapchainImpl> chain, std::shared_ptr<rhi::TextureState> image,
                 std::shared_ptr<Probe> probe)
         : _chain{chain}, _image{image}, _probe{probe} {}
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::graphics},
-                {_chain, runes::ResourceAccess::write, detail::PipelineStage::graphics}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{_image, runes::ResourceAccess::read, rhi::PipelineStage::graphics},
+                {_chain, runes::ResourceAccess::write, rhi::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId id) const override {
         if (id != _chain->device_id || id != _image->device_id) {
@@ -43,12 +43,12 @@ class MockPresent final : public detail::ExtensionCommand {
         }
         return {};
     }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &) const override {
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override {
         ++_probe->encoded;
         return {};
     }
 };
-class MockSwapchain final : public detail::SwapchainImpl, public std::enable_shared_from_this<MockSwapchain> {
+class MockSwapchain final : public rhi::SwapchainImpl, public std::enable_shared_from_this<MockSwapchain> {
     std::shared_ptr<Probe> _probe;
 
   public:
@@ -57,50 +57,49 @@ class MockSwapchain final : public detail::SwapchainImpl, public std::enable_sha
         options = next;
         return {};
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    prepare_present(std::shared_ptr<detail::TextureState> image) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    prepare_present(std::shared_ptr<rhi::TextureState> image) override {
         if (!_probe->available) {
-            return std::shared_ptr<detail::ExtensionCommand>{};
+            return std::shared_ptr<rhi::ExtensionCommand>{};
         }
         ++_probe->acquired;
         return std::make_shared<MockPresent>(shared_from_this(), std::move(image), _probe);
     }
 };
-class MockStream final : public detail::StreamImpl {
+class MockStream final : public rhi::StreamImpl {
     DeviceId _device;
     std::shared_ptr<Probe> _probe;
 
   public:
     MockStream(DeviceId id, std::shared_ptr<Probe> probe) : _device{id}, _probe{probe} {}
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
         _probe->dependencies = list.dependencies;
         for (const auto &command : list.commands) {
-            if (auto extension = std::get_if<std::shared_ptr<detail::ExtensionCommand>>(&command)) {
+            if (auto extension = std::get_if<std::shared_ptr<rhi::ExtensionCommand>>(&command)) {
                 require((*extension)->encode({.device_id = _device}));
             }
         }
-        auto completion = std::make_shared<detail::Completion>();
+        auto completion = std::make_shared<rhi::Completion>();
         completion->device_id = _device;
         completion->dependencies = list.waits;
         completion->finish();
         return completion;
     }
 };
-class MockDevice final : public detail::DeviceImpl {
+class MockDevice final : public rhi::DeviceImpl {
     std::shared_ptr<Probe> _probe;
 
   public:
     explicit MockDevice(std::shared_ptr<Probe> probe) : _probe{probe} {}
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::custom; }
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::custom; }
     std::string name() const override { return "mock presentation"; }
     DeviceCapabilities capabilities() const noexcept override { return {.presentation = true}; }
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc) override { return {}; }
-    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter, detail::AddressMode,
-                                                         detail::AddressMode) override {
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc) override { return {}; }
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter, rhi::AddressMode, rhi::AddressMode) override {
         return {};
     }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override {
-        auto image = std::make_shared<detail::TextureState>();
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override {
+        auto image = std::make_shared<rhi::TextureState>();
         image->owner = shared_from_this();
         image->device_id = device_id();
         image->width = desc.width;
@@ -108,20 +107,20 @@ class MockDevice final : public detail::DeviceImpl {
         image->type = runes::type_of<float4>();
         return image;
     }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::make_shared<MockStream>(device_id(), _probe);
     }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions) override {
-        auto pipeline = std::make_shared<detail::PipelineImpl>();
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
+                                                                          CompileOptions) override {
+        auto pipeline = std::make_shared<rhi::PipelineImpl>();
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();
         pipeline->function = std::move(function);
         pipeline->backend = kind();
         return pipeline;
     }
-    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-    create_swapchain(NativeSurface, SwapchainOptions options) override {
+    std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> create_swapchain(NativeSurface,
+                                                                               SwapchainOptions options) override {
         auto chain = std::make_shared<MockSwapchain>(_probe);
         chain->owner = shared_from_this();
         chain->device_id = device_id();
@@ -181,8 +180,8 @@ void contracts() {
     bool raw = false, war = false;
     for (const auto &dependency : probe->dependencies) {
         raw |= dependency.before == 0 && dependency.after == 1 &&
-               dependency.source_stage == detail::PipelineStage::compute &&
-               dependency.target_stage == detail::PipelineStage::graphics;
+               dependency.source_stage == rhi::PipelineStage::compute &&
+               dependency.target_stage == rhi::PipelineStage::graphics;
         war |= dependency.before == 1 && dependency.after == 2;
     }
     check(raw && war, "compute/present resource hazards were lost");

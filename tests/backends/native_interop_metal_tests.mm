@@ -407,7 +407,7 @@ void automatic_heap_import(const Device& device) {
 }
 
 void registry_lifetime() {
-    std::weak_ptr<runes::detail::DeviceImpl> weak_device;
+    std::weak_ptr<runes::rhi::DeviceImpl> weak_device;
     std::weak_ptr<void> weak_owner;
     std::atomic_uint deletions{};
     {

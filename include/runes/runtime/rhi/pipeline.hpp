@@ -16,7 +16,7 @@
 
 namespace runes {
 
-namespace detail {
+namespace rhi {
 
 struct BufferState;
 struct ImmutableSpecializationBinding {
@@ -45,6 +45,6 @@ struct PipelineImpl {
     virtual ~PipelineImpl() = default;
 };
 
-} // namespace detail
+} // namespace rhi
 
 } // namespace runes

@@ -44,12 +44,12 @@ void sample_level(Invocation *call, unsigned texture, unsigned sampler, float in
                                   std::lerp(load(x, y + 1, c), load(x + 1, y + 1, c), tx), ty);
     }
 }
-std::span<std::byte> storage(detail::BufferState &state) {
+std::span<std::byte> storage(rhi::BufferState &state) {
     auto *buffer = dynamic_cast<Buffer *>(&state);
     if (!buffer) throw std::invalid_argument("resource is not a CPU buffer");
     return buffer->bytes;
 }
-std::span<std::byte> storage(detail::TextureState &state) {
+std::span<std::byte> storage(rhi::TextureState &state) {
     auto *texture = dynamic_cast<Texture *>(&state);
     if (!texture) throw std::invalid_argument("resource is not a CPU texture");
     return texture->bytes;

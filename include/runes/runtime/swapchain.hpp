@@ -5,8 +5,8 @@
 namespace runes {
 
 class Swapchain {
-    std::shared_ptr<detail::SwapchainImpl> _state;
-    explicit Swapchain(std::shared_ptr<detail::SwapchainImpl> state) : _state{std::move(state)} {}
+    std::shared_ptr<rhi::SwapchainImpl> _state;
+    explicit Swapchain(std::shared_ptr<rhi::SwapchainImpl> state) : _state{std::move(state)} {}
     friend class Device;
     friend class CommandEncoder;
 

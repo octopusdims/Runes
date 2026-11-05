@@ -25,7 +25,7 @@ std::expected<void, Error> Submission::on_complete(CompletionCallback callback) 
     return {};
 }
 
-namespace detail {
+namespace rhi {
 namespace {
 Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 
@@ -48,5 +48,5 @@ std::expected<std::span<const std::byte>, Error> readback_result(const std::shar
     return std::span<const std::byte>{state->bytes};
 }
 
-} // namespace detail
+} // namespace rhi
 } // namespace runes

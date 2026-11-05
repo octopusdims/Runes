@@ -15,14 +15,14 @@ namespace runes::graphics {
 
 class RenderEncoder {
 private:
-    std::vector<detail::DrawCommand> _commands;
-    RenderTarget *_target{nullptr};
-    DepthTarget *_depth{nullptr};
-    RenderPassDesc _pass{};
-    Viewport _viewport{};
-    ScissorRect _scissor{};
-    bool _first_in_pass{true};
-    friend class Device;
+  std::vector<DrawCommand> _commands;
+  RenderTarget *_target{nullptr};
+  DepthTarget *_depth{nullptr};
+  RenderPassDesc _pass{};
+  Viewport _viewport{};
+  ScissorRect _scissor{};
+  bool _first_in_pass{true};
+  friend class Device;
 
 public:
     RenderEncoder() = default;
@@ -42,9 +42,9 @@ public:
                  std::uint32_t instance_count = 1u);
     [[nodiscard]] std::expected<void, Error> end_pass();
     [[nodiscard]] std::size_t dependency_count() const {
-        runes::detail::CommandList list;
-        for (const auto &command : _commands) list.usages.push_back(detail::draw_resource_usages(command));
-        runes::detail::build_dependencies(list);
+        runes::rhi::CommandList list;
+        for (const auto &command : _commands) list.usages.push_back(draw_resource_usages(command));
+        runes::rhi::build_dependencies(list);
         return list.dependencies.size();
     }
 };

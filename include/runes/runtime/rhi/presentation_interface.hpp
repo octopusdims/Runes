@@ -7,7 +7,7 @@
 #include <runes/error.hpp>
 #include <runes/runtime/surface.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 
 struct FrameExtent {
     std::uint32_t width{}, height{};
@@ -35,4 +35,4 @@ class PresentationTarget {
     [[nodiscard]] virtual bool closed() const noexcept = 0;
 };
 
-} // namespace runes::detail
+} // namespace runes::rhi

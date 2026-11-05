@@ -16,7 +16,7 @@
 
 namespace runes {
 
-namespace detail {
+namespace interop::detail {
 struct InteropAccess;
 }
 
@@ -25,8 +25,8 @@ struct InteropAccess;
 template <DataType T> class ImmutableBuffer {
     static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
     static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_, "bool buffer elements are unsupported");
-    std::shared_ptr<detail::BufferState> _state;
-    explicit ImmutableBuffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
+    std::shared_ptr<rhi::BufferState> _state;
+    explicit ImmutableBuffer(std::shared_ptr<rhi::BufferState> state) : _state{std::move(state)} {}
     friend class Device;
 
   public:
@@ -40,9 +40,9 @@ template <DataType T> class ImmutableBuffer {
     }
     [[nodiscard]] std::size_t size() const noexcept { return _state ? _state->count : 0u; }
     [[nodiscard]] bool empty() const noexcept { return size() == 0; }
-    [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
-    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
+    [[nodiscard]] const std::shared_ptr<rhi::BufferState> &state() const noexcept { return _state; }
+    [[nodiscard]] rhi::ResourceBinding binding() const noexcept {
+        return rhi::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
     }
     [[nodiscard]] std::expected<std::vector<T>, Error>
     download(const std::source_location &where = std::source_location::current()) const {
@@ -51,7 +51,7 @@ template <DataType T> class ImmutableBuffer {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "cannot download from an empty immutable buffer handle"});
         std::vector<T> result(_state->count);
-        auto bytes = detail::download_buffer(_state, 0, _state->size_bytes());
+        auto bytes = rhi::download_buffer(_state, 0, _state->size_bytes());
         if (!bytes) return std::unexpected(bytes.error());
         detail::unpack_storage<T>(*bytes, result);
         return result;
@@ -62,7 +62,7 @@ template <DataType T> class ImmutableBuffer {
         if (!_state || index >= _state->count)
             return std::unexpected(
                 Error{.code = ErrorCode::out_of_bounds, .message = "immutable buffer download index is out of bounds"});
-        auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
+        auto bytes = rhi::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
         if (!bytes) return std::unexpected(bytes.error());
         T result{};
         detail::unpack_storage<T>(*bytes, std::span{&result, 1});
@@ -76,11 +76,11 @@ template <DataType T> class Buffer {
   private:
     static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "bool buffer elements are deferred beyond Runes v0.1");
-    std::shared_ptr<detail::BufferState> _state;
+    std::shared_ptr<rhi::BufferState> _state;
 
-    explicit Buffer(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
+    explicit Buffer(std::shared_ptr<rhi::BufferState> state) : _state{std::move(state)} {}
     friend class Device;
-    friend struct detail::InteropAccess;
+    friend struct runes::interop::detail::InteropAccess;
 
   public:
     using value_type = T;
@@ -108,7 +108,7 @@ template <DataType T> class Buffer {
                 Error{.code = ErrorCode::invalid_binding, .message = "buffer upload size does not match allocation"});
         }
         auto bytes = detail::pack_storage(values);
-        return detail::upload_buffer(_state, std::move(bytes));
+        return rhi::upload_buffer(_state, std::move(bytes));
     }
 
     [[nodiscard]] std::expected<void, Error>
@@ -124,7 +124,7 @@ template <DataType T> class Buffer {
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot download from an empty buffer handle"});
         }
         std::vector<T> result(_state->count);
-        auto bytes = detail::download_buffer(_state, 0, _state->size_bytes());
+        auto bytes = rhi::download_buffer(_state, 0, _state->size_bytes());
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
@@ -140,7 +140,7 @@ template <DataType T> class Buffer {
                 Error{.code = ErrorCode::out_of_bounds, .message = "buffer download index is out of bounds"});
         }
         T value{};
-        auto bytes = detail::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
+        auto bytes = rhi::download_buffer(_state, index * detail::storage_stride<T>, detail::storage_stride<T>);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
@@ -156,13 +156,13 @@ template <DataType T> class Buffer {
                 Error{.code = ErrorCode::out_of_bounds, .message = "buffer upload index is out of bounds"});
         }
         auto bytes = detail::pack_storage(std::span{&value, 1});
-        return detail::upload_buffer(_state, std::move(bytes), index * detail::storage_stride<T>);
+        return rhi::upload_buffer(_state, std::move(bytes), index * detail::storage_stride<T>);
     }
 
-    [[nodiscard]] const std::shared_ptr<detail::BufferState> &state() const noexcept { return _state; }
+    [[nodiscard]] const std::shared_ptr<rhi::BufferState> &state() const noexcept { return _state; }
 
-    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
+    [[nodiscard]] rhi::ResourceBinding binding() const noexcept {
+        return rhi::ResourceBinding{.kind = runes::ParameterKind::buffer, .buffer = _state};
     }
 };
 

@@ -55,7 +55,7 @@ void dynamic_signature(const Device &device) {
     const auto zeros = require(device.create_buffer<float>(3).download());
     check(std::all_of(zeros.begin(), zeros.end(), [](float v) { return v == 0.f; }),
           "ordinary buffers lost zero initialization");
-    std::vector<detail::ResourceBinding> bindings(16, input.binding());
+    std::vector<rhi::ResourceBinding> bindings(16, input.binding());
     bindings.push_back(output.binding());
     check(!pipeline.bind(std::span{bindings}.first(16)), "wrong runtime arity was accepted");
     std::vector<float> values(9, 2.f);
@@ -157,7 +157,7 @@ void tile_dot(const Device &device) {
 void failed_event_dependency(const Device &device) {
     auto data = device.create_buffer<float>(1);
     const std::array value{1.f};
-    detail::CompletionSource source{require(device.implementation()->create_completion_source())};
+    rhi::CompletionSource source{require(device.implementation()->create_completion_source())};
     auto stream = require(device.create_stream());
     require(stream.wait(source.submission().event()));
     CommandEncoder encoder;

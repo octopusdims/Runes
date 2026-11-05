@@ -2,7 +2,7 @@
 #include <functional>
 #include <map>
 
-namespace runes::graphics::detail {
+namespace runes::graphics {
 namespace {
 void visit_statements(const ir::Function &function, ir::BlockId block,
                       const std::function<void(const ir::Statement &)> &visitor) {
@@ -70,4 +70,4 @@ std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex
     return {};
 }
 
-} // namespace runes::graphics::detail
+} // namespace runes::graphics

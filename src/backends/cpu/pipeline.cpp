@@ -9,14 +9,14 @@
 #include <cmath>
 #include <cstring>
 namespace runes::cpu::internal {
-std::expected<void, Error> dispatch(const detail::DispatchCommand &command, ThreadPool &pool) {
+std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadPool &pool) {
     auto *pipeline = dynamic_cast<Pipeline *>(command.pipeline.get());
     if (!pipeline)
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "pipeline is not a CPU pipeline"});
     // Compiling a new captured kernel may snapshot a buffer while this command
     // is running. Serialize those snapshots and host transfers with dispatch,
     // including duplicate bindings, without taking locks in individual lanes.
-    std::vector<detail::BufferState *> resources;
+    std::vector<rhi::BufferState *> resources;
     for (const auto &binding : command.bindings)
         if (binding.buffer) resources.push_back(binding.buffer.get());
     std::sort(resources.begin(), resources.end(), std::less<>{});
@@ -39,9 +39,9 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
             strides.push_back(binding.texture->height);
         } else if (binding.sampler) {
             pointers.push_back(nullptr);
-            counts.push_back(binding.sampler->filter == detail::Filter::linear ? 1 : 0);
-            strides.push_back((binding.sampler->address_u == detail::AddressMode::repeat ? 1 : 0) |
-                              (binding.sampler->address_v == detail::AddressMode::repeat ? 2 : 0));
+            counts.push_back(binding.sampler->filter == rhi::Filter::linear ? 1 : 0);
+            strides.push_back((binding.sampler->address_u == rhi::AddressMode::repeat ? 1 : 0) |
+                              (binding.sampler->address_v == rhi::AddressMode::repeat ? 2 : 0));
         }
 #ifdef RUNES_BACKEND_RAYTRACING
         else if (binding.acceleration_structure) {
@@ -164,8 +164,8 @@ std::expected<void, Error> dispatch(const detail::DispatchCommand &command, Thre
     return {};
 }
 
-std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
+make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
               CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
               unsigned vector_width) {
 

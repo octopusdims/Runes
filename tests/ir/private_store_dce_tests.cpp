@@ -89,11 +89,11 @@ std::expected<std::vector<unsigned>, Error> execute(Device &device, std::shared_
     auto input = require(device.create_buffer<unsigned>(std::array{flag, 9u, 0x80000000u, 0x7fc01234u}));
     auto output = require(device.create_buffer<unsigned>(std::array{777u, 777u, 777u, 777u}));
     auto pipeline = require(device.implementation()->compile(std::move(function), options));
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    auto status = require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
+    auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (!status) return std::unexpected(status.error());
     return output.download();
 }

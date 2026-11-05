@@ -51,7 +51,7 @@ void execute(Device &device, CooperativeMatmulDesc d, bool aliased_inputs) {
     auto stream = take(device.create_stream());
     auto second = take(device.create_stream());
     CommandEncoder encoder;
-    std::weak_ptr<detail::BufferState> retained_input;
+    std::weak_ptr<rhi::BufferState> retained_input;
     {
         auto pipeline = take(prepare_cooperative_matmul(device, d));
         const auto selected = pipeline.selection();
@@ -76,7 +76,7 @@ void execute(Device &device, CooperativeMatmulDesc d, bool aliased_inputs) {
         // All three rejection paths precede recording and must leave existing
         // commands valid. Public Buffer types cannot alias across u32/f32;
         // verify the extension's lower-level buffer guard rejects it as well.
-        check(!detail::validate_cooperative_matmul_buffers(d, device.id(), a.state(), b.state(), a.state()),
+        check(!rhi::validate_cooperative_matmul_buffers(d, device.id(), a.state(), b.state(), a.state()),
               "output/input alias accepted");
         CommandEncoder rejected;
         check(!pipeline.encode(rejected, a, b, device.create_buffer<float>(1)), "short output accepted");

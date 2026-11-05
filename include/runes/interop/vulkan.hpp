@@ -47,13 +47,13 @@ public:
 
 template<runes::interop::BufferElement T> class BufferLease;
 namespace detail {
-[[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
+[[nodiscard]] std::expected<std::shared_ptr<runes::rhi::BufferState>, Error>
 import_buffer_state(const Context &, const NativeDeviceLease &, VkBuffer, std::size_t, VkDeviceSize, VkBufferUsageFlags,
                     VkBufferCreateFlags, VkSharingMode, std::span<const std::uint32_t> queue_families,
                     std::uint32_t current_family, const std::shared_ptr<void> &allocation_owner, runes::Type);
 [[nodiscard]] std::expected<std::shared_ptr<const BufferLeaseState>, Error>
-export_buffer_state(const Context &, const std::shared_ptr<runes::detail::BufferState> &, runes::Type);
-[[nodiscard]] std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
+export_buffer_state(const Context &, const std::shared_ptr<runes::rhi::BufferState> &, runes::Type);
+[[nodiscard]] std::expected<std::shared_ptr<runes::rhi::BufferState>, Error>
 reimport_buffer_state(const Context &, const std::shared_ptr<const BufferLeaseState> &, runes::Type);
 [[nodiscard]] VkBuffer lease_buffer(const std::shared_ptr<const BufferLeaseState>&) noexcept;
 [[nodiscard]] std::size_t lease_count(const std::shared_ptr<const BufferLeaseState>&) noexcept;
@@ -101,16 +101,15 @@ struct LeaseAccess {
     static std::expected<Buffer<T>, Error> reimport_(const Context& context, const BufferLease<T>& lease) {
         auto state = reimport_buffer_state(context, lease._state, runes::type_of<T>());
         if (!state) return std::unexpected(state.error());
-        return runes::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
+        return runes::interop::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
     }
 };
 }
 
 class SignalLease {
     std::shared_ptr<detail::ContextState> _context;
-    std::shared_ptr<runes::detail::Completion> _completion;
-    SignalLease(std::shared_ptr<detail::ContextState> context,
-                std::shared_ptr<runes::detail::Completion> completion)
+    std::shared_ptr<runes::rhi::Completion> _completion;
+    SignalLease(std::shared_ptr<detail::ContextState> context, std::shared_ptr<runes::rhi::Completion> completion)
         : _context{std::move(context)}, _completion{std::move(completion)} {}
     friend struct detail::Access;
 public:
@@ -146,7 +145,7 @@ template<runes::interop::BufferElement T>
                                              desc.usage, desc.flags, desc.sharing, desc.queue_families,
                                              desc.current_family, desc.allocation_owner, runes::type_of<T>());
     if (!state) return std::unexpected(state.error());
-    return runes::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
+    return runes::interop::detail::InteropAccess::wrap_buffer<T>(std::move(*state));
 }
 template<runes::interop::BufferElement T>
 [[nodiscard]] std::expected<BufferLease<T>, Error> export_buffer(const Context& context, const Buffer<T>& buffer) {

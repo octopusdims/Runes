@@ -9,7 +9,7 @@ namespace {
 std::unexpected<Error> invalid(std::string message) {
     return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = std::move(message)});
 }
-std::optional<std::size_t> frame_bytes(detail::FrameExtent extent) {
+std::optional<std::size_t> frame_bytes(rhi::FrameExtent extent) {
     const auto pixels = std::uint64_t(extent.width) * extent.height;
     if (!extent.width || !extent.height || pixels > std::numeric_limits<std::size_t>::max() / 4) return {};
     return static_cast<std::size_t>(pixels) * 4;
@@ -51,7 +51,7 @@ std::expected<void, Error> Presenter::configure(SwapchainOptions options) {
         if (!_native)
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "software presentation requires Win32, X11 or Wayland"});
-        auto black = std::make_shared<detail::PresentationFrame>();
+        auto black = std::make_shared<rhi::PresentationFrame>();
         black->extent = {options.width, options.height};
         black->pixels.resize(*bytes);
         for (std::size_t i = 3; i < *bytes; i += 4) black->pixels[i] = 255;
@@ -65,20 +65,19 @@ std::expected<void, Error> Presenter::configure(SwapchainOptions options) {
         return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
     }
 }
-std::expected<std::shared_ptr<detail::PresentationFrame>, Error> Presenter::reserve(detail::FrameExtent extent) {
+std::expected<std::shared_ptr<rhi::PresentationFrame>, Error> Presenter::reserve(rhi::FrameExtent extent) {
     if (!on_window_thread()) return invalid("frame reservation requires the window thread");
-    if (closed()) return std::shared_ptr<detail::PresentationFrame>{};
+    if (closed()) return std::shared_ptr<rhi::PresentationFrame>{};
     if (!_capacity) return invalid("presentation target is not configured");
     const auto bytes = frame_bytes(extent);
     if (!bytes) return invalid("invalid software frame extent");
     const auto drawable = _drawable();
-    if (!drawable.width || !drawable.height || !_native->available())
-        return std::shared_ptr<detail::PresentationFrame>{};
+    if (!drawable.width || !drawable.height || !_native->available()) return std::shared_ptr<rhi::PresentationFrame>{};
     try {
         std::scoped_lock lock{_mutex};
         std::erase_if(_reservations, [](const auto &reservation) { return reservation.frame.expired(); });
-        if (_reservations.size() >= _capacity) return std::shared_ptr<detail::PresentationFrame>{};
-        auto frame = std::make_shared<detail::PresentationFrame>();
+        if (_reservations.size() >= _capacity) return std::shared_ptr<rhi::PresentationFrame>{};
+        auto frame = std::make_shared<rhi::PresentationFrame>();
         frame->extent = extent;
         frame->pixels.resize(*bytes);
         _reservations.push_back({frame, false});
@@ -87,7 +86,7 @@ std::expected<std::shared_ptr<detail::PresentationFrame>, Error> Presenter::rese
         return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
     }
 }
-std::expected<void, Error> Presenter::enqueue(std::shared_ptr<const detail::PresentationFrame> frame) {
+std::expected<void, Error> Presenter::enqueue(std::shared_ptr<const rhi::PresentationFrame> frame) {
     if (closed()) return {};
     if (!frame) return invalid("missing presentation frame");
     const auto bytes = frame_bytes(frame->extent);
@@ -102,7 +101,7 @@ std::expected<void, Error> Presenter::enqueue(std::shared_ptr<const detail::Pres
     slot->handed_off = true;
     return {};
 }
-std::expected<bool, Error> Presenter::paint(const detail::PresentationFrame &frame, WindowSize size) {
+std::expected<bool, Error> Presenter::paint(const rhi::PresentationFrame &frame, WindowSize size) {
     resize_rgba8(frame.pixels, {frame.extent.width, frame.extent.height}, std::size_t(frame.extent.width) * 4, size,
                  _scaled);
     return _native->present(_scaled, size);
@@ -119,7 +118,7 @@ std::expected<void, Error> Presenter::poll() {
             return {};
         }
         for (;;) {
-            std::shared_ptr<const detail::PresentationFrame> frame;
+            std::shared_ptr<const rhi::PresentationFrame> frame;
             {
                 std::scoped_lock lock{_mutex};
                 if (_pending.empty()) break;

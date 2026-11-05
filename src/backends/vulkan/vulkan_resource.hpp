@@ -5,7 +5,7 @@
 
 namespace runes::vulkan {
 
-struct VulkanBuffer final : detail::BufferState {
+struct VulkanBuffer final : rhi::BufferState {
     std::shared_ptr<NativeDevice> native;
     VkBuffer buffer{};
     VmaAllocation allocation{};
@@ -20,7 +20,7 @@ struct VulkanBuffer final : detail::BufferState {
         return is_immutable() ? nullptr : reinterpret_cast<void *>(buffer);
     }
 };
-struct VulkanTexture final : detail::TextureState {
+struct VulkanTexture final : rhi::TextureState {
     std::shared_ptr<NativeDevice> native;
     VkImage image{};
     VkImageView view{};
@@ -32,7 +32,7 @@ struct VulkanTexture final : detail::TextureState {
     ~VulkanTexture() override;
     void *native_handle() const noexcept override { return reinterpret_cast<void *>(image); }
 };
-struct VulkanSampler final : detail::SamplerState {
+struct VulkanSampler final : rhi::SamplerState {
     std::shared_ptr<NativeDevice> native;
     VkSampler sampler{};
     ~VulkanSampler() override;
@@ -41,6 +41,6 @@ struct VulkanSampler final : detail::SamplerState {
 
 std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> native, std::size_t size, bool host = false,
                                               VkBufferUsageFlags extra_usage = 0);
-std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native, detail::TextureDesc desc);
+std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native, rhi::TextureDesc desc);
 
 } // namespace runes::vulkan

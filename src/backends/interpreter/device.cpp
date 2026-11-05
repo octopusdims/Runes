@@ -8,9 +8,9 @@
 
 namespace runes::interpreter::internal {
 
-class InterpreterDevice final : public detail::DeviceImpl {
-public:
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::interpreter; }
+class InterpreterDevice final : public rhi::DeviceImpl {
+  public:
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::interpreter; }
     std::string name() const override { return "Runes CPU interpreter"; }
     DeviceCapabilities capabilities() const noexcept override {
         // The interpreter materializes only active lanes in partial groups.
@@ -19,54 +19,55 @@ public:
                 .max_threadgroup_size_z = limit, .max_threads_per_threadgroup = limit};
     }
 
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override {
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc desc) override {
         auto state = std::make_shared<CpuBuffer>(desc.element_size * desc.count);
-        detail::initialize_resource(*state, desc, shared_from_this());
+        rhi::initialize_resource(*state, desc, shared_from_this());
         return state;
     }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override {
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override {
         auto size = static_cast<std::size_t>(desc.width) * desc.height *
-                    (desc.format == detail::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
+                    (desc.format == rhi::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
         auto state = std::make_shared<CpuTexture>(size);
-        detail::initialize_resource(*state, desc, shared_from_this());
+        rhi::initialize_resource(*state, desc, shared_from_this());
         return state;
     }
-    std::shared_ptr<detail::SamplerState> create_sampler(
-        detail::Filter filter, detail::AddressMode u, detail::AddressMode v) override {
-        auto state = std::make_shared<detail::SamplerState>();
-        detail::initialize_resource(*state, filter, u, v, shared_from_this());
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                      rhi::AddressMode v) override {
+        auto state = std::make_shared<rhi::SamplerState>();
+        rhi::initialize_resource(*state, filter, u, v, shared_from_this());
         return state;
     }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return internal::create_stream(device_id());
     }
+
 protected:
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(
-        std::shared_ptr<const ir::Function> function, CompileOptions options) override {
-        (void)options;
-        for (const auto &node : function->nodes) {
-            if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
-                return std::unexpected(node_error(ErrorCode::unsupported,
-                    "hardware ray tracing is not supported by the interpreter", node));
-            }
-        }
-        for (const auto &parameter : function->parameters) {
-            if (parameter.kind == runes::ParameterKind::acceleration_structure) {
-                return std::unexpected(Error{.code = ErrorCode::unsupported,
-                    .message = "acceleration structures are not supported by the interpreter"});
-            }
-        }
-        auto pipeline = std::make_shared<InterpreterPipeline>();
-        pipeline->owner = shared_from_this();
-        pipeline->device_id = device_id();
-        pipeline->backend = kind();
-        pipeline->function = std::move(function);
-        pipeline->generated_source = ir::dump(*pipeline->function);
-        pipeline->segments = execution_segments(*pipeline->function);
-        pipeline->lane_state = LaneStateLayout{*pipeline->function};
-        pipeline->resumable = ir::detail::has_nested_barriers(*pipeline->function);
-        return pipeline;
-    }
+  std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
+                                                                        CompileOptions options) override {
+      (void)options;
+      for (const auto &node : function->nodes) {
+          if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
+              return std::unexpected(
+                  node_error(ErrorCode::unsupported, "hardware ray tracing is not supported by the interpreter", node));
+          }
+      }
+      for (const auto &parameter : function->parameters) {
+          if (parameter.kind == runes::ParameterKind::acceleration_structure) {
+              return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                           .message = "acceleration structures are not supported by the interpreter"});
+          }
+      }
+      auto pipeline = std::make_shared<InterpreterPipeline>();
+      pipeline->owner = shared_from_this();
+      pipeline->device_id = device_id();
+      pipeline->backend = kind();
+      pipeline->function = std::move(function);
+      pipeline->generated_source = ir::dump(*pipeline->function);
+      pipeline->segments = execution_segments(*pipeline->function);
+      pipeline->lane_state = LaneStateLayout{*pipeline->function};
+      pipeline->resumable = ir::detail::has_nested_barriers(*pipeline->function);
+      return pipeline;
+  }
 };
 
 } // namespace runes::interpreter::internal

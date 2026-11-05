@@ -7,7 +7,7 @@ std::expected<Submission, Error> Stream::submit(CommandEncoder encoder) const {
                                      .message = "cannot submit an empty or finished command encoder"});
     }
     encoder._finished = true;
-    auto completion = detail::submit_commands(_device, _impl, std::move(encoder._list));
+    auto completion = rhi::submit_commands(_device, _impl, std::move(encoder._list));
     if (!completion) {
         return std::unexpected(completion.error());
     }
@@ -15,7 +15,7 @@ std::expected<Submission, Error> Stream::submit(CommandEncoder encoder) const {
 }
 
 std::expected<Event, Error> Stream::signal() const {
-    auto completion = detail::submit_commands(_device, _impl, {});
+    auto completion = rhi::submit_commands(_device, _impl, {});
     if (!completion) {
         return std::unexpected(completion.error());
     }
@@ -26,9 +26,9 @@ std::expected<Submission, Error> Stream::wait(const Event &event) const {
     if (!event.valid()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "cannot enqueue an empty event"});
     }
-    detail::CommandList list;
+    rhi::CommandList list;
     list.waits.push_back(event._state);
-    auto completion = detail::submit_commands(_device, _impl, std::move(list));
+    auto completion = rhi::submit_commands(_device, _impl, std::move(list));
     if (!completion) {
         return std::unexpected(completion.error());
     }

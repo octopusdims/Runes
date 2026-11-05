@@ -20,9 +20,9 @@ namespace runes {
 template <typename T = float4> class Texture2D {
   private:
     static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
-    std::shared_ptr<detail::TextureState> _state;
+    std::shared_ptr<rhi::TextureState> _state;
 
-    explicit Texture2D(std::shared_ptr<detail::TextureState> state) : _state{std::move(state)} {}
+    explicit Texture2D(std::shared_ptr<rhi::TextureState> state) : _state{std::move(state)} {}
     friend class Device;
 
   public:
@@ -50,7 +50,7 @@ template <typename T = float4> class Texture2D {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "texture upload size does not match extent"});
         }
-        return detail::upload_texture(_state, std::as_bytes(pixels));
+        return rhi::upload_texture(_state, std::as_bytes(pixels));
     }
 
     [[nodiscard]] std::expected<std::vector<T>, Error>
@@ -61,7 +61,7 @@ template <typename T = float4> class Texture2D {
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot download an empty texture"});
         }
         std::vector<T> result(static_cast<std::size_t>(_state->width) * _state->height);
-        auto bytes = detail::download_texture(_state);
+        auto bytes = rhi::download_texture(_state);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
@@ -71,8 +71,8 @@ template <typename T = float4> class Texture2D {
         return result;
     }
 
-    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = runes::ParameterKind::texture, .texture = _state};
+    [[nodiscard]] rhi::ResourceBinding binding() const noexcept {
+        return rhi::ResourceBinding{.kind = runes::ParameterKind::texture, .texture = _state};
     }
 };
 

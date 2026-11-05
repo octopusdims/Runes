@@ -108,26 +108,26 @@ std::shared_ptr<NativeRasterPipeline> display_pipeline(std::shared_ptr<NativeDev
     return create_raster_pipeline(std::move(native), std::move(*va), std::move(*fa), {.color = format});
 }
 
-class PresentCommand final : public detail::ExtensionCommand {
-    std::shared_ptr<detail::SwapchainImpl> _swapchain;
-    std::shared_ptr<detail::TextureState> _source;
+class PresentCommand final : public rhi::ExtensionCommand {
+    std::shared_ptr<rhi::SwapchainImpl> _swapchain;
+    std::shared_ptr<rhi::TextureState> _source;
     std::shared_ptr<Lease> _lease;
 
   public:
-    PresentCommand(std::shared_ptr<detail::SwapchainImpl> swapchain,
-                   std::shared_ptr<detail::TextureState> source, std::shared_ptr<Lease> lease)
+    PresentCommand(std::shared_ptr<rhi::SwapchainImpl> swapchain, std::shared_ptr<rhi::TextureState> source,
+                   std::shared_ptr<Lease> lease)
         : _swapchain{std::move(swapchain)}, _source{std::move(source)}, _lease{std::move(lease)} {}
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_source, runes::ResourceAccess::read, detail::PipelineStage::graphics},
-                {_swapchain, runes::ResourceAccess::read_write, detail::PipelineStage::graphics}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{_source, runes::ResourceAccess::read, rhi::PipelineStage::graphics},
+                {_swapchain, runes::ResourceAccess::read_write, rhi::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (device != _swapchain->device_id || device != _source->device_id)
             return std::unexpected(error("foreign presentation resource", ErrorCode::invalid_binding));
         return {};
     }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override {
-        if (context.backend != detail::BackendKind::vulkan || !context.backend_context)
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override {
+        if (context.backend != rhi::BackendKind::vulkan || !context.backend_context)
             return std::unexpected(
                 error("Vulkan presentation requires a Vulkan stream", ErrorCode::unsupported));
         try {
@@ -135,7 +135,7 @@ class PresentCommand final : public detail::ExtensionCommand {
             auto &n = e.native();
             auto g = _lease->generation;
             auto &image = *g->images[_lease->acquired.index];
-            std::array<detail::ResourceBinding, 2> resources{};
+            std::array<rhi::ResourceBinding, 2> resources{};
             resources[0].kind = runes::ParameterKind::texture;
             resources[0].texture = _source;
             resources[1].kind = runes::ParameterKind::sampler;
@@ -211,8 +211,7 @@ class PresentCommand final : public detail::ExtensionCommand {
     }
 };
 
-class VulkanSwapchain final : public detail::SwapchainImpl,
-                              public std::enable_shared_from_this<VulkanSwapchain> {
+class VulkanSwapchain final : public rhi::SwapchainImpl, public std::enable_shared_from_this<VulkanSwapchain> {
     std::shared_ptr<Surface> _surface;
     std::shared_ptr<Generation> _generation;
     std::shared_ptr<VulkanDevice> _device;
@@ -341,8 +340,8 @@ class VulkanSwapchain final : public detail::SwapchainImpl,
         }
         g->pipeline = display_pipeline(n, format->format);
         g->sampler = std::dynamic_pointer_cast<VulkanSampler>(
-            _device->create_sampler(n->linear_filter ? detail::Filter::linear : detail::Filter::nearest,
-                                    detail::AddressMode::clamp_to_edge, detail::AddressMode::clamp_to_edge));
+            _device->create_sampler(n->linear_filter ? rhi::Filter::linear : rhi::Filter::nearest,
+                                    rhi::AddressMode::clamp_to_edge, rhi::AddressMode::clamp_to_edge));
         return g;
     }
 
@@ -362,14 +361,13 @@ class VulkanSwapchain final : public detail::SwapchainImpl,
             return std::unexpected(f.error);
         }
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    prepare_present(std::shared_ptr<detail::TextureState> image) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    prepare_present(std::shared_ptr<rhi::TextureState> image) override {
         try {
             std::scoped_lock lock{_mutex};
             if (!_generation || _generation->obsolete)
                 _generation = create(options);
-            if (!_generation)
-                return std::shared_ptr<detail::ExtensionCommand>{};
+            if (!_generation) return std::shared_ptr<rhi::ExtensionCommand>{};
             auto g = _generation;
             auto &n = *g->surface->native;
             auto lease = std::make_shared<Lease>();
@@ -381,8 +379,7 @@ class VulkanSwapchain final : public detail::SwapchainImpl,
             } else {
                 // No acquisition was made: suppress Lease's recycle path.
                 lease->submitted = true;
-                if (g->acquired_count >= g->acquisition_limit)
-                    return std::shared_ptr<detail::ExtensionCommand>{};
+                if (g->acquired_count >= g->acquisition_limit) return std::shared_ptr<rhi::ExtensionCommand>{};
                 VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
                 VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
                 check(n.vk.vkCreateSemaphore(n.device, &semaphore, nullptr, &lease->acquired.semaphore),
@@ -391,11 +388,10 @@ class VulkanSwapchain final : public detail::SwapchainImpl,
                       "create acquire fence");
                 auto status = n.vk.vkAcquireNextImageKHR(n.device, g->swapchain, 0, lease->acquired.semaphore,
                                                          lease->acquired.fence, &lease->acquired.index);
-                if (status == VK_NOT_READY || status == VK_TIMEOUT)
-                    return std::shared_ptr<detail::ExtensionCommand>{};
+                if (status == VK_NOT_READY || status == VK_TIMEOUT) return std::shared_ptr<rhi::ExtensionCommand>{};
                 if (status == VK_ERROR_OUT_OF_DATE_KHR) {
                     g->obsolete = true;
-                    return std::shared_ptr<detail::ExtensionCommand>{};
+                    return std::shared_ptr<rhi::ExtensionCommand>{};
                 }
                 if (status == VK_SUBOPTIMAL_KHR)
                     g->obsolete = true;
@@ -414,8 +410,8 @@ class VulkanSwapchain final : public detail::SwapchainImpl,
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-VulkanDevice::create_swapchain(NativeSurface surface, SwapchainOptions options) {
+std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> VulkanDevice::create_swapchain(NativeSurface surface,
+                                                                                         SwapchainOptions options) {
     if (!native->swapchain_supported)
         return std::unexpected(error("VK_KHR_swapchain is unavailable", ErrorCode::unsupported));
     try {

@@ -2,9 +2,9 @@
 #include "vulkan_ray_build.hpp"
 #include <limits>
 namespace runes::vulkan::rt {
-std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_mesh(
-    const std::shared_ptr<detail::BufferState> &vertices,
-    const std::shared_ptr<detail::BufferState> &indices) {
+std::expected<std::shared_ptr<AS>, Error>
+RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
+                              const std::shared_ptr<rhi::BufferState> &indices) {
     try {
         auto v = std::dynamic_pointer_cast<VulkanBuffer>(vertices);
         auto i = std::dynamic_pointer_cast<VulkanBuffer>(indices);

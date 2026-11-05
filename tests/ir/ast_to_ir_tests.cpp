@@ -21,8 +21,8 @@ template <typename T> T require(std::expected<T, Error> result) {
 void require(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
 }
-void dispatch(const Device &device, const ir::Function &function,
-              std::span<const runes::detail::ResourceBinding> bindings, bool optimize) {
+void dispatch(const Device &device, const ir::Function &function, std::span<const runes::rhi::ResourceBinding> bindings,
+              bool optimize) {
     auto pipeline = require(device.compile(require(Kernel::create(function)), {.optimize_ir = optimize}));
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u));

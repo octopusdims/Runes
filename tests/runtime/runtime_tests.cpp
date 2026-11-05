@@ -149,19 +149,17 @@ void resource_descriptors(Device &device) {
                   buffer->element_size == sizeof(float3) && buffer->count == 3u,
               "backend lost its buffer descriptor");
     }
-    for (auto format : {detail::TextureFormat::rgba32float, detail::TextureFormat::depth32float}) {
+    for (auto format : {rhi::TextureFormat::rgba32float, rhi::TextureFormat::depth32float}) {
         auto texture = impl->create_texture({3u, 2u, format});
-        auto type = format == detail::TextureFormat::rgba32float ? runes::type_of<float4>() : runes::type_of<float>();
+        auto type = format == rhi::TextureFormat::rgba32float ? runes::type_of<float4>() : runes::type_of<float>();
         check(texture->owner == impl && texture->device_id == device.id(), "texture ownership differs");
         check(texture->type == type && texture->format == format && texture->width == 3 && texture->height == 2 &&
                   texture->size_bytes() == 6 * type.size_bytes(),
               "backend lost its texture descriptor");
     }
-    auto sampler =
-        impl->create_sampler(detail::Filter::linear, detail::AddressMode::repeat, detail::AddressMode::clamp_to_edge);
-    check(sampler->owner == impl && sampler->device_id == device.id() && sampler->filter == detail::Filter::linear &&
-              sampler->address_u == detail::AddressMode::repeat &&
-              sampler->address_v == detail::AddressMode::clamp_to_edge,
+    auto sampler = impl->create_sampler(rhi::Filter::linear, rhi::AddressMode::repeat, rhi::AddressMode::clamp_to_edge);
+    check(sampler->owner == impl && sampler->device_id == device.id() && sampler->filter == rhi::Filter::linear &&
+              sampler->address_u == rhi::AddressMode::repeat && sampler->address_v == rhi::AddressMode::clamp_to_edge,
           "backend lost its sampler descriptor");
 }
 
@@ -181,28 +179,27 @@ void initialized_resources(Device &device) {
 }
 
 // Failed initialization must not publish or retain an uninitialized resource.
-class FailedUploadDevice final : public detail::DeviceImpl {
+class FailedUploadDevice final : public rhi::DeviceImpl {
   public:
-    std::weak_ptr<detail::BufferState> allocation;
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::interpreter; }
+    std::weak_ptr<rhi::BufferState> allocation;
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::interpreter; }
     std::string name() const override { return "failed upload"; }
     DeviceCapabilities capabilities() const noexcept override { return {}; }
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc descriptor) override {
-        auto state = std::make_shared<detail::BufferState>();
-        detail::initialize_resource(*state, descriptor, shared_from_this());
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc descriptor) override {
+        auto state = std::make_shared<rhi::BufferState>();
+        rhi::initialize_resource(*state, descriptor, shared_from_this());
         allocation = state;
         return state;
     }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc) override { return {}; }
-    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter, detail::AddressMode,
-                                                         detail::AddressMode) override {
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc) override { return {}; }
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter, rhi::AddressMode, rhi::AddressMode) override {
         return {};
     }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "injected upload failure"});
     }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
-                                                                             CompileOptions) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
+                                                                          CompileOptions) override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unused"});
     }
 };
@@ -229,7 +226,7 @@ void initialization_failure() {
 
 void transfers_and_streams(Device &device) {
     resource_descriptors(device);
-    if (device.implementation()->kind() == detail::BackendKind::metal) {
+    if (device.implementation()->kind() == rhi::BackendKind::metal) {
         for (const auto usage : {BufferUsage::ordinary, BufferUsage::acceleration_build_input}) {
             const auto buffer =
                 device.implementation()->create_buffer({runes::type_of<float3>(), sizeof(float3), 3u, usage});
@@ -307,35 +304,34 @@ void transfers_and_streams(Device &device) {
 }
 
 void resource_usage_aliases() {
-    struct Resources final : detail::ExtensionCommand {
-        std::vector<detail::ResourceUsage> usages;
-        std::vector<detail::ResourceUsage> resource_usages() const override { return usages; }
+    struct Resources final : rhi::ExtensionCommand {
+        std::vector<rhi::ResourceUsage> usages;
+        std::vector<rhi::ResourceUsage> resource_usages() const override { return usages; }
         std::expected<void, Error> validate(DeviceId) const override { return {}; }
-        std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+        std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override { return {}; }
     };
     constexpr std::array accesses{runes::ResourceAccess::read, runes::ResourceAccess::write,
                                   runes::ResourceAccess::read_write};
     for (const std::size_t count : {0, 1, 2, 8, 32, 128, 256, 257, 512}) {
-        std::vector<std::shared_ptr<detail::ResourceState>> resources(count);
+        std::vector<std::shared_ptr<rhi::ResourceState>> resources(count);
         // Keep a null entry: usage derivation must preserve it for validation.
-        for (std::size_t i = 1; i < count; ++i) resources[i] = std::make_shared<detail::ResourceState>();
+        for (std::size_t i = 1; i < count; ++i) resources[i] = std::make_shared<rhi::ResourceState>();
         for (const auto first : accesses) {
             for (const auto second : accesses) {
                 auto command = std::make_shared<Resources>();
                 for (std::size_t i = 0; i < count; ++i) {
-                    command->usages.push_back({resources[i], first, detail::PipelineStage::graphics});
+                    command->usages.push_back({resources[i], first, rhi::PipelineStage::graphics});
                     command->usages.push_back(command->usages.back());
                 }
                 for (std::size_t i = count; i != 0; --i)
-                    command->usages.push_back({resources[i - 1], second, detail::PipelineStage::graphics});
-                const auto usages = detail::command_usages(command);
+                    command->usages.push_back({resources[i - 1], second, rhi::PipelineStage::graphics});
+                const auto usages = rhi::command_usages(command);
                 check(usages.size() == count, "resource aliases were not merged exactly once");
                 for (std::size_t i = 0; i < count; ++i) {
                     check(usages[i].resource == resources[i], "resource merging changed first-use order");
                     check(usages[i].access == (first == second ? first : runes::ResourceAccess::read_write),
                           "resource merging lost a read or write");
-                    check(usages[i].stage == detail::PipelineStage::graphics,
-                          "resource merging lost the pipeline stage");
+                    check(usages[i].stage == rhi::PipelineStage::graphics, "resource merging lost the pipeline stage");
                 }
             }
         }
@@ -487,7 +483,7 @@ void recorded_event_waits(Device &device, Device &foreign) {
 
     CommandEncoder empty;
     check(!empty.wait(Event{}) && empty.empty(), "empty event changed the encoder");
-    detail::CompletionSource pending{device.id()};
+    rhi::CompletionSource pending{device.id()};
     auto point = pending.submission().event();
     require(empty.wait(point));
     require(empty.wait(point));

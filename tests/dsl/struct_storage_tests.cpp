@@ -131,7 +131,7 @@ void transfers(Device &device) {
     auto opaque = require(device.create_immutable_buffer<Record>(source, ImmutableBufferPolicy::opaque));
     check(!opaque.state()->has_immutable_contents() && opaque.state()->immutable_words().empty(),
           "opaque record retained specialization contents");
-    auto bytes = require(rd::download_buffer(frozen.state(), 0, frozen.state()->size_bytes()));
+    auto bytes = require(rhi::download_buffer(frozen.state(), 0, frozen.state()->size_bytes()));
     check(bytes == rd::pack_storage<Record>(source), "device record layout differs from canonical packing");
     Record replacement;
     replacement.gain = 47;

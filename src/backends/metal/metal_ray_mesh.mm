@@ -5,9 +5,9 @@
 
 namespace runes::metal::rt {
 
-std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_mesh(
-    const std::shared_ptr<detail::BufferState> &vertices,
-    const std::shared_ptr<detail::BufferState> &indices) {
+std::expected<std::shared_ptr<AS>, Error>
+RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
+                              const std::shared_ptr<rhi::BufferState> &indices) {
     @autoreleasepool {
         try {
             auto vertex_buffer = std::dynamic_pointer_cast<MetalBuffer>(vertices);

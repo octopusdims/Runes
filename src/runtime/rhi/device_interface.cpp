@@ -6,7 +6,7 @@
 #include <optional>
 #include <unordered_map>
 
-namespace runes::detail {
+namespace runes::rhi {
 namespace {
 std::atomic<DeviceId> next_device_id{1};
 }
@@ -24,4 +24,4 @@ std::expected<std::shared_ptr<StreamImpl>, Error> DeviceImpl::default_stream() {
     return _default_stream;
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

@@ -7,17 +7,17 @@ namespace runes::detail {
 
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
-[[nodiscard]] inline dsl::AccelRef capture_accel(const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] inline dsl::AccelRef capture_accel(const rhi::ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter = capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
                                              runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
 class CapturedAccel {
-    ResourceBinding _binding;
+    rhi::ResourceBinding _binding;
 
   public:
-    explicit CapturedAccel(ResourceBinding binding) : _binding{std::move(binding)} {}
+    explicit CapturedAccel(rhi::ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedAccel *operator->() const noexcept { return this; }
     template <dsl::detail::ResourceIndexArgument M = std::uint32_t>
     [[nodiscard]] dsl::Hit trace_closest(const dsl::Ray &ray, M &&mask = 0xffu,

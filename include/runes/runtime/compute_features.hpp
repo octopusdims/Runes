@@ -8,8 +8,7 @@
 #include <vector>
 
 #include <runes/error.hpp>
-#include <runes/runtime/rhi/device_extension.hpp>
-#include <runes/runtime/rhi/device_info.hpp>
+#include <runes/runtime/device_info.hpp>
 
 namespace runes {
 
@@ -108,13 +107,4 @@ struct ComputeFeatures {
 // extension. The returned snapshot owns no native device or tensor resources.
 [[nodiscard]] std::expected<ComputeFeatures, Error> query_compute_features(const Device &device);
 
-namespace detail {
-// Existing custom DeviceImpl classes need no new virtual member or override.
-class ComputeFeaturesExtension final : public DeviceExtension {
-  public:
-    static constexpr std::string_view extension_name = "runes.compute_features";
-    ComputeFeatures features;
-    explicit ComputeFeaturesExtension(ComputeFeatures value) : features{std::move(value)} {}
-};
-} // namespace detail
 } // namespace runes

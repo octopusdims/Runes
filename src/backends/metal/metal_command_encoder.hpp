@@ -10,15 +10,14 @@ class MetalCommandEncoder {
 
   public:
     struct PendingReadback {
-        std::shared_ptr<detail::ReadbackState> result;
+        std::shared_ptr<rhi::ReadbackState> result;
         __strong id<MTLBuffer> staging{nil};
         std::size_t row_bytes{0};
         std::size_t tight_row_bytes{0};
         std::uint32_t height{0};
     };
     explicit MetalCommandEncoder(id<MTLDevice> device) : _device{device} {}
-    std::expected<void, Error> encode(const detail::RecordedCommand &recorded,
-                                      const detail::NativeCommandContext &context,
+    std::expected<void, Error> encode(const rhi::RecordedCommand &recorded, const rhi::NativeCommandContext &context,
                                       std::vector<PendingReadback> &readbacks);
 };
 

@@ -3,7 +3,7 @@
 #include <runes/runtime/rhi/command.hpp>
 #include <mutex>
 
-namespace runes::detail {
+namespace runes::rhi {
 class DeviceImpl;
 
 class StreamImpl {
@@ -27,4 +27,4 @@ class StreamImpl {
     [[nodiscard]] virtual std::expected<std::shared_ptr<Completion>, Error> enqueue_prepared(CommandList commands) = 0;
 };
 
-} // namespace runes::detail
+} // namespace runes::rhi

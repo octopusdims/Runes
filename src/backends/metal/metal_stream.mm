@@ -20,7 +20,7 @@ class HostCompletion final : public MetalCompletion {
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::Completion>, Error> MetalDevice::create_completion_source() {
+std::expected<std::shared_ptr<rhi::Completion>, Error> MetalDevice::create_completion_source() {
     @autoreleasepool {
         auto completion = std::make_shared<HostCompletion>();
         completion->device_id = device_id();
@@ -43,7 +43,7 @@ std::expected<void, Error> MetalStream::validate_submission() const {
     return {};
 }
 
-std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue_prepared(detail::CommandList list) {
+std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prepared(rhi::CommandList list) {
     if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
     @autoreleasepool {
         auto completion = std::make_shared<MetalCompletion>();
@@ -90,8 +90,8 @@ std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue_p
                     }
                 }
             }
-            detail::NativeCommandContext context{detail::BackendKind::metal, _device_id, (__bridge void *)cb, waits,
-                                                 (__bridge void *)fences[i]};
+            rhi::NativeCommandContext context{rhi::BackendKind::metal, _device_id, (__bridge void *)cb, waits,
+                                              (__bridge void *)fences[i]};
             auto result = encoder.encode(list.commands[i], context, readbacks);
             if (!result) {
                 return std::unexpected(result.error());
@@ -101,7 +101,7 @@ std::expected<std::shared_ptr<detail::Completion>, Error> MetalStream::enqueue_p
         completion->event = _timeline;
         completion->value = ++_value;
         [cb encodeSignalEvent:_timeline value:completion->value];
-        auto retained = std::make_shared<detail::CommandList>(std::move(list));
+        auto retained = std::make_shared<rhi::CommandList>(std::move(list));
         [cb addCompletedHandler:^(id<MTLCommandBuffer> finished) {
           @autoreleasepool {
               (void)retained; // Commands retain resources, pipelines, and upload staging through

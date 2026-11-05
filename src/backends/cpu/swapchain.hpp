@@ -5,7 +5,7 @@
 
 namespace runes::cpu::internal {
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> make_swapchain(const std::shared_ptr<detail::DeviceImpl> &,
-                                                                            NativeSurface, SwapchainOptions);
+std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> make_swapchain(const std::shared_ptr<rhi::DeviceImpl> &,
+                                                                         NativeSurface, SwapchainOptions);
 
 } // namespace runes::cpu::internal

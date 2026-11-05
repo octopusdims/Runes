@@ -28,9 +28,9 @@ namespace runes {
 
 class Device {
   private:
-    std::shared_ptr<detail::DeviceImpl> _impl;
+    std::shared_ptr<rhi::DeviceImpl> _impl;
 
-    [[nodiscard]] detail::DeviceImpl &require_impl() const {
+    [[nodiscard]] rhi::DeviceImpl &require_impl() const {
         if (!_impl) {
             throw std::logic_error{"cannot allocate resources on an invalid device"};
         }
@@ -39,13 +39,13 @@ class Device {
 
   public:
     Device() = default;
-    explicit Device(std::shared_ptr<detail::DeviceImpl> impl) : _impl{std::move(impl)} {}
+    explicit Device(std::shared_ptr<rhi::DeviceImpl> impl) : _impl{std::move(impl)} {}
 
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_impl); }
     [[nodiscard]] std::string name() const { return _impl ? _impl->name() : "invalid"; }
     [[nodiscard]] DeviceId id() const noexcept { return _impl ? _impl->device_id() : 0; }
     [[nodiscard]] DeviceCapabilities capabilities() const { return require_impl().capabilities(); }
-    [[nodiscard]] const std::shared_ptr<detail::DeviceImpl> &implementation() const noexcept { return _impl; }
+    [[nodiscard]] const std::shared_ptr<rhi::DeviceImpl> &implementation() const noexcept { return _impl; }
     [[nodiscard]] std::expected<Stream, Error> create_stream() const;
     [[nodiscard]] std::expected<Stream, Error> default_stream() const;
     [[nodiscard]] std::expected<Swapchain, Error> create_swapchain(NativeSurface surface,
@@ -91,7 +91,7 @@ class Device {
         auto state = require_impl().create_buffer({runes::type_of<T>(), detail::storage_stride<T>, 1,
                                                    BufferUsage::ordinary, BufferInitialization::uninitialized});
         auto bytes = detail::pack_storage(std::span{&value, 1});
-        auto result = detail::upload_buffer(state, std::move(bytes));
+        auto result = rhi::upload_buffer(state, std::move(bytes));
         if (!result) {
             throw std::runtime_error{result.error().describe()};
         }
@@ -100,11 +100,9 @@ class Device {
 
     [[nodiscard]] Sampler create_sampler(SamplerDesc desc = {}) const {
         auto state = require_impl().create_sampler(
-            desc.filter == TextureFilter::linear ? detail::Filter::linear : detail::Filter::nearest,
-            desc.address_u == TextureAddressMode::repeat ? detail::AddressMode::repeat
-                                                         : detail::AddressMode::clamp_to_edge,
-            desc.address_v == TextureAddressMode::repeat ? detail::AddressMode::repeat
-                                                         : detail::AddressMode::clamp_to_edge);
+            desc.filter == TextureFilter::linear ? rhi::Filter::linear : rhi::Filter::nearest,
+            desc.address_u == TextureAddressMode::repeat ? rhi::AddressMode::repeat : rhi::AddressMode::clamp_to_edge,
+            desc.address_v == TextureAddressMode::repeat ? rhi::AddressMode::repeat : rhi::AddressMode::clamp_to_edge);
         return Sampler{std::move(state)};
     }
 
@@ -135,7 +133,8 @@ class Device {
         auto bytes = detail::pack_storage(initial);
         auto state = require_impl().create_buffer({type, detail::storage_stride<T>, initial.size(),
                                                    BufferUsage::ordinary, BufferInitialization::uninitialized});
-        if (auto uploaded = detail::upload_buffer(state, std::move(bytes)); !uploaded) return std::unexpected(uploaded.error());
+        if (auto uploaded = rhi::upload_buffer(state, std::move(bytes)); !uploaded)
+            return std::unexpected(uploaded.error());
         state->_immutable_words = std::move(words);
         state->_has_immutable_contents = retain;
         state->_immutable = true;

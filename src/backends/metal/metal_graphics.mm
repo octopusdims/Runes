@@ -47,7 +47,7 @@ namespace {
     return MTLCompareFunctionAlways;
 }
 
-class MetalRenderPipeline final : public detail::RenderPipelineImpl {
+class MetalRenderPipeline final : public graphics::RenderPipelineImpl {
   public:
     codegen::BindingLayout vertex_bindings;
     codegen::BindingLayout fragment_bindings;
@@ -78,13 +78,13 @@ class MetalRenderPipeline final : public detail::RenderPipelineImpl {
     return hash;
 }
 
-class MetalDrawCommand final : public runes::detail::ExtensionCommand {
-    detail::DrawCommand _command;
+class MetalDrawCommand final : public runes::rhi::ExtensionCommand {
+    graphics::DrawCommand _command;
 
   public:
-    explicit MetalDrawCommand(detail::DrawCommand command) : _command{std::move(command)} {}
-    std::vector<runes::detail::ResourceUsage> resource_usages() const override {
-        return detail::draw_resource_usages(_command);
+    explicit MetalDrawCommand(graphics::DrawCommand command) : _command{std::move(command)} {}
+    std::vector<runes::rhi::ResourceUsage> resource_usages() const override {
+        return graphics::draw_resource_usages(_command);
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (!_command.pipeline || _command.pipeline->device_id != device) {
@@ -93,27 +93,26 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
         }
         return {};
     }
-    std::expected<void, Error> encode(const runes::detail::NativeCommandContext &context) const override {
-        if (context.backend != runes::detail::BackendKind::metal) {
+    std::expected<void, Error> encode(const runes::rhi::NativeCommandContext &context) const override {
+        if (context.backend != runes::rhi::BackendKind::metal) {
             return std::unexpected(
                 Error{.code = ErrorCode::unsupported, .message = "Metal raster command requires a Metal stream"});
         }
         @autoreleasepool {
             auto command_buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
             auto device = command_buffer.device;
-            auto resource_buffer = [](runes::detail::BufferState &state) { return metal::native_buffer(state); };
-            auto vertex_buffer = [&](detail::VertexBufferState &state) { return resource_buffer(*state.storage); };
-            auto index_buffer = [&](detail::IndexBufferState &state) { return resource_buffer(*state.storage); };
-            auto texture = [](runes::detail::TextureState &state) {
+            auto resource_buffer = [](runes::rhi::BufferState &state) { return metal::native_buffer(state); };
+            auto vertex_buffer = [&](graphics::VertexBufferState &state) { return resource_buffer(*state.storage); };
+            auto index_buffer = [&](graphics::IndexBufferState &state) { return resource_buffer(*state.storage); };
+            auto texture = [](runes::rhi::TextureState &state) {
                 return (__bridge id<MTLTexture>)state.native_handle();
             };
-            auto sampler = [](runes::detail::SamplerState &state) {
+            auto sampler = [](runes::rhi::SamplerState &state) {
                 return (__bridge id<MTLSamplerState>)state.native_handle();
             };
-            auto depth_texture = [&](detail::DepthTargetState &state) { return texture(*state.storage); };
+            auto depth_texture = [&](graphics::DepthTargetState &state) { return texture(*state.storage); };
             auto bind_stage_resources = [&](id<MTLRenderCommandEncoder> encoder, const ir::Function &function,
-                                            const std::vector<runes::detail::ResourceBinding> &bindings,
-                                            bool vertex_stage,
+                                            const std::vector<runes::rhi::ResourceBinding> &bindings, bool vertex_stage,
                                             const codegen::BindingLayout &layout) -> std::expected<void, Error> {
                 std::array<std::uint32_t, 32> sizes{};
                 for (std::size_t i = 0; i < bindings.size(); ++i) {
@@ -265,9 +264,9 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
                     return result;
                 }
                 const auto index_type =
-                    command.indices->type == detail::IndexType::u16 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
+                    command.indices->type == graphics::IndexType::u16 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
                 const auto index_size =
-                    command.indices->type == detail::IndexType::u16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+                    command.indices->type == graphics::IndexType::u16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
                 [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                                     indexCount:command.index_count
                                      indexType:index_type
@@ -286,22 +285,21 @@ class MetalDrawCommand final : public runes::detail::ExtensionCommand {
     }
 };
 
-class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
-    std::shared_ptr<runes::detail::DeviceImpl> _owner;
+class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
+    std::shared_ptr<runes::rhi::DeviceImpl> _owner;
     __strong id<MTLDevice> _device;
     std::mutex _cache_mutex;
     std::unordered_map<std::uint64_t, std::weak_ptr<MetalRenderPipeline>> _cache;
 
   public:
-    explicit MetalGraphicsDevice(std::shared_ptr<runes::detail::DeviceImpl> owner)
+    explicit MetalGraphicsDevice(std::shared_ptr<runes::rhi::DeviceImpl> owner)
         : _owner{std::move(owner)}, _device{(__bridge id<MTLDevice>)_owner->native_handle()} {}
     std::string name() const override { return "Metal Graphics: " + from_ns(_device.name); }
-    std::shared_ptr<runes::detail::DeviceImpl> device() const override { return _owner; }
-    std::expected<std::shared_ptr<runes::detail::ExtensionCommand>, Error>
-    encode(detail::DrawCommand command) override {
+    std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _owner; }
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand command) override {
         return std::make_shared<MetalDrawCommand>(std::move(command));
     }
-    [[nodiscard]] std::expected<std::shared_ptr<detail::RenderPipelineImpl>, Error>
+    [[nodiscard]] std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
             VertexLayout layout, PipelineDesc descriptor) override {
         @autoreleasepool {
@@ -415,9 +413,9 @@ class MetalGraphicsDevice final : public detail::GraphicsDeviceImpl {
 
 } // namespace
 
-std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
-create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &device) {
-    if (!device || device->kind() != runes::detail::BackendKind::metal || !device->capabilities().native_graphics) {
+std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
+create_metal_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &device) {
+    if (!device || device->kind() != runes::rhi::BackendKind::metal || !device->capabilities().native_graphics) {
         return std::unexpected(
             Error{.code = ErrorCode::unsupported, .message = "this device has no supported raster extension"});
     }

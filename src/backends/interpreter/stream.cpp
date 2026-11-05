@@ -6,10 +6,10 @@
 
 namespace runes::interpreter::internal {
 
-class InterpreterStream final : public detail::StreamImpl {
+class InterpreterStream final : public rhi::StreamImpl {
     struct Work {
-        detail::CommandList list;
-        std::shared_ptr<detail::Completion> completion;
+        rhi::CommandList list;
+        std::shared_ptr<rhi::Completion> completion;
     };
     struct Queue {
         std::mutex mutex;
@@ -73,8 +73,8 @@ class InterpreterStream final : public detail::StreamImpl {
         }
     }
 
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
-        auto completion = std::make_shared<detail::Completion>();
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
+        auto completion = std::make_shared<rhi::Completion>();
         completion->device_id = _device;
         completion->dependencies = list.waits;
         {
@@ -86,8 +86,6 @@ class InterpreterStream final : public detail::StreamImpl {
     }
 };
 
-std::shared_ptr<detail::StreamImpl> create_stream(DeviceId device) {
-    return std::make_shared<InterpreterStream>(device);
-}
+std::shared_ptr<rhi::StreamImpl> create_stream(DeviceId device) { return std::make_shared<InterpreterStream>(device); }
 
 } // namespace runes::interpreter::internal

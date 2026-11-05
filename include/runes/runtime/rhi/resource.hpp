@@ -18,7 +18,7 @@
 namespace runes {
 
 class Device;
-namespace detail {
+namespace rhi {
 
 struct ResourceState : ResourceLifetime {
     std::shared_ptr<DeviceImpl> owner;
@@ -116,6 +116,6 @@ struct ResourceBinding {
                                                         std::span<const std::byte>);
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &);
 
-} // namespace detail
+} // namespace rhi
 
 } // namespace runes

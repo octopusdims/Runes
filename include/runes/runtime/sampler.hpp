@@ -19,8 +19,8 @@ struct SamplerDesc {
 
 class Sampler {
   private:
-    std::shared_ptr<detail::SamplerState> _state;
-    explicit Sampler(std::shared_ptr<detail::SamplerState> state) : _state{std::move(state)} {}
+    std::shared_ptr<rhi::SamplerState> _state;
+    explicit Sampler(std::shared_ptr<rhi::SamplerState> state) : _state{std::move(state)} {}
     friend class Device;
 
   public:
@@ -29,8 +29,8 @@ class Sampler {
         return detail::capture_sampler(binding(), SourceLocation::current());
     }
 
-    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = runes::ParameterKind::sampler, .sampler = _state};
+    [[nodiscard]] rhi::ResourceBinding binding() const noexcept {
+        return rhi::ResourceBinding{.kind = runes::ParameterKind::sampler, .sampler = _state};
     }
 };
 

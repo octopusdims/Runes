@@ -97,7 +97,7 @@ void immutable_reads(const Device &device) {
               "CSE merged reads with different indices");
     // Interpreter bounds failures are observable. Native buffer bounds are not
     // used as an error oracle; native tests above still exercise valid indices.
-    if (device.implementation()->kind() == detail::BackendKind::interpreter) {
+    if (device.implementation()->kind() == rhi::BackendKind::interpreter) {
         Kernel1D invalid = [input](BufferWrite<uint4> out) {
             const auto index = dispatch_id().x + 4u;
             const auto first = input->read(index);

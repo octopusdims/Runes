@@ -4,13 +4,13 @@
 #include <cstring>
 namespace runes::cpu::internal {
 namespace {
-std::expected<void, Error> execute(const detail::RecordedCommand &recorded, ThreadPool &pool, DeviceId device) {
+std::expected<void, Error> execute(const rhi::RecordedCommand &recorded, ThreadPool &pool, DeviceId device) {
     return std::visit(
         [&](const auto &command) -> std::expected<void, Error> {
             using T = std::decay_t<decltype(command)>;
-            if constexpr (std::same_as<T, detail::DispatchCommand>) {
+            if constexpr (std::same_as<T, rhi::DispatchCommand>) {
                 return dispatch(command, pool);
-            } else if constexpr (std::same_as<T, detail::BufferCopyCommand>) {
+            } else if constexpr (std::same_as<T, rhi::BufferCopyCommand>) {
                 auto target = storage(*command.target), source = storage(*command.source);
                 auto copy = [&] {
                     if (command.count)
@@ -25,24 +25,24 @@ std::expected<void, Error> execute(const detail::RecordedCommand &recorded, Thre
                     std::scoped_lock lock{command.source->mutex, command.target->mutex};
                     copy();
                 }
-            } else if constexpr (std::same_as<T, detail::BufferUploadCommand> ||
-                                 std::same_as<T, detail::TextureUploadCommand>) {
+            } else if constexpr (std::same_as<T, rhi::BufferUploadCommand> ||
+                                 std::same_as<T, rhi::TextureUploadCommand>) {
                 auto target = storage(*command.target);
                 std::size_t offset = 0;
-                if constexpr (std::same_as<T, detail::BufferUploadCommand>) offset = command.offset;
+                if constexpr (std::same_as<T, rhi::BufferUploadCommand>) offset = command.offset;
                 std::scoped_lock lock{command.target->mutex};
                 if (!command.data.empty())
                     std::memcpy(target.data() + offset, command.data.data(), command.data.size());
-            } else if constexpr (std::same_as<T, detail::BufferDownloadCommand> ||
-                                 std::same_as<T, detail::TextureDownloadCommand>) {
+            } else if constexpr (std::same_as<T, rhi::BufferDownloadCommand> ||
+                                 std::same_as<T, rhi::TextureDownloadCommand>) {
                 auto source = storage(*command.source);
                 std::size_t offset = 0;
-                if constexpr (std::same_as<T, detail::BufferDownloadCommand>) offset = command.offset;
+                if constexpr (std::same_as<T, rhi::BufferDownloadCommand>) offset = command.offset;
                 std::scoped_lock lock{command.source->mutex};
                 if (!command.result->bytes.empty())
                     std::memcpy(command.result->bytes.data(), source.data() + offset, command.result->bytes.size());
-            } else if constexpr (std::same_as<T, std::shared_ptr<detail::ExtensionCommand>>)
-                return command->encode({.backend = detail::BackendKind::cpu, .device_id = device});
+            } else if constexpr (std::same_as<T, std::shared_ptr<rhi::ExtensionCommand>>)
+                return command->encode({.backend = rhi::BackendKind::cpu, .device_id = device});
             else
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
                                              .message = "CPU backend does not support native extension commands"});
@@ -94,8 +94,8 @@ CommandQueue::~CommandQueue() {
     else
         _worker.join();
 }
-std::expected<std::shared_ptr<detail::Completion>, Error> CommandQueue::enqueue(detail::CommandList commands) {
-    auto completion = std::make_shared<detail::Completion>();
+std::expected<std::shared_ptr<rhi::Completion>, Error> CommandQueue::enqueue(rhi::CommandList commands) {
+    auto completion = std::make_shared<rhi::Completion>();
     completion->device_id = _device;
     completion->dependencies = commands.waits;
     {

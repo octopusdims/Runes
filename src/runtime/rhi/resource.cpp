@@ -1,7 +1,7 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <stdexcept>
 
-namespace runes::detail {
+namespace runes::rhi {
 namespace {
 void initialize_owner(ResourceState &state, std::shared_ptr<DeviceImpl> owner) {
     state.device_id = owner ? owner->device_id() : 0;
@@ -90,4 +90,4 @@ std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_
     return std::move(result->bytes);
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

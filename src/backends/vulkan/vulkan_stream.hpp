@@ -9,7 +9,7 @@
 
 namespace runes::vulkan {
 
-class VulkanStream final : public detail::StreamImpl {
+class VulkanStream final : public rhi::StreamImpl {
     struct Queue {
         std::mutex mutex;
         std::condition_variable changed;
@@ -33,7 +33,7 @@ class VulkanStream final : public detail::StreamImpl {
     VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device);
     ~VulkanStream() override;
     std::expected<void, Error> validate_submission() const override;
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList commands) override;
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList commands) override;
 };
 
 } // namespace runes::vulkan

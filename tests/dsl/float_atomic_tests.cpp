@@ -163,7 +163,7 @@ void typed_storage_and_dependencies(Device &device) {
     auto first_stream = take(device.create_stream());
     auto second_stream = take(device.create_stream());
     CommandEncoder first, second;
-    std::weak_ptr<detail::BufferState> retained;
+    std::weak_ptr<rhi::BufferState> retained;
     {
         auto counter = device.create_buffer<float>(4);
         retained = counter.state();

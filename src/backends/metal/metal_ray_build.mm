@@ -4,10 +4,10 @@
 
 namespace runes::metal::rt {
 
-std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
-    constexpr auto stage = detail::PipelineStage::acceleration_build;
-    std::vector<detail::ResourceUsage> usages{{target, runes::ResourceAccess::write, stage},
-                                              {scratch, runes::ResourceAccess::read_write, stage}};
+std::vector<rhi::ResourceUsage> BuildCommand::resource_usages() const {
+    constexpr auto stage = rhi::PipelineStage::acceleration_build;
+    std::vector<rhi::ResourceUsage> usages{{target, runes::ResourceAccess::write, stage},
+                                           {scratch, runes::ResourceAccess::read_write, stage}};
     for (const auto &input : inputs) usages.push_back({input, runes::ResourceAccess::read, stage});
     if (target) {
         for (const auto &child : target->children) usages.push_back({child, runes::ResourceAccess::read, stage});
@@ -23,8 +23,8 @@ std::expected<void, Error> BuildCommand::validate(DeviceId) const {
     return {};
 }
 
-std::expected<void, Error> BuildCommand::encode(const detail::NativeCommandContext &context) const {
-    if (context.backend != detail::BackendKind::metal || !context.command_buffer) {
+std::expected<void, Error> BuildCommand::encode(const rhi::NativeCommandContext &context) const {
+    if (context.backend != rhi::BackendKind::metal || !context.command_buffer) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "acceleration build requires Metal"});
     }
@@ -83,9 +83,9 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::finish(std::shared_p
     command->scratch = std::move(*scratch);
     auto stream = _device->default_stream();
     if (!stream) return std::unexpected(stream.error());
-    detail::CommandList list;
-    list.commands.push_back(std::static_pointer_cast<detail::ExtensionCommand>(command));
-    auto submission = detail::submit_commands(_device, *stream, std::move(list));
+    rhi::CommandList list;
+    list.commands.push_back(std::static_pointer_cast<rhi::ExtensionCommand>(command));
+    auto submission = rhi::submit_commands(_device, *stream, std::move(list));
     if (!submission) return std::unexpected(submission.error());
     if (auto result = (*submission)->wait(); !result) return std::unexpected(result.error());
     return command->target;

@@ -260,7 +260,7 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
 
 std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Function &vertex, const ir::Function &fragment,
                                                                const VertexLayout &layout) {
-    if (auto valid = graphics::detail::validate_graphics_pipeline(vertex, fragment, layout); !valid)
+    if (auto valid = graphics::validate_graphics_pipeline(vertex, fragment, layout); !valid)
         return std::unexpected(valid.error());
     if (ir::has_aggregate_values(vertex) || ir::has_aggregate_values(fragment)) {
         const auto lowered_vertex = ir::lower_aggregates(std::make_shared<const ir::Function>(vertex));

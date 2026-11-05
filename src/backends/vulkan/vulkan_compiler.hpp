@@ -17,7 +17,7 @@ struct ShaderModule {
 };
 std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact);
 VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind);
-struct VulkanPipeline final : detail::PipelineImpl {
+struct VulkanPipeline final : rhi::PipelineImpl {
     std::shared_ptr<ShaderModule> shader;
     VkPipelineLayout layout{};
     std::map<std::array<std::uint32_t, 3>, VkPipeline> variants;

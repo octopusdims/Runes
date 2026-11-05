@@ -14,14 +14,14 @@ struct Timeline {
     std::shared_ptr<void> external_owner;
     ~Timeline();
 };
-struct VulkanCompletion : detail::Completion {
+struct VulkanCompletion : rhi::Completion {
     std::shared_ptr<Timeline> timeline;
     std::uint64_t value{};
 };
 
 struct PendingReadback {
     std::shared_ptr<VulkanBuffer> staging;
-    std::shared_ptr<detail::ReadbackState> result;
+    std::shared_ptr<rhi::ReadbackState> result;
 };
 // Native recording storage has a different lifetime from one submission's
 // completion, dependencies and retained resources.
@@ -71,7 +71,7 @@ struct SubmissionContext {
 };
 struct NativeSubmission {
     std::shared_ptr<NativeDevice> native;
-    detail::CommandList commands;
+    rhi::CommandList commands;
     std::unique_ptr<SubmissionContext> context;
     std::vector<std::shared_ptr<void>> retained;
     std::vector<PendingReadback> readbacks;

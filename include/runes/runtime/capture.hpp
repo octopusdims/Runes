@@ -22,11 +22,11 @@ inline void reject_host_access_during_recording(std::string_view resource,
     }
 }
 
-[[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, runes::ParameterKind kind,
+[[nodiscard]] inline std::uint32_t capture_parameter(const rhi::ResourceBinding &binding, runes::ParameterKind kind,
                                                      runes::Type type, runes::ResourceAccess access,
                                                      SourceLocation location) {
     auto &builder = dsl::detail::Recorder::current();
-    std::shared_ptr<ResourceState> resource;
+    std::shared_ptr<rhi::ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {
         case runes::ParameterKind::buffer:
@@ -45,7 +45,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
             break;
         case runes::ParameterKind::acceleration_structure:
             if (type.is_void() && binding.acceleration_structure &&
-                binding.acceleration_structure->kind == AccelerationStructureState::Kind::instances) {
+                binding.acceleration_structure->kind == rhi::AccelerationStructureState::Kind::instances) {
                 resource = binding.acceleration_structure;
             }
             break;
@@ -67,21 +67,21 @@ inline void reject_host_access_during_recording(std::string_view resource,
                                     std::move(location));
 }
 
-[[nodiscard]] inline ResourceBinding captured_binding(const CaptureBinding &capture) {
-    ResourceBinding binding{.kind = capture.descriptor.kind};
+[[nodiscard]] inline rhi::ResourceBinding captured_binding(const CaptureBinding &capture) {
+    rhi::ResourceBinding binding{.kind = capture.descriptor.kind};
     switch (binding.kind) {
     case runes::ParameterKind::buffer:
     case runes::ParameterKind::uniform:
-        binding.buffer = std::dynamic_pointer_cast<BufferState>(capture.resource);
+        binding.buffer = std::dynamic_pointer_cast<rhi::BufferState>(capture.resource);
         break;
     case runes::ParameterKind::texture:
-        binding.texture = std::dynamic_pointer_cast<TextureState>(capture.resource);
+        binding.texture = std::dynamic_pointer_cast<rhi::TextureState>(capture.resource);
         break;
     case runes::ParameterKind::sampler:
-        binding.sampler = std::dynamic_pointer_cast<SamplerState>(capture.resource);
+        binding.sampler = std::dynamic_pointer_cast<rhi::SamplerState>(capture.resource);
         break;
     case runes::ParameterKind::acceleration_structure:
-        binding.acceleration_structure = std::dynamic_pointer_cast<AccelerationStructureState>(capture.resource);
+        binding.acceleration_structure = std::dynamic_pointer_cast<rhi::AccelerationStructureState>(capture.resource);
         break;
     }
     return binding;
@@ -121,7 +121,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
             (parameter.kind == runes::ParameterKind::sampler && !binding.sampler) ||
             (parameter.kind == runes::ParameterKind::acceleration_structure &&
              (!binding.acceleration_structure ||
-              binding.acceleration_structure->kind != AccelerationStructureState::Kind::instances))) {
+              binding.acceleration_structure->kind != rhi::AccelerationStructureState::Kind::instances))) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "captured resource type does not match its parameter"});
         }
@@ -129,8 +129,8 @@ inline void reject_host_access_during_recording(std::string_view resource,
     return {};
 }
 
-[[nodiscard]] inline std::vector<ResourceBinding>
-merge_captured_bindings(std::vector<ResourceBinding> explicit_bindings, std::span<const CaptureBinding> captures) {
+[[nodiscard]] inline std::vector<rhi::ResourceBinding>
+merge_captured_bindings(std::vector<rhi::ResourceBinding> explicit_bindings, std::span<const CaptureBinding> captures) {
     const auto explicit_count = explicit_bindings.size();
     explicit_bindings.resize(explicit_count + captures.size());
     for (const auto &capture : captures) {

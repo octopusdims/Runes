@@ -3,29 +3,36 @@
 
 using namespace runes;
 namespace {
-struct RasterExtension final : graphics::detail::GraphicsDeviceImpl {
-    std::shared_ptr<detail::DeviceImpl> owner;
-    explicit RasterExtension(std::shared_ptr<detail::DeviceImpl> device) : owner{std::move(device)} {}
+struct RasterExtension final : graphics::GraphicsDeviceImpl {
+    std::shared_ptr<rhi::DeviceImpl> owner;
+    explicit RasterExtension(std::shared_ptr<rhi::DeviceImpl> device) : owner{std::move(device)} {}
     std::string name() const override { return "custom raster extension"; }
-    std::shared_ptr<detail::DeviceImpl> device() const override { return owner; }
-    std::expected<std::shared_ptr<graphics::detail::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function>, std::shared_ptr<const ir::Function>,
-            graphics::VertexLayout, graphics::PipelineDesc) override { return nullptr; }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    encode(graphics::detail::DrawCommand) override { return nullptr; }
+    std::shared_ptr<rhi::DeviceImpl> device() const override { return owner; }
+    std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error> compile(std::shared_ptr<const ir::Function>,
+                                                                                std::shared_ptr<const ir::Function>,
+                                                                                graphics::VertexLayout,
+                                                                                graphics::PipelineDesc) override {
+        return nullptr;
+    }
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand) override {
+        return nullptr;
+    }
 };
-struct CustomDevice final : detail::DeviceImpl {
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::custom; }
+struct CustomDevice final : rhi::DeviceImpl {
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::custom; }
     std::string name() const override { return "custom backend"; }
     DeviceCapabilities capabilities() const noexcept override { return {.native_graphics = true}; }
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc) override { return {}; }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc) override { return {}; }
-    std::shared_ptr<detail::SamplerState>
-    create_sampler(detail::Filter, detail::AddressMode, detail::AddressMode) override { return {}; }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override { return nullptr; }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile_impl(std::shared_ptr<const ir::Function>, CompileOptions) override { return nullptr; }
-    std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override {
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc) override { return {}; }
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc) override { return {}; }
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter, rhi::AddressMode, rhi::AddressMode) override {
+        return {};
+    }
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override { return nullptr; }
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
+                                                                          CompileOptions) override {
+        return nullptr;
+    }
+    std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> extension(std::string_view name) override {
         if (name == RasterExtension::extension_name) {
             return std::make_shared<RasterExtension>(shared_from_this());
         }
@@ -39,7 +46,7 @@ int main() {
     if (!context.register_backend("custom", []() -> std::expected<Device, Error> {
             return Device{std::make_shared<CustomDevice>()};
         })) { return 1; }
-    std::weak_ptr<detail::DeviceImpl> released;
+    std::weak_ptr<rhi::DeviceImpl> released;
     {
         auto device = context.create_device("custom");
         if (!device || device->implementation()->extension("missing")) { return 2; }

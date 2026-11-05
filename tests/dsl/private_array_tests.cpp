@@ -270,7 +270,7 @@ void unused_private_storage(Device &device) {
         for (unsigned lane = 0; lane < actual.size(); ++lane)
             check(actual[lane] == uint4{lane, lane + 17u, lane * 3u, 0x80000000u ^ lane},
                   "private allocation compaction changed lane isolation or indexed values");
-        if (device.implementation()->kind() == detail::BackendKind::interpreter) {
+        if (device.implementation()->kind() == rhi::BackendKind::interpreter) {
             CommandEncoder invalid;
             require(invalid.update(enabled, 1u));
             require(invalid.dispatch(pipeline(output, enabled), 17u, 1u));

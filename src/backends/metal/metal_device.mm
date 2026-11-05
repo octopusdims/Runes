@@ -1,7 +1,7 @@
 #include "metal_device.hpp"
 #include "metal_stream.hpp"
 #include <runes/backends/metal.hpp>
-#include <runes/runtime/compute_features.hpp>
+#include <runes/runtime/rhi/compute_features.hpp>
 #include <runes/runtime/rhi/cooperative_matmul.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "metal_ray_device.hpp"
@@ -10,14 +10,14 @@
 #ifdef RUNES_BACKEND_GRAPHICS
 #include <runes/graphics/device_interface.hpp>
 namespace runes::graphics {
-std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
-create_metal_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);
+std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
+create_metal_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &);
 }
 #endif
 
 namespace runes::metal {
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-create_cooperative_matmul_extension(const std::shared_ptr<detail::DeviceImpl> &owner);
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
+create_cooperative_matmul_extension(const std::shared_ptr<rhi::DeviceImpl> &owner);
 
 namespace {
 ComputeFeatures compute_features(id<MTLDevice> device) {
@@ -114,7 +114,7 @@ DeviceCapabilities MetalDevice::capabilities() const noexcept {
             .ray_tracing = supports_ray_queries()};
 }
 
-std::expected<std::shared_ptr<detail::StreamImpl>, Error> MetalDevice::create_stream() {
+std::expected<std::shared_ptr<rhi::StreamImpl>, Error> MetalDevice::create_stream() {
     @autoreleasepool {
         auto queue = [_device newCommandQueue];
         auto timeline = [_device newSharedEvent];
@@ -137,23 +137,23 @@ std::expected<Device, Error> create_device() {
     }
 }
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error> MetalDevice::extension(std::string_view name) {
-    if (name == detail::CooperativeMatmulDeviceImpl::extension_name)
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> MetalDevice::extension(std::string_view name) {
+    if (name == rhi::CooperativeMatmulDeviceImpl::extension_name)
         return create_cooperative_matmul_extension(shared_from_this());
-    if (name == detail::ComputeFeaturesExtension::extension_name) {
-        return std::make_shared<detail::ComputeFeaturesExtension>(compute_features(_device));
+    if (name == rhi::ComputeFeaturesExtension::extension_name) {
+        return std::make_shared<rhi::ComputeFeaturesExtension>(compute_features(_device));
     }
 #ifdef RUNES_BACKEND_RAYTRACING
-    if (name == raytracing::detail::RayTracingDeviceImpl::extension_name && supports_ray_queries()) {
+    if (name == raytracing::RayTracingDeviceImpl::extension_name && supports_ray_queries()) {
         return create_metal_raytracing_extension(shared_from_this());
     }
 #endif
 #ifdef RUNES_BACKEND_GRAPHICS
-    if (name == graphics::detail::GraphicsDeviceImpl::extension_name) {
+    if (name == graphics::GraphicsDeviceImpl::extension_name) {
         return graphics::create_metal_raster_extension(shared_from_this());
     }
 #endif
-    return detail::DeviceImpl::extension(name);
+    return rhi::DeviceImpl::extension(name);
 }
 
 } // namespace runes::metal

@@ -381,7 +381,7 @@ void native_parity() {
     const auto device =
         require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
     const auto source = std::make_shared<ir::Function>(ordered_fixture());
-    std::array<std::shared_ptr<detail::PipelineImpl>, 2> pipelines;
+    std::array<std::shared_ptr<rhi::PipelineImpl>, 2> pipelines;
     std::array<std::vector<std::uint32_t>, 2> output, memory;
     std::array<CompilationDiagnostics, 2> reports;
     for (unsigned variant = 0; variant < 2; ++variant) {
@@ -409,11 +409,11 @@ void native_parity() {
         for (unsigned i = 0; i < 16; ++i) initial[i] = 0x80000000u + 103u * i;
         auto input = device.create_buffer<std::uint32_t>(16), result = device.create_buffer<std::uint32_t>(96);
         require(input.upload(std::span<const std::uint32_t>{initial}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipelines[variant], {input.binding(), result.binding()}, {16, 1, 1}, {16, 1, 1}});
+            rhi::DispatchCommand{pipelines[variant], {input.binding(), result.binding()}, {16, 1, 1}, {16, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         output[variant] = require(result.download());
         memory[variant] = require(input.download());
         for (unsigned i = 0; i < 16; ++i) {
@@ -640,14 +640,14 @@ void immutable_value_classes() {
         auto cosines = require(device.create_buffer<float>(std::span<const float>{cosine}));
         auto output = device.create_buffer<float3>(extent);
         auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline,
-                                    {input.binding(), kinds.binding(), cosines.binding(), output.binding()},
-                                    {static_cast<std::uint32_t>(extent), 1, 1},
-                                    {1, 1, 1}});
+            rhi::DispatchCommand{pipeline,
+                                 {input.binding(), kinds.binding(), cosines.binding(), output.binding()},
+                                 {static_cast<std::uint32_t>(extent), 1, 1},
+                                 {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        auto status = require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
+        auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
         if (extent > rows.size()) {
             check(!status && status.error().code == ErrorCode::out_of_bounds,
                   "folded table lost invalid-index diagnostic");
@@ -798,11 +798,11 @@ void bounded_private_partial_evaluation() {
     auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{source}));
     auto output = device.create_buffer<std::uint32_t>(4);
     auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+    require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     check(require(output.download()) == std::vector<std::uint32_t>{19, 8, 25, 8},
           "unrolled private storage changed ordered writes and reads");
 
@@ -1023,11 +1023,11 @@ void loop_backedge_fixed_points() {
         auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{source}));
         auto output = device.create_buffer<std::uint32_t>(4);
         auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) == std::vector<std::uint32_t>{7, count & 1u, count, count >= 2u ? 17u : 0u},
               "fixed-point propagation changed a zero-trip or mutated loop result");
     }
@@ -1059,11 +1059,11 @@ void loop_backedge_fixed_points() {
         auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{source}));
         auto output = device.create_buffer<std::uint32_t>(2);
         auto pipeline = require(device.implementation()->compile(retained.function, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) ==
                   std::vector<std::uint32_t>{count >= 2u ? 91u : 5u, count > 17u ? count - 17u : 0u},
               "loop widening missed an intermediate exit store or delayed recurrence dependence");
@@ -1095,13 +1095,13 @@ void demanded_vector_components() {
     for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(source.size());
         auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
-        detail::CommandList commands;
-        commands.commands.push_back(detail::DispatchCommand{pipeline,
-                                                            {input.binding(), output.binding()},
-                                                            {static_cast<std::uint32_t>(source.size()), 1, 1},
-                                                            {1, 1, 1}});
+        rhi::CommandList commands;
+        commands.commands.push_back(rhi::DispatchCommand{pipeline,
+                                                         {input.binding(), output.binding()},
+                                                         {static_cast<std::uint32_t>(source.size()), 1, 1},
+                                                         {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         const auto actual = require(output.download());
         if (reference.empty())
             reference = actual;
@@ -1421,11 +1421,11 @@ void branch_environment_scaling() {
         auto input_buffer = require(device.create_buffer<std::uint32_t>(words));
         auto output = device.create_buffer<std::uint32_t>(snapshots.size() + 1);
         auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline, {input_buffer.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input_buffer.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < snapshots.size(); ++i)
             check(actual[i] == input_word + i, "branch environment changed an earlier immutable snapshot");

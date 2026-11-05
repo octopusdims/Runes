@@ -19,18 +19,17 @@ using namespace runes::graphics;
 namespace {
 
 // Exercise portable recording with real host resource storage, without a GPU.
-class RecordingDevice final : public graphics::detail::GraphicsDeviceImpl {
-    std::shared_ptr<runes::detail::DeviceImpl> _device;
+class RecordingDevice final : public graphics::GraphicsDeviceImpl {
+    std::shared_ptr<runes::rhi::DeviceImpl> _device;
 
-public:
+  public:
     explicit RecordingDevice(const runes::Device &device) : _device{device.implementation()} {}
     std::string name() const override { return "recording validation device"; }
-    std::shared_ptr<runes::detail::DeviceImpl> device() const override { return _device; }
-    std::expected<std::shared_ptr<graphics::detail::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex,
-            std::shared_ptr<const ir::Function> fragment,
+    std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
+    std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
+    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
             VertexLayout layout, PipelineDesc descriptor) override {
-        auto pipeline = std::make_shared<graphics::detail::RenderPipelineImpl>();
+        auto pipeline = std::make_shared<graphics::RenderPipelineImpl>();
         pipeline->owner = _device;
         pipeline->device_id = _device->device_id();
         pipeline->vertex = std::move(vertex);
@@ -39,8 +38,7 @@ public:
         pipeline->descriptor = descriptor;
         return pipeline;
     }
-    std::expected<std::shared_ptr<runes::detail::ExtensionCommand>, Error>
-    encode(graphics::detail::DrawCommand) override {
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand) override {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "recording validation does not execute draws"});
     }

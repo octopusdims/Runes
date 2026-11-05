@@ -93,7 +93,7 @@ void storage(const Device &device) {
     vector[2] = 3.f;
     auto packed = require(device.create_immutable_buffer<float3>(std::span{&vector, 1}));
     check(packed.state()->immutable_words().size() == 3, "vector ABI padding entered facts");
-    auto bytes = require(rd::download_buffer(packed.state(), 0, sizeof(vector)));
+    auto bytes = require(rhi::download_buffer(packed.state(), 0, sizeof(vector)));
     for (std::size_t i = 3 * sizeof(float); i < sizeof(vector); ++i)
         check(bytes[i] == std::byte{0}, "vector padding was not canonicalized");
     float3x3 matrix;
@@ -105,7 +105,7 @@ void storage(const Device &device) {
     check(matrix_words.size() == 9, "matrix ABI padding entered facts");
     for (unsigned i = 0; i < 9; ++i)
         check(matrix_words[i] == std::bit_cast<std::uint32_t>(float(i + 1)), "matrix semantic lane order incorrect");
-    bytes = require(rd::download_buffer(matrices.state(), 0, sizeof(matrix)));
+    bytes = require(rhi::download_buffer(matrices.state(), 0, sizeof(matrix)));
     for (unsigned c = 0; c < 3; ++c)
         for (unsigned i = 12; i < 16; ++i) check(bytes[c * 16 + i] == std::byte{0}, "matrix padding not canonicalized");
 
@@ -143,7 +143,7 @@ void captures_and_cache(const Device &device) {
         check(repeated.backend_cache_hit, "identical immutable compilation missed cache");
     if (changed.backend_cache_lookup) check(!changed.backend_cache_hit, "different immutable content reused cache");
     if (policy.backend_cache_lookup) check(!policy.backend_cache_hit, "different optimization policy reused cache");
-    if (device.implementation()->kind() == rd::BackendKind::cpu) {
+    if (device.implementation()->kind() == rhi::BackendKind::cpu) {
         check(first.cpu_object_cache_hit == false && repeated.cpu_object_cache_hit == true &&
                   changed.cpu_object_cache_hit == false && policy.cpu_object_cache_hit == false,
               "CPU immutable object-cache content/policy identity is incorrect");
@@ -159,7 +159,7 @@ void captures_and_cache(const Device &device) {
     if (region_policy.backend_cache_lookup)
         check(!region_policy.backend_cache_hit && repeated_region_policy.backend_cache_hit,
               "per-region policy change/repetition used the wrong backend cache entry");
-    if (device.implementation()->kind() == rd::BackendKind::cpu)
+    if (device.implementation()->kind() == rhi::BackendKind::cpu)
         check(region_policy.cpu_object_cache_hit == false && repeated_region_policy.cpu_object_cache_hit == true,
               "CPU object cache ignored the per-region specialization policy");
     run(device, one_body(output));
@@ -201,7 +201,7 @@ void captures_and_cache(const Device &device) {
     run(device, pipeline(output));
     check(require(output.download_at(0)) == 5.f, "ordinary buffer was incorrectly frozen");
 
-    if (device.implementation()->kind() == rd::BackendKind::interpreter) {
+    if (device.implementation()->kind() == rhi::BackendKind::interpreter) {
         Kernel1D bounds = [a](BufferWrite<float> result) {
             const auto index = dispatch_id().x;
             result.write(index, a->read(index));
@@ -250,7 +250,7 @@ void storage_policy(const Device &device) {
         check(diagnostics.preparation.optimizations.fact_bytes == 0,
               "opaque capture supplied partial or invalid table facts");
     }
-    rejected(rd::upload_buffer(opaque.state(), std::as_bytes(std::span{small_words})));
+    rejected(rhi::upload_buffer(opaque.state(), std::as_bytes(std::span{small_words})));
     const auto record = [](ImmutableBuffer<unsigned> input) {
         return Kernel1D{
             [input](BufferWrite<uint4> out) { out.write(0u, make_uint4(input->read(0u), input->read(1u), 3u, 5u)); }};
@@ -288,14 +288,14 @@ void specialization_bindings(const Device &device) {
     auto same_pipeline = require(device.implementation()->compile(
         std::make_shared<ir::Function>(runes::test::executable(same_kernel)), {}, runes::test::bindings(same_kernel)));
     const auto stream = require(device.implementation()->default_stream());
-    auto dispatch = [&](const std::shared_ptr<rd::PipelineImpl> &selected, rd::ResourceBinding input,
+    auto dispatch = [&](const std::shared_ptr<rhi::PipelineImpl> &selected, rhi::ResourceBinding input,
                         bool direct = false) {
-        rd::CommandList commands;
+        rhi::CommandList commands;
         std::vector bindings{output.binding(), std::move(input)};
         commands.commands.push_back(
-            rd::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
+            rhi::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
         return direct ? stream->enqueue(std::move(commands))
-                      : rd::submit_commands(device.implementation(), stream, std::move(commands));
+                      : rhi::submit_commands(device.implementation(), stream, std::move(commands));
     };
     for (const auto &selected : {pipeline, same_pipeline}) {
         for (const auto &input : {original, equivalent}) {
@@ -317,16 +317,16 @@ void specialization_bindings(const Device &device) {
     check(require(output.download_at(0)) == 21.f, "ordinary mutable binding was frozen by specialization validation");
 }
 
-class WriteExtension final : public rd::ExtensionCommand {
-    std::shared_ptr<rd::BufferState> _state;
+class WriteExtension final : public rhi::ExtensionCommand {
+    std::shared_ptr<rhi::BufferState> _state;
 
   public:
-    explicit WriteExtension(std::shared_ptr<rd::BufferState> state) : _state{std::move(state)} {}
-    std::vector<rd::ResourceUsage> resource_usages() const override {
+    explicit WriteExtension(std::shared_ptr<rhi::BufferState> state) : _state{std::move(state)} {}
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
         return {{_state, runes::ResourceAccess::read}, {_state, runes::ResourceAccess::write}};
     }
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
-    std::expected<void, Error> encode(const rd::NativeCommandContext &) const override {
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override {
         throw std::runtime_error{"immutable write extension reached backend"};
     }
 };
@@ -335,25 +335,25 @@ void write_guards(const Device &device) {
     const std::array data{23.f};
     auto fixed = require(device.create_immutable_buffer<float>(data));
     auto ordinary = require(device.create_buffer<float>(data));
-    rejected(rd::upload_buffer(fixed.state(), std::as_bytes(std::span{data})));
-    auto raw_submit = [&](rd::RecordedCommand command) {
-        rd::CommandList list;
+    rejected(rhi::upload_buffer(fixed.state(), std::as_bytes(std::span{data})));
+    auto raw_submit = [&](rhi::RecordedCommand command) {
+        rhi::CommandList list;
         list.commands.push_back(std::move(command));
         // Supplied usage metadata cannot hide writes from validation.
         list.usages.push_back({{fixed.state(), runes::ResourceAccess::read}});
-        return rd::submit_commands(device.implementation(), require(device.implementation()->default_stream()),
-                                   std::move(list));
+        return rhi::submit_commands(device.implementation(), require(device.implementation()->default_stream()),
+                                    std::move(list));
     };
-    rejected(raw_submit(rd::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1}));
-    rejected(raw_submit(rd::BufferCopyCommand{fixed.state(), fixed.state(), 0, 0, 1}));
-    rd::CommandList direct;
-    direct.commands.push_back(rd::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1});
+    rejected(raw_submit(rhi::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1}));
+    rejected(raw_submit(rhi::BufferCopyCommand{fixed.state(), fixed.state(), 0, 0, 1}));
+    rhi::CommandList direct;
+    direct.commands.push_back(rhi::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1});
     rejected(require(device.implementation()->default_stream())->enqueue(std::move(direct)));
     Kernel1D writer = [](BufferWrite<float> target) { target.write(0u, 99.f); };
     auto native_pipeline =
         require(device.implementation()->compile(std::make_shared<ir::Function>(runes::test::executable(writer)), {}));
     rejected(raw_submit(
-        rd::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1), ThreadgroupSize::one(1)}));
+        rhi::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1), ThreadgroupSize::one(1)}));
     auto pipeline = require(device.compile(require(Kernel::create(runes::test::executable(writer)))));
     std::array bindings{fixed.binding()};
     CommandEncoder forged;
@@ -363,24 +363,26 @@ void write_guards(const Device &device) {
     rejected(device.submit(std::move(extension)));
     bool reset_rejected = false;
     try {
-        rd::initialize_resource(*fixed.state(), {runes::type_of<float>(), sizeof(float), 1}, device.implementation());
+        rhi::initialize_resource(*fixed.state(), {runes::type_of<float>(), sizeof(float), 1}, device.implementation());
     } catch (const std::logic_error &) {
         reset_rejected = true;
     }
     check(reset_rejected, "immutable resource descriptor could be reinitialized");
     check(fixed.state()->native_handle() == nullptr, "immutable storage exposed a writable native handle");
 #ifdef RUNES_TEST_NATIVE_INTEROP
-    rejected(rd::InteropAccess::make_use(fixed.state(), runes::type_of<float>(), runes::ResourceAccess::read));
-    rejected(rd::InteropAccess::make_use(fixed.state(), runes::type_of<float>(), runes::ResourceAccess::write));
-    rejected(rd::InteropAccess::wrap_buffer<float>(fixed.state()));
+    rejected(runes::interop::detail::InteropAccess::make_use(fixed.state(), runes::type_of<float>(),
+                                                             runes::ResourceAccess::read));
+    rejected(runes::interop::detail::InteropAccess::make_use(fixed.state(), runes::type_of<float>(),
+                                                             runes::ResourceAccess::write));
+    rejected(runes::interop::detail::InteropAccess::wrap_buffer<float>(fixed.state()));
 #endif
 #ifdef RUNES_TEST_VULKAN_INTEROP
-    if (device.implementation()->kind() == rd::BackendKind::vulkan)
+    if (device.implementation()->kind() == rhi::BackendKind::vulkan)
         rejected(vulkan::interop::detail::export_buffer_state(require(vulkan::interop::open(device)), fixed.state(),
                                                               runes::type_of<float>()));
 #endif
 #ifdef RUNES_TEST_METAL_INTEROP
-    if (device.implementation()->kind() == rd::BackendKind::metal)
+    if (device.implementation()->kind() == rhi::BackendKind::metal)
         rejected(metal::interop::detail::export_buffer_state(require(metal::interop::open(device)), fixed.state(),
                                                              runes::type_of<float>()));
 #endif

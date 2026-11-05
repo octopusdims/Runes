@@ -12,7 +12,7 @@
 namespace runes {
 class Device;
 class CommandEncoder;
-namespace detail {
+namespace rhi {
 class CooperativeMatmulImpl;
 }
 
@@ -32,11 +32,11 @@ struct CooperativeMatmulSelection {
 // follow the native matrix API; bitwise scalar/SIMT parity is not promised.
 // This optional operation is not a general fragment type in the scalar DSL.
 class CooperativeMatmulPipeline {
-    std::shared_ptr<detail::CooperativeMatmulImpl> _impl;
+    std::shared_ptr<rhi::CooperativeMatmulImpl> _impl;
 
   public:
     CooperativeMatmulPipeline() = default;
-    explicit CooperativeMatmulPipeline(std::shared_ptr<detail::CooperativeMatmulImpl> impl) : _impl{std::move(impl)} {}
+    explicit CooperativeMatmulPipeline(std::shared_ptr<rhi::CooperativeMatmulImpl> impl) : _impl{std::move(impl)} {}
     [[nodiscard]] bool valid() const noexcept { return bool(_impl); }
     [[nodiscard]] const CooperativeMatmulDesc &descriptor() const;
     [[nodiscard]] const CooperativeMatmulSelection &selection() const;

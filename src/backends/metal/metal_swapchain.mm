@@ -44,19 +44,19 @@ std::expected<id<MTLRenderPipelineState>, Error> make_present_pipeline(id<MTLDev
     return pipeline;
 }
 
-class MetalPresentCommand final : public detail::ExtensionCommand {
-    std::shared_ptr<detail::SwapchainImpl> _swapchain;
-    std::shared_ptr<detail::TextureState> _image;
+class MetalPresentCommand final : public rhi::ExtensionCommand {
+    std::shared_ptr<rhi::SwapchainImpl> _swapchain;
+    std::shared_ptr<rhi::TextureState> _image;
     __strong id<CAMetalDrawable> _drawable;
     __strong id<MTLRenderPipelineState> _pipeline;
 
   public:
-    MetalPresentCommand(std::shared_ptr<detail::SwapchainImpl> swapchain, std::shared_ptr<detail::TextureState> image,
+    MetalPresentCommand(std::shared_ptr<rhi::SwapchainImpl> swapchain, std::shared_ptr<rhi::TextureState> image,
                         id<CAMetalDrawable> drawable, id<MTLRenderPipelineState> pipeline)
         : _swapchain{std::move(swapchain)}, _image{std::move(image)}, _drawable{drawable}, _pipeline{pipeline} {}
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::graphics},
-                {_swapchain, runes::ResourceAccess::write, detail::PipelineStage::graphics}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{_image, runes::ResourceAccess::read, rhi::PipelineStage::graphics},
+                {_swapchain, runes::ResourceAccess::write, rhi::PipelineStage::graphics}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (_swapchain->device_id != device || _image->device_id != device) {
@@ -64,8 +64,8 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
         }
         return {};
     }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override {
-        if (context.backend != detail::BackendKind::metal || context.device_id != _swapchain->device_id) {
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override {
+        if (context.backend != rhi::BackendKind::metal || context.device_id != _swapchain->device_id) {
             return std::unexpected(invalid("Metal presentation requires its owning device"));
         }
         auto buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
@@ -93,7 +93,7 @@ class MetalPresentCommand final : public detail::ExtensionCommand {
     }
 };
 
-class MetalSwapchain final : public detail::SwapchainImpl, public std::enable_shared_from_this<MetalSwapchain> {
+class MetalSwapchain final : public rhi::SwapchainImpl, public std::enable_shared_from_this<MetalSwapchain> {
     __weak NSView *_view;
     __strong CAMetalLayer *_layer;
     __strong CALayer *_previous_layer;
@@ -162,8 +162,8 @@ class MetalSwapchain final : public detail::SwapchainImpl, public std::enable_sh
         options = next;
         return {};
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    prepare_present(std::shared_ptr<detail::TextureState> image) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    prepare_present(std::shared_ptr<rhi::TextureState> image) override {
         if (![NSThread isMainThread]) {
             return std::unexpected(invalid("Metal present recording must run on the main thread"));
         }
@@ -174,7 +174,7 @@ class MetalSwapchain final : public detail::SwapchainImpl, public std::enable_sh
         @autoreleasepool {
             auto drawable = [_layer nextDrawable];
             if (!drawable) {
-                return std::shared_ptr<detail::ExtensionCommand>{};
+                return std::shared_ptr<rhi::ExtensionCommand>{};
             }
             return std::make_shared<MetalPresentCommand>(shared_from_this(), std::move(image), drawable, _pipeline);
         }
@@ -182,8 +182,8 @@ class MetalSwapchain final : public detail::SwapchainImpl, public std::enable_sh
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> MetalDevice::create_swapchain(NativeSurface surface,
-                                                                                           SwapchainOptions options) {
+std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> MetalDevice::create_swapchain(NativeSurface surface,
+                                                                                        SwapchainOptions options) {
     if (surface.kind != SurfaceKind::cocoa_view) {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Metal requires a Cocoa view surface"});
     }

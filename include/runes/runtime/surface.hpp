@@ -5,7 +5,7 @@
 
 namespace runes {
 
-namespace detail {
+namespace rhi {
 class PresentationTarget;
 }
 
@@ -19,7 +19,7 @@ struct NativeSurface {
     std::uint64_t window_id{0}; // X11 Window; pointer handles use handle instead.
     // Optional software presentation bridge. Native handles above stay borrowed;
     // this object can outlive them and reports closure without using the window.
-    std::shared_ptr<detail::PresentationTarget> presentation;
+    std::shared_ptr<rhi::PresentationTarget> presentation;
 };
 
 struct SwapchainOptions {

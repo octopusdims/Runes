@@ -16,23 +16,23 @@ template <typename T> T require(std::expected<T, Error> value) {
     if (!value) throw std::runtime_error(value.error().describe());
     if constexpr (!std::is_void_v<T>) return std::move(*value);
 }
-class Target final : public detail::PresentationTarget {
+class Target final : public rhi::PresentationTarget {
   public:
     std::atomic_bool stopped{};
     bool available{true}, fail{}, invalid_frame{};
-    std::vector<std::shared_ptr<const detail::PresentationFrame>> frames;
-    std::vector<std::weak_ptr<detail::PresentationFrame>> reservations;
+    std::vector<std::shared_ptr<const rhi::PresentationFrame>> frames;
+    std::vector<std::weak_ptr<rhi::PresentationFrame>> reservations;
     std::expected<void, Error> configure(SwapchainOptions) override { return {}; }
-    std::expected<std::shared_ptr<detail::PresentationFrame>, Error> reserve(detail::FrameExtent extent) override {
-        if (!available || stopped) return std::shared_ptr<detail::PresentationFrame>{};
-        auto frame = std::make_shared<detail::PresentationFrame>();
+    std::expected<std::shared_ptr<rhi::PresentationFrame>, Error> reserve(rhi::FrameExtent extent) override {
+        if (!available || stopped) return std::shared_ptr<rhi::PresentationFrame>{};
+        auto frame = std::make_shared<rhi::PresentationFrame>();
         frame->extent = extent;
         frame->pixels.resize(std::size_t(extent.width) * extent.height * 4);
         if (invalid_frame) frame->pixels.clear();
         reservations.push_back(frame);
         return frame;
     }
-    std::expected<void, Error> enqueue(std::shared_ptr<const detail::PresentationFrame> frame) override {
+    std::expected<void, Error> enqueue(std::shared_ptr<const rhi::PresentationFrame> frame) override {
         if (stopped) return {};
         if (fail) return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "handoff failed"});
         frames.push_back(std::move(frame));
@@ -93,7 +93,7 @@ void contracts() {
     check(require(invalid.present(chain, texture)), "invalid reservation test not recorded");
     check(!require(stream.submit(std::move(invalid))).wait(), "malformed reservation was executed");
     target->invalid_frame = false;
-    detail::CompletionSource failed_gate{require(device.implementation()->create_completion_source())};
+    rhi::CompletionSource failed_gate{require(device.implementation()->create_completion_source())};
     CommandEncoder dependency_failure;
     require(dependency_failure.wait(failed_gate.submission().event()));
     check(require(dependency_failure.present(chain, texture)), "dependency failure frame not recorded");
@@ -101,7 +101,7 @@ void contracts() {
     failed_gate.finish(std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "dependency failed"}));
     check(!blocked.wait() && target->frames.size() == 2 && target->reservations.back().expired(),
           "failed dependency did not propagate or release its frame reservation");
-    detail::CompletionSource gate{require(device.implementation()->create_completion_source())};
+    rhi::CompletionSource gate{require(device.implementation()->create_completion_source())};
     CommandEncoder closing;
     require(closing.wait(gate.submission().event()));
     check(require(closing.present(chain, texture)), "closing frame not recorded");

@@ -20,8 +20,8 @@ template <DataType T> class UniformValue {
     static_assert(!std::is_array_v<T>, "resource root arrays use std::array; C arrays are supported as fields");
 
   private:
-    std::shared_ptr<detail::BufferState> _state;
-    explicit UniformValue(std::shared_ptr<detail::BufferState> state) : _state{std::move(state)} {}
+    std::shared_ptr<rhi::BufferState> _state;
+    explicit UniformValue(std::shared_ptr<rhi::BufferState> state) : _state{std::move(state)} {}
     friend class Device;
 
   public:
@@ -41,7 +41,7 @@ template <DataType T> class UniformValue {
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot update an empty uniform"});
         }
         auto bytes = detail::pack_storage(std::span{&value, 1});
-        return detail::upload_buffer(_state, std::move(bytes));
+        return rhi::upload_buffer(_state, std::move(bytes));
     }
 
     [[nodiscard]] std::expected<T, Error>
@@ -52,7 +52,7 @@ template <DataType T> class UniformValue {
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot read an empty uniform"});
         }
         T value{};
-        auto bytes = detail::download_buffer(_state, 0, detail::storage_stride<T>);
+        auto bytes = rhi::download_buffer(_state, 0, detail::storage_stride<T>);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }
@@ -60,8 +60,8 @@ template <DataType T> class UniformValue {
         return value;
     }
 
-    [[nodiscard]] detail::ResourceBinding binding() const noexcept {
-        return detail::ResourceBinding{.kind = runes::ParameterKind::uniform, .buffer = _state};
+    [[nodiscard]] rhi::ResourceBinding binding() const noexcept {
+        return rhi::ResourceBinding{.kind = runes::ParameterKind::uniform, .buffer = _state};
     }
 };
 

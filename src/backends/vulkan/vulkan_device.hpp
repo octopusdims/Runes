@@ -46,7 +46,7 @@ struct NativeDevice {
 
 struct VulkanPipeline;
 
-class VulkanDevice final : public detail::DeviceImpl {
+class VulkanDevice final : public rhi::DeviceImpl {
     std::mutex _cache_mutex;
     std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<VulkanPipeline>> _cache;
 
@@ -57,24 +57,23 @@ class VulkanDevice final : public detail::DeviceImpl {
     std::shared_ptr<VulkanInteropRegistry> interop_registry;
 #endif
     explicit VulkanDevice(std::shared_ptr<NativeDevice> n) : native{std::move(n)} {}
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::vulkan; }
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::vulkan; }
     std::string name() const override { return "Vulkan: " + std::string{native->properties.deviceName}; }
     DeviceCapabilities capabilities() const noexcept override { return native->capabilities; }
     void *native_handle() const noexcept override { return native->device; }
-    std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override;
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override;
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override;
-    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter f, detail::AddressMode u,
-                                                         detail::AddressMode v) override;
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override;
-    std::expected<std::shared_ptr<detail::Completion>, Error> create_completion_source() override;
+    std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> extension(std::string_view name) override;
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc desc) override;
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override;
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v) override;
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override;
+    std::expected<std::shared_ptr<rhi::Completion>, Error> create_completion_source() override;
 
-    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
-                                                                                  SwapchainOptions options) override;
+    std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
+                                                                               SwapchainOptions options) override;
 
   protected:
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> f,
-                                                                             CompileOptions options) override;
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> f,
+                                                                          CompileOptions options) override;
 };
 
 } // namespace runes::vulkan

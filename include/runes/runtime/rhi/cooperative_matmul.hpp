@@ -4,7 +4,7 @@
 #include <runes/runtime/rhi/command.hpp>
 #include <runes/runtime/rhi/device_extension.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 [[nodiscard]] std::expected<void, Error>
 validate_cooperative_matmul_buffers(CooperativeMatmulDesc descriptor, DeviceId device,
                                     const std::shared_ptr<BufferState> &a, const std::shared_ptr<BufferState> &b,
@@ -26,4 +26,4 @@ class CooperativeMatmulDeviceImpl : public DeviceExtension {
     [[nodiscard]] virtual std::expected<std::shared_ptr<CooperativeMatmulImpl>, Error>
     prepare(CooperativeMatmulDesc descriptor) = 0;
 };
-} // namespace runes::detail
+} // namespace runes::rhi

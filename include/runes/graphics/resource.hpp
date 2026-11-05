@@ -125,14 +125,11 @@ template<FixedString Name, typename RuntimeResource>
 template<typename Contract>
 class ResourceSet {
 private:
-    std::vector<runes::detail::ResourceBinding> _bindings;
-    template<typename, typename, typename>
-    friend class RenderPipeline;
-    template<typename C, typename... Bindings>
-    friend auto bind_resources(Bindings &&...bindings);
+  std::vector<runes::rhi::ResourceBinding> _bindings;
+  template <typename, typename, typename> friend class RenderPipeline;
+  template <typename C, typename... Bindings> friend auto bind_resources(Bindings &&...bindings);
 
-    explicit ResourceSet(std::vector<runes::detail::ResourceBinding> bindings)
-        : _bindings{std::move(bindings)} {}
+  explicit ResourceSet(std::vector<runes::rhi::ResourceBinding> bindings) : _bindings{std::move(bindings)} {}
 
 public:
     ResourceSet() requires(Contract::size == 0u) = default;
@@ -145,7 +142,7 @@ template<typename Contract, typename... Bindings>
     static_assert(detail::unique_names<std::remove_cvref_t<Bindings>...>(),
                   "graphics resource binding names must be unique");
     auto tuple = std::forward_as_tuple(std::forward<Bindings>(bindings)...);
-    std::vector<runes::detail::ResourceBinding> ordered;
+    std::vector<runes::rhi::ResourceBinding> ordered;
     ordered.reserve(Contract::size);
     [&]<typename... Slots>(std::type_identity<ResourceContract<Slots...>>) {
         ([&] {

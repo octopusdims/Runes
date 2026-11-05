@@ -3,7 +3,7 @@
 #include <runes/runtime/rhi/command.hpp>
 #include <runes/runtime/surface.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 
 struct SwapchainImpl : ResourceState {
     SwapchainOptions options;
@@ -14,4 +14,4 @@ struct SwapchainImpl : ResourceState {
     prepare_present(std::shared_ptr<TextureState> image) = 0;
 };
 
-} // namespace runes::detail
+} // namespace runes::rhi

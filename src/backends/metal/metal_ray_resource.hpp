@@ -4,7 +4,7 @@
 
 namespace runes::metal {
 
-class MetalAccelerationStructure final : public detail::AccelerationStructureState {
+class MetalAccelerationStructure final : public rhi::AccelerationStructureState {
   public:
     __strong id<MTLAccelerationStructure> handle{nil};
     void *native_handle() const noexcept override { return (__bridge void *)handle; }

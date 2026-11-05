@@ -187,10 +187,8 @@ SubmissionContext::ParameterRange VulkanCommandEncoder::parameters(std::span<con
     }
     return range;
 }
-VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
-                                           std::span<const detail::ResourceBinding> resources,
-                                           DispatchSize dispatch,
-                                           std::shared_ptr<detail::BufferState> vertices) {
+VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span<const rhi::ResourceBinding> resources,
+                                           DispatchSize dispatch, std::shared_ptr<rhi::BufferState> vertices) {
     if (resources.size() != shader.artifact.parameters.size())
         throw Failure{error("SPIR-V binding count mismatch", ErrorCode::invalid_binding)};
     VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, shader.descriptor_sizes);
@@ -236,7 +234,7 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
             metadata[4 + k] = static_cast<unsigned>(r.buffer->count);
         } else if (r.acceleration_structure) {
             auto &a = dynamic_cast<VulkanAccelerationStructure &>(*r.acceleration_structure);
-            if (a.kind != detail::AccelerationStructureState::Kind::instances)
+            if (a.kind != rhi::AccelerationStructureState::Kind::instances)
                 throw Failure{error("ray queries require an instance structure", ErrorCode::invalid_binding)};
             buffer(*a.storage, stage, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
             for (const auto &child : a.children)
@@ -286,11 +284,11 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader,
     return set;
 }
 
-void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, DeviceId device) {
+void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId device) {
     std::visit(
         [&](const auto &command) {
             using C = std::decay_t<decltype(command)>;
-            if constexpr (std::same_as<C, detail::DispatchCommand>) {
+            if constexpr (std::same_as<C, rhi::DispatchCommand>) {
                 auto pipeline = std::dynamic_pointer_cast<VulkanPipeline>(command.pipeline);
                 if (!pipeline)
                     throw Failure{error("foreign compute pipeline", ErrorCode::invalid_binding)};
@@ -308,7 +306,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                                                     1, &set, 0, nullptr);
                 flush();
                 native().vk.vkCmdDispatch(cb(), groups[0], groups[1], groups[2]);
-            } else if constexpr (std::same_as<C, detail::BufferUploadCommand>) {
+            } else if constexpr (std::same_as<C, rhi::BufferUploadCommand>) {
                 if (command.data.empty())
                     return;
                 auto &b = dynamic_cast<VulkanBuffer &>(*command.target);
@@ -323,7 +321,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 VkBufferCopy copy{0, command.offset, (command.data.size() + 3) & ~std::size_t{3}};
                 flush();
                 native().vk.vkCmdCopyBuffer(cb(), source->buffer, b.buffer, 1, &copy);
-            } else if constexpr (std::same_as<C, detail::BufferDownloadCommand>) {
+            } else if constexpr (std::same_as<C, rhi::BufferDownloadCommand>) {
                 if (command.result->bytes.empty())
                     return;
                 auto &b = dynamic_cast<VulkanBuffer &>(*command.source);
@@ -338,7 +336,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 native().vk.vkCmdCopyBuffer(cb(), b.buffer, target->buffer, 1, &copy);
                 buffer(*target, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
                 work.readbacks.push_back({target, command.result});
-            } else if constexpr (std::same_as<C, detail::BufferCopyCommand>) {
+            } else if constexpr (std::same_as<C, rhi::BufferCopyCommand>) {
                 if (!command.count ||
                     (command.source == command.target && command.source_offset == command.target_offset))
                     return;
@@ -352,7 +350,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 buffer(b, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
                 flush();
                 native().vk.vkCmdCopyBuffer(cb(), a.buffer, b.buffer, 1, &copy);
-            } else if constexpr (std::same_as<C, detail::TextureUploadCommand>) {
+            } else if constexpr (std::same_as<C, rhi::TextureUploadCommand>) {
                 if (command.data.empty())
                     return;
                 auto &t = dynamic_cast<VulkanTexture &>(*command.target);
@@ -366,7 +364,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 flush();
                 native().vk.vkCmdCopyBufferToImage(cb(), source->buffer, t.image,
                                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-            } else if constexpr (std::same_as<C, detail::TextureDownloadCommand>) {
+            } else if constexpr (std::same_as<C, rhi::TextureDownloadCommand>) {
                 if (command.result->bytes.empty())
                     return;
                 auto &t = dynamic_cast<VulkanTexture &>(*command.source);
@@ -383,8 +381,7 @@ void VulkanCommandEncoder::encode(const detail::RecordedCommand &recorded, Devic
                 buffer(*target, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
                 work.readbacks.push_back({target, command.result});
             } else {
-                detail::NativeCommandContext context{
-                    detail::BackendKind::vulkan, device, cb(), {}, nullptr, this};
+                rhi::NativeCommandContext context{rhi::BackendKind::vulkan, device, cb(), {}, nullptr, this};
                 if (auto r = command->encode(context); !r)
                     throw Failure{r.error()};
             }

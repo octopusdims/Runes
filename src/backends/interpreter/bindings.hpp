@@ -18,8 +18,8 @@ struct TextureView {
     std::mutex *mutex;
 };
 struct SamplerView {
-    detail::Filter filter;
-    detail::AddressMode address_u, address_v;
+    rhi::Filter filter;
+    rhi::AddressMode address_u, address_v;
 };
 struct BindingView {
     std::optional<BufferView> buffer;

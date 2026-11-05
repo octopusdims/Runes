@@ -48,14 +48,14 @@ bool buffer_element(runes::Type type) noexcept {
     return type == runes::type_of<float>() || type == runes::type_of<std::uint32_t>();
 }
 
-std::expected<void, Error> ready_status(const std::shared_ptr<detail::Completion> &completion) {
+std::expected<void, Error> ready_status(const std::shared_ptr<rhi::Completion> &completion) {
     if (!completion) return std::unexpected(error("native signal has no completion", ErrorCode::invalid_binding));
     if (completion->ready()) return completion->wait();
     return {};
 }
 
 std::shared_ptr<VulkanBuffer> checked_buffer(const std::shared_ptr<VulkanDevice> &device,
-                                             const std::shared_ptr<detail::BufferState> &state) {
+                                             const std::shared_ptr<rhi::BufferState> &state) {
     auto buffer = std::dynamic_pointer_cast<VulkanBuffer>(state);
     if (!buffer || !buffer->buffer || buffer->native != device->native || buffer->owner != device ||
         buffer->device_id != device->device_id() || !buffer_element(buffer->type) || buffer->element_size != 4 ||
@@ -74,7 +74,6 @@ bool native_interop_callback_running() noexcept { return native_interop_callback
 } // namespace runes::vulkan
 
 namespace runes::vulkan::interop {
-namespace rhi = runes::detail;
 
 namespace detail {
 struct ContextState {
@@ -147,7 +146,8 @@ class NativeCommand final : public rhi::ExtensionCommand {
                     throw Failure{error("invalid native buffer access", ErrorCode::invalid_binding)};
             }
             for (const auto &wait : _waits)
-                if (auto status = rhi::InteropAccess::validate_completion(wait, device); !status) return status;
+                if (auto status = runes::interop::detail::InteropAccess::validate_completion(wait, device); !status)
+                    return status;
             return {};
         } catch (const Failure &failure) {
             return std::unexpected(failure.error);
@@ -407,7 +407,8 @@ std::expected<void, Error> SignalLease::on_complete(CompletionCallback callback)
 std::expected<SignalLease, Error> export_signal(const Context &context, const Submission &submission) {
     try {
         auto state = checked_context(context);
-        auto point = std::dynamic_pointer_cast<VulkanCompletion>(rhi::InteropAccess::completion(submission));
+        auto point =
+            std::dynamic_pointer_cast<VulkanCompletion>(runes::interop::detail::InteropAccess::completion(submission));
         if (!point || point->device_id != state->device->device_id() || !point->timeline ||
             point->timeline->native != state->device->native || !point->timeline->semaphore || !point->value)
             throw Failure{
@@ -422,7 +423,7 @@ std::expected<SignalLease, Error> import_signal(const Context &context, const Si
     try {
         auto state = checked_context(context);
         check_token(*state, input.device);
-        auto terminal = rhi::InteropAccess::completion(input.terminal_status);
+        auto terminal = runes::interop::detail::InteropAccess::completion(input.terminal_status);
         if (!input.semaphore || !input.value || !input.external_owner || !terminal)
             throw Failure{error("native signal import requires a timeline point, owner and terminal status",
                                 ErrorCode::invalid_binding)};
@@ -456,12 +457,13 @@ std::expected<void, Error> record_compute(const Context &context, CommandEncoder
     try {
         auto state = checked_context(context);
         if (!callback) throw Failure{error("native compute callback is empty", ErrorCode::invalid_binding)};
-        auto normalized = rhi::InteropAccess::normalize_uses(state->device->device_id(), uses);
+        auto normalized = runes::interop::detail::InteropAccess::normalize_uses(state->device->device_id(), uses);
         if (!normalized) return std::unexpected(normalized.error());
-        for (const auto &use : *normalized) (void)checked_buffer(state->device, rhi::InteropAccess::buffer(use));
-        auto command = std::make_shared<NativeCommand>(state->device, rhi::InteropAccess::resource_usages(*normalized),
-                                                       std::move(callback),
-                                                       std::vector<std::shared_ptr<rhi::Completion>>{}, false);
+        for (const auto &use : *normalized)
+            (void)checked_buffer(state->device, runes::interop::detail::InteropAccess::buffer(use));
+        auto command = std::make_shared<NativeCommand>(
+            state->device, runes::interop::detail::InteropAccess::resource_usages(*normalized), std::move(callback),
+            std::vector<std::shared_ptr<rhi::Completion>>{}, false);
         return encoder.append_extension(std::move(command));
     } catch (const Failure &failure) {
         return std::unexpected(failure.error);
@@ -474,12 +476,13 @@ std::expected<void, Error> acquire(const Context &context, CommandEncoder &encod
                                    std::span<const SignalLease> signals) {
     try {
         auto state = checked_context(context);
-        if (signals.empty() || !rhi::InteropAccess::can_acquire(encoder))
+        if (signals.empty() || !runes::interop::detail::InteropAccess::can_acquire(encoder))
             throw Failure{
                 error("native acquire requires signals and an empty unfinished encoder", ErrorCode::invalid_binding)};
-        auto normalized = rhi::InteropAccess::normalize_uses(state->device->device_id(), uses);
+        auto normalized = runes::interop::detail::InteropAccess::normalize_uses(state->device->device_id(), uses);
         if (!normalized) return std::unexpected(normalized.error());
-        for (const auto &use : *normalized) (void)checked_buffer(state->device, rhi::InteropAccess::buffer(use));
+        for (const auto &use : *normalized)
+            (void)checked_buffer(state->device, runes::interop::detail::InteropAccess::buffer(use));
         std::vector<std::shared_ptr<rhi::Completion>> waits;
         waits.reserve(signals.size());
         for (const auto &signal : signals) {
@@ -488,8 +491,10 @@ std::expected<void, Error> acquire(const Context &context, CommandEncoder &encod
             waits.push_back(std::move(point));
         }
         auto command = std::make_shared<NativeCommand>(
-            state->device, rhi::InteropAccess::resource_usages(*normalized, true), ComputeCallback{}, waits, true);
-        return rhi::InteropAccess::publish_acquire(encoder, state->device->device_id(), std::move(command), waits);
+            state->device, runes::interop::detail::InteropAccess::resource_usages(*normalized, true), ComputeCallback{},
+            waits, true);
+        return runes::interop::detail::InteropAccess::publish_acquire(encoder, state->device->device_id(),
+                                                                      std::move(command), waits);
     } catch (const Failure &failure) {
         return std::unexpected(failure.error);
     } catch (const std::exception &exception) {

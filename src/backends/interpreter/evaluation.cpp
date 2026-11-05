@@ -303,17 +303,17 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
                 node_error(ErrorCode::execution_failed, "texture sample coordinates must be finite", node));
         }
 #endif
-        auto address = [](float value, detail::AddressMode mode) {
-            if (mode == detail::AddressMode::repeat) {
+        auto address = [](float value, rhi::AddressMode mode) {
+            if (mode == rhi::AddressMode::repeat) {
                 return value - std::floor(value);
             }
             return std::clamp(value, 0.0f, 1.0f);
         };
         const auto u = address(input_u, sampler.address_u);
         const auto v = address(input_v, sampler.address_v);
-        const auto texel_index = [](std::int64_t index, std::uint32_t extent, detail::AddressMode mode) {
+        const auto texel_index = [](std::int64_t index, std::uint32_t extent, rhi::AddressMode mode) {
             const auto size = static_cast<std::int64_t>(extent);
-            if (mode == detail::AddressMode::repeat) {
+            if (mode == rhi::AddressMode::repeat) {
                 index %= size;
                 if (index < 0) {
                     index += size;
@@ -332,7 +332,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
             return value;
         };
         std::scoped_lock lock{*texture.mutex};
-        if (sampler.filter == detail::Filter::nearest) {
+        if (sampler.filter == rhi::Filter::nearest) {
             return load(static_cast<std::int64_t>(static_cast<double>(u) * texture.width),
                         static_cast<std::int64_t>(static_cast<double>(v) * texture.height));
         }

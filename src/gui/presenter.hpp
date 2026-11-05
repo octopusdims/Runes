@@ -26,9 +26,9 @@ std::unique_ptr<NativePresenter> make_win32_presenter(NativeSurface);
 std::unique_ptr<NativePresenter> make_x11_presenter(NativeSurface);
 std::unique_ptr<NativePresenter> make_wayland_presenter(NativeSurface, std::uint32_t buffer_count);
 
-class Presenter final : public detail::PresentationTarget {
+class Presenter final : public rhi::PresentationTarget {
     struct Reservation {
-        std::weak_ptr<detail::PresentationFrame> frame;
+        std::weak_ptr<rhi::PresentationFrame> frame;
         bool handed_off{};
     };
     NativeSurface _surface;
@@ -38,20 +38,20 @@ class Presenter final : public detail::PresentationTarget {
     mutable std::mutex _mutex;
     std::atomic_bool _closed{};
     std::vector<Reservation> _reservations;
-    std::deque<std::shared_ptr<const detail::PresentationFrame>> _pending;
-    std::shared_ptr<const detail::PresentationFrame> _last_frame;
+    std::deque<std::shared_ptr<const rhi::PresentationFrame>> _pending;
+    std::shared_ptr<const rhi::PresentationFrame> _last_frame;
     std::vector<std::uint8_t> _scaled;
     std::uint32_t _capacity{};
     bool _dirty{};
-    std::expected<bool, Error> paint(const detail::PresentationFrame &, WindowSize);
+    std::expected<bool, Error> paint(const rhi::PresentationFrame &, WindowSize);
     bool on_window_thread() const noexcept;
 
   public:
     Presenter(NativeSurface, std::function<WindowSize()>, std::unique_ptr<NativePresenter> = {});
     ~Presenter() override;
     std::expected<void, Error> configure(SwapchainOptions) override;
-    std::expected<std::shared_ptr<detail::PresentationFrame>, Error> reserve(detail::FrameExtent) override;
-    std::expected<void, Error> enqueue(std::shared_ptr<const detail::PresentationFrame>) override;
+    std::expected<std::shared_ptr<rhi::PresentationFrame>, Error> reserve(rhi::FrameExtent) override;
+    std::expected<void, Error> enqueue(std::shared_ptr<const rhi::PresentationFrame>) override;
     bool closed() const noexcept override { return _closed.load(); }
     std::expected<void, Error> poll();
     void invalidate() noexcept { _dirty = true; }

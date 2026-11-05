@@ -11,7 +11,7 @@
 #include <runes/runtime/rhi/resource.hpp>
 #include <runes/runtime/rhi/completion.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 
 struct DispatchCommand {
     std::shared_ptr<PipelineImpl> pipeline;
@@ -105,4 +105,4 @@ void build_dependencies(CommandList &list);
 [[nodiscard]] std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device,
                                                            const DeviceCapabilities &capabilities);
 
-} // namespace runes::detail
+} // namespace runes::rhi

@@ -307,7 +307,7 @@ void native_parity() {
         const auto source = fixture ? runes::test::executable_ptr(barrier) : runes::test::executable_ptr(ordered);
         const unsigned width = fixture ? 2u : 14u;
         std::array<std::vector<std::uint32_t>, 2> outputs, memories;
-        std::array<std::shared_ptr<detail::PipelineImpl>, 2> pipelines;
+        std::array<std::shared_ptr<rhi::PipelineImpl>, 2> pipelines;
         std::array<CompilationDiagnostics, 2> diagnostics;
         for (unsigned variant = 0; variant < 2; ++variant) {
             pipelines[variant] =
@@ -321,11 +321,11 @@ void native_parity() {
             auto memory = device.create_buffer<std::uint32_t>(16);
             auto output = device.create_buffer<std::uint32_t>(16 * width);
             require(memory.upload(std::span<const std::uint32_t>{initial}));
-            detail::CommandList commands;
-            commands.commands.push_back(detail::DispatchCommand{
-                pipelines[variant], {memory.binding(), output.binding()}, {16, 1, 1}, {16, 1, 1}});
+            rhi::CommandList commands;
+            commands.commands.push_back(
+                rhi::DispatchCommand{pipelines[variant], {memory.binding(), output.binding()}, {16, 1, 1}, {16, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
-            require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+            require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             outputs[variant] = require(output.download());
             memories[variant] = require(memory.download());
             for (unsigned i = 0; i < 16; ++i) {

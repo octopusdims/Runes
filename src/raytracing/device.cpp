@@ -8,9 +8,9 @@ Error invalid_device() { return {.code = ErrorCode::invalid_binding, .message = 
 std::expected<Device, Error> create_device(const runes::Device &compute) {
     runes::detail::reject_host_access_during_recording("ray tracing device");
     if (!compute.valid()) return std::unexpected(invalid_device());
-    auto extension = compute.implementation()->extension(detail::RayTracingDeviceImpl::extension_name);
+    auto extension = compute.implementation()->extension(RayTracingDeviceImpl::extension_name);
     if (!extension) return std::unexpected(extension.error());
-    auto impl = std::dynamic_pointer_cast<detail::RayTracingDeviceImpl>(*extension);
+    auto impl = std::dynamic_pointer_cast<RayTracingDeviceImpl>(*extension);
     if (!impl) return std::unexpected(Error{.code = ErrorCode::unsupported,
                                           .message = "ray tracing extension has incompatible type"});
     return Device{std::move(impl)};

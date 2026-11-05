@@ -7,11 +7,11 @@
 namespace runes::raytracing {
 
 class TriangleMesh {
-    std::shared_ptr<runes::detail::AccelerationStructureState> _state;
-public:
+    std::shared_ptr<runes::rhi::AccelerationStructureState> _state;
+
+  public:
     TriangleMesh() = default;
-    explicit TriangleMesh(std::shared_ptr<runes::detail::AccelerationStructureState> state)
-        : _state{std::move(state)} {}
+    explicit TriangleMesh(std::shared_ptr<runes::rhi::AccelerationStructureState> state) : _state{std::move(state)} {}
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_state); }
     [[nodiscard]] const auto &state() const noexcept { return _state; }
 };

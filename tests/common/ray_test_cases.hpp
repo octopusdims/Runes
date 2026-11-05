@@ -399,8 +399,9 @@ inline void many_resources(Device &device, const raytracing::Accel &accel) {
           "high-resource ray kernel did not record 32 bindings");
     auto output = device.create_buffer<float>(2u);
     auto compiled = device.compile(kernel);
-    if (!compiled && device.implementation()->kind() == detail::BackendKind::metal &&
-        compiled.error().code == ErrorCode::unsupported && compiled.error().message ==
+    if (!compiled && device.implementation()->kind() == rhi::BackendKind::metal &&
+        compiled.error().code == ErrorCode::unsupported &&
+        compiled.error().message ==
             "compute resources exceed direct Metal bindings and require Tier 2 argument buffers") {
         std::cerr << "Skipping high-resource ray subcase: " << compiled.error().describe() << '\n';
         return;

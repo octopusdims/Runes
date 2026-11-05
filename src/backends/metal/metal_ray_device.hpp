@@ -5,15 +5,15 @@
 
 namespace runes::metal {
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-create_metal_raytracing_extension(const std::shared_ptr<detail::DeviceImpl> &device);
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
+create_metal_raytracing_extension(const std::shared_ptr<rhi::DeviceImpl> &device);
 
 namespace rt {
 
-using AS = detail::AccelerationStructureState;
+using AS = rhi::AccelerationStructureState;
 class BuildCommand;
 
-class RayTracingDevice final : public raytracing::detail::RayTracingDeviceImpl {
+class RayTracingDevice final : public raytracing::RayTracingDeviceImpl {
     std::shared_ptr<MetalDevice> _device;
     __strong id<MTLDevice> _native;
 
@@ -25,9 +25,8 @@ class RayTracingDevice final : public raytracing::detail::RayTracingDeviceImpl {
     explicit RayTracingDevice(std::shared_ptr<MetalDevice> device)
         : _device{std::move(device)}, _native{(__bridge id<MTLDevice>)_device->native_handle()} {}
 
-    std::expected<std::shared_ptr<AS>, Error> create_mesh(
-        const std::shared_ptr<detail::BufferState> &vertices,
-        const std::shared_ptr<detail::BufferState> &indices) override;
+    std::expected<std::shared_ptr<AS>, Error> create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
+                                                          const std::shared_ptr<rhi::BufferState> &indices) override;
     std::expected<std::shared_ptr<AS>, Error> create_accel(
         std::span<const raytracing::Instance> instances) override;
 };

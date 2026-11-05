@@ -6,9 +6,9 @@
 #include <limits>
 #include <type_traits>
 
-namespace runes::detail {
+namespace runes::interop::detail {
 struct InteropProducerState {
-    std::shared_ptr<Completion> completion{std::make_shared<Completion>()};
+    std::shared_ptr<rhi::Completion> completion{std::make_shared<rhi::Completion>()};
     std::atomic_bool claimed{false};
 };
 
@@ -20,8 +20,8 @@ bool valid_access(runes::ResourceAccess access) noexcept {
 }
 } // namespace
 
-std::expected<interop::BufferUse, Error> InteropAccess::make_use(std::shared_ptr<BufferState> state, runes::Type type,
-                                                                 runes::ResourceAccess access) {
+std::expected<interop::BufferUse, Error> InteropAccess::make_use(std::shared_ptr<rhi::BufferState> state,
+                                                                 runes::Type type, runes::ResourceAccess access) {
     // A native lease exposes a mutable address even when declared as a read.
     if (state && state->is_immutable())
         return std::unexpected(invalid("immutable buffers cannot be exposed through native interop"));
@@ -55,20 +55,20 @@ InteropAccess::normalize_uses(DeviceId device, std::span<const interop::BufferUs
     return result;
 }
 
-std::vector<ResourceUsage> InteropAccess::resource_usages(std::span<const interop::BufferUse> uses, bool acquire) {
-    std::vector<ResourceUsage> result;
+std::vector<rhi::ResourceUsage> InteropAccess::resource_usages(std::span<const interop::BufferUse> uses, bool acquire) {
+    std::vector<rhi::ResourceUsage> result;
     result.reserve(uses.size());
     for (const auto &use : uses)
         result.push_back(
-            {use._buffer, acquire ? runes::ResourceAccess::read_write : use._access, PipelineStage::compute});
+            {use._buffer, acquire ? runes::ResourceAccess::read_write : use._access, rhi::PipelineStage::compute});
     return result;
 }
 
-std::shared_ptr<Completion> InteropAccess::completion(const interop::ProducerStatus &status) noexcept {
+std::shared_ptr<rhi::Completion> InteropAccess::completion(const interop::ProducerStatus &status) noexcept {
     return status._state ? status._state->completion : nullptr;
 }
 
-std::expected<void, Error> InteropAccess::validate_completion(const std::shared_ptr<Completion> &completion,
+std::expected<void, Error> InteropAccess::validate_completion(const std::shared_ptr<rhi::Completion> &completion,
                                                               DeviceId device) {
     if (!completion || device == 0 || completion->device_id != device)
         return std::unexpected(invalid("native interop signal belongs to a different device"));
@@ -81,12 +81,12 @@ bool InteropAccess::can_acquire(const CommandEncoder &encoder) noexcept {
 }
 
 std::expected<void, Error> InteropAccess::publish_acquire(CommandEncoder &encoder, DeviceId device,
-                                                          std::shared_ptr<ExtensionCommand> command,
-                                                          std::span<const std::shared_ptr<Completion>> waits) {
+                                                          std::shared_ptr<rhi::ExtensionCommand> command,
+                                                          std::span<const std::shared_ptr<rhi::Completion>> waits) {
     if (!can_acquire(encoder)) return std::unexpected(invalid("native interop acquire requires an empty open encoder"));
     if (!command || waits.empty())
         return std::unexpected(invalid("native interop acquire requires a marker and at least one signal"));
-    CommandList pending;
+    rhi::CommandList pending;
     pending.waits.reserve(waits.size());
     for (const auto &wait : waits) {
         if (auto valid = validate_completion(wait, device); !valid) return valid;
@@ -97,15 +97,15 @@ std::expected<void, Error> InteropAccess::publish_acquire(CommandEncoder &encode
     pending.commands.emplace_back(std::move(command));
     // No operations below this line can allocate. The ordinary submission path
     // rebuilds usages/dependencies and repeats ExtensionCommand::validate.
-    static_assert(std::is_nothrow_move_assignable_v<CommandList>);
+    static_assert(std::is_nothrow_move_assignable_v<rhi::CommandList>);
     encoder._list = std::move(pending);
     return {};
 }
-} // namespace runes::detail
+} // namespace runes::interop::detail
 
 namespace runes::interop {
 std::expected<ProducerStatus, Error> ProducerStatus::create() {
-    return ProducerStatus{std::make_shared<runes::detail::InteropProducerState>()};
+    return ProducerStatus{std::make_shared<runes::interop::detail::InteropProducerState>()};
 }
 
 std::expected<void, Error> ProducerStatus::complete(std::expected<void, Error> status) const {
@@ -122,9 +122,9 @@ std::expected<void, Error> ProducerStatus::complete(std::expected<void, Error> s
 }
 
 namespace detail {
-std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState> state, runes::Type type,
+std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::rhi::BufferState> state, runes::Type type,
                                                 runes::ResourceAccess access) {
-    return runes::detail::InteropAccess::make_use(std::move(state), type, access);
+    return runes::interop::detail::InteropAccess::make_use(std::move(state), type, access);
 }
 } // namespace detail
 } // namespace runes::interop

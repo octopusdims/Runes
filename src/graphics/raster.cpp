@@ -3,14 +3,13 @@
 #include <limits>
 
 namespace runes::graphics {
-namespace detail {
-std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand &command) {
-    std::vector<runes::detail::ResourceUsage> usages;
-    auto add = [&](std::shared_ptr<runes::detail::ResourceState> resource, runes::ResourceAccess access) {
+std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &command) {
+    std::vector<runes::rhi::ResourceUsage> usages;
+    auto add = [&](std::shared_ptr<runes::rhi::ResourceState> resource, runes::ResourceAccess access) {
         auto found =
             std::find_if(usages.begin(), usages.end(), [&](const auto &other) { return other.resource == resource; });
         if (found == usages.end()) {
-            usages.push_back({std::move(resource), access, runes::detail::PipelineStage::graphics});
+            usages.push_back({std::move(resource), access, runes::rhi::PipelineStage::graphics});
         } else if (found->access != access) {
             found->access = runes::ResourceAccess::read_write;
         }
@@ -41,12 +40,10 @@ std::vector<runes::detail::ResourceUsage> draw_resource_usages(const DrawCommand
     return usages;
 }
 
-} // namespace detail
-
 namespace {
 
 [[nodiscard]] std::expected<void, Error> validate_resources(const ir::Function &function,
-                                                            const std::vector<runes::detail::ResourceBinding> &bindings,
+                                                            const std::vector<runes::rhi::ResourceBinding> &bindings,
                                                             std::string_view stage) {
     if (bindings.size() != function.parameters.size()) {
         return std::unexpected(Error{
@@ -153,12 +150,11 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
     // Index buffers are immutable. Their maximum validates every subrange at once
     // when the entire buffer fits; otherwise inspect only the requested subrange.
     if (draw._indices->max_index >= draw._vertices->count) {
-        const auto index_size =
-            draw._indices->type == detail::IndexType::u16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+        const auto index_size = draw._indices->type == IndexType::u16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
         for (std::size_t i = 0; i < index_count; ++i) {
             std::uint32_t vertex_index = 0u;
             const auto byte_offset = (static_cast<std::size_t>(first_index) + i) * index_size;
-            if (draw._indices->type == detail::IndexType::u16) {
+            if (draw._indices->type == IndexType::u16) {
                 std::uint16_t value = 0u;
                 std::memcpy(&value, draw._indices->bytes.data() + byte_offset, sizeof(value));
                 vertex_index = value;
@@ -195,7 +191,7 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
             .message = "an active color attachment cannot also be a shader texture resource",
         });
     }
-    _commands.emplace_back(detail::DrawCommand{
+    _commands.emplace_back(DrawCommand{
         .pipeline = std::move(draw._pipeline),
         .vertices = std::move(draw._vertices),
         .indices = std::move(draw._indices),
@@ -232,7 +228,7 @@ std::expected<void, Error> Device::append(CommandEncoder &commands, RenderEncode
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "render encoder must contain commands and have no active pass"});
     }
-    std::vector<std::shared_ptr<runes::detail::ExtensionCommand>> encoded;
+    std::vector<std::shared_ptr<runes::rhi::ExtensionCommand>> encoded;
     encoded.reserve(encoder._commands.size());
     for (auto &draw : encoder._commands) {
         auto command = _impl->encode(std::move(draw));
@@ -276,11 +272,11 @@ std::expected<Device, Error> create_device(const runes::Device &device) {
     if (!device.valid()) {
         return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid compute device"});
     }
-    auto extension = device.implementation()->extension(detail::GraphicsDeviceImpl::extension_name);
+    auto extension = device.implementation()->extension(GraphicsDeviceImpl::extension_name);
     if (!extension) {
         return std::unexpected(extension.error());
     }
-    auto graphics = std::dynamic_pointer_cast<detail::GraphicsDeviceImpl>(*extension);
+    auto graphics = std::dynamic_pointer_cast<GraphicsDeviceImpl>(*extension);
     if (!graphics || graphics->device() != device.implementation()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "raster extension does not belong to the requested device"});

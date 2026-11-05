@@ -1,3 +1,4 @@
+#include <runes/runtime/rhi/compute_features.hpp>
 #include "vulkan_device.hpp"
 #include "vulkan_stream.hpp"
 #include "vulkan_loader.hpp"
@@ -10,17 +11,17 @@
 #ifdef RUNES_BACKEND_GRAPHICS
 #include <runes/graphics/device_interface.hpp>
 namespace runes::graphics {
-std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
-create_vulkan_raster_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);
+std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
+create_vulkan_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &);
 }
 #endif
 
 namespace runes::vulkan {
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<VulkanDevice> &owner);
 #ifdef RUNES_BACKEND_RAYTRACING
-std::expected<std::shared_ptr<runes::detail::DeviceExtension>, Error>
-create_raytracing_extension(const std::shared_ptr<runes::detail::DeviceImpl> &);
+std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
+create_raytracing_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &);
 #endif
 namespace {
 VKAPI_ATTR VkBool32 VKAPI_CALL validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -529,17 +530,17 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         return std::unexpected(error(e.what(), ErrorCode::backend_unavailable));
     }
 }
-std::expected<std::shared_ptr<detail::StreamImpl>, Error> VulkanDevice::create_stream() {
+std::expected<std::shared_ptr<rhi::StreamImpl>, Error> VulkanDevice::create_stream() {
     try {
         return std::make_shared<VulkanStream>(native, device_id());
     } catch (const Failure &f) {
         return std::unexpected(f.error);
     }
 }
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error> VulkanDevice::extension(std::string_view name) {
-    if (name == detail::CooperativeMatmulDeviceImpl::extension_name)
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> VulkanDevice::extension(std::string_view name) {
+    if (name == rhi::CooperativeMatmulDeviceImpl::extension_name)
         return create_cooperative_matmul_extension(std::static_pointer_cast<VulkanDevice>(shared_from_this()));
-    if (name == detail::ComputeFeaturesExtension::extension_name) {
+    if (name == rhi::ComputeFeaturesExtension::extension_name) {
         try {
             const std::lock_guard lock{native->compute_features_mutex};
             if (!native->compute_features_queried) {
@@ -557,7 +558,7 @@ std::expected<std::shared_ptr<detail::DeviceExtension>, Error> VulkanDevice::ext
                 OptionalComputeFeatures query(*native, available, false);
                 native->compute_features_queried = true;
             }
-            return std::make_shared<detail::ComputeFeaturesExtension>(native->compute_features);
+            return std::make_shared<rhi::ComputeFeaturesExtension>(native->compute_features);
         } catch (const Failure &f) {
             return std::unexpected(f.error);
         } catch (const std::exception &e) {
@@ -568,11 +569,11 @@ std::expected<std::shared_ptr<detail::DeviceExtension>, Error> VulkanDevice::ext
     if (name == "runes.raytracing") return create_raytracing_extension(shared_from_this());
 #endif
 #ifdef RUNES_BACKEND_GRAPHICS
-    if (name == graphics::detail::GraphicsDeviceImpl::extension_name) {
+    if (name == graphics::GraphicsDeviceImpl::extension_name) {
         return graphics::create_vulkan_raster_extension(shared_from_this());
     }
 #endif
-    return detail::DeviceImpl::extension(name);
+    return rhi::DeviceImpl::extension(name);
 }
 
 } // namespace runes::vulkan

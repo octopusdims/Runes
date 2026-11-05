@@ -14,7 +14,7 @@
 #include <runes/runtime/rhi/device_info.hpp>
 #include <runes/runtime/profiling.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 
 struct Completion : std::enable_shared_from_this<Completion> {
     DeviceId device_id{0};
@@ -61,4 +61,4 @@ struct ReadbackState {
 [[nodiscard]] std::expected<std::span<const std::byte>, Error>
 readback_result(const std::shared_ptr<ReadbackState> &state);
 
-} // namespace runes::detail
+} // namespace runes::rhi

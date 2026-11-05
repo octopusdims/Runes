@@ -56,7 +56,7 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
 }
 } // namespace
 
-std::expected<std::shared_ptr<detail::Completion>, Error> VulkanDevice::create_completion_source() {
+std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanDevice::create_completion_source() {
     try {
         auto completion = std::make_shared<HostCompletion>();
         completion->device_id = device_id();
@@ -152,7 +152,7 @@ std::expected<void, Error> VulkanStream::validate_submission() const {
     return {};
 }
 
-std::expected<std::shared_ptr<detail::Completion>, Error> VulkanStream::enqueue_prepared(detail::CommandList commands) {
+std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_prepared(rhi::CommandList commands) {
     try {
         if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
         auto work = std::make_shared<NativeSubmission>();

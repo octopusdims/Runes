@@ -147,11 +147,11 @@ std::vector<std::uint32_t> execute(Device &device, std::shared_ptr<const ir::Fun
     const std::array<std::uint32_t, 124> accessible{};
     auto bad = require(device.create_buffer<std::uint32_t>(accessible));
     auto pipeline = require(device.implementation()->compile(std::move(f), {.optimize_ir = false}));
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {input.binding(), output.binding(), bad.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding(), bad.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    auto status = require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
+    auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (expect_fault)
         check(!status && status.error().code == ErrorCode::out_of_bounds,
               "establishing condition read no longer faults");
@@ -302,11 +302,11 @@ void guard_sink(Device &device) {
         auto output = device.create_buffer<float>(2);
         auto pipeline = require(device.implementation()->compile(
             mode ? prepared.function : runes::test::executable_ptr(kernel), {.optimize_ir = false}));
-        detail::CommandList commands;
-        commands.commands.push_back(detail::DispatchCommand{
+        rhi::CommandList commands;
+        commands.commands.push_back(rhi::DispatchCommand{
             pipeline, {tag.binding(), coefficients.binding(), output.binding()}, {2, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         results[mode] = require(output.download());
     }
     check(results[0] == results[1] && results[1][0] == 1.f && results[1][1] < 1.f,
@@ -477,11 +477,11 @@ std::vector<std::uint32_t> execute(const Device &d, std::shared_ptr<const ir::Fu
     auto memory = get(d.create_buffer<std::uint32_t>(std::array{input}));
     auto out = d.create_buffer<std::uint32_t>(3);
     auto p = get(d.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(
-        detail::DispatchCommand{p, {table.binding(), memory.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{p, {table.binding(), memory.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = get(d.implementation()->default_stream());
-    get(get(detail::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
+    get(get(rhi::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
     return get(out.download());
 }
 // A standalone flow pass can leave dead private-read nodes for the following
@@ -1130,11 +1130,11 @@ void lifetime_kernel(Device &device) {
     for (auto f : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(count * 2);
         auto pipeline = require(device.implementation()->compile(f, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {count, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {count, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         auto actual = require(output.download());
         for (unsigned i = 0; i < count; ++i) {
             std::uint32_t sum = 0;
@@ -1173,11 +1173,11 @@ void range_boundaries(Device &device) {
         for (auto f : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<float>(2);
             auto pipeline = require(device.implementation()->compile(f, {.optimize_ir = false}));
-            detail::CommandList commands;
+            rhi::CommandList commands;
             commands.commands.push_back(
-                detail::DispatchCommand{pipeline, {input.binding(), output.binding()}, {2, 1, 1}, {1, 1, 1}});
+                rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {2, 1, 1}, {1, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
-            require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+            require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             const auto actual = require(output.download());
             for (unsigned i = 0; i < actual.size(); ++i) {
                 if (mode == 1 && i == 1)
@@ -1254,14 +1254,14 @@ void run(Device &device) {
         for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<float>(values.size() * 3);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
-            detail::CommandList commands;
+            rhi::CommandList commands;
             commands.commands.push_back(
-                detail::DispatchCommand{pipeline,
-                                        {tags.binding(), table.binding(), input.binding(), output.binding()},
-                                        {static_cast<unsigned>(values.size()), 1, 1},
-                                        {1, 1, 1}});
+                rhi::DispatchCommand{pipeline,
+                                     {tags.binding(), table.binding(), input.binding(), output.binding()},
+                                     {static_cast<unsigned>(values.size()), 1, 1},
+                                     {1, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
-            require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+            require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             auto actual = require(output.download());
             for (unsigned i = 0; i < values.size(); ++i) {
                 const auto old = values[i], saved = actual[i * 3 + 1];
@@ -1373,13 +1373,13 @@ void run(Device &device) {
         for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<std::uint32_t>(input_words.size() * 4);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
-            detail::CommandList commands;
-            commands.commands.push_back(detail::DispatchCommand{pipeline,
-                                                                {table.binding(), input.binding(), output.binding()},
-                                                                {static_cast<unsigned>(input_words.size()), 1, 1},
-                                                                {1, 1, 1}});
+            rhi::CommandList commands;
+            commands.commands.push_back(rhi::DispatchCommand{pipeline,
+                                                             {table.binding(), input.binding(), output.binding()},
+                                                             {static_cast<unsigned>(input_words.size()), 1, 1},
+                                                             {1, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
-            require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+            require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             auto actual = require(output.download());
             for (unsigned i = 0; i < input_words.size(); ++i) {
                 const auto expected = oracle(mode, input_words[i]);
@@ -1424,11 +1424,11 @@ void cost_contract(Device &device) {
     for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
         auto output = device.create_buffer<std::uint32_t>(3);
         auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
-        detail::CommandList commands;
+        rhi::CommandList commands;
         commands.commands.push_back(
-            detail::DispatchCommand{pipeline, {table.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {table.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) == std::vector<std::uint32_t>{4u, 0x3f800000u, 123u},
               "bounded counter cost proof changed writes or final values");
     }
@@ -1479,14 +1479,14 @@ void run(Device &device) {
         for (const auto &function : {runes::test::executable_ptr(kernel), prepared.function}) {
             auto output = device.create_buffer<unsigned>(18);
             auto pipeline = require(device.implementation()->compile(function, {.optimize_ir = false}));
-            detail::CommandList commands;
-            commands.commands.push_back(detail::DispatchCommand{pipeline,
-                                                                {tags.binding(), rows.binding(), weights.binding(),
-                                                                 indices.binding(), input.binding(), output.binding()},
-                                                                {6, 1, 1},
-                                                                {1, 1, 1}});
+            rhi::CommandList commands;
+            commands.commands.push_back(rhi::DispatchCommand{pipeline,
+                                                             {tags.binding(), rows.binding(), weights.binding(),
+                                                              indices.binding(), input.binding(), output.binding()},
+                                                             {6, 1, 1},
+                                                             {1, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
-            require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+            require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             auto actual = require(output.download());
             const std::array expected_rows{0u, 1u, 2u, 2u, 1u, 0u};
             for (unsigned i = 0; i < 6; ++i) {

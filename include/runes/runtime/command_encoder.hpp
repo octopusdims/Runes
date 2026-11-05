@@ -14,7 +14,7 @@
 
 namespace runes {
 
-namespace detail {
+namespace interop::detail {
 struct InteropAccess;
 }
 
@@ -23,13 +23,13 @@ class Event;
 
 class CommandEncoder {
   private:
-    detail::CommandList _list;
+    rhi::CommandList _list;
     bool _finished{false};
     friend class Device;
     friend class Stream;
-    friend struct detail::InteropAccess;
+    friend struct runes::interop::detail::InteropAccess;
 
-    void record(detail::RecordedCommand command);
+    void record(rhi::RecordedCommand command);
 
   public:
     CommandEncoder() = default;
@@ -91,7 +91,7 @@ class CommandEncoder {
                 });
             }
         }
-        record(detail::BufferCopyCommand{
+        record(rhi::BufferCopyCommand{
             .source = source.state(),
             .target = target.state(),
             .source_offset = source_offset,
@@ -113,7 +113,7 @@ class CommandEncoder {
                 Error{.code = ErrorCode::out_of_bounds, .message = "buffer upload range is out of bounds"});
         }
         auto bytes = detail::pack_storage(values);
-        record(detail::BufferUploadCommand{target.state(), offset * detail::storage_stride<T>, std::move(bytes)});
+        record(rhi::BufferUploadCommand{target.state(), offset * detail::storage_stride<T>, std::move(bytes)});
         return {};
     }
 
@@ -124,7 +124,7 @@ class CommandEncoder {
                                          .message = "uniform update requires an open encoder and valid resource"});
         }
         auto bytes = detail::pack_storage(std::span{&value, 1});
-        record(detail::BufferUploadCommand{std::move(state), 0, std::move(bytes)});
+        record(rhi::BufferUploadCommand{std::move(state), 0, std::move(bytes)});
         return {};
     }
 
@@ -133,9 +133,9 @@ class CommandEncoder {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid buffer"});
         }
-        auto result = std::make_shared<detail::ReadbackState>();
+        auto result = std::make_shared<rhi::ReadbackState>();
         result->bytes.resize(source.state()->size_bytes());
-        record(detail::BufferDownloadCommand{source.state(), 0, result});
+        record(rhi::BufferDownloadCommand{source.state(), 0, result});
         return Readback<T>{std::move(result)};
     }
 
@@ -143,9 +143,9 @@ class CommandEncoder {
         if (_finished || !source.state())
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "download requires an open encoder and valid immutable buffer"});
-        auto result = std::make_shared<detail::ReadbackState>();
+        auto result = std::make_shared<rhi::ReadbackState>();
         result->bytes.resize(source.state()->size_bytes());
-        record(detail::BufferDownloadCommand{source.state(), 0, result});
+        record(rhi::BufferDownloadCommand{source.state(), 0, result});
         return Readback<T>{std::move(result)};
     }
 
@@ -158,7 +158,7 @@ class CommandEncoder {
                 Error{.code = ErrorCode::invalid_binding, .message = "texture upload size does not match extent"});
         }
         auto bytes = std::as_bytes(pixels);
-        record(detail::TextureUploadCommand{state, {bytes.begin(), bytes.end()}});
+        record(rhi::TextureUploadCommand{state, {bytes.begin(), bytes.end()}});
         return {};
     }
 
@@ -168,13 +168,13 @@ class CommandEncoder {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "cannot download an empty texture"});
         }
-        auto result = std::make_shared<detail::ReadbackState>();
+        auto result = std::make_shared<rhi::ReadbackState>();
         result->bytes.resize(state->size_bytes());
-        record(detail::TextureDownloadCommand{state, result});
+        record(rhi::TextureDownloadCommand{state, result});
         return Readback<T>{std::move(result)};
     }
 
-    [[nodiscard]] std::expected<void, Error> append_extension(std::shared_ptr<detail::ExtensionCommand> command) {
+    [[nodiscard]] std::expected<void, Error> append_extension(std::shared_ptr<rhi::ExtensionCommand> command) {
         if (_finished || !command) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "invalid extension command or finished encoder"});
@@ -185,9 +185,9 @@ class CommandEncoder {
 
     [[nodiscard]] bool empty() const noexcept { return _list.commands.empty() && _list.waits.empty(); }
     [[nodiscard]] std::size_t dependency_count() const {
-        detail::CommandList list;
-        for (const auto &command : _list.commands) list.usages.push_back(detail::command_usages(command));
-        detail::build_dependencies(list);
+        rhi::CommandList list;
+        for (const auto &command : _list.commands) list.usages.push_back(rhi::command_usages(command));
+        rhi::build_dependencies(list);
         return list.dependencies.size();
     }
 };

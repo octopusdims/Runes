@@ -2,7 +2,7 @@
 #include <runes/runtime/submission.hpp>
 #include <stdexcept>
 
-namespace runes::detail {
+namespace runes::rhi {
 // Host producer. Device-created states include a native wait point so releasing
 // the producer unblocks GPU commands as well as host consumers.
 class CompletionSource {

@@ -298,15 +298,16 @@ void concurrent_alias_bindings(Device &device) {
     for (auto &job : jobs) job.get();
 }
 
-void dispatch_raw(Device &device, std::shared_ptr<detail::PipelineImpl> pipeline,
-                  std::vector<detail::ResourceBinding> bindings) {
-    detail::CommandList commands;
-    commands.commands.emplace_back(detail::DispatchCommand{.pipeline = std::move(pipeline),
-        .bindings = std::move(bindings), .dispatch = DispatchSize::one(1u),
-        .threadgroup = ThreadgroupSize::one(1u)});
-    commands.usages.push_back(detail::command_usages(commands.commands.back()));
+void dispatch_raw(Device &device, std::shared_ptr<rhi::PipelineImpl> pipeline,
+                  std::vector<rhi::ResourceBinding> bindings) {
+    rhi::CommandList commands;
+    commands.commands.emplace_back(rhi::DispatchCommand{.pipeline = std::move(pipeline),
+                                                        .bindings = std::move(bindings),
+                                                        .dispatch = DispatchSize::one(1u),
+                                                        .threadgroup = ThreadgroupSize::one(1u)});
+    commands.usages.push_back(rhi::command_usages(commands.commands.back()));
     auto stream = require(device.implementation()->default_stream());
-    require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+    require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
 }
 
 bool unused_arguments(Device &device) {
@@ -314,16 +315,15 @@ bool unused_arguments(Device &device) {
     // must retain enough layout information to encode all declared members.
     auto compiled = device.implementation()->compile(
         std::make_shared<const ir::Function>(resources(runes::ParameterKind::buffer, 34u)), {});
-    if (!compiled && device.implementation()->kind() == detail::BackendKind::metal &&
-        compiled.error().code == ErrorCode::unsupported && compiled.error().message ==
-            "Metal compute argument buffers require Tier 2 support") {
+    if (!compiled && device.implementation()->kind() == rhi::BackendKind::metal &&
+        compiled.error().code == ErrorCode::unsupported &&
+        compiled.error().message == "Metal compute argument buffers require Tier 2 support") {
         std::cerr << compiled.error().describe() << '\n';
         return false;
     }
     const std::array initial{23u, 0u};
     auto input = require(device.create_buffer<U32>(std::span{initial}));
-    dispatch_raw(device, require(std::move(compiled)),
-                 std::vector<detail::ResourceBinding>(34u, input.binding()));
+    dispatch_raw(device, require(std::move(compiled)), std::vector<rhi::ResourceBinding>(34u, input.binding()));
 
     // Keep live first/last members with unused resources of every non-ray kind
     // between them, so compiler elimination cannot silently shift the IDs.
@@ -337,7 +337,7 @@ bool unused_arguments(Device &device) {
     auto uniform = device.create_uniform(7u);
     auto texture = device.create_texture2d<float4>(1u, 1u);
     auto sampler = device.create_sampler({});
-    std::vector<detail::ResourceBinding> bindings{output.binding()};
+    std::vector<rhi::ResourceBinding> bindings{output.binding()};
     for (U32 i = 1u; i <= 32u; ++i) {
         const auto kind = i == 30u   ? runes::ParameterKind::uniform
                           : i == 31u ? runes::ParameterKind::texture

@@ -7,9 +7,9 @@
 namespace runes {
 
 class Stream {
-    std::shared_ptr<detail::DeviceImpl> _device;
-    std::shared_ptr<detail::StreamImpl> _impl;
-    Stream(std::shared_ptr<detail::DeviceImpl> device, std::shared_ptr<detail::StreamImpl> impl)
+    std::shared_ptr<rhi::DeviceImpl> _device;
+    std::shared_ptr<rhi::StreamImpl> _impl;
+    Stream(std::shared_ptr<rhi::DeviceImpl> device, std::shared_ptr<rhi::StreamImpl> impl)
         : _device{std::move(device)}, _impl{std::move(impl)} {}
     friend class Device;
 

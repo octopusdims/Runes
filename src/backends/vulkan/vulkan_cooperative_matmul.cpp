@@ -66,19 +66,19 @@ std::string matrix_source(CooperativeMatmulDesc d, CooperativeMatmulSelection ti
     return s.str();
 }
 class MatrixPipeline;
-class MatrixCommand final : public detail::ExtensionCommand {
+class MatrixCommand final : public rhi::ExtensionCommand {
   public:
     std::shared_ptr<MatrixPipeline> pipeline;
     std::shared_ptr<VulkanBuffer> a, b, output;
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{a, runes::ResourceAccess::read, detail::PipelineStage::compute},
-                {b, runes::ResourceAccess::read, detail::PipelineStage::compute},
-                {output, runes::ResourceAccess::write, detail::PipelineStage::compute}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{a, runes::ResourceAccess::read, rhi::PipelineStage::compute},
+                {b, runes::ResourceAccess::read, rhi::PipelineStage::compute},
+                {output, runes::ResourceAccess::write, rhi::PipelineStage::compute}};
     }
     std::expected<void, Error> validate(DeviceId device) const override;
-    std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override;
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override;
 };
-class MatrixPipeline final : public detail::CooperativeMatmulImpl, public std::enable_shared_from_this<MatrixPipeline> {
+class MatrixPipeline final : public rhi::CooperativeMatmulImpl, public std::enable_shared_from_this<MatrixPipeline> {
   public:
     std::shared_ptr<NativeDevice> native;
     VkShaderModule module{};
@@ -91,9 +91,9 @@ class MatrixPipeline final : public detail::CooperativeMatmulImpl, public std::e
         if (set_layout) native->vk.vkDestroyDescriptorSetLayout(native->device, set_layout, nullptr);
         if (module) native->vk.vkDestroyShaderModule(native->device, module, nullptr);
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    command(std::shared_ptr<detail::BufferState> a, std::shared_ptr<detail::BufferState> b,
-            std::shared_ptr<detail::BufferState> out) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    command(std::shared_ptr<rhi::BufferState> a, std::shared_ptr<rhi::BufferState> b,
+            std::shared_ptr<rhi::BufferState> out) override {
         auto result = std::make_shared<MatrixCommand>();
         result->pipeline = shared_from_this();
         result->a = std::dynamic_pointer_cast<VulkanBuffer>(a);
@@ -106,10 +106,10 @@ class MatrixPipeline final : public detail::CooperativeMatmulImpl, public std::e
 std::expected<void, Error> MatrixCommand::validate(DeviceId device) const {
     if (!pipeline || device != pipeline->device_id || !a || !b || !output)
         return std::unexpected(error("invalid Vulkan matrix command", ErrorCode::invalid_binding));
-    return detail::validate_cooperative_matmul_buffers(pipeline->descriptor, device, a, b, output);
+    return rhi::validate_cooperative_matmul_buffers(pipeline->descriptor, device, a, b, output);
 }
-std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandContext &context) const {
-    if (context.backend != detail::BackendKind::vulkan || !context.backend_context)
+std::expected<void, Error> MatrixCommand::encode(const rhi::NativeCommandContext &context) const {
+    if (context.backend != rhi::BackendKind::vulkan || !context.backend_context)
         return std::unexpected(error("native matrix command requires Vulkan", ErrorCode::unsupported));
     if (auto valid = validate(context.device_id); !valid) return valid;
     auto &encoder = *static_cast<VulkanCommandEncoder *>(context.backend_context);
@@ -141,12 +141,12 @@ std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandCont
     return {};
 }
 
-class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
+class MatrixDevice final : public rhi::CooperativeMatmulDeviceImpl {
     std::shared_ptr<VulkanDevice> _owner;
 
   public:
     explicit MatrixDevice(std::shared_ptr<VulkanDevice> owner) : _owner{std::move(owner)} {}
-    std::expected<std::shared_ptr<detail::CooperativeMatmulImpl>, Error> prepare(CooperativeMatmulDesc d) override {
+    std::expected<std::shared_ptr<rhi::CooperativeMatmulImpl>, Error> prepare(CooperativeMatmulDesc d) override {
         try {
             auto queried = query_compute_features(Device{_owner});
             if (!queried) return std::unexpected(queried.error());
@@ -236,7 +236,7 @@ class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
     }
 };
 } // namespace
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<VulkanDevice> &owner) {
     return std::make_shared<MatrixDevice>(owner);
 }

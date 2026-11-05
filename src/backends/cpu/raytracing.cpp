@@ -7,7 +7,7 @@
 
 namespace runes::cpu::internal {
 namespace {
-using AS = detail::AccelerationStructureState;
+using AS = rhi::AccelerationStructureState;
 struct Mesh final : AS {
     std::unique_ptr<EmbreeScene> scene;
 };
@@ -28,15 +28,15 @@ bool valid_transform(const float4x4 &transform) {
     return determinant != 0.;
 }
 
-class RayDevice final : public raytracing::detail::RayTracingDeviceImpl {
-    std::shared_ptr<detail::DeviceImpl> device;
+class RayDevice final : public raytracing::RayTracingDeviceImpl {
+    std::shared_ptr<rhi::DeviceImpl> device;
     std::shared_ptr<EmbreeDevice> embree;
 
   public:
-    RayDevice(std::shared_ptr<detail::DeviceImpl> d, std::shared_ptr<EmbreeDevice> e)
+    RayDevice(std::shared_ptr<rhi::DeviceImpl> d, std::shared_ptr<EmbreeDevice> e)
         : device(std::move(d)), embree(std::move(e)) {}
-    std::expected<std::shared_ptr<AS>, Error> create_mesh(const std::shared_ptr<detail::BufferState> &v,
-                                                          const std::shared_ptr<detail::BufferState> &i) override {
+    std::expected<std::shared_ptr<AS>, Error> create_mesh(const std::shared_ptr<rhi::BufferState> &v,
+                                                          const std::shared_ptr<rhi::BufferState> &i) override {
         try {
             if (!v || !i || v->device_id != device->device_id() || i->device_id != device->device_id() ||
                 v->usage != BufferUsage::acceleration_build_input ||
@@ -46,8 +46,8 @@ class RayDevice final : public raytracing::detail::RayTracingDeviceImpl {
                 v->count > UINT32_MAX || i->count / 3 >= RTC_INVALID_GEOMETRY_ID)
                 return std::unexpected(
                     invalid("mesh requires device-owned nonempty float3 vertices and flat u32 build inputs"));
-            auto vertices = detail::download_buffer(v, 0, v->size_bytes());
-            auto indices = detail::download_buffer(i, 0, i->size_bytes());
+            auto vertices = rhi::download_buffer(v, 0, v->size_bytes());
+            auto indices = rhi::download_buffer(i, 0, i->size_bytes());
             if (!vertices) return std::unexpected(vertices.error());
             if (!indices) return std::unexpected(indices.error());
             auto mesh = std::make_shared<Mesh>();
@@ -95,13 +95,13 @@ class RayDevice final : public raytracing::detail::RayTracingDeviceImpl {
 };
 } // namespace
 
-void *acceleration_binding(detail::AccelerationStructureState &state) {
+void *acceleration_binding(rhi::AccelerationStructureState &state) {
     auto *accel = dynamic_cast<Acceleration *>(&state);
     if (!accel) throw std::invalid_argument("resource is not a CPU query acceleration");
     return accel;
 }
-std::shared_ptr<detail::DeviceExtension> create_raytracing_extension(std::shared_ptr<detail::DeviceImpl> device,
-                                                                     std::shared_ptr<EmbreeDevice> embree) {
+std::shared_ptr<rhi::DeviceExtension> create_raytracing_extension(std::shared_ptr<rhi::DeviceImpl> device,
+                                                                  std::shared_ptr<EmbreeDevice> embree) {
     return std::make_shared<RayDevice>(std::move(device), std::move(embree));
 }
 void trace_ray(Invocation *call, unsigned binding, const float *ray, std::uint32_t mask, std::uint32_t any_hit,

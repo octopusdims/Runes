@@ -6,14 +6,14 @@
 namespace runes::raytracing {
 
 class Accel {
-    std::shared_ptr<runes::detail::AccelerationStructureState> _state;
-public:
+    std::shared_ptr<runes::rhi::AccelerationStructureState> _state;
+
+  public:
     Accel() = default;
-    explicit Accel(std::shared_ptr<runes::detail::AccelerationStructureState> state)
-        : _state{std::move(state)} {}
+    explicit Accel(std::shared_ptr<runes::rhi::AccelerationStructureState> state) : _state{std::move(state)} {}
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_state); }
     [[nodiscard]] const auto &state() const noexcept { return _state; }
-    [[nodiscard]] runes::detail::ResourceBinding binding() const noexcept {
+    [[nodiscard]] runes::rhi::ResourceBinding binding() const noexcept {
         return {.kind = runes::ParameterKind::acceleration_structure, .acceleration_structure = _state};
     }
     [[nodiscard]] runes::detail::CapturedAccel operator->() const {

@@ -3,13 +3,13 @@
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
-#include <runes/runtime/compute_features.hpp>
+#include <runes/runtime/rhi/compute_features.hpp>
 #include <algorithm>
 
 namespace runes::metal {
 
-std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> device,
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
+MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
                        std::shared_ptr<const ir::Function> function, CompileOptions options,
                        bool force_argument_buffer) {
     @autoreleasepool {
@@ -47,9 +47,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
 
         bool native_tile_matmul = false;
         if (!function->tile_dots.empty()) {
-            auto queried = owner->extension(detail::ComputeFeaturesExtension::extension_name);
+            auto queried = owner->extension(rhi::ComputeFeaturesExtension::extension_name);
             if (queried) {
-                const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+                const auto features = std::dynamic_pointer_cast<rhi::ComputeFeaturesExtension>(*queried);
                 native_tile_matmul = features && features->features.cooperative_matrix.multiply_add.enabled &&
                                      features->features.cooperative_matrix.compute_stage;
             }
@@ -64,9 +64,9 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
             return std::unexpected(artifact.error());
         }
         if (artifact->uses_float_atomic_add) {
-            auto queried = owner->extension(detail::ComputeFeaturesExtension::extension_name);
+            auto queried = owner->extension(rhi::ComputeFeaturesExtension::extension_name);
             if (!queried) return std::unexpected(queried.error());
-            const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+            const auto features = std::dynamic_pointer_cast<rhi::ComputeFeaturesExtension>(*queried);
             if (!features)
                 return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                              .message = "compute feature extension has an incompatible type"});
@@ -160,7 +160,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
         auto pipeline = std::make_shared<MetalPipeline>();
         pipeline->owner = owner;
         pipeline->device_id = owner->device_id();
-        pipeline->backend = detail::BackendKind::metal;
+        pipeline->backend = rhi::BackendKind::metal;
         pipeline->binding_layout = std::move(artifact->bindings);
         pipeline->function = std::move(function);
         pipeline->generated_source = std::move(*source);
@@ -181,7 +181,7 @@ MetalCompiler::compile(std::shared_ptr<detail::DeviceImpl> owner, id<MTLDevice> 
 }
 
 std::expected<std::shared_ptr<MetalPipeline>, Error>
-specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const detail::ResourceBinding> bindings) {
+specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi::ResourceBinding> bindings) {
     const auto &parameters = pipeline->function->parameters;
     if (bindings.size() != parameters.size())
         return std::unexpected(

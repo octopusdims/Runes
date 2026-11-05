@@ -123,11 +123,11 @@ std::vector<std::uint32_t> execute(const Device &device, std::shared_ptr<const i
     auto table = require(device.create_buffer<float>(table_words));
     auto output = device.create_buffer<std::uint32_t>(branches + 1);
     auto pipeline = require(device.implementation()->compile(std::move(function), {.optimize_ir = false}));
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(
-        detail::DispatchCommand{pipeline, {input.binding(), table.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), table.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+    require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());
 }
 } // namespace

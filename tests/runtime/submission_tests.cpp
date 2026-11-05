@@ -31,19 +31,19 @@ void require(std::expected<void, Error> value) {
 }
 
 void resource_derivation(const Device &device) {
-    struct Marker final : detail::ExtensionCommand {
+    struct Marker final : rhi::ExtensionCommand {
         mutable unsigned enumerations{};
-        std::shared_ptr<detail::BufferState> buffer;
-        std::vector<detail::ResourceUsage> resource_usages() const override {
+        std::shared_ptr<rhi::BufferState> buffer;
+        std::vector<rhi::ResourceUsage> resource_usages() const override {
             ++enumerations;
             return {{buffer, runes::ResourceAccess::read}};
         }
         std::expected<void, Error> validate(DeviceId) const override { return {}; }
-        std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+        std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override { return {}; }
     };
     auto finish = [&](auto &&wait) {
         const auto status = wait();
-        if (device.implementation()->kind() == detail::BackendKind::interpreter)
+        if (device.implementation()->kind() == rhi::BackendKind::interpreter)
             check(!status && status.error().code == ErrorCode::unsupported,
                   "interpreter extension rejection changed");
         else require(status);
@@ -56,7 +56,7 @@ void resource_derivation(const Device &device) {
     const auto submitted = require(device.submit(std::move(commands)));
     finish([&] { return submitted.wait(); });
     check(marker->enumerations == 1, "submission enumerated extension resources more than once");
-    detail::CommandList direct;
+    rhi::CommandList direct;
     direct.commands.emplace_back(marker);
     // Caller-provided metadata is deliberately ignored by the RHI entry point.
     direct.usages.push_back({});
@@ -68,7 +68,7 @@ void resource_derivation(const Device &device) {
 void host_producer_contract(const Device &device) {
     auto stream = require(device.create_stream());
     auto buffer = device.create_uninitialized_buffer<float>(4);
-    detail::CompletionSource producer{require(device.implementation()->create_completion_source())};
+    rhi::CompletionSource producer{require(device.implementation()->create_completion_source())};
     require(stream.wait(producer.submission().event()));
     CommandEncoder commands;
     const std::array<float,4> data{1,2,3,4};
@@ -82,7 +82,7 @@ void host_producer_contract(const Device &device) {
 
     Submission abandoned;
     {
-        detail::CompletionSource source{require(device.implementation()->create_completion_source())};
+        rhi::CompletionSource source{require(device.implementation()->create_completion_source())};
         abandoned = require(stream.wait(source.submission().event()));
         check(!abandoned.ready(), "pending producer published early");
     }
@@ -91,16 +91,16 @@ void host_producer_contract(const Device &device) {
 }
 
 void completion_contract() {
-    auto producer = std::make_shared<detail::Completion>();
-    std::weak_ptr<detail::Completion> previous = producer;
-    auto consumer = std::make_shared<detail::Completion>();
+    auto producer = std::make_shared<rhi::Completion>();
+    std::weak_ptr<rhi::Completion> previous = producer;
+    auto consumer = std::make_shared<rhi::Completion>();
     consumer->dependencies.push_back(producer);
     consumer->finish();
     check(!consumer->ready(), "dependency join published before its producer");
     producer->finish(); producer.reset();
     require(consumer->wait());
     check(previous.expired(), "finished event retains an upstream completion chain");
-    auto state = std::make_shared<detail::Completion>();
+    auto state = std::make_shared<rhi::Completion>();
     int callbacks = 0;
     state->on_complete([&](auto result) {
         if (result && result->gpu_ms == 2.0) {
@@ -120,17 +120,17 @@ void completion_contract() {
     state->on_complete([&](auto) { ++callbacks; });
     check(callbacks == 4, "late callback was lost");
 
-    auto released = std::make_shared<detail::Completion>();
-    std::weak_ptr<detail::Completion> weak = released;
+    auto released = std::make_shared<rhi::Completion>();
+    std::weak_ptr<rhi::Completion> weak = released;
     bool last_notified = false;
     released->on_complete([&](auto) { released.reset(); });
     released->on_complete([&](auto) { last_notified = true; });
     released->finish();
     check(last_notified && weak.expired(), "callback handle release lost notifications or retained completion");
 
-    auto a = std::make_shared<detail::Completion>();
-    auto b = std::make_shared<detail::Completion>();
-    auto joined = std::make_shared<detail::Completion>();
+    auto a = std::make_shared<rhi::Completion>();
+    auto b = std::make_shared<rhi::Completion>();
+    auto joined = std::make_shared<rhi::Completion>();
     joined->dependencies = {a, b};
     bool failed = false;
     joined->on_complete(
@@ -144,7 +144,7 @@ void completion_contract() {
           "dependency errors differ between wait/profile/callback");
 
     for (int round = 0; round < 16; ++round) {
-        auto raced = std::make_shared<detail::Completion>();
+        auto raced = std::make_shared<rhi::Completion>();
         std::atomic<unsigned> called{0};
         std::barrier start{9};
         std::vector<std::thread> workers;
@@ -170,7 +170,7 @@ void timed_completion_contract() {
     using Clock = std::chrono::steady_clock;
     check(!Submission{}.wait_for(5s), "empty submission reported completion");
 
-    auto state = std::make_shared<detail::Completion>();
+    auto state = std::make_shared<rhi::Completion>();
     check(!state->wait_for(0ns) && !state->wait_for(-1ns), "nonpositive timeout ignored pending work");
     const auto timeout_start = Clock::now();
     check(!state->wait_for(10ms), "timed wait reported unfinished work as complete");
@@ -188,14 +188,14 @@ void timed_completion_contract() {
     require(state->wait());
     check(state->wait_for(0ns) && state->wait_for(-1ns), "completed work was not immediately ready");
 
-    auto failed = std::make_shared<detail::Completion>();
+    auto failed = std::make_shared<rhi::Completion>();
     failed->finish(std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "timed failure"}));
     check(failed->wait_for(0ns), "failed work was not ready");
     const auto failure = failed->wait();
     check(!failure && failure.error().message == "timed failure", "timed wait consumed an execution error");
 
-    auto dependency = std::make_shared<detail::Completion>();
-    auto joined = std::make_shared<detail::Completion>();
+    auto dependency = std::make_shared<rhi::Completion>();
+    auto joined = std::make_shared<rhi::Completion>();
     joined->dependencies = {dependency};
     joined->finish();
     check(!joined->wait_for(0ns), "timed wait ignored an unpublished dependency");

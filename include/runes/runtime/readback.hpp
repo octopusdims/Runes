@@ -7,8 +7,8 @@
 namespace runes {
 
 template <DataType T> class Readback {
-    std::shared_ptr<detail::ReadbackState> _state;
-    explicit Readback(std::shared_ptr<detail::ReadbackState> state) : _state{std::move(state)} {}
+    std::shared_ptr<rhi::ReadbackState> _state;
+    explicit Readback(std::shared_ptr<rhi::ReadbackState> state) : _state{std::move(state)} {}
     friend class CommandEncoder;
 
   public:
@@ -22,7 +22,7 @@ template <DataType T> class Readback {
     }
     [[nodiscard]] std::expected<std::vector<T>, Error> wait() const {
         // This handle retains the immutable snapshot while copying to an owning result.
-        auto bytes = detail::readback_result(_state);
+        auto bytes = rhi::readback_result(_state);
         if (!bytes) {
             return std::unexpected(bytes.error());
         }

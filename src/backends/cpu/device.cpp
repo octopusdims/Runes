@@ -9,7 +9,7 @@
 #include "embree.hpp"
 #endif
 namespace runes::cpu::internal {
-class Device final : public detail::DeviceImpl {
+class Device final : public rhi::DeviceImpl {
     CpuOptions _options;
     unsigned _vector_width;
     std::shared_ptr<ThreadPool> _pool;
@@ -21,7 +21,7 @@ class Device final : public detail::DeviceImpl {
   public:
     explicit Device(CpuOptions options, unsigned vector_width)
         : _options(std::move(options)), _vector_width(vector_width), _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::cpu; }
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::cpu; }
     std::string name() const override { return "Runes LLVM CPU"; }
     DeviceCapabilities capabilities() const noexcept override {
         DeviceCapabilities result;
@@ -33,46 +33,46 @@ class Device final : public detail::DeviceImpl {
 #endif
         return result;
     }
-    std::expected<std::shared_ptr<detail::DeviceExtension>, Error> extension(std::string_view name) override {
+    std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> extension(std::string_view name) override {
 #ifdef RUNES_BACKEND_RAYTRACING
-        if (name == raytracing::detail::RayTracingDeviceImpl::extension_name)
+        if (name == raytracing::RayTracingDeviceImpl::extension_name)
             return create_raytracing_extension(shared_from_this(), _embree);
 #endif
-        return detail::DeviceImpl::extension(name);
+        return rhi::DeviceImpl::extension(name);
     }
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc desc) override {
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc desc) override {
         auto buffer = std::make_shared<Buffer>(desc.count * desc.element_size);
-        detail::initialize_resource(*buffer, desc, shared_from_this());
+        rhi::initialize_resource(*buffer, desc, shared_from_this());
         return buffer;
     }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc desc) override {
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override {
         auto texture = std::make_shared<Texture>(
             std::size_t(desc.width) * desc.height *
-            (desc.format == detail::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float)));
-        detail::initialize_resource(*texture, desc, shared_from_this());
+            (desc.format == rhi::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float)));
+        rhi::initialize_resource(*texture, desc, shared_from_this());
         return texture;
     }
-    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter filter, detail::AddressMode u,
-                                                         detail::AddressMode v) override {
-        auto sampler = std::make_shared<detail::SamplerState>();
-        detail::initialize_resource(*sampler, filter, u, v, shared_from_this());
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                      rhi::AddressMode v) override {
+        auto sampler = std::make_shared<rhi::SamplerState>();
+        rhi::initialize_resource(*sampler, filter, u, v, shared_from_this());
         return sampler;
     }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::make_shared<Stream>(device_id(), _pool);
     }
-    std::expected<std::shared_ptr<detail::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
-                                                                                  SwapchainOptions options) override {
-        if (!capabilities().presentation) return detail::DeviceImpl::create_swapchain(std::move(surface), options);
+    std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> create_swapchain(NativeSurface surface,
+                                                                               SwapchainOptions options) override {
+        if (!capabilities().presentation) return rhi::DeviceImpl::create_swapchain(std::move(surface), options);
         return make_swapchain(shared_from_this(), std::move(surface), options);
     }
 
   protected:
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
+                                                                          CompileOptions options) override {
         return compile_captured_impl(std::move(function), options, {});
     }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
     compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
                           std::span<const CaptureBinding> captures) override {
         std::scoped_lock lock{_compile_mutex};
@@ -80,7 +80,7 @@ class Device final : public detail::DeviceImpl {
     }
 };
 
-std::shared_ptr<detail::DeviceImpl> make_device(CpuOptions options, unsigned vector_width) {
+std::shared_ptr<rhi::DeviceImpl> make_device(CpuOptions options, unsigned vector_width) {
     return std::make_shared<Device>(std::move(options), vector_width);
 }
 

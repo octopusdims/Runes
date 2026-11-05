@@ -8,14 +8,14 @@
 
 namespace runes::metal {
 
-std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCommand &recorded,
-                                                       const detail::NativeCommandContext &context,
+std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedCommand &recorded,
+                                                       const rhi::NativeCommandContext &context,
                                                        std::vector<PendingReadback> &readbacks) {
     auto cb = (__bridge id<MTLCommandBuffer>)context.command_buffer;
-    if (const auto *extension = std::get_if<std::shared_ptr<detail::ExtensionCommand>>(&recorded)) {
+    if (const auto *extension = std::get_if<std::shared_ptr<rhi::ExtensionCommand>>(&recorded)) {
         return (*extension)->encode(context);
     }
-    if (const auto *command = std::get_if<detail::DispatchCommand>(&recorded)) {
+    if (const auto *command = std::get_if<rhi::DispatchCommand>(&recorded)) {
         auto pipeline = std::dynamic_pointer_cast<MetalPipeline>(command->pipeline);
         if (pipeline) {
             auto specialized = specialize_aliases(pipeline, command->bindings);
@@ -176,7 +176,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                 return std::unexpected(
                     Error{.code = ErrorCode::execution_failed, .message = "Metal staging allocation failed"});
             };
-            if constexpr (std::same_as<T, detail::BufferCopyCommand>) {
+            if constexpr (std::same_as<T, rhi::BufferCopyCommand>) {
                 const auto size = command.count * command.source->element_size;
                 if (size &&
                     (command.source != command.target || command.source_offset != command.target_offset)) {
@@ -186,7 +186,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                           destinationOffset:command.target_offset * command.target->element_size
                                        size:size];
                 }
-            } else if constexpr (std::same_as<T, detail::BufferUploadCommand>) {
+            } else if constexpr (std::same_as<T, rhi::BufferUploadCommand>) {
                 if (!command.data.empty()) {
                     auto staging = [_device newBufferWithBytes:command.data.data()
                                                         length:command.data.size()
@@ -200,7 +200,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                           destinationOffset:command.offset
                                        size:command.data.size()];
                 }
-            } else if constexpr (std::same_as<T, detail::BufferDownloadCommand>) {
+            } else if constexpr (std::same_as<T, rhi::BufferDownloadCommand>) {
                 if (!command.result->bytes.empty()) {
                     auto staging = [_device newBufferWithLength:command.result->bytes.size()
                                                         options:MTLResourceStorageModeShared];
@@ -214,10 +214,10 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                                        size:command.result->bytes.size()];
                     readbacks.push_back({command.result, staging});
                 }
-            } else if constexpr (std::same_as<T, detail::TextureUploadCommand> ||
-                                 std::same_as<T, detail::TextureDownloadCommand>) {
-                const auto &texture = [&]() -> const std::shared_ptr<detail::TextureState> & {
-                    if constexpr (std::same_as<T, detail::TextureUploadCommand>) {
+            } else if constexpr (std::same_as<T, rhi::TextureUploadCommand> ||
+                                 std::same_as<T, rhi::TextureDownloadCommand>) {
+                const auto &texture = [&]() -> const std::shared_ptr<rhi::TextureState> & {
+                    if constexpr (std::same_as<T, rhi::TextureUploadCommand>) {
                         return command.target;
                     } else {
                         return command.source;
@@ -234,7 +234,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const detail::RecordedCom
                     return allocation_error();
                 }
                 const auto extent = MTLSizeMake(texture->width, texture->height, 1);
-                if constexpr (std::same_as<T, detail::TextureUploadCommand>) {
+                if constexpr (std::same_as<T, rhi::TextureUploadCommand>) {
                     for (std::size_t y = 0; y < texture->height; ++y) {
                         std::memcpy(static_cast<std::byte *>(staging.contents) + y * row,
                                     command.data.data() + y * tight, tight);

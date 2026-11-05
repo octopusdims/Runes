@@ -1,3 +1,4 @@
+#include <runes/runtime/rhi/compute_features.hpp>
 #include <runes/runtime/diagnostics.hpp>
 #include "vulkan_device.hpp"
 #include "vulkan_compiler.hpp"
@@ -233,7 +234,7 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnost
     }
     return entry->second;
 }
-std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
     const auto key =
         std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, options.preparation_identity),
@@ -257,9 +258,9 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
                                               .immutable_locals = options.spirv_immutable_locals};
         if (!f->tile_dots.empty()) {
-            auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
+            auto queried = extension(rhi::ComputeFeaturesExtension::extension_name);
             const auto features =
-                queried ? std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried) : nullptr;
+                queried ? std::dynamic_pointer_cast<rhi::ComputeFeaturesExtension>(*queried) : nullptr;
             if (features) {
                 const auto &caps = features->features;
                 if (caps.cooperative_matrix.multiply_add.enabled && caps.cooperative_matrix.compute_stage &&
@@ -292,9 +293,9 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
         if (!a) return std::unexpected(a.error());
         if (a->uses_float_atomic_add) {
-            auto queried = extension(detail::ComputeFeaturesExtension::extension_name);
+            auto queried = extension(rhi::ComputeFeaturesExtension::extension_name);
             if (!queried) return std::unexpected(queried.error());
-            const auto features = std::dynamic_pointer_cast<detail::ComputeFeaturesExtension>(*queried);
+            const auto features = std::dynamic_pointer_cast<rhi::ComputeFeaturesExtension>(*queried);
             if (!features)
                 return std::unexpected(
                     error("compute feature extension has an incompatible type", ErrorCode::invalid_program));

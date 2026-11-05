@@ -12,25 +12,25 @@ Error matrix_error(std::string message, ErrorCode code = ErrorCode::unsupported)
     return {.code = code, .message = std::move(message)};
 }
 class MatrixPipeline;
-class MatrixCommand final : public detail::ExtensionCommand {
+class MatrixCommand final : public rhi::ExtensionCommand {
   public:
     std::shared_ptr<MatrixPipeline> pipeline;
     std::shared_ptr<MetalBuffer> a, b, output;
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{a, runes::ResourceAccess::read, detail::PipelineStage::compute},
-                {b, runes::ResourceAccess::read, detail::PipelineStage::compute},
-                {output, runes::ResourceAccess::write, detail::PipelineStage::compute}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{a, runes::ResourceAccess::read, rhi::PipelineStage::compute},
+                {b, runes::ResourceAccess::read, rhi::PipelineStage::compute},
+                {output, runes::ResourceAccess::write, rhi::PipelineStage::compute}};
     }
     std::expected<void, Error> validate(DeviceId device) const override;
-    std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override;
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override;
 };
-class MatrixPipeline final : public detail::CooperativeMatmulImpl, public std::enable_shared_from_this<MatrixPipeline> {
+class MatrixPipeline final : public rhi::CooperativeMatmulImpl, public std::enable_shared_from_this<MatrixPipeline> {
   public:
-    std::shared_ptr<detail::DeviceImpl> owner;
+    std::shared_ptr<rhi::DeviceImpl> owner;
     __strong id<MTLComputePipelineState> state;
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    command(std::shared_ptr<detail::BufferState> a, std::shared_ptr<detail::BufferState> b,
-            std::shared_ptr<detail::BufferState> out) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    command(std::shared_ptr<rhi::BufferState> a, std::shared_ptr<rhi::BufferState> b,
+            std::shared_ptr<rhi::BufferState> out) override {
         auto result = std::make_shared<MatrixCommand>();
         result->pipeline = shared_from_this();
         result->a = std::dynamic_pointer_cast<MetalBuffer>(a);
@@ -44,10 +44,10 @@ std::expected<void, Error> MatrixCommand::validate(DeviceId device) const {
     if (!pipeline || device != pipeline->device_id || !a || !b || !output || !a->handle || !b->handle ||
         !output->handle)
         return std::unexpected(matrix_error("invalid Metal matrix command", ErrorCode::invalid_binding));
-    return detail::validate_cooperative_matmul_buffers(pipeline->descriptor, device, a, b, output);
+    return rhi::validate_cooperative_matmul_buffers(pipeline->descriptor, device, a, b, output);
 }
-std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandContext &context) const {
-    if (context.backend != detail::BackendKind::metal || !context.command_buffer)
+std::expected<void, Error> MatrixCommand::encode(const rhi::NativeCommandContext &context) const {
+    if (context.backend != rhi::BackendKind::metal || !context.command_buffer)
         return std::unexpected(matrix_error("native matrix command requires Metal"));
     if (auto valid = validate(context.device_id); !valid) return valid;
     const auto command_buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
@@ -67,12 +67,12 @@ std::expected<void, Error> MatrixCommand::encode(const detail::NativeCommandCont
     return {};
 }
 
-class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
-    std::shared_ptr<detail::DeviceImpl> _owner;
+class MatrixDevice final : public rhi::CooperativeMatmulDeviceImpl {
+    std::shared_ptr<rhi::DeviceImpl> _owner;
 
   public:
-    explicit MatrixDevice(std::shared_ptr<detail::DeviceImpl> owner) : _owner{std::move(owner)} {}
-    std::expected<std::shared_ptr<detail::CooperativeMatmulImpl>, Error> prepare(CooperativeMatmulDesc d) override {
+    explicit MatrixDevice(std::shared_ptr<rhi::DeviceImpl> owner) : _owner{std::move(owner)} {}
+    std::expected<std::shared_ptr<rhi::CooperativeMatmulImpl>, Error> prepare(CooperativeMatmulDesc d) override {
         @autoreleasepool {
             if (d.m % 8 || d.n % 8 || d.k % 8)
                 return std::unexpected(matrix_error("Metal FP16 matrix path requires complete 8x8x8 tiles"));
@@ -192,8 +192,8 @@ class MatrixDevice final : public detail::CooperativeMatmulDeviceImpl {
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-create_cooperative_matmul_extension(const std::shared_ptr<detail::DeviceImpl> &owner) {
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
+create_cooperative_matmul_extension(const std::shared_ptr<rhi::DeviceImpl> &owner) {
     return std::make_shared<MatrixDevice>(owner);
 }
 } // namespace runes::metal

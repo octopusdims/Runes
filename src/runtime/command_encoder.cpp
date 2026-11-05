@@ -17,7 +17,7 @@ std::expected<void, Error> CommandEncoder::wait(const Event &event) {
     return {};
 }
 
-void CommandEncoder::record(detail::RecordedCommand command) { _list.commands.emplace_back(std::move(command)); }
+void CommandEncoder::record(rhi::RecordedCommand command) { _list.commands.emplace_back(std::move(command)); }
 
 std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, DispatchSize size, ThreadgroupSize group) {
     if (_finished) {
@@ -92,13 +92,13 @@ std::expected<void, Error> CommandEncoder::dispatch(BoundKernel kernel, Dispatch
         }
         if (parameter.kind == runes::ParameterKind::acceleration_structure &&
             (!binding.acceleration_structure ||
-             binding.acceleration_structure->kind != detail::AccelerationStructureState::Kind::instances)) {
+             binding.acceleration_structure->kind != rhi::AccelerationStructureState::Kind::instances)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "kernel parameter " + std::to_string(i) +
                                                     " requires a nonempty instance acceleration structure"});
         }
     }
-    record(detail::DispatchCommand{
+    record(rhi::DispatchCommand{
         .pipeline = std::move(kernel._pipeline),
         .bindings = std::move(kernel._bindings),
         .dispatch = size,

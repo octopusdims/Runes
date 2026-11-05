@@ -136,8 +136,8 @@ are organized by responsibility, with no additional installed API:
 | `src/backends/interpreter/device.cpp`, `pipeline.hpp` | Backend factory, capabilities, allocations and compiled pipeline state |
 
 All these private implementation types use `runes::interpreter::internal`.
-The existing `runes::detail` namespace continues to identify Runtime/RHI
-contracts. `src/runtime` contains the common Runtime implementation; CPU backend
+Runtime/RHI contracts use `runes::rhi`, separate from private Runtime helpers in
+`runes::detail`. `src/runtime` contains the common Runtime implementation; CPU backend
 adaptation remains in `src/backends/interpreter` beside the native backends.
 
 The command layer resolves resource storage once into borrowed views, then

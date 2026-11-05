@@ -106,7 +106,7 @@ void compute_captures(const runes::Device &device) {
     check(require(a.download_at(0)) == 12.f && require(b.download_at(0)) == 21.f,
           "pipeline cache reused another compilation's capture environment");
 
-    std::weak_ptr<runes::detail::BufferState> first_owner, second_owner;
+    std::weak_ptr<runes::rhi::BufferState> first_owner, second_owner;
     auto owned_pipeline = [&](auto &weak) {
         auto resource = device.create_buffer<float>(1);
         weak = resource.state();
@@ -121,7 +121,7 @@ void compute_captures(const runes::Device &device) {
     second_pipeline.reset();
     check(eventually_expired(second_owner), "destroyed pipeline leaked its capture environment");
 
-    std::weak_ptr<runes::detail::BufferState> lifetime;
+    std::weak_ptr<runes::rhi::BufferState> lifetime;
     {
         auto owning_pipeline = [&] {
             auto temporary = device.create_buffer<float>(1);
@@ -131,7 +131,7 @@ void compute_captures(const runes::Device &device) {
         }();
         check(!lifetime.expired(), "compiled pipeline did not retain captured resources");
         run(device, owning_pipeline());
-        auto bytes = require(runes::detail::download_buffer(lifetime.lock(), 0, sizeof(float)));
+        auto bytes = require(runes::rhi::download_buffer(lifetime.lock(), 0, sizeof(float)));
         float result{}; std::memcpy(&result, bytes.data(), sizeof(result));
         check(result == 6.f, "captured resource did not survive its original handle");
     }
@@ -238,30 +238,30 @@ void rejected_captures(const runes::Device &device) {
 }
 
 #ifdef RUNES_TEST_GRAPHICS
-class RecordingGraphics final : public graphics::detail::GraphicsDeviceImpl {
-    std::shared_ptr<runes::detail::DeviceImpl> _device;
-    std::shared_ptr<graphics::detail::RenderPipelineImpl> _cached;
-public:
-    std::vector<graphics::detail::DrawCommand> draws;
+class RecordingGraphics final : public graphics::GraphicsDeviceImpl {
+    std::shared_ptr<runes::rhi::DeviceImpl> _device;
+    std::shared_ptr<graphics::RenderPipelineImpl> _cached;
+
+  public:
+    std::vector<graphics::DrawCommand> draws;
     std::size_t cache_hits{0};
     explicit RecordingGraphics(const runes::Device &device) : _device{device.implementation()} {}
     std::string name() const override { return "capture recording device"; }
-    std::shared_ptr<runes::detail::DeviceImpl> device() const override { return _device; }
-    std::expected<std::shared_ptr<graphics::detail::RenderPipelineImpl>, Error>
+    std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
+    std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
             graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
         if (_cached && ir::stable_hash(*_cached->vertex) == ir::stable_hash(*vertex) &&
             ir::stable_hash(*_cached->fragment) == ir::stable_hash(*fragment)) {
             ++cache_hits; return _cached;
         }
-        _cached = std::make_shared<graphics::detail::RenderPipelineImpl>();
+        _cached = std::make_shared<graphics::RenderPipelineImpl>();
         _cached->owner = _device; _cached->device_id = _device->device_id();
         _cached->vertex = std::move(vertex); _cached->fragment = std::move(fragment);
         _cached->layout = std::move(layout); _cached->descriptor = descriptor;
         return _cached;
     }
-    std::expected<std::shared_ptr<runes::detail::ExtensionCommand>, Error>
-    encode(graphics::detail::DrawCommand command) override {
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand command) override {
         draws.push_back(std::move(command));
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "recording-only graphics device"});

@@ -9,31 +9,31 @@ namespace {
 std::unexpected<Error> invalid(std::string message) {
     return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = std::move(message)});
 }
-class Present final : public detail::ExtensionCommand {
-    std::shared_ptr<detail::SwapchainImpl> _chain;
+class Present final : public rhi::ExtensionCommand {
+    std::shared_ptr<rhi::SwapchainImpl> _chain;
     std::shared_ptr<Texture> _image;
-    std::shared_ptr<detail::PresentationTarget> _target;
-    std::shared_ptr<detail::PresentationFrame> _frame;
+    std::shared_ptr<rhi::PresentationTarget> _target;
+    std::shared_ptr<rhi::PresentationFrame> _frame;
 
   public:
-    Present(std::shared_ptr<detail::SwapchainImpl> chain, std::shared_ptr<Texture> image,
-            std::shared_ptr<detail::PresentationTarget> target, std::shared_ptr<detail::PresentationFrame> frame)
+    Present(std::shared_ptr<rhi::SwapchainImpl> chain, std::shared_ptr<Texture> image,
+            std::shared_ptr<rhi::PresentationTarget> target, std::shared_ptr<rhi::PresentationFrame> frame)
         : _chain(std::move(chain)), _image(std::move(image)), _target(std::move(target)), _frame(std::move(frame)) {}
-    std::vector<detail::ResourceUsage> resource_usages() const override {
-        return {{_image, runes::ResourceAccess::read, detail::PipelineStage::transfer},
-                {_chain, runes::ResourceAccess::write, detail::PipelineStage::transfer}};
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
+        return {{_image, runes::ResourceAccess::read, rhi::PipelineStage::transfer},
+                {_chain, runes::ResourceAccess::write, rhi::PipelineStage::transfer}};
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (_chain->device_id != device || _image->device_id != device)
             return invalid("foreign CPU presentation resource");
         return {};
     }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &context) const override {
-        if (context.backend != detail::BackendKind::cpu || context.device_id != _chain->device_id)
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override {
+        if (context.backend != rhi::BackendKind::cpu || context.device_id != _chain->device_id)
             return invalid("CPU presentation requires its owning CPU stream");
         if (_target->closed()) return {};
         const auto count = std::size_t(_image->width) * _image->height;
-        if (_frame->extent != detail::FrameExtent{_image->width, _image->height} || _frame->pixels.size() != count * 4)
+        if (_frame->extent != rhi::FrameExtent{_image->width, _image->height} || _frame->pixels.size() != count * 4)
             return invalid("presentation target returned an invalid frame reservation");
         {
             std::scoped_lock lock{_image->mutex};
@@ -51,31 +51,31 @@ class Present final : public detail::ExtensionCommand {
     }
 };
 
-class Swapchain final : public detail::SwapchainImpl, public std::enable_shared_from_this<Swapchain> {
-    std::shared_ptr<detail::PresentationTarget> _target;
+class Swapchain final : public rhi::SwapchainImpl, public std::enable_shared_from_this<Swapchain> {
+    std::shared_ptr<rhi::PresentationTarget> _target;
 
   public:
-    explicit Swapchain(std::shared_ptr<detail::PresentationTarget> target) : _target(std::move(target)) {}
+    explicit Swapchain(std::shared_ptr<rhi::PresentationTarget> target) : _target(std::move(target)) {}
     std::expected<void, Error> configure(SwapchainOptions next) override {
         auto result = _target->configure(next);
         if (!result) return result;
         options = next;
         return {};
     }
-    std::expected<std::shared_ptr<detail::ExtensionCommand>, Error>
-    prepare_present(std::shared_ptr<detail::TextureState> image) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error>
+    prepare_present(std::shared_ptr<rhi::TextureState> image) override {
         auto texture = std::dynamic_pointer_cast<Texture>(image);
         if (!texture || texture->device_id != device_id) return invalid("presentation requires an owned CPU texture");
         auto frame = _target->reserve({image->width, image->height});
         if (!frame) return std::unexpected(frame.error());
-        if (!*frame) return std::shared_ptr<detail::ExtensionCommand>{};
+        if (!*frame) return std::shared_ptr<rhi::ExtensionCommand>{};
         return std::make_shared<Present>(shared_from_this(), std::move(texture), _target, std::move(*frame));
     }
 };
 } // namespace
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-make_swapchain(const std::shared_ptr<detail::DeviceImpl> &owner, NativeSurface surface, SwapchainOptions options) {
+std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error>
+make_swapchain(const std::shared_ptr<rhi::DeviceImpl> &owner, NativeSurface surface, SwapchainOptions options) {
     if (!surface.presentation ||
         (surface.kind != SurfaceKind::win32_window && surface.kind != SurfaceKind::xlib_window &&
          surface.kind != SurfaceKind::wayland_surface))

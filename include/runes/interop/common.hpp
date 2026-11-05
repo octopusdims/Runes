@@ -7,21 +7,21 @@
 #include <runes/runtime/buffer.hpp>
 #include <runes/error.hpp>
 
-namespace runes::detail {
+namespace runes::interop::detail {
 struct InteropAccess;
 struct InteropProducerState;
-} // namespace runes::detail
+} // namespace runes::interop::detail
 
 namespace runes::interop {
 template <class T>
 concept BufferElement = std::same_as<T, float> || std::same_as<T, std::uint32_t>;
 
 class BufferUse {
-    std::shared_ptr<runes::detail::BufferState> _buffer;
+    std::shared_ptr<runes::rhi::BufferState> _buffer;
     runes::ResourceAccess _access{runes::ResourceAccess::read};
-    BufferUse(std::shared_ptr<runes::detail::BufferState> buffer, runes::ResourceAccess access)
+    BufferUse(std::shared_ptr<runes::rhi::BufferState> buffer, runes::ResourceAccess access)
         : _buffer{std::move(buffer)}, _access{access} {}
-    friend struct runes::detail::InteropAccess;
+    friend struct runes::interop::detail::InteropAccess;
 
   public:
     BufferUse() = default;
@@ -31,7 +31,7 @@ class BufferUse {
 };
 
 namespace detail {
-[[nodiscard]] std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::detail::BufferState>, runes::Type,
+[[nodiscard]] std::expected<BufferUse, Error> make_buffer_use(std::shared_ptr<runes::rhi::BufferState>, runes::Type,
                                                               runes::ResourceAccess);
 }
 
@@ -48,9 +48,10 @@ template <BufferElement T>
 // recoverable Error contract. In particular, bad_alloc may propagate during
 // terminal publication; a claimed completion must not then be retried.
 class ProducerStatus {
-    std::shared_ptr<runes::detail::InteropProducerState> _state;
-    explicit ProducerStatus(std::shared_ptr<runes::detail::InteropProducerState> state) : _state{std::move(state)} {}
-    friend struct runes::detail::InteropAccess;
+    std::shared_ptr<runes::interop::detail::InteropProducerState> _state;
+    explicit ProducerStatus(std::shared_ptr<runes::interop::detail::InteropProducerState> state)
+        : _state{std::move(state)} {}
+    friend struct runes::interop::detail::InteropAccess;
 
   public:
     ProducerStatus() = default;

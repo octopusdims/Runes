@@ -18,7 +18,7 @@ namespace runes {
 class Kernel;
 }
 
-namespace runes::detail {
+namespace runes::rhi {
 
 class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     DeviceId _id;
@@ -75,4 +75,4 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
 submit_commands(const std::shared_ptr<DeviceImpl> &device, const std::shared_ptr<StreamImpl> &stream,
                 CommandList commands);
 
-} // namespace runes::detail
+} // namespace runes::rhi

@@ -15,14 +15,14 @@ VkDeviceAddress address(const VulkanBuffer &buffer) {
     return buffer.native->vk.vkGetBufferDeviceAddress(buffer.native->device, &info);
 }
 
-std::vector<detail::ResourceUsage> BuildCommand::resource_usages() const {
-    std::vector<detail::ResourceUsage> usages{
-        {target, runes::ResourceAccess::write, detail::PipelineStage::acceleration_build},
-        {scratch, runes::ResourceAccess::read_write, detail::PipelineStage::acceleration_build}};
+std::vector<rhi::ResourceUsage> BuildCommand::resource_usages() const {
+    std::vector<rhi::ResourceUsage> usages{
+        {target, runes::ResourceAccess::write, rhi::PipelineStage::acceleration_build},
+        {scratch, runes::ResourceAccess::read_write, rhi::PipelineStage::acceleration_build}};
     for (const auto &input : inputs)
-        usages.push_back({input, runes::ResourceAccess::read, detail::PipelineStage::acceleration_build});
+        usages.push_back({input, runes::ResourceAccess::read, rhi::PipelineStage::acceleration_build});
     for (const auto &child : target->children)
-        usages.push_back({child, runes::ResourceAccess::read, detail::PipelineStage::acceleration_build});
+        usages.push_back({child, runes::ResourceAccess::read, rhi::PipelineStage::acceleration_build});
     return usages;
 }
 
@@ -30,8 +30,8 @@ std::expected<void, Error> BuildCommand::validate(DeviceId) const {
     return {};
 }
 
-std::expected<void, Error> BuildCommand::encode(const detail::NativeCommandContext &context) const {
-    if (context.backend != detail::BackendKind::vulkan || !context.backend_context)
+std::expected<void, Error> BuildCommand::encode(const rhi::NativeCommandContext &context) const {
+    if (context.backend != rhi::BackendKind::vulkan || !context.backend_context)
         return std::unexpected(error("acceleration build requires Vulkan", ErrorCode::unsupported));
     auto &encoder = *static_cast<VulkanCommandEncoder *>(context.backend_context);
     for (const auto &input : inputs) encoder.buffer(*input, build_stage, VK_ACCESS_2_SHADER_READ_BIT);
@@ -82,9 +82,9 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::finish(std::shared_p
     build.dstAccelerationStructure = target.handle;
     auto stream = _device->default_stream();
     if (!stream) return std::unexpected(stream.error());
-    detail::CommandList list;
-    list.commands.push_back(std::static_pointer_cast<detail::ExtensionCommand>(command));
-    auto submission = detail::submit_commands(_device, *stream, std::move(list));
+    rhi::CommandList list;
+    list.commands.push_back(std::static_pointer_cast<rhi::ExtensionCommand>(command));
+    auto submission = rhi::submit_commands(_device, *stream, std::move(list));
     if (!submission) return std::unexpected(submission.error());
     auto result = (*submission)->wait();
     if (!result) return std::unexpected(result.error());

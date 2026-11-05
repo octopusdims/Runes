@@ -30,7 +30,7 @@ void near(float actual, float expected, const char *message) {
 
 raytracing::Device ray_device(const Device &device) {
     auto extension = require(metal::create_metal_raytracing_extension(device.implementation()));
-    auto implementation = std::dynamic_pointer_cast<raytracing::detail::RayTracingDeviceImpl>(extension);
+    auto implementation = std::dynamic_pointer_cast<raytracing::RayTracingDeviceImpl>(extension);
     check(static_cast<bool>(implementation), "Metal ray tracing extension type mismatch");
     return raytracing::Device{std::move(implementation)};
 }
@@ -124,9 +124,9 @@ void verify_native_query(Device &device, const raytracing::Accel &accel) {
 raytracing::Accel build_and_release_inputs(Device &device) {
     auto rt = ray_device(device);
     auto triangle_mesh = mesh(device, rt);
-    check(triangle_mesh.state()->kind == detail::AccelerationStructureState::Kind::triangles,
+    check(triangle_mesh.state()->kind == rhi::AccelerationStructureState::Kind::triangles,
           "BLAS has wrong structure kind");
-    std::weak_ptr<detail::AccelerationStructureState> weak_mesh = triangle_mesh.state();
+    std::weak_ptr<rhi::AccelerationStructureState> weak_mesh = triangle_mesh.state();
     std::array<raytracing::Instance, 4> instances;
     for (std::size_t index = 0; index != instances.size(); ++index) {
         instances[index].mesh = triangle_mesh;

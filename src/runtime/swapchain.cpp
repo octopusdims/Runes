@@ -10,8 +10,8 @@ bool valid_options(SwapchainOptions options) {
 }
 } // namespace
 
-std::expected<std::shared_ptr<detail::SwapchainImpl>, Error>
-detail::DeviceImpl::create_swapchain(NativeSurface, SwapchainOptions) {
+std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> rhi::DeviceImpl::create_swapchain(NativeSurface,
+                                                                                            SwapchainOptions) {
     return std::unexpected(
         Error{.code = ErrorCode::unsupported, .message = "this backend does not support presentation"});
 }
@@ -63,8 +63,7 @@ std::expected<bool, Error> CommandEncoder::present(const Swapchain &swapchain,
                                                    const Texture2D<float4> &image) {
     const auto texture = image.binding().texture;
     if (_finished || !swapchain._state || !texture || !texture->width || !texture->height ||
-        texture->device_id != swapchain.device_id() ||
-        texture->format != detail::TextureFormat::rgba32float) {
+        texture->device_id != swapchain.device_id() || texture->format != rhi::TextureFormat::rgba32float) {
         return std::unexpected(invalid(
             "present requires an open encoder, swapchain and nonempty RGBA32F image from the same device"));
     }

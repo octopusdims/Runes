@@ -111,10 +111,10 @@ std::vector<std::uint32_t> execute(Device &device, std::shared_ptr<const ir::Fun
     auto in = require(device.create_buffer<std::uint32_t>(input));
     auto out = require(device.create_buffer<std::uint32_t>(initial));
     auto pipeline = require(device.implementation()->compile(std::move(function), {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(detail::DispatchCommand{pipeline, {in.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
+    rhi::CommandList commands;
+    commands.commands.push_back(rhi::DispatchCommand{pipeline, {in.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    auto status = require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
+    auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (fault)
         check(!status && status.error().code == ErrorCode::out_of_bounds, "private access no longer faults");
     else
@@ -427,11 +427,11 @@ void tile_output(Device &device) {
         auto output = device.create_buffer<float>(1);
         auto pipeline = require(
             device.implementation()->compile(current, {.initial_threadgroup = {32, 1, 1}, .optimize_ir = false}));
-        detail::CommandList commands;
-        commands.commands.push_back(detail::DispatchCommand{
+        rhi::CommandList commands;
+        commands.commands.push_back(rhi::DispatchCommand{
             pipeline, {left.binding(), right.binding(), output.binding()}, {32, 1, 1}, {32, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
-        require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) == std::vector<float>{6.f},
               "tile output was mistaken for zero-initialized scratch");
     }

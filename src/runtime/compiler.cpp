@@ -1,12 +1,12 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
-#include <runes/runtime/compute_features.hpp>
+#include <runes/runtime/rhi/compute_features.hpp>
 #include "ir/uniformity.hpp"
 #include <chrono>
 #include <vector>
 
-namespace runes::detail {
+namespace runes::rhi {
 
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(std::shared_ptr<const ir::Function> function,
                                                                         CompileOptions options,
@@ -167,4 +167,4 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
     return result;
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

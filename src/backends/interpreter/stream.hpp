@@ -4,6 +4,6 @@
 
 namespace runes::interpreter::internal {
 
-[[nodiscard]] std::shared_ptr<detail::StreamImpl> create_stream(DeviceId device);
+[[nodiscard]] std::shared_ptr<rhi::StreamImpl> create_stream(DeviceId device);
 
 } // namespace runes::interpreter::internal

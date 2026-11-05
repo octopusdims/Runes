@@ -20,11 +20,11 @@ namespace runes::graphics {
 
 class Device {
   private:
-    std::shared_ptr<detail::GraphicsDeviceImpl> _impl;
+    std::shared_ptr<GraphicsDeviceImpl> _impl;
 
   public:
     Device() = default;
-    explicit Device(std::shared_ptr<detail::GraphicsDeviceImpl> impl) : _impl{std::move(impl)} {}
+    explicit Device(std::shared_ptr<GraphicsDeviceImpl> impl) : _impl{std::move(impl)} {}
 
     [[nodiscard]] std::string name() const { return _impl ? _impl->name() : "invalid graphics device"; }
     [[nodiscard]] runes::Device compute_device() const { return runes::Device{_impl ? _impl->device() : nullptr}; }
@@ -32,7 +32,7 @@ class Device {
     template <typename Vertex>
         requires(std::is_trivially_copyable_v<Vertex>)
     [[nodiscard]] VertexBuffer<Vertex> create_vertex_buffer(std::span<const Vertex> values) const {
-        auto state = std::make_shared<detail::VertexBufferState>();
+        auto state = std::make_shared<VertexBufferState>();
         state->stride = sizeof(Vertex);
         state->count = values.size();
         auto device = compute_device();
@@ -41,7 +41,7 @@ class Device {
         }
         state->storage = device.implementation()->create_buffer(
             {{}, sizeof(Vertex), values.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
-        if (auto status = runes::detail::upload_buffer(state->storage, std::as_bytes(values)); !status) {
+        if (auto status = runes::rhi::upload_buffer(state->storage, std::as_bytes(values)); !status) {
             throw std::runtime_error{status.error().describe()};
         }
         return VertexBuffer<Vertex>{std::move(state)};
@@ -49,8 +49,8 @@ class Device {
 
     template <GraphicsIndex Index>
     [[nodiscard]] IndexBuffer<Index> create_index_buffer(std::span<const Index> values) const {
-        auto state = std::make_shared<detail::IndexBufferState>();
-        state->type = std::same_as<Index, std::uint16_t> ? detail::IndexType::u16 : detail::IndexType::u32;
+        auto state = std::make_shared<IndexBufferState>();
+        state->type = std::same_as<Index, std::uint16_t> ? IndexType::u16 : IndexType::u32;
         state->count = values.size();
         state->bytes.resize(values.size_bytes());
         std::memcpy(state->bytes.data(), values.data(), values.size_bytes());
@@ -65,7 +65,7 @@ class Device {
         }
         state->storage = device.implementation()->create_buffer(
             {{}, sizeof(Index), values.size(), BufferUsage::ordinary, BufferInitialization::uninitialized});
-        if (auto status = runes::detail::upload_buffer(state->storage, std::as_bytes(values)); !status) {
+        if (auto status = runes::rhi::upload_buffer(state->storage, std::as_bytes(values)); !status) {
             throw std::runtime_error{status.error().describe()};
         }
         return IndexBuffer<Index>{std::move(state)};
@@ -77,7 +77,7 @@ class Device {
     }
 
     [[nodiscard]] DepthTarget create_depth_target(std::uint32_t width, std::uint32_t height) const {
-        auto state = std::make_shared<detail::DepthTargetState>();
+        auto state = std::make_shared<DepthTargetState>();
         state->width = width;
         state->height = height;
         auto device = compute_device();
@@ -85,7 +85,7 @@ class Device {
             throw std::logic_error{"invalid graphics device"};
         }
         state->storage =
-            device.implementation()->create_texture({width, height, runes::detail::TextureFormat::depth32float});
+            device.implementation()->create_texture({width, height, runes::rhi::TextureFormat::depth32float});
         return DepthTarget{std::move(state)};
     }
 
@@ -148,7 +148,7 @@ class Device {
         }
         // Validate the original stage link/layout before removing unreachable
         // code; optimization must not hide an invalid public graphics contract.
-        if (auto validation = detail::validate_graphics_pipeline(vertex.ir_function(), fragment.ir_function(), layout);
+        if (auto validation = validate_graphics_pipeline(vertex.ir_function(), fragment.ir_function(), layout);
             !validation)
             return std::unexpected(validation.error());
         auto prepared_vertex = ir::prepare_function(vertex.ir_ptr(), {.enabled = descriptor.optimize_ir});

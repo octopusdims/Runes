@@ -2,8 +2,8 @@
 
 namespace runes::vulkan {
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-create_raytracing_extension(const std::shared_ptr<detail::DeviceImpl> &device) {
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
+create_raytracing_extension(const std::shared_ptr<rhi::DeviceImpl> &device) {
     auto vulkan = std::dynamic_pointer_cast<VulkanDevice>(device);
     if (!vulkan || !vulkan->native->ray_tracing)
         return std::unexpected(error("Vulkan hardware ray queries are unavailable", ErrorCode::unsupported));

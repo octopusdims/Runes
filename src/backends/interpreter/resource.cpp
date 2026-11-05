@@ -6,16 +6,15 @@ Error wrong_resource() {
     return {.code = ErrorCode::invalid_binding, .message = "resource has no interpreter storage"};
 }
 }
-std::expected<std::span<std::byte>, Error> storage(detail::BufferState &resource) {
+std::expected<std::span<std::byte>, Error> storage(rhi::BufferState &resource) {
     if (auto *buffer = dynamic_cast<CpuBuffer *>(&resource)) return buffer->bytes();
     return std::unexpected(wrong_resource());
 }
-std::expected<std::span<std::byte>, Error> storage(detail::TextureState &resource) {
+std::expected<std::span<std::byte>, Error> storage(rhi::TextureState &resource) {
     if (auto *texture = dynamic_cast<CpuTexture *>(&resource)) return texture->bytes();
     return std::unexpected(wrong_resource());
 }
-std::expected<std::vector<BindingView>, Error>
-resolve_bindings(const std::vector<detail::ResourceBinding> &bindings) {
+std::expected<std::vector<BindingView>, Error> resolve_bindings(const std::vector<rhi::ResourceBinding> &bindings) {
     std::vector<BindingView> result;
     result.reserve(bindings.size());
     for (const auto &binding : bindings) {

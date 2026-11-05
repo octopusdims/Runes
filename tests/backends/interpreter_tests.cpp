@@ -19,15 +19,14 @@ void require(std::expected<void, Error> r) {
 void check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
 
 void reject_non_cpu_storage() {
-    auto buffer = std::make_shared<detail::BufferState>();
-    auto texture = std::make_shared<detail::TextureState>();
-    auto readback = std::make_shared<detail::ReadbackState>();
-    for (detail::RecordedCommand command : {
-            detail::RecordedCommand{detail::BufferUploadCommand{buffer,0,{std::byte{1}}}},
-            detail::RecordedCommand{detail::BufferDownloadCommand{buffer,0,readback}},
-            detail::RecordedCommand{detail::BufferCopyCommand{buffer,buffer,0,0,0}},
-            detail::RecordedCommand{detail::TextureUploadCommand{texture,{std::byte{1}}}},
-            detail::RecordedCommand{detail::TextureDownloadCommand{texture,readback}}}) {
+    auto buffer = std::make_shared<rhi::BufferState>();
+    auto texture = std::make_shared<rhi::TextureState>();
+    auto readback = std::make_shared<rhi::ReadbackState>();
+    for (rhi::RecordedCommand command : {rhi::RecordedCommand{rhi::BufferUploadCommand{buffer, 0, {std::byte{1}}}},
+                                         rhi::RecordedCommand{rhi::BufferDownloadCommand{buffer, 0, readback}},
+                                         rhi::RecordedCommand{rhi::BufferCopyCommand{buffer, buffer, 0, 0, 0}},
+                                         rhi::RecordedCommand{rhi::TextureUploadCommand{texture, {std::byte{1}}}},
+                                         rhi::RecordedCommand{rhi::TextureDownloadCommand{texture, readback}}}) {
         auto result = interpreter::internal::execute_command(command);
         check(!result && result.error().code == ErrorCode::invalid_binding,
               "non-CPU storage was accepted by the interpreter");

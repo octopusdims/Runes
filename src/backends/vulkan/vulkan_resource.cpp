@@ -49,15 +49,13 @@ std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> nati
     b->mapped = info.pMappedData;
     return b;
 }
-std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native,
-                                                detail::TextureDesc desc) {
+std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native, rhi::TextureDesc desc) {
     auto t = std::make_shared<VulkanTexture>();
     t->native = std::move(native);
-    detail::initialize_resource(*t, desc);
-    t->vk_format = desc.format == detail::TextureFormat::rgba32float ? VK_FORMAT_R32G32B32A32_SFLOAT
-                                                                     : VK_FORMAT_D32_SFLOAT;
-    t->aspect = desc.format == detail::TextureFormat::rgba32float ? VK_IMAGE_ASPECT_COLOR_BIT
-                                                                  : VK_IMAGE_ASPECT_DEPTH_BIT;
+    rhi::initialize_resource(*t, desc);
+    t->vk_format =
+        desc.format == rhi::TextureFormat::rgba32float ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_D32_SFLOAT;
+    t->aspect = desc.format == rhi::TextureFormat::rgba32float ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
     if (!desc.width || !desc.height)
         return t;
     if (desc.width > t->native->properties.limits.maxImageDimension2D ||
@@ -65,9 +63,8 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
         throw Failure{error("texture exceeds Vulkan image limits", ErrorCode::invalid_binding)};
     VkFormatProperties format{};
     t->native->instance_api.vkGetPhysicalDeviceFormatProperties(t->native->physical, t->vk_format, &format);
-    VkFormatFeatureFlags required = desc.format == detail::TextureFormat::rgba32float
-                                        ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
-                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+    VkFormatFeatureFlags required = desc.format == rhi::TextureFormat::rgba32float
+                                        ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                               VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                         : VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if ((format.optimalTilingFeatures & required) != required)
@@ -79,11 +76,10 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
     create.extent = {desc.width, desc.height, 1};
     create.mipLevels = create.arrayLayers = 1;
     create.samples = VK_SAMPLE_COUNT_1_BIT;
-    create.usage =
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-        (desc.format == detail::TextureFormat::rgba32float
-             ? VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-             : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    create.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                   (desc.format == rhi::TextureFormat::rgba32float
+                        ? VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                        : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     VmaAllocationCreateInfo alloc{};
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     check(vmaCreateImage(t->native->allocator, &create, &alloc, &t->image, &t->allocation, nullptr),
@@ -96,7 +92,7 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
     check(t->native->vk.vkCreateImageView(t->native->device, &view, nullptr, &t->view), "create image view");
     return t;
 }
-std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferDesc d) {
+std::shared_ptr<rhi::BufferState> VulkanDevice::create_buffer(rhi::BufferDesc d) {
     if (d.element_size && d.count > native->properties.limits.maxStorageBufferRange / d.element_size)
         throw std::length_error{"buffer exceeds Vulkan storage buffer range"};
     VkBufferUsageFlags extra = 0;
@@ -104,38 +100,35 @@ std::shared_ptr<detail::BufferState> VulkanDevice::create_buffer(detail::BufferD
         extra = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     auto b = allocate_buffer(native, d.element_size * d.count, false, extra);
-    detail::initialize_resource(*b, d, shared_from_this());
+    rhi::initialize_resource(*b, d, shared_from_this());
     if (d.initialization == BufferInitialization::zero) {
         std::vector<std::byte> zeros(b->size_bytes());
         if (!zeros.empty())
-            if (auto r = detail::upload_buffer(b, zeros); !r)
-                throw Failure{r.error()};
+            if (auto r = rhi::upload_buffer(b, zeros); !r) throw Failure{r.error()};
     }
     return b;
 }
-std::shared_ptr<detail::TextureState> VulkanDevice::create_texture(detail::TextureDesc d) {
+std::shared_ptr<rhi::TextureState> VulkanDevice::create_texture(rhi::TextureDesc d) {
     auto t = allocate_texture(native, d);
-    detail::initialize_resource(*t, d, shared_from_this());
-    if (d.width && d.height && d.format == detail::TextureFormat::rgba32float) {
+    rhi::initialize_resource(*t, d, shared_from_this());
+    if (d.width && d.height && d.format == rhi::TextureFormat::rgba32float) {
         std::vector<std::byte> zeros(t->size_bytes());
-        if (auto r = detail::upload_texture(t, zeros); !r)
-            throw Failure{r.error()};
+        if (auto r = rhi::upload_texture(t, zeros); !r) throw Failure{r.error()};
     }
     return t;
 }
-std::shared_ptr<detail::SamplerState> VulkanDevice::create_sampler(detail::Filter f, detail::AddressMode u,
-                                                                   detail::AddressMode v) {
-    if (f == detail::Filter::linear && !native->linear_filter)
+std::shared_ptr<rhi::SamplerState> VulkanDevice::create_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v) {
+    if (f == rhi::Filter::linear && !native->linear_filter)
         throw Failure{error("RGBA32F linear filtering is unsupported", ErrorCode::unsupported)};
     auto s = std::make_shared<VulkanSampler>();
     s->native = native;
-    detail::initialize_resource(*s, f, u, v, shared_from_this());
+    rhi::initialize_resource(*s, f, u, v, shared_from_this());
     VkSamplerCreateInfo create{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    create.magFilter = create.minFilter = f == detail::Filter::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    create.addressModeU = u == detail::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                                           : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    create.addressModeV = v == detail::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                                           : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    create.magFilter = create.minFilter = f == rhi::Filter::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    create.addressModeU =
+        u == rhi::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    create.addressModeV =
+        v == rhi::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     create.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     check(native->vk.vkCreateSampler(native->device, &create, nullptr, &s->sampler), "create sampler");
     return s;

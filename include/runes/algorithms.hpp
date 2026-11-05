@@ -8,7 +8,7 @@
 namespace runes::algorithms {
 enum class Access { read, write };
 struct Range {
-    std::shared_ptr<runes::detail::BufferState> state;
+    std::shared_ptr<runes::rhi::BufferState> state;
     std::size_t begin, end;
 };
 template <DslPrimitive T, Access A> struct ArrayView {
@@ -262,7 +262,7 @@ std::expected<Prepared, Error> prepare_reduce(const Device &device, ArrayView<T,
     if (detail::aliases(detail::ranges(std::tuple{input}), detail::ranges(std::tuple{output, scratch}), false))
         return std::unexpected(detail::invalid("reduction ranges overlap"));
     const auto kind = device.implementation()->kind();
-    const bool parallel = kind == runes::detail::BackendKind::vulkan || kind == runes::detail::BackendKind::metal;
+    const bool parallel = kind == runes::rhi::BackendKind::vulkan || kind == runes::rhi::BackendKind::metal;
     Prepared result;
     std::size_t offset = 0;
     do {

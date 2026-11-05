@@ -23,18 +23,18 @@ std::expected<void, Error> CooperativeMatmulPipeline::encode(CommandEncoder &enc
                                                              const Buffer<std::uint32_t> &b,
                                                              const Buffer<float> &out) const {
     if (!_impl) return std::unexpected(invalid("invalid cooperative-matmul pipeline"));
-    if (auto valid = detail::validate_cooperative_matmul_buffers(_impl->descriptor, _impl->device_id, a.state(),
-                                                                 b.state(), out.state());
+    if (auto valid = rhi::validate_cooperative_matmul_buffers(_impl->descriptor, _impl->device_id, a.state(), b.state(),
+                                                              out.state());
         !valid)
         return valid;
     auto command = _impl->command(a.state(), b.state(), out.state());
     if (!command) return std::unexpected(command.error());
     return encoder.append_extension(std::move(*command));
 }
-std::expected<void, Error> detail::validate_cooperative_matmul_buffers(CooperativeMatmulDesc d, DeviceId device,
-                                                                       const std::shared_ptr<BufferState> &a,
-                                                                       const std::shared_ptr<BufferState> &b,
-                                                                       const std::shared_ptr<BufferState> &out) {
+std::expected<void, Error> rhi::validate_cooperative_matmul_buffers(CooperativeMatmulDesc d, DeviceId device,
+                                                                    const std::shared_ptr<BufferState> &a,
+                                                                    const std::shared_ptr<BufferState> &b,
+                                                                    const std::shared_ptr<BufferState> &out) {
     if (!a || !b || !out) return std::unexpected(invalid("invalid matrix buffer"));
     if (a->device_id != device || b->device_id != device || out->device_id != device)
         return std::unexpected(invalid("cooperative-matmul buffers belong to another device"));
@@ -55,9 +55,9 @@ std::expected<CooperativeMatmulPipeline, Error> prepare_cooperative_matmul(const
         std::uint64_t(d.m) * d.n > std::numeric_limits<std::uint32_t>::max())
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "native matrix dimensions require positive u32-indexed tensors"});
-    auto extension = device.implementation()->extension(detail::CooperativeMatmulDeviceImpl::extension_name);
+    auto extension = device.implementation()->extension(rhi::CooperativeMatmulDeviceImpl::extension_name);
     if (!extension) return std::unexpected(extension.error());
-    auto typed = std::dynamic_pointer_cast<detail::CooperativeMatmulDeviceImpl>(*extension);
+    auto typed = std::dynamic_pointer_cast<rhi::CooperativeMatmulDeviceImpl>(*extension);
     if (!typed)
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
                                      .message = "cooperative-matmul extension has an incompatible type"});

@@ -18,8 +18,8 @@ class Device;
 
 template <typename Vertex> class VertexBuffer {
   private:
-    std::shared_ptr<detail::VertexBufferState> _state;
-    explicit VertexBuffer(std::shared_ptr<detail::VertexBufferState> state) : _state{std::move(state)} {}
+    std::shared_ptr<VertexBufferState> _state;
+    explicit VertexBuffer(std::shared_ptr<VertexBufferState> state) : _state{std::move(state)} {}
     friend class Device;
     template <typename, typename, typename> friend class RenderPipeline;
 
@@ -33,8 +33,8 @@ concept GraphicsIndex = std::same_as<Index, std::uint16_t> || std::same_as<Index
 
 template <GraphicsIndex Index> class IndexBuffer {
   private:
-    std::shared_ptr<detail::IndexBufferState> _state;
-    explicit IndexBuffer(std::shared_ptr<detail::IndexBufferState> state) : _state{std::move(state)} {}
+    std::shared_ptr<IndexBufferState> _state;
+    explicit IndexBuffer(std::shared_ptr<IndexBufferState> state) : _state{std::move(state)} {}
     friend class Device;
     template <typename, typename, typename> friend class RenderPipeline;
 
@@ -64,8 +64,8 @@ class RenderTarget {
 
 class DepthTarget {
   private:
-    std::shared_ptr<detail::DepthTargetState> _state;
-    explicit DepthTarget(std::shared_ptr<detail::DepthTargetState> state) : _state{std::move(state)} {}
+    std::shared_ptr<DepthTargetState> _state;
+    explicit DepthTarget(std::shared_ptr<DepthTargetState> state) : _state{std::move(state)} {}
     friend class Device;
     friend class RenderEncoder;
 

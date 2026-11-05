@@ -12,7 +12,7 @@
 #include <thread>
 
 using namespace runes;
-using Access = detail::InteropAccess;
+using Access = runes::interop::detail::InteropAccess;
 static_assert(interop::BufferElement<float> && interop::BufferElement<std::uint32_t>);
 static_assert(!interop::BufferElement<float2> && !interop::BufferElement<std::int32_t>);
 static_assert(!interop::BufferElement<double> && !interop::BufferElement<bool>);
@@ -29,13 +29,13 @@ void require(std::expected<void, Error> value) {
 }
 Error failure() { return {.code = ErrorCode::execution_failed, .message = "controlled external failure"}; }
 
-struct Marker final : detail::ExtensionCommand {
+struct Marker final : rhi::ExtensionCommand {
     DeviceId device{};
     bool reject{};
     bool fail_usage_allocation{};
-    std::vector<detail::ResourceUsage> uses;
-    std::vector<std::shared_ptr<detail::Completion>> signals;
-    std::vector<detail::ResourceUsage> resource_usages() const override {
+    std::vector<rhi::ResourceUsage> uses;
+    std::vector<std::shared_ptr<rhi::Completion>> signals;
+    std::vector<rhi::ResourceUsage> resource_usages() const override {
         if (fail_usage_allocation) throw std::bad_alloc{};
         return uses;
     }
@@ -45,50 +45,54 @@ struct Marker final : detail::ExtensionCommand {
             if (auto valid = Access::validate_completion(signal, id); !valid) return valid;
         return {};
     }
-    std::expected<void, Error> encode(const detail::NativeCommandContext&) const override { return {}; }
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override { return {}; }
 };
 
-struct Capture { detail::CommandList list; unsigned enqueues{}; };
-struct CaptureStream final : detail::StreamImpl {
+struct Capture {
+    rhi::CommandList list;
+    unsigned enqueues{};
+};
+struct CaptureStream final : rhi::StreamImpl {
     std::shared_ptr<Capture> capture;
     DeviceId device{};
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue_prepared(detail::CommandList list) override {
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
         capture->list = std::move(list);
         ++capture->enqueues;
-        auto completion = std::make_shared<detail::Completion>();
+        auto completion = std::make_shared<rhi::Completion>();
         completion->device_id = device;
         completion->dependencies = capture->list.waits;
         completion->finish();
         return completion;
     }
 };
-struct CaptureDevice final : detail::DeviceImpl {
+struct CaptureDevice final : rhi::DeviceImpl {
     std::shared_ptr<Capture> capture{std::make_shared<Capture>()};
-    detail::BackendKind kind() const noexcept override { return detail::BackendKind::custom; }
+    rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::custom; }
     std::string name() const override { return "interop command capture"; }
     DeviceCapabilities capabilities() const noexcept override { return {}; }
-    std::shared_ptr<detail::BufferState> create_buffer(detail::BufferDesc) override { return {}; }
-    std::shared_ptr<detail::TextureState> create_texture(detail::TextureDesc) override { return {}; }
-    std::shared_ptr<detail::SamplerState> create_sampler(detail::Filter, detail::AddressMode,
-                                                       detail::AddressMode) override { return {}; }
-    std::expected<std::shared_ptr<detail::StreamImpl>, Error> create_stream() override {
+    std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc) override { return {}; }
+    std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc) override { return {}; }
+    std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter, rhi::AddressMode, rhi::AddressMode) override {
+        return {};
+    }
+    std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         auto stream = std::make_shared<CaptureStream>();
         stream->capture = capture;
         stream->device = device_id();
         return stream;
     }
-    std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-    compile_impl(std::shared_ptr<const ir::Function>, CompileOptions) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
+                                                                          CompileOptions) override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "capture only"});
     }
 };
-struct Point final : detail::Completion {
+struct Point final : rhi::Completion {
     // Different logical status dependencies can describe the same native point.
     std::uint64_t native_handle{1}, native_value{7};
     std::shared_ptr<void> owner;
 };
-std::shared_ptr<Point> point(DeviceId device, const interop::ProducerStatus& status,
-    std::span<const std::shared_ptr<detail::Completion>> predecessors = {}) {
+std::shared_ptr<Point> point(DeviceId device, const interop::ProducerStatus &status,
+                             std::span<const std::shared_ptr<rhi::Completion>> predecessors = {}) {
     auto result = std::make_shared<Point>();
     result->device_id = device;
     result->dependencies.push_back(Access::completion(status));
@@ -117,17 +121,17 @@ void buffer_contracts() {
     check(merged.size() == 1 && merged[0].access() == runes::ResourceAccess::read_write,
           "duplicate reads/writes did not merge into one read_write");
     check(!Access::normalize_uses(other.id(), duplicate), "same-backend different device accepted");
-    detail::CommandList list;
+    rhi::CommandList list;
     list.usages.push_back(Access::resource_usages(merged));
-    detail::build_dependencies(list);
+    rhi::build_dependencies(list);
     check(list.dependencies.empty(), "merged alias produced self-dependency");
     list.usages.push_back(Access::resource_usages(merged));
-    detail::build_dependencies(list);
+    rhi::build_dependencies(list);
     check(list.dependencies.size() == 1 && list.dependencies[0].before == 0 &&
           list.dependencies[0].after == 1, "real inter-command hazard was lost");
 
-    auto malformed = std::make_shared<detail::BufferState>();
-    detail::initialize_resource(*malformed, {runes::type_of<float>(), 4, 1}, device.implementation());
+    auto malformed = std::make_shared<rhi::BufferState>();
+    rhi::initialize_resource(*malformed, {runes::type_of<float>(), 4, 1}, device.implementation());
     auto previous = require(Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read));
     malformed->element_size = 8;
     check(!Access::make_use(malformed, runes::type_of<float>(), runes::ResourceAccess::read),
@@ -187,7 +191,7 @@ void acquire_contracts() {
     auto a = point(device.id(), first), b = point(device.id(), second);
     check(a->native_handle == b->native_handle && a->native_value == b->native_value,
           "same-point test fixture differs");
-    std::array<std::shared_ptr<detail::Completion>, 3> waits{a, a, b};
+    std::array<std::shared_ptr<rhi::Completion>, 3> waits{a, a, b};
     CommandEncoder encoder;
     auto bad = marker(device.id()); bad->reject = true;
     check(!Access::publish_acquire(encoder, device.id(), bad, waits) && encoder.empty() &&
@@ -198,8 +202,9 @@ void acquire_contracts() {
     check(!device.submit(std::move(failing)) && impl->capture->enqueues == 0,
           "resource derivation failure reached the native queue");
     check(!Access::publish_acquire(encoder, device.id(), marker(device.id()), {}), "empty signal set accepted");
-    auto foreign = std::make_shared<detail::Completion>(); foreign->device_id = device.id() + 1;
-    std::array<std::shared_ptr<detail::Completion>, 1> wrong{foreign};
+    auto foreign = std::make_shared<rhi::Completion>();
+    foreign->device_id = device.id() + 1;
+    std::array<std::shared_ptr<rhi::Completion>, 1> wrong{foreign};
     check(!Access::publish_acquire(encoder, device.id(), marker(device.id()), wrong) && encoder.empty(),
           "wrong device signal mutated encoder");
     auto good = marker(device.id()); good->signals = {a, b};
@@ -226,7 +231,7 @@ void acquire_contracts() {
     auto later = require(interop::ProducerStatus::create()); auto later_point = point(device.id(), later);
     auto guarded = marker(device.id()); guarded->signals = {later_point};
     CommandEncoder delayed;
-    std::array<std::shared_ptr<detail::Completion>, 1> later_wait{later_point};
+    std::array<std::shared_ptr<rhi::Completion>, 1> later_wait{later_point};
     require(Access::publish_acquire(delayed, device.id(), guarded, later_wait));
     require(later.complete(std::unexpected(failure())));
     const auto before = impl->capture->enqueues;
@@ -238,11 +243,12 @@ void predecessor_retention() {
     auto p = require(interop::ProducerStatus::create());
     auto external = require(interop::ProducerStatus::create());
     auto a = point(7, p);
-    std::array<std::shared_ptr<detail::Completion>, 1> predecessor{a};
+    std::array<std::shared_ptr<rhi::Completion>, 1> predecessor{a};
     auto b = point(7, external, predecessor);
-    auto final = std::make_shared<detail::Completion>(); final->device_id = 7;
+    auto final = std::make_shared<rhi::Completion>();
+    final->device_id = 7;
     final->dependencies = {b}; final->finish();
-    std::weak_ptr<detail::Completion> retained = a;
+    std::weak_ptr<rhi::Completion> retained = a;
     predecessor = {}; a.reset(); b.reset();
     require(external.complete());
     check(!final->ready() && !retained.expired(), "external success bypassed pending predecessor");

@@ -558,10 +558,10 @@ void atomic_effects(Device device) {
     check(distinct.size() == 67 && *distinct.begin() == -396 && *distinct.rbegin() == 0,
           "atomic prior values were not retained");
 }
-struct EncodingFailure : detail::ExtensionCommand {
-    std::vector<detail::ResourceUsage> resource_usages() const override { return {}; }
+struct EncodingFailure : rhi::ExtensionCommand {
+    std::vector<rhi::ResourceUsage> resource_usages() const override { return {}; }
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &) const override {
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override {
         return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = "intentional encoding failure"});
     }
 };
@@ -579,16 +579,16 @@ struct ReleaseRetirementGate {
     std::shared_ptr<RetirementGate> gate;
     ~ReleaseRetirementGate() { gate->open(); }
 };
-struct RetirementMarker : detail::ExtensionCommand {
+struct RetirementMarker : rhi::ExtensionCommand {
     std::shared_ptr<RetirementGate> gate;
     explicit RetirementMarker(std::shared_ptr<RetirementGate> g) : gate{std::move(g)} {}
     ~RetirementMarker() override {
         gate->reached.set_value();
         gate->timed_out = gate->resume.wait_for(std::chrono::seconds{10}) != std::future_status::ready;
     }
-    std::vector<detail::ResourceUsage> resource_usages() const override { return {}; }
+    std::vector<rhi::ResourceUsage> resource_usages() const override { return {}; }
     std::expected<void, Error> validate(DeviceId) const override { return {}; }
-    std::expected<void, Error> encode(const detail::NativeCommandContext &) const override { return {}; }
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override { return {}; }
 };
 void bounded_submission_cache(Device device) {
     require(require(device.default_stream()).synchronize());
@@ -599,9 +599,9 @@ void bounded_submission_cache(Device device) {
         auto gate = std::make_shared<RetirementGate>();
         ReleaseRetirementGate release_on_exit{gate};
         auto reached = gate->reached.get_future();
-        detail::CommandList first;
+        rhi::CommandList first;
         first.commands.push_back(std::make_shared<RetirementMarker>(gate));
-        std::vector<std::shared_ptr<detail::Completion>> submissions;
+        std::vector<std::shared_ptr<rhi::Completion>> submissions;
         submissions.push_back(require(stream->enqueue(std::move(first))));
         check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
               "burst retirement gate was not reached");
@@ -631,11 +631,11 @@ void bounded_submission_cache(Device device) {
 }
 void retirement_before_completion(Device device) {
     auto stream = require(device.implementation()->create_stream());
-    std::weak_ptr<detail::StreamImpl> weak_stream = stream;
+    std::weak_ptr<rhi::StreamImpl> weak_stream = stream;
     auto gate = std::make_shared<RetirementGate>();
     ReleaseRetirementGate release_on_exit{gate};
     auto reached = gate->reached.get_future();
-    detail::CommandList commands;
+    rhi::CommandList commands;
     commands.commands.push_back(std::make_shared<RetirementMarker>(gate));
     auto completion = require(stream->enqueue(std::move(commands)));
     check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
@@ -663,10 +663,9 @@ void rollback_and_reentrancy(Device device) {
     auto native_texture = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
     const auto layout = native_texture->layout;
     const auto history = native_texture->history;
-    detail::CommandList failed;
-    failed.commands.push_back(
-        detail::TextureDownloadCommand{native_texture, std::make_shared<detail::ReadbackState>()});
-    std::get<detail::TextureDownloadCommand>(failed.commands[0]).result->bytes.resize(64);
+    rhi::CommandList failed;
+    failed.commands.push_back(rhi::TextureDownloadCommand{native_texture, std::make_shared<rhi::ReadbackState>()});
+    std::get<rhi::TextureDownloadCommand>(failed.commands[0]).result->bytes.resize(64);
     failed.commands.push_back(std::make_shared<EncodingFailure>());
     auto native_stream = require(device.implementation()->create_stream());
     check(!native_stream->enqueue(std::move(failed)), "encoding failure was lost");

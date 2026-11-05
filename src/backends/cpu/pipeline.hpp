@@ -5,13 +5,13 @@
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/command.hpp>
 namespace runes::cpu::internal {
-struct Pipeline final : detail::PipelineImpl {
+struct Pipeline final : rhi::PipelineImpl {
     NativeProgram program;
     std::vector<FrozenBuffer> frozen;
     std::vector<std::shared_ptr<Buffer>> frozen_resources;
     std::vector<unsigned> written_bindings;
 
-    bool captures_unchanged(const detail::DispatchCommand &command) const {
+    bool captures_unchanged(const rhi::DispatchCommand &command) const {
         if (frozen.empty()) return false;
         for (std::size_t i = 0; i < frozen.size(); ++i) {
             const auto &snapshot = frozen[i];
@@ -27,9 +27,9 @@ struct Pipeline final : detail::PipelineImpl {
     }
 };
 
-std::expected<void, Error> dispatch(const detail::DispatchCommand &, ThreadPool &);
-std::expected<std::shared_ptr<detail::PipelineImpl>, Error>
-make_pipeline(const std::shared_ptr<detail::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
+std::expected<void, Error> dispatch(const rhi::DispatchCommand &, ThreadPool &);
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
+make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
               CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
               unsigned vector_width);
 

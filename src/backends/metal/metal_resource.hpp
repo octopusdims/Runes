@@ -16,7 +16,7 @@ namespace runes::metal {
 [[nodiscard]] bool native_interop_callback_running() noexcept;
 #endif
 
-class MetalPipeline final : public detail::PipelineImpl {
+class MetalPipeline final : public rhi::PipelineImpl {
   public:
     codegen::BindingLayout binding_layout;
     __strong id<MTLLibrary> library{nil};
@@ -29,7 +29,7 @@ class MetalPipeline final : public detail::PipelineImpl {
     std::map<std::vector<std::uint32_t>, std::shared_ptr<MetalPipeline>> alias_variants;
 };
 
-class MetalBuffer final : public detail::BufferState {
+class MetalBuffer final : public rhi::BufferState {
   public:
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     // Declared before handle so the Metal object is released before its
@@ -41,35 +41,35 @@ class MetalBuffer final : public detail::BufferState {
     void *native_handle() const noexcept override { return is_immutable() ? nullptr : (__bridge void *)handle; }
 };
 
-class MetalTexture final : public detail::TextureState {
+class MetalTexture final : public rhi::TextureState {
   public:
     __strong id<MTLTexture> handle{nil};
     void *native_handle() const noexcept override { return (__bridge void *)handle; }
 };
 
-class MetalSampler final : public detail::SamplerState {
+class MetalSampler final : public rhi::SamplerState {
   public:
     __strong id<MTLSamplerState> handle{nil};
     void *native_handle() const noexcept override { return (__bridge void *)handle; }
 };
 
-class MetalCompletion : public detail::Completion {
+class MetalCompletion : public rhi::Completion {
   public:
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
-    std::shared_ptr<detail::DeviceImpl> interop_device;
+    std::shared_ptr<rhi::DeviceImpl> interop_device;
     std::shared_ptr<void> external_owner;
 #endif
     __strong id<MTLSharedEvent> event{nil};
     std::uint64_t value{0};
 };
 
-inline id<MTLBuffer> native_buffer(const detail::BufferState &state) {
+inline id<MTLBuffer> native_buffer(const rhi::BufferState &state) {
     // Internal encoders may read immutable storage after Runtime validation.
     // The public native_handle() intentionally never exposes that allocation.
     const auto *buffer = dynamic_cast<const MetalBuffer *>(&state);
     return buffer ? buffer->handle : nil;
 }
-inline id<MTLTexture> native_texture(const detail::TextureState &state) {
+inline id<MTLTexture> native_texture(const rhi::TextureState &state) {
     return (__bridge id<MTLTexture>)state.native_handle();
 }
 

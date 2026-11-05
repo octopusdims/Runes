@@ -6,14 +6,15 @@
 namespace runes::detail {
 
 template <typename T, runes::ResourceAccess Access>
-[[nodiscard]] dsl::BufferArg<T, Access> capture_buffer(const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] dsl::BufferArg<T, Access> capture_buffer(const rhi::ResourceBinding &binding,
+                                                       SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::buffer, runes::type_of<T>(), Access, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
 template <DataType T>
-[[nodiscard]] dsl::Uniform<T> capture_uniform(const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] dsl::Uniform<T> capture_uniform(const rhi::ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter = capture_parameter(binding, runes::ParameterKind::uniform, runes::type_of<T>(),
                                              runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
@@ -22,7 +23,7 @@ template <DataType T>
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
 template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class CapturedStorageAccess {
-    ResourceBinding _binding;
+    rhi::ResourceBinding _binding;
     std::weak_ptr<const ast::Function> _context;
     ast::ExprId _index;
 
@@ -42,7 +43,7 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
   public:
     static constexpr bool readable = true;
     static constexpr bool writable = Writable;
-    CapturedStorageAccess(ResourceBinding binding, ast::ExprId index = ast::invalid_expr)
+    CapturedStorageAccess(rhi::ResourceBinding binding, ast::ExprId index = ast::invalid_expr)
         : _binding{std::move(binding)}, _context{dsl::detail::Recorder::current().function_ptr()}, _index{index} {}
     template <DataType T> auto read(std::uint32_t offset, SourceLocation location) const {
         return access<runes::ResourceAccess::read>(location).template read<T>(offset, std::move(location));
@@ -56,10 +57,10 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
 };
 
 template <typename T, bool Writable = true> class CapturedBuffer {
-    ResourceBinding _binding;
+    rhi::ResourceBinding _binding;
 
   public:
-    explicit CapturedBuffer(ResourceBinding binding) : _binding{std::move(binding)} {}
+    explicit CapturedBuffer(rhi::ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedBuffer *operator->() const noexcept { return this; }
 
     template <dsl::detail::ResourceIndexArgument I>
@@ -98,10 +99,10 @@ template <typename T, bool Writable = true> class CapturedBuffer {
 };
 
 template <DataType T> class CapturedUniform {
-    ResourceBinding _binding;
+    rhi::ResourceBinding _binding;
 
   public:
-    explicit CapturedUniform(ResourceBinding binding) : _binding{std::move(binding)} {}
+    explicit CapturedUniform(rhi::ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedUniform *operator->() const noexcept { return this; }
     [[nodiscard]] auto ref() const {
         using View = CapturedStorageAccess<T, dsl::detail::StorageKind::uniform, false>;

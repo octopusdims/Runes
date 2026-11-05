@@ -2,8 +2,8 @@
 
 namespace runes::metal {
 
-std::expected<std::shared_ptr<detail::DeviceExtension>, Error>
-create_metal_raytracing_extension(const std::shared_ptr<detail::DeviceImpl> &device) {
+std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
+create_metal_raytracing_extension(const std::shared_ptr<rhi::DeviceImpl> &device) {
     auto metal = std::dynamic_pointer_cast<MetalDevice>(device);
     if (@available(macOS 11.0, *)) {
         if (metal && [(__bridge id<MTLDevice>)metal->native_handle() supportsRaytracing]) {

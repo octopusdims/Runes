@@ -6,7 +6,7 @@
 #include <optional>
 #include <unordered_map>
 
-namespace runes::detail {
+namespace runes::rhi {
 namespace {
 Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 
@@ -77,4 +77,4 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
     }
 }
 
-} // namespace runes::detail
+} // namespace runes::rhi

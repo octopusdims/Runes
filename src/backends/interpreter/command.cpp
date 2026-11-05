@@ -6,12 +6,12 @@
 
 namespace runes::interpreter::internal {
 
-std::expected<void, Error> execute_command(const detail::RecordedCommand &recorded) {
+std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded) {
     return std::visit([](const auto &command) -> std::expected<void, Error> {
         using T = std::decay_t<decltype(command)>;
-        if constexpr (std::same_as<T, detail::DispatchCommand>) {
+        if constexpr (std::same_as<T, rhi::DispatchCommand>) {
             auto *pipeline = dynamic_cast<InterpreterPipeline *>(command.pipeline.get());
-            if (!pipeline || pipeline->backend != detail::BackendKind::interpreter) {
+            if (!pipeline || pipeline->backend != rhi::BackendKind::interpreter) {
                 return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                     .message = "pipeline belongs to a different backend"});
             }
@@ -19,7 +19,7 @@ std::expected<void, Error> execute_command(const detail::RecordedCommand &record
             if (!bindings) return std::unexpected(bindings.error());
             return execute_dispatch({*pipeline->function, pipeline->lane_state, pipeline->segments, *bindings,
                                      command.dispatch, command.threadgroup, pipeline->resumable});
-        } else if constexpr (std::same_as<T, detail::BufferCopyCommand>) {
+        } else if constexpr (std::same_as<T, rhi::BufferCopyCommand>) {
             auto target = storage(*command.target), source = storage(*command.source);
             if (!target) return std::unexpected(target.error());
             if (!source) return std::unexpected(source.error());
@@ -36,10 +36,11 @@ std::expected<void, Error> execute_command(const detail::RecordedCommand &record
                 std::scoped_lock lock{command.source->mutex, command.target->mutex};
                 copy();
             }
-        } else if constexpr (std::same_as<T, detail::BufferUploadCommand> ||
-                             std::same_as<T, detail::TextureUploadCommand>) {
+        } else if constexpr (std::same_as<T, rhi::BufferUploadCommand> || std::same_as<T, rhi::TextureUploadCommand>) {
             std::size_t offset = 0;
-            if constexpr (std::same_as<T, detail::BufferUploadCommand>) { offset = command.offset; }
+            if constexpr (std::same_as<T, rhi::BufferUploadCommand>) {
+                offset = command.offset;
+            }
             auto target = storage(*command.target);
             if (!target) return std::unexpected(target.error());
             std::scoped_lock lock{command.target->mutex};
@@ -47,10 +48,12 @@ std::expected<void, Error> execute_command(const detail::RecordedCommand &record
                 std::memcpy((*target).data() + offset,
                             command.data.data(), command.data.size());
             }
-        } else if constexpr (std::same_as<T, detail::BufferDownloadCommand> ||
-                             std::same_as<T, detail::TextureDownloadCommand>) {
+        } else if constexpr (std::same_as<T, rhi::BufferDownloadCommand> ||
+                             std::same_as<T, rhi::TextureDownloadCommand>) {
             std::size_t offset = 0;
-            if constexpr (std::same_as<T, detail::BufferDownloadCommand>) { offset = command.offset; }
+            if constexpr (std::same_as<T, rhi::BufferDownloadCommand>) {
+                offset = command.offset;
+            }
             auto source = storage(*command.source);
             if (!source) return std::unexpected(source.error());
             std::scoped_lock lock{command.source->mutex};

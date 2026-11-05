@@ -16,10 +16,10 @@ namespace runes {
 
 class BoundKernel {
   private:
-    std::shared_ptr<detail::PipelineImpl> _pipeline;
-    std::vector<detail::ResourceBinding> _bindings;
+    std::shared_ptr<rhi::PipelineImpl> _pipeline;
+    std::vector<rhi::ResourceBinding> _bindings;
 
-    BoundKernel(std::shared_ptr<detail::PipelineImpl> pipeline, std::vector<detail::ResourceBinding> bindings)
+    BoundKernel(std::shared_ptr<rhi::PipelineImpl> pipeline, std::vector<rhi::ResourceBinding> bindings)
         : _pipeline{std::move(pipeline)}, _bindings{std::move(bindings)} {}
 
     template <unsigned, typename> friend class ComputePipeline;
@@ -28,22 +28,21 @@ class BoundKernel {
 };
 
 class DynamicPipeline {
-    std::shared_ptr<detail::PipelineImpl> _impl;
+    std::shared_ptr<rhi::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
     std::size_t _explicit_count{};
-    DynamicPipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures, std::size_t count)
+    DynamicPipeline(std::shared_ptr<rhi::PipelineImpl> impl, std::vector<CaptureBinding> captures, std::size_t count)
         : _impl{std::move(impl)}, _captures{std::move(captures)}, _explicit_count{count} {}
     friend class Device;
 
   public:
     DynamicPipeline() = default;
-    [[nodiscard]] std::expected<BoundKernel, Error> bind(std::span<const detail::ResourceBinding> bindings) const {
+    [[nodiscard]] std::expected<BoundKernel, Error> bind(std::span<const rhi::ResourceBinding> bindings) const {
         if (!_impl || bindings.size() != _explicit_count)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "recorded pipeline resource count does not match its signature"});
-        return BoundKernel{_impl,
-                           detail::merge_captured_bindings(
-                               std::vector<detail::ResourceBinding>{bindings.begin(), bindings.end()}, _captures)};
+        return BoundKernel{_impl, detail::merge_captured_bindings(
+                                      std::vector<rhi::ResourceBinding>{bindings.begin(), bindings.end()}, _captures)};
     }
     [[nodiscard]] std::string_view generated_source() const noexcept {
         return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
@@ -58,9 +57,9 @@ template <unsigned Dimensions, typename ParameterTuple> class ComputePipeline;
 
 template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dimensions, std::tuple<Parameters...>> {
   private:
-    std::shared_ptr<detail::PipelineImpl> _impl;
+    std::shared_ptr<rhi::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
-    explicit ComputePipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures)
+    explicit ComputePipeline(std::shared_ptr<rhi::PipelineImpl> impl, std::vector<CaptureBinding> captures)
         : _impl{std::move(impl)}, _captures{std::move(captures)} {}
     friend class Device;
 

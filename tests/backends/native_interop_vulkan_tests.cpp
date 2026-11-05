@@ -41,7 +41,7 @@ template<class T> void inside_list(Device &device,VkBufferUsageFlags usage=nt::B
     auto lease = take(vi::export_buffer(context, buffer));
     auto init = native_pipeline(api, lease, true);
     auto update = native_pipeline(api, lease, false);
-    std::weak_ptr<runes::detail::BufferState> weak = buffer.state();
+    std::weak_ptr<runes::rhi::BufferState> weak = buffer.state();
     CommandEncoder encoder;
     // Duplicate declarations must be merged into one canonical read/write use.
     take(vi::record_compute(context, encoder,
@@ -328,7 +328,7 @@ void independent_reverse_chains(Device &device) {
 }
 
 void registry_custom_deleter(const vulkan::DeviceOptions &options) {
-    std::weak_ptr<runes::detail::DeviceImpl> weak_device;
+    std::weak_ptr<runes::rhi::DeviceImpl> weak_device;
     auto deletions = std::make_shared<std::atomic<unsigned>>(0);
     {
         auto device = take(vulkan::create_device(options)); weak_device = device.implementation();

@@ -208,7 +208,7 @@ void integer_casts(Device &device) {
 void check_numeric_error(const std::expected<void, Error> &result, Device &device) {
     check(!result && result.error().code == ErrorCode::execution_failed,
           "Debug host execution diagnoses invalid numeric inputs");
-    if (device.implementation()->kind() == detail::BackendKind::interpreter) {
+    if (device.implementation()->kind() == rhi::BackendKind::interpreter) {
         check(!result && !result.error().location.file.empty() &&
                   result.error().node_id != ir::invalid_node,
               "Interpreter numeric diagnostics retain source location and node ID");
@@ -377,7 +377,7 @@ int main(int argc, char **argv) {
         }
         auto device = std::move(*selected);
         const auto backend = device.implementation()->kind();
-        const bool host = backend == detail::BackendKind::interpreter || backend == detail::BackendKind::cpu;
+        const bool host = backend == rhi::BackendKind::interpreter || backend == rhi::BackendKind::cpu;
         structural_hashing();
         resource_ranges(device);
         aggregate_components<2u>(device);
@@ -386,7 +386,7 @@ int main(int argc, char **argv) {
         integer_casts(device);
         repeated_texture_sampling(device, host);
         if (host) arithmetic_domains(device);
-        if (backend == detail::BackendKind::interpreter) {
+        if (backend == rhi::BackendKind::interpreter) {
             dispatch_extent_overflow(device);
         }
 #ifdef RUNES_TEST_GRAPHICS

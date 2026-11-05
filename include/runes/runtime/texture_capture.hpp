@@ -6,13 +6,15 @@
 namespace runes::detail {
 
 template <typename T, runes::ResourceAccess Access>
-[[nodiscard]] dsl::TextureArg<T, Access> capture_texture(const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] dsl::TextureArg<T, Access> capture_texture(const rhi::ResourceBinding &binding,
+                                                         SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::texture, runes::type_of<T>(), Access, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
-[[nodiscard]] inline dsl::SamplerRef capture_sampler(const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] inline dsl::SamplerRef capture_sampler(const rhi::ResourceBinding &binding,
+                                                     SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::sampler, {}, runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
@@ -21,10 +23,10 @@ template <typename T, runes::ResourceAccess Access>
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
 template <typename T> class CapturedTexture {
-    ResourceBinding _binding;
+    rhi::ResourceBinding _binding;
 
   public:
-    explicit CapturedTexture(ResourceBinding binding) : _binding{std::move(binding)} {}
+    explicit CapturedTexture(rhi::ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedTexture *operator->() const noexcept { return this; }
 
     template <dsl::detail::ResourceValueArgument<uint2> C>

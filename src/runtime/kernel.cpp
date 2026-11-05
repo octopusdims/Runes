@@ -30,7 +30,7 @@ struct CaptureCollector {
         return bindings->captures.at(slot);
     }
     std::uint32_t append(const ast::CaptureSlot &slot, const ResourceLease &lease) {
-        auto resource = std::dynamic_pointer_cast<detail::ResourceState>(lease.owner());
+        auto resource = std::dynamic_pointer_cast<rhi::ResourceState>(lease.owner());
         if (!resource || !resource->owner || !lease.device_id() || resource->device_id != lease.device_id())
             fail("capture lease does not identify a live Runtime resource");
         for (auto &capture : captures) {

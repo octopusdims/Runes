@@ -5,10 +5,11 @@
 
 namespace runes::raytracing {
 class Device {
-    std::shared_ptr<detail::RayTracingDeviceImpl> _impl;
-public:
+    std::shared_ptr<RayTracingDeviceImpl> _impl;
+
+  public:
     Device() = default;
-    explicit Device(std::shared_ptr<detail::RayTracingDeviceImpl> impl) : _impl{std::move(impl)} {}
+    explicit Device(std::shared_ptr<RayTracingDeviceImpl> impl) : _impl{std::move(impl)} {}
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_impl); }
     // Synchronous: the returned immutable structure is ready on the host. Prior GPU
     // writes on other streams must complete before calling these factories.

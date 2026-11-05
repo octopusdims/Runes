@@ -170,7 +170,7 @@ inline std::vector<codegen::SpirvArtifact> spirv(const Program &program) {
     codegen::SpirvOptions options{.fast_math = false};
 #ifdef RUNES_BENCH_GRAPHICS
     if (program.layout) {
-        require(graphics::detail::validate_graphics_pipeline(*program.flat[0], *program.flat[1], *program.layout));
+        require(graphics::validate_graphics_pipeline(*program.flat[0], *program.flat[1], *program.layout));
         options.vertex_stride = program.layout->stride();
         for (const auto &a : program.layout->attributes()) options.attributes.push_back({a.location, a.type, a.offset});
         std::map<unsigned, runes::Type> types;

@@ -2,12 +2,12 @@
 #include <memory>
 #include <runes/core/program.hpp>
 
-namespace runes::detail {
+namespace runes::rhi {
 struct ResourceState;
 }
 namespace runes {
 struct CaptureBinding {
-    std::shared_ptr<detail::ResourceState> resource;
+    std::shared_ptr<rhi::ResourceState> resource;
     Parameter descriptor;
     std::uint64_t device_id{};
     std::uint32_t parameter_index{};

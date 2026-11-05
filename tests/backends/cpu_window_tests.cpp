@@ -88,7 +88,7 @@ void contracts(WindowPlatform platform) {
     require(require(stream.submit(std::move(next))).wait());
     runes::Window::poll_events();
     until([&] { return painted(window, false); }, "CPU second frame was reordered");
-    detail::CompletionSource gate{require(device.implementation()->create_completion_source())};
+    rhi::CompletionSource gate{require(device.implementation()->create_completion_source())};
     CommandEncoder delayed;
     require(delayed.wait(gate.submission().event()));
     until([&] { return require(delayed.present(chain, texture)); }, "CPU closing frame reservation unavailable");

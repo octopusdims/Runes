@@ -22,7 +22,7 @@ bool native_interop_callback_running() noexcept { return native_interop_callback
 
 struct MetalInteropRegistry {
     struct Entry {
-        std::weak_ptr<runes::detail::BufferState> state;
+        std::weak_ptr<runes::rhi::BufferState> state;
         runes::Type type{};
         std::size_t count{}, byte_extent{};
         std::uint64_t storage_mode{}, hazard_mode{};
@@ -55,7 +55,7 @@ struct Access {
     static const std::shared_ptr<ContextState> &context(const Context &value) { return value._state; }
     static const std::shared_ptr<ContextState> &context(const NativeDeviceLease &value) { return value._state; }
     static const std::shared_ptr<ContextState> &context(const SignalLease &value) { return value._context; }
-    static const std::shared_ptr<runes::detail::Completion> &completion(const SignalLease &value) {
+    static const std::shared_ptr<runes::rhi::Completion> &completion(const SignalLease &value) {
         return value._completion;
     }
     static Context make_context(std::shared_ptr<ContextState> value) { return Context{std::move(value)}; }
@@ -63,14 +63,14 @@ struct Access {
         return NativeDeviceLease{std::move(value)};
     }
     static SignalLease make_signal(std::shared_ptr<ContextState> context,
-                                   std::shared_ptr<runes::detail::Completion> value) {
+                                   std::shared_ptr<runes::rhi::Completion> value) {
         return SignalLease{std::move(context), std::move(value)};
     }
 };
 } // namespace detail
 
 namespace {
-using RuntimeAccess = runes::detail::InteropAccess;
+using RuntimeAccess = runes::interop::detail::InteropAccess;
 using BufferUse = runes::interop::BufferUse;
 using Result = std::expected<void, Error>;
 
@@ -113,7 +113,7 @@ Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device, runes::Ty
 }
 
 Result check_buffer_state(const std::shared_ptr<MetalDevice> &device,
-                          const std::shared_ptr<runes::detail::BufferState> &state) {
+                          const std::shared_ptr<runes::rhi::BufferState> &state) {
     const auto buffer = std::dynamic_pointer_cast<MetalBuffer>(state);
     if (!device || !buffer || buffer->owner != device || buffer->device_id != device->device_id() ||
         buffer->element_size != sizeof(float) || buffer->usage != BufferUsage::ordinary)
@@ -136,15 +136,15 @@ Result check_uses(const std::shared_ptr<MetalDevice> &device, std::span<const Bu
 // Both native compute and acquire markers obey the same fence protocol. The
 // callback is absent for an acquire; resource declarations still establish its
 // outgoing dependency fence without accessing any buffer bytes.
-class InteropCommand final : public runes::detail::ExtensionCommand {
+class InteropCommand final : public runes::rhi::ExtensionCommand {
   public:
     std::shared_ptr<MetalDevice> device;
     std::vector<BufferUse> uses;
-    std::vector<std::shared_ptr<runes::detail::Completion>> waits;
+    std::vector<std::shared_ptr<runes::rhi::Completion>> waits;
     ComputeCallback callback;
     bool acquire{};
 
-    std::vector<runes::detail::ResourceUsage> resource_usages() const override {
+    std::vector<runes::rhi::ResourceUsage> resource_usages() const override {
         return RuntimeAccess::resource_usages(uses, acquire);
     }
     Result validate(DeviceId expected) const override {
@@ -156,11 +156,11 @@ class InteropCommand final : public runes::detail::ExtensionCommand {
         }
         return {};
     }
-    Result encode(const runes::detail::NativeCommandContext &context) const override {
+    Result encode(const runes::rhi::NativeCommandContext &context) const override {
         if (native_interop_callback_running())
             return failure("native interop callbacks cannot recursively encode Runes work",
                            ErrorCode::invalid_control_flow);
-        if (context.backend != runes::detail::BackendKind::metal || !context.command_buffer)
+        if (context.backend != runes::rhi::BackendKind::metal || !context.command_buffer)
             return failure("Metal interop command requires a Metal command buffer");
         if (auto checked = validate(context.device_id); !checked) return checked;
         @autoreleasepool {
@@ -257,7 +257,7 @@ std::expected<NativeDeviceLease, Error> native_device(const Context &context) {
 }
 
 namespace detail {
-std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
+std::expected<std::shared_ptr<runes::rhi::BufferState>, Error>
 import_buffer_state(const Context &context, const NativeDeviceLease &token, void *address, std::size_t count,
                     const std::shared_ptr<void> &allocation_owner, runes::Type type, HeapImportPolicy heap_policy) {
     const auto &owner = Access::context(context);
@@ -278,8 +278,8 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
         candidate->allocation_owner = allocation_owner;
         candidate->interop_automatic_heap = automatic_heap;
         candidate->handle = native;
-        runes::detail::initialize_resource(*candidate, {.type = type, .element_size = sizeof(float), .count = count},
-                                           owner->device);
+        runes::rhi::initialize_resource(*candidate, {.type = type, .element_size = sizeof(float), .count = count},
+                                        owner->device);
         const auto key = reinterpret_cast<std::uintptr_t>(address);
         const MetalInteropRegistry::Entry descriptor{.state = candidate,
                                                      .type = type,
@@ -291,7 +291,7 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
                                                      .automatic_heap = automatic_heap};
         // Strong resources are declared before the lock so losing candidates
         // and owner tokens cannot run their destruction under the registry lock.
-        std::shared_ptr<runes::detail::BufferState> existing;
+        std::shared_ptr<runes::rhi::BufferState> existing;
         const std::lock_guard lock{owner->registry->mutex};
         runes::interop::detail::prune_expired(owner->registry->buffers);
         const auto found = owner->registry->buffers.find(key);
@@ -313,13 +313,12 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
         } else {
             owner->registry->buffers.emplace(key, descriptor);
         }
-        return std::shared_ptr<runes::detail::BufferState>{std::move(candidate)};
+        return std::shared_ptr<runes::rhi::BufferState>{std::move(candidate)};
     }
 }
 
 std::expected<std::shared_ptr<const BufferLeaseState>, Error>
-export_buffer_state(const Context &context, const std::shared_ptr<runes::detail::BufferState> &state,
-                    runes::Type type) {
+export_buffer_state(const Context &context, const std::shared_ptr<runes::rhi::BufferState> &state, runes::Type type) {
     if (state && state->is_immutable()) return failure("immutable buffers cannot be exported");
     const auto &owner = Access::context(context);
     if (!valid_context(owner) || !state || !supported_type(type) || state->type != type)
@@ -337,7 +336,7 @@ export_buffer_state(const Context &context, const std::shared_ptr<runes::detail:
                                                  .storage_mode = std::uint64_t(native.storageMode),
                                                  .hazard_mode = std::uint64_t(native.hazardTrackingMode),
                                                  .imported = false};
-    std::shared_ptr<runes::detail::BufferState> existing;
+    std::shared_ptr<runes::rhi::BufferState> existing;
     const std::lock_guard lock{owner->registry->mutex};
     runes::interop::detail::prune_expired(owner->registry->buffers);
     const auto found = owner->registry->buffers.find(key);
@@ -353,7 +352,7 @@ export_buffer_state(const Context &context, const std::shared_ptr<runes::detail:
     return std::shared_ptr<const BufferLeaseState>{std::move(lease)};
 }
 
-std::expected<std::shared_ptr<runes::detail::BufferState>, Error>
+std::expected<std::shared_ptr<runes::rhi::BufferState>, Error>
 reimport_buffer_state(const Context &context, const std::shared_ptr<const BufferLeaseState> &lease, runes::Type type) {
     const auto &owner = Access::context(context);
     if (!lease || !same_context(owner, lease->context) || !lease->buffer || lease->buffer->type != type ||
@@ -361,7 +360,7 @@ reimport_buffer_state(const Context &context, const std::shared_ptr<const Buffer
         return failure("Metal buffer lease belongs to another or empty context/type");
     if (auto checked = check_buffer_state(owner->device, lease->buffer); !checked)
         return std::unexpected(checked.error());
-    return std::shared_ptr<runes::detail::BufferState>{lease->buffer};
+    return std::shared_ptr<runes::rhi::BufferState>{lease->buffer};
 }
 void *lease_buffer(const std::shared_ptr<const BufferLeaseState> &lease) noexcept {
     return lease && lease->buffer ? (__bridge void *)lease->buffer->handle : nullptr;

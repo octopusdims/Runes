@@ -52,13 +52,13 @@ std::vector<float> execute(Device &device, std::shared_ptr<const ir::Function> f
     auto cosines = require(device.create_buffer<float>(c));
     auto output = device.create_buffer<float>(count * regions);
     auto p = require(device.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(detail::DispatchCommand{p,
-                                                        {coefficient.binding(), cosines.binding(), output.binding()},
-                                                        {static_cast<unsigned>(count), 1, 1},
-                                                        {1, 1, 1}});
+    rhi::CommandList commands;
+    commands.commands.push_back(rhi::DispatchCommand{p,
+                                                     {coefficient.binding(), cosines.binding(), output.binding()},
+                                                     {static_cast<unsigned>(count), 1, 1},
+                                                     {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+    require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());
 }
 void parity(const std::vector<float> &a, const std::vector<float> &b) {
@@ -204,13 +204,13 @@ std::vector<float> execute_large(Device &device, std::shared_ptr<const ir::Funct
     auto cosines = require(device.create_buffer<float>(c));
     auto output = device.create_buffer<float>(count);
     auto p = require(device.implementation()->compile(f, {.optimize_ir = false}));
-    detail::CommandList commands;
-    commands.commands.push_back(detail::DispatchCommand{p,
-                                                        {coefficient.binding(), cosines.binding(), output.binding()},
-                                                        {static_cast<unsigned>(count), 1, 1},
-                                                        {1, 1, 1}});
+    rhi::CommandList commands;
+    commands.commands.push_back(rhi::DispatchCommand{p,
+                                                     {coefficient.binding(), cosines.binding(), output.binding()},
+                                                     {static_cast<unsigned>(count), 1, 1},
+                                                     {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
-    require(require(detail::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
+    require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());
 }
 void scan_tests(Device &device) {

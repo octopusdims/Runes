@@ -4,13 +4,13 @@
 
 namespace runes::metal {
 
-std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDesc desc) {
+std::shared_ptr<rhi::BufferState> MetalDevice::create_buffer(rhi::BufferDesc desc) {
     @autoreleasepool {
         if (desc.element_size && desc.count > _device.maxBufferLength / desc.element_size) {
             throw std::length_error{"buffer exceeds the Metal device allocation limit"};
         }
         auto state = std::make_shared<MetalBuffer>();
-        detail::initialize_resource(*state, desc, shared_from_this());
+        rhi::initialize_resource(*state, desc, shared_from_this());
         state->handle = [_device newBufferWithLength:std::max<std::size_t>(1, state->size_bytes())
                                              options:MTLResourceStorageModeShared];
         if (state->handle == nil) {
@@ -22,32 +22,31 @@ std::shared_ptr<detail::BufferState> MetalDevice::create_buffer(detail::BufferDe
     }
 }
 
-std::shared_ptr<detail::TextureState> MetalDevice::create_texture(detail::TextureDesc desc) {
+std::shared_ptr<rhi::TextureState> MetalDevice::create_texture(rhi::TextureDesc desc) {
     @autoreleasepool {
         auto state = std::make_shared<MetalTexture>();
-        detail::initialize_resource(*state, desc, shared_from_this());
+        rhi::initialize_resource(*state, desc, shared_from_this());
         if (desc.width == 0 || desc.height == 0) {
             return state;
         }
-        auto descriptor = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:desc.format == detail::TextureFormat::rgba32float
-                                                   ? MTLPixelFormatRGBA32Float
-                                                   : MTLPixelFormatDepth32Float
-                                         width:desc.width
-                                        height:desc.height
-                                     mipmapped:NO];
+        auto descriptor =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:desc.format == rhi::TextureFormat::rgba32float
+                                                                         ? MTLPixelFormatRGBA32Float
+                                                                         : MTLPixelFormatDepth32Float
+                                                               width:desc.width
+                                                              height:desc.height
+                                                           mipmapped:NO];
         descriptor.storageMode = MTLStorageModePrivate;
-        descriptor.usage =
-            desc.format == detail::TextureFormat::rgba32float
-                ? MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget
-                : MTLTextureUsageRenderTarget;
+        descriptor.usage = desc.format == rhi::TextureFormat::rgba32float
+                               ? MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget
+                               : MTLTextureUsageRenderTarget;
         state->handle = [_device newTextureWithDescriptor:descriptor];
         if (state->handle == nil) {
             throw std::runtime_error{"Metal texture allocation failed"};
         }
-        if (desc.format == detail::TextureFormat::rgba32float) {
+        if (desc.format == rhi::TextureFormat::rgba32float) {
             std::vector<std::byte> zero(state->size_bytes());
-            if (auto result = detail::upload_texture(state, zero); !result) {
+            if (auto result = rhi::upload_texture(state, zero); !result) {
                 throw std::runtime_error{result.error().describe()};
             }
         }
@@ -55,20 +54,20 @@ std::shared_ptr<detail::TextureState> MetalDevice::create_texture(detail::Textur
     }
 }
 
-std::shared_ptr<detail::SamplerState>
-MetalDevice::create_sampler(detail::Filter filter, detail::AddressMode u, detail::AddressMode v) {
+std::shared_ptr<rhi::SamplerState> MetalDevice::create_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                               rhi::AddressMode v) {
     @autoreleasepool {
         auto state = std::make_shared<MetalSampler>();
-        detail::initialize_resource(*state, filter, u, v, shared_from_this());
+        rhi::initialize_resource(*state, filter, u, v, shared_from_this());
         auto desc = [[MTLSamplerDescriptor alloc] init];
         desc.minFilter = desc.magFilter =
-            filter == detail::Filter::linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+            filter == rhi::Filter::linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
         desc.mipFilter = MTLSamplerMipFilterNotMipmapped;
         desc.supportArgumentBuffers = YES;
         desc.sAddressMode =
-            u == detail::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
+            u == rhi::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
         desc.tAddressMode =
-            v == detail::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
+            v == rhi::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
         state->handle = [_device newSamplerStateWithDescriptor:desc];
         if (state->handle == nil) {
             throw std::runtime_error{"Metal sampler allocation failed"};

@@ -10,17 +10,17 @@
 
 namespace runes {
 
-namespace detail { struct InteropAccess; class CompletionSource; }
+namespace interop::detail { struct InteropAccess; }
+namespace rhi { class CompletionSource; }
 
 class Submission {
 private:
-    std::shared_ptr<detail::Completion> _state;
-    explicit Submission(std::shared_ptr<detail::Completion> state)
-        : _state{std::move(state)} {}
-    friend class Device;
-    friend class Stream;
-    friend struct detail::InteropAccess;
-    friend class detail::CompletionSource;
+  std::shared_ptr<rhi::Completion> _state;
+  explicit Submission(std::shared_ptr<rhi::Completion> state) : _state{std::move(state)} {}
+  friend class Device;
+  friend class Stream;
+  friend struct runes::interop::detail::InteropAccess;
+  friend class rhi::CompletionSource;
 
 public:
     Submission() = default;

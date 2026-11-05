@@ -7,8 +7,8 @@
 namespace runes::cpu::internal {
 class CommandQueue {
     struct Work {
-        detail::CommandList commands;
-        std::shared_ptr<detail::Completion> completion;
+        rhi::CommandList commands;
+        std::shared_ptr<rhi::Completion> completion;
     };
     struct Queue {
         std::mutex mutex;
@@ -23,7 +23,7 @@ class CommandQueue {
   public:
     CommandQueue(DeviceId, std::shared_ptr<ThreadPool>);
     ~CommandQueue();
-    std::expected<std::shared_ptr<detail::Completion>, Error> enqueue(detail::CommandList);
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue(rhi::CommandList);
 };
 
 } // namespace runes::cpu::internal

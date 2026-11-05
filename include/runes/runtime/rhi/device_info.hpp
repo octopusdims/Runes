@@ -7,9 +7,9 @@
 
 namespace runes {
 
-namespace detail {
+namespace rhi {
 enum class BackendKind : std::uint8_t { interpreter, metal, vulkan, cpu, custom };
 class DeviceImpl;
-} // namespace detail
+} // namespace rhi
 
 } // namespace runes

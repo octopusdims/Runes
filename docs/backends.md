@@ -453,9 +453,16 @@ the existing host layouts, clip-space winding and top-left framebuffer conventio
 ## Backend contracts
 
 RHI declarations live in `include/runes/runtime/rhi`. They use the
-`runes::detail` namespace and provide a source-level implementation boundary,
+`runes::rhi` namespace and provide a source-level implementation boundary,
 not a dynamically loaded plugin ABI. Backend factories construct
 `Device{shared_ptr<DeviceImpl>}` and register with `Context` explicitly.
+
+Graphics and ray-tracing extension contracts use `runes::graphics` and
+`runes::raytracing`, respectively. Private helpers remain in their owning
+namespace's `detail` namespace; for example, Interop's typed access bridge is
+`runes::interop::detail::InteropAccess`. Compute feature discovery's RHI extension
+is declared in `runes/runtime/rhi/compute_features.hpp`; applications only need
+`runes/runtime/compute_features.hpp` for the capability snapshot and query.
 
 ### Devices, resources and pipelines
 

@@ -284,12 +284,12 @@ void callables_and_scopes() {
 
 void capture_contracts() {
     auto device = interpreter::create_device();
-    auto state = std::make_shared<detail::AccelerationStructureState>();
-    state->kind = detail::AccelerationStructureState::Kind::instances;
+    auto state = std::make_shared<rhi::AccelerationStructureState>();
+    state->kind = rhi::AccelerationStructureState::Kind::instances;
     state->owner = device.implementation();
     state->device_id = device.id();
-    const detail::ResourceBinding binding{.kind = runes::ParameterKind::acceleration_structure,
-                                          .acceleration_structure = state};
+    const rhi::ResourceBinding binding{.kind = runes::ParameterKind::acceleration_structure,
+                                       .acceleration_structure = state};
     const detail::CapturedAccel accel{binding};
     Callable<Hit(Ray)> closest = [accel](Ray value) { return accel->trace_closest(value); };
     check(!closest.build_error(), "acceleration capture in Callable failed");
@@ -312,10 +312,10 @@ void capture_contracts() {
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(runes::test::executable(kernel)));
 #endif
-    const detail::CapturedAccel empty{detail::ResourceBinding{.kind = runes::ParameterKind::acceleration_structure}};
+    const detail::CapturedAccel empty{rhi::ResourceBinding{.kind = runes::ParameterKind::acceleration_structure}};
     Kernel1D invalid = [empty] { (void)empty->occluded(ray()); };
     check(invalid.build_error().has_value(), "empty acceleration capture accepted");
-    state->kind = detail::AccelerationStructureState::Kind::triangles;
+    state->kind = rhi::AccelerationStructureState::Kind::triangles;
     Kernel1D blas = [accel] { (void)accel->occluded(ray()); };
     check(blas.build_error().has_value(), "triangle BLAS accepted as an instance acceleration capture");
 }
