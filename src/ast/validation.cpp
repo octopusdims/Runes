@@ -2,7 +2,6 @@
 #include "core/program_validation.hpp"
 #include "statement_payloads.hpp"
 #include <algorithm>
-#include <functional>
 #include <unordered_set>
 
 namespace runes::ast {
@@ -163,16 +162,20 @@ class ScopeValidator {
 };
 
 class GraphValidator {
-    std::unordered_set<const Function *> visiting, visited;
+    std::array<const Function *, 65> visiting{};
+    unsigned active_functions{};
+    std::unordered_set<const Function *> visited;
+    bool synchronization{};
 
     struct Flow {
         bool next{true}, returned{false}, broken{false}, continued{false};
     };
-    Flow block_flow(const Function &f, const StatementPayloads &sites, BlockId id, std::unordered_set<BlockId> &active,
+    Flow block_flow(const Function &f, const StatementPayloads &sites, BlockId id, std::vector<bool> &active,
                     unsigned loop_depth = 0) {
-        if (id >= f.blocks.size() || !active.insert(id).second) {
+        if (id >= f.blocks.size() || active[id]) {
             fail("recorded block graph has an invalid reference or cycle");
         }
+        active[id] = true;
         Flow complete;
         const auto &block = f.block(id);
         for (std::size_t i = 0; i < block.statements.size(); ++i) {
@@ -210,7 +213,7 @@ class GraphValidator {
                 complete.next = current.next;
             }
         }
-        active.erase(id);
+        active[id] = false;
         return complete;
     }
 
@@ -263,6 +266,11 @@ class GraphValidator {
             std::find(return_uses.begin(), return_uses.end(), 0u) != return_uses.end())
             fail("call/return payload has no statement");
         if (auto valid = tile::validate(f); !valid) throw Failure{valid.error()};
+        for (const auto &block : body.blocks)
+            for (const auto &statement : block.statements)
+                synchronization |= statement.kind == StatementKind::barrier ||
+                                   statement.kind == StatementKind::tile_dot ||
+                                   (statement.kind == StatementKind::tile && f.tiles.nodes[statement.index].collective);
         std::vector<ExprId> collective_nodes;
         for (std::size_t i = 0; i < body.nodes.size(); ++i) {
             if (body.nodes[i].id != i) {
@@ -277,11 +285,12 @@ class GraphValidator {
                 throw Failure{valid.error()};
             }
             if (is_collective(body.nodes[i].kind)) {
+                synchronization = true;
                 collective_nodes.push_back(body.nodes[i].id);
             }
         }
         std::vector<std::uint8_t> marks(body.nodes.size());
-        std::function<void(ExprId)> node_graph = [&](ExprId id) {
+        const auto node_graph = [&](auto &&self, ExprId id) -> void {
             if (id == invalid_expr || marks[id] == 2) {
                 return;
             }
@@ -290,27 +299,32 @@ class GraphValidator {
             }
             marks[id] = 1;
             for (auto operand : body.node(id).operands) {
-                node_graph(operand);
+                self(self, operand);
             }
             marks[id] = 2;
         };
         for (const auto &node : body.nodes) {
-            node_graph(node.id);
+            node_graph(node_graph, node.id);
         }
-        std::unordered_set<ExprId> formal_nodes;
-        std::unordered_set<std::uint32_t> resource_parameters;
+        std::vector<bool> formal_nodes(f.formals.empty() ? 0 : body.nodes.size());
+        std::vector<bool> resource_parameters(body.parameters.size());
+        std::size_t resource_count{};
         for (const auto &formal : f.formals) {
             if (!f.callable) {
                 fail("entry functions cannot have Callable formals");
             }
             if (formal.mode == PassingMode::resource) {
                 if (formal.resource_parameter >= body.parameters.size() ||
-                    !resource_parameters.insert(formal.resource_parameter).second) {
+                    resource_parameters[formal.resource_parameter]) {
                     fail("Callable resource formal is invalid or duplicated");
                 }
-            } else if (formal.node >= body.nodes.size() || body.node(formal.node).kind != ExpressionKind::local ||
-                       body.node(formal.node).type != formal.type || !formal_nodes.insert(formal.node).second) {
-                fail("Callable value/reference formal is invalid or duplicated");
+                resource_parameters[formal.resource_parameter] = true;
+                ++resource_count;
+            } else {
+                if (formal.node >= body.nodes.size() || body.node(formal.node).kind != ExpressionKind::local ||
+                    body.node(formal.node).type != formal.type || formal_nodes[formal.node])
+                    fail("Callable value/reference formal is invalid or duplicated");
+                formal_nodes[formal.node] = true;
             }
         }
         for (const auto &formal : f.formals)
@@ -322,9 +336,11 @@ class GraphValidator {
             }
             const auto &p = body.parameters[capture.parameter_index];
             if (p.kind != capture.descriptor.kind || p.element_type != capture.descriptor.element_type ||
-                p.access != capture.descriptor.access || !resource_parameters.insert(capture.parameter_index).second) {
+                p.access != capture.descriptor.access || resource_parameters[capture.parameter_index]) {
                 fail("recorded capture descriptor disagrees with its parameter");
             }
+            resource_parameters[capture.parameter_index] = true;
+            ++resource_count;
         }
         for (const auto &block : body.blocks)
             for (const auto &statement : block.statements) {
@@ -344,7 +360,7 @@ class GraphValidator {
                     tag.immediate[0] != statement.dispatch_tag)
                     fail("dispatch candidate tag disagrees with its test");
             }
-        if (f.callable && resource_parameters.size() != body.parameters.size()) {
+        if (f.callable && resource_count != body.parameters.size()) {
             fail("Callable has a resource parameter with no formal or capture");
         }
         for (const auto &r : f.returns) {
@@ -360,7 +376,7 @@ class GraphValidator {
         for (const auto &c : f.calls) {
             if (!c.callee || !c.callee->callable) fail("call target is not a Callable", c.location);
         }
-        std::unordered_set<BlockId> active;
+        std::vector<bool> active(body.blocks.size());
         const auto flow = block_flow(f, sites, body.entry_block, active);
         if (flow.broken || flow.continued) {
             fail("break/continue cannot cross a Callable boundary", {}, ErrorCode::invalid_control_flow);
@@ -409,10 +425,17 @@ class GraphValidator {
     }
 
   public:
+    [[nodiscard]] bool has_synchronization() const noexcept { return synchronization; }
     void visit(const Function &f, unsigned depth = 0) {
+        if (depth == 0 && f.calls.empty()) {
+            validate_body(f);
+            return;
+        }
         if (visited.contains(&f)) return;
-        if (depth > 64 || !visiting.insert(&f).second)
+        const auto end = visiting.begin() + active_functions;
+        if (depth > 64 || std::find(visiting.begin(), end, &f) != end)
             fail("recursive Callable graph or call depth greater than 64 is unsupported");
+        visiting[active_functions++] = &f;
         // Body checking owns sizeable temporary state. Release that frame
         // before visiting child definitions, preserving the depth contract on
         // hosts whose default thread stack is only one MiB.
@@ -434,7 +457,7 @@ class GraphValidator {
             }
             validate_call(f, c);
         }
-        visiting.erase(&f);
+        --active_functions;
         visited.insert(&f);
     }
 };
@@ -442,8 +465,9 @@ class GraphValidator {
 } // namespace
 std::expected<void, Error> validate(const Function &function) {
     try {
-        GraphValidator{}.visit(function);
-        if (!function.callable) return detail::validate_uniformity(function);
+        GraphValidator validator;
+        validator.visit(function);
+        if (!function.callable && validator.has_synchronization()) return detail::validate_uniformity(function);
         return {};
     } catch (const Failure &e) {
         return std::unexpected(e.error);

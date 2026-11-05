@@ -24,7 +24,7 @@ concept ResourceIndexArgument = HostResourceIndex<I> || ResourceValueArgument<I,
 // Host arguments stay literal nodes: converting an index or coordinate must not
 // create an extra local or change how often the resource operation executes.
 template <ResourceIndexArgument I>
-[[nodiscard]] Value<std::uint32_t> resource_index(I &&index, SourceLocation location) {
+[[nodiscard]] Value<std::uint32_t> resource_index(I &&index, const SourceLocation &location) {
     if constexpr (HostResourceIndex<I>) {
         using Integer = std::remove_cvref_t<I>;
         bool invalid = false;
@@ -38,19 +38,19 @@ template <ResourceIndexArgument I>
             throw BuildFailure{Error{
                 .code = ErrorCode::invalid_binding,
                 .message = "resource index must be in [0, UINT32_MAX]",
-                .location = std::move(location),
+                .location = location,
             }};
         }
-        return literal_value<std::uint32_t>(static_cast<std::uint32_t>(index), std::move(location));
+        return literal_value<std::uint32_t>(static_cast<std::uint32_t>(index), location);
     } else {
         return as_value<std::uint32_t>(std::forward<I>(index));
     }
 }
 
 template <DslPrimitive T, ResourceValueArgument<T> A>
-[[nodiscard]] Value<T> resource_value(A &&value, SourceLocation location) {
+[[nodiscard]] Value<T> resource_value(A &&value, const SourceLocation &location) {
     if constexpr (std::same_as<std::remove_cvref_t<A>, T>) {
-        return literal_value<T>(std::forward<A>(value), std::move(location));
+        return literal_value<T>(std::forward<A>(value), location);
     } else {
         return as_value<T>(std::forward<A>(value));
     }

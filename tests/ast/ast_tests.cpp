@@ -83,6 +83,30 @@ void captures() {
     invalid.parameters[0].access = invalid.captures[0].descriptor.access = ResourceAccess::write;
     check(!ast::validate(invalid), "incompatible capture access was accepted");
 }
+void validation_membership() {
+    auto function = std::make_shared<ast::Function>();
+    ast::FunctionBuilder builder{function};
+    for (unsigned i = 0; i != 65; ++i)
+        (void)builder.add_capture({"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read});
+    valid(*function);
+    auto invalid = *function;
+    invalid.captures.back().parameter_index = 0;
+    check(!ast::validate(invalid), "duplicate capture slot was accepted");
+    invalid = *function;
+    invalid.captures.back().parameter_index = 65;
+    check(!ast::validate(invalid), "out-of-range capture slot was accepted");
+
+    auto pair = pair_function();
+    pair->formals.push_back(pair->formals[0]);
+    check(!ast::validate(*pair), "duplicate value formal was accepted");
+    pair->formals.back().node = static_cast<ast::ExprId>(pair->nodes.size());
+    check(!ast::validate(*pair), "out-of-range value formal was accepted");
+
+    const auto condition = builder.literal(type_of<bool>(), {1});
+    builder.append_statement({.kind = ast::StatementKind::if_, .operands = {condition}, .body = 0});
+    const auto cycle = ast::validate(*function);
+    check(!cycle && cycle.error().message.find("cycle") != std::string::npos, "block cycle was accepted");
+}
 void references_and_recursion() {
     auto callee = std::make_shared<ast::Function>();
     ast::FunctionBuilder child{callee};
@@ -198,6 +222,7 @@ int main() {
     try {
         calls_and_returns();
         captures();
+        validation_membership();
         references_and_recursion();
         field_uniformity();
         tile_graph();

@@ -63,14 +63,14 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] BuiltinUInt3 size(const std::source_location &where = std::source_location::current()) const {
-        const auto location = SourceLocation::current(where);
+        auto location = SourceLocation::current(where);
         auto &owner = builder();
         return BuiltinUInt3{
             .x = detail::materialize<std::uint32_t>(owner, owner.texture_size(_parameter, 0u, location),
                                                     location),
             .y = detail::materialize<std::uint32_t>(owner, owner.texture_size(_parameter, 1u, location),
                                                     location),
-            .z = detail::literal_value<std::uint32_t>(1u, location),
+            .z = detail::literal_value<std::uint32_t>(1u, std::move(location)),
         };
     }
 
@@ -78,21 +78,21 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
         requires(Access != runes::ResourceAccess::write)
     [[nodiscard]] Value<T> read(C &&coordinate,
                                 const std::source_location &where = std::source_location::current()) const {
-        const auto location = SourceLocation::current(where);
+        auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
-        return detail::materialize<T>(
-            owner, owner.texture_read(_parameter, position.node(), runes::type_of<T>(), location), location);
+        const auto node = owner.texture_read(_parameter, position.node(), runes::type_of<T>(), location);
+        return detail::materialize<T>(owner, node, std::move(location));
     }
 
     template <detail::ResourceValueArgument<uint2> C, typename V>
         requires(Access != runes::ResourceAccess::read && (detail::is_value_v<V> || std::convertible_to<V, T>))
     void write(C &&coordinate, V &&value, const std::source_location &where = std::source_location::current()) const {
-        const auto location = SourceLocation::current(where);
+        auto location = SourceLocation::current(where);
         auto &owner = builder();
         auto position = detail::resource_value<uint2>(std::forward<C>(coordinate), location);
         auto expression = detail::as_value<T>(std::forward<V>(value));
-        owner.texture_write(_parameter, position.node(), expression.node(), location);
+        owner.texture_write(_parameter, position.node(), expression.node(), std::move(location));
     }
 
     template <detail::ResourceValueArgument<float2> UV, typename L>
@@ -104,13 +104,12 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
             throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program,
                                              .message = "texture and sampler belong to different kernels"}};
         }
-        const auto location = SourceLocation::current(where);
+        auto location = SourceLocation::current(where);
         auto position = detail::resource_value<float2>(std::forward<UV>(uv), location);
         auto level = detail::as_value<float>(std::forward<L>(lod));
-        return detail::materialize<T>(owner,
-                                      owner.texture_sample_level(_parameter, sampler.parameter(), position.node(),
-                                                                 level.node(), runes::type_of<T>(), location),
-                                      location);
+        const auto node = owner.texture_sample_level(_parameter, sampler.parameter(), position.node(), level.node(),
+                                                     runes::type_of<T>(), location);
+        return detail::materialize<T>(owner, node, std::move(location));
     }
 };
 

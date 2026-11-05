@@ -27,6 +27,13 @@ template <DataType T>
         return b.literal(runes::type_of<T>(), literal_words(value), where);
     }
 }
+template <DataType T>
+[[nodiscard]] ast::ExprId value_literal_node(Recorder &b, const T &value, SourceLocation &&where) {
+    if constexpr (AggregateType<T> || is_float_matrix_v<T>)
+        return value_literal_node(b, value, static_cast<const SourceLocation &>(where));
+    else
+        return b.literal(runes::type_of<T>(), literal_words(value), std::move(where));
+}
 template <DataType T> [[nodiscard]] Value<T> adopt_value(Recorder &, ast::ExprId);
 template <typename T, bool = runes::detail::tuple_data<T>::value> struct tuple_extent {};
 template <typename T> struct tuple_extent<T, true> {
@@ -150,7 +157,7 @@ template <DataType T> struct dsl_value_type<Value<T>> {
 template <DataType T>
 [[nodiscard]] Value<T> literal_value(const T &v, SourceLocation location = SourceLocation::current()) {
     auto &b = Recorder::current();
-    return adopt_value<T>(b, value_literal_node(b, v, location));
+    return adopt_value<T>(b, value_literal_node(b, v, std::move(location)));
 }
 template <DataType T> [[nodiscard]] Value<T> materialize(Recorder &b, ast::ExprId node, SourceLocation location = {}) {
     // Immutable snapshot anchor: this local is never exposed as a Var.

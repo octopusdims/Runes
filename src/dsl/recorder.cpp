@@ -22,7 +22,7 @@ std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast:
         captures.push_back(capture_resource(slot.descriptor.kind, slot.descriptor.element_type, slot.descriptor.access,
                                             callee.bindings->captures[i], location));
     }
-    auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), location);
+    auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), std::move(location));
     _bindings->calls.push_back(callee.bindings);
     return results;
 }
