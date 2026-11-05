@@ -1,4 +1,4 @@
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/runtime/capture.hpp>
 #include <runes/raytracing.hpp>
 
 namespace runes::raytracing {

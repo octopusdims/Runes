@@ -1,4 +1,4 @@
-#include "ast_to_ir.hpp"
+#include "ast2ir.hpp"
 #include "ast/aggregate.hpp"
 #include "ast/statement_payloads.hpp"
 #include "ast/function_hash.hpp"
@@ -22,7 +22,7 @@ class Inliner {
     ast::detail::FunctionHash source_hashes;
     std::size_t statement_count{0};
     PreparationDiagnostics diagnostics;
-    ASTLoweringOptions options;
+    ASTToIROptions options;
     // Only literal values are tracked. A saved Value remains a value, never a
     // deferred expression that can observe a later write to its source Var.
     using IntegerDomain = std::array<std::vector<std::uint32_t>, 4>;
@@ -565,7 +565,7 @@ class Inliner {
             }
             if (options.specialize_calls && statement.kind == StatementKind::if_) {
                 std::optional<Node> condition;
-                if (statements[i].dispatch_selector != ast::invalid_node) {
+                if (statements[i].dispatch_selector != ast::invalid_expr) {
                     const auto &candidate = statements[i];
                     const auto domain = integer_domain(mapped(f, candidate.dispatch_selector));
                     if (!domain[0].empty()) {
@@ -661,9 +661,9 @@ class Inliner {
     }
 
   public:
-    explicit Inliner(PreparationDiagnostics report, EntryLayout symbols, ASTLoweringOptions settings)
+    explicit Inliner(PreparationDiagnostics report, EntryLayout symbols, ASTToIROptions settings)
         : layout{std::move(symbols)}, diagnostics{std::move(report)}, options{settings} {}
-    TranslatedEntry run(const ast::Function &source) {
+    ASTToIRResult run(const ast::Function &source) {
         if (source.callable) {
             fail("finalize_entry requires an entry function");
         }
@@ -688,8 +688,8 @@ class Inliner {
     }
 };
 } // namespace
-std::expected<TranslatedEntry, Error> lower_entry(const std::shared_ptr<const ast::Function> &function,
-                                                  ASTLoweringOptions options) {
+std::expected<ASTToIRResult, Error> lower_entry(const std::shared_ptr<const ast::Function> &function,
+                                                ASTToIROptions options) {
     auto description = describe_entry(function, options.layout);
     if (!description) return std::unexpected(description.error());
     try {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/detail/data_io.hpp>
+#include <runes/core/data_io.hpp>
 #include <runes/runtime/rhi/completion.hpp>
 #include <runes/math/types.hpp>
 

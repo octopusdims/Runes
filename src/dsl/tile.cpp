@@ -28,11 +28,11 @@ Shape broadcast(Shape a, Shape b) {
     return a;
 }
 } // namespace
-ast::NodeId Lowering::u32(std::uint32_t n) {
+ast::ExprId Lowering::u32(std::uint32_t n) {
     return _builder.literal(runes::type_of<std::uint32_t>(), {n, 0, 0, 0}, _location);
 }
-ast::NodeId Lowering::index(std::uint32_t slot) {
-    return _builder.binary(runes::BinaryOp::add, _builder.builtin(ast::NodeKind::thread_id, 0, _location),
+ast::ExprId Lowering::index(std::uint32_t slot) {
+    return _builder.binary(runes::BinaryOp::add, _builder.builtin(ast::ExpressionKind::thread_id, 0, _location),
                            u32(slot * _group), runes::type_of<std::uint32_t>(), _location);
 }
 Value Lowering::allocate(Op op, Shape shape, runes::Type type, std::vector<ValueId> inputs, std::string detail) {
@@ -46,7 +46,7 @@ Value Lowering::allocate(Op op, Shape shape, runes::Type type, std::vector<Value
     _values.push_back(value);
     return value;
 }
-void Lowering::compute(const Value &value, const std::function<ast::NodeId(ast::NodeId, std::uint32_t)> &expression) {
+void Lowering::compute(const Value &value, const std::function<ast::ExprId(ast::ExprId, std::uint32_t)> &expression) {
     const auto size = count(value.shape);
     for (std::uint32_t slot = 0; slot < (size + _group - 1) / _group; ++slot) {
         auto flat = index(slot);
@@ -77,7 +77,7 @@ void Lowering::share(ValueId id) {
     });
     _builder.barrier(_location);
 }
-ast::NodeId Lowering::mapped_index(ast::NodeId flat, const Shape &source, const Shape &destination) {
+ast::ExprId Lowering::mapped_index(ast::ExprId flat, const Shape &source, const Shape &destination) {
     if (source == destination) return flat;
     auto result = u32(0);
     std::uint32_t destination_stride = 1, source_stride = 1;
@@ -98,12 +98,12 @@ ast::NodeId Lowering::mapped_index(ast::NodeId flat, const Shape &source, const 
     }
     return result;
 }
-ast::NodeId Lowering::read(ValueId id, ast::NodeId flat, std::uint32_t slot, const Shape &shape) {
+ast::ExprId Lowering::read(ValueId id, ast::ExprId flat, std::uint32_t slot, const Shape &shape) {
     const auto &value = _values.at(id);
     if (value.shape == shape) return _builder.private_read(value.storage->registers, u32(slot), value.type, _location);
     return _builder.shared_read(value.storage->shared, mapped_index(flat, value.shape, shape), value.type, _location);
 }
-ValueId Lowering::splat(ast::NodeId scalar, Shape shape) {
+ValueId Lowering::splat(ast::ExprId scalar, Shape shape) {
     auto value = allocate(Op::splat, std::move(shape), _builder.function().node(scalar).type, {},
                           "scalar=" + std::to_string(scalar));
     _ir.nodes.back().scalar = scalar;
@@ -154,7 +154,7 @@ ValueId Lowering::intrinsic(runes::IntrinsicOp op, ValueId input) {
     auto value = allocate(Op::intrinsic, source.shape, source.type, {input}, std::to_string(static_cast<unsigned>(op)));
     compute(value, [&](auto flat, auto slot) {
         return _builder.intrinsic(
-            op, {read(input, flat, slot, source.shape), ast::invalid_node, ast::invalid_node, ast::invalid_node},
+            op, {read(input, flat, slot, source.shape), ast::invalid_expr, ast::invalid_expr, ast::invalid_expr},
             source.type, _location);
     });
     return value.id;
@@ -248,14 +248,14 @@ ValueId Lowering::reduce(ValueId input, unsigned axis, bool maximum) {
                 : u32(0);
         auto accumulator = _builder.local(source.type, initial, _location);
         auto loop = _builder.append_node(
-            {.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
+            {.kind = ast::ExpressionKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
         auto block = _builder.create_block();
         _builder.append_statement({.kind = ast::StatementKind::for_,
                                    .operands = {loop, u32(0), u32(source.shape[axis]), u32(1)},
                                    .body = block,
                                    .location = _location});
         _builder.push_block(block);
-        ast::NodeId offset = loop;
+        ast::ExprId offset = loop;
         if (source.shape.size() == 2) {
             auto row = axis == 0 ? loop : flat, col = axis == 0 ? flat : loop;
             offset = _builder.binary(runes::BinaryOp::add,
@@ -310,7 +310,7 @@ ValueId Lowering::dot(ValueId a, ValueId b) {
         auto zero = _builder.literal(runes::type_of<float>(), {}, _location);
         auto accumulator = _builder.local(runes::type_of<float>(), zero, _location);
         auto k = _builder.append_node(
-            {.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
+            {.kind = ast::ExpressionKind::local, .type = runes::type_of<std::uint32_t>(), .location = _location});
         auto row = _builder.binary(runes::BinaryOp::divide, flat, u32(rhs.shape[1]), runes::type_of<std::uint32_t>(),
                                    _location);
         auto col = _builder.binary(runes::BinaryOp::modulo, flat, u32(rhs.shape[1]), runes::type_of<std::uint32_t>(),
@@ -357,8 +357,8 @@ void Lowering::assign(ValueId destination, ValueId source) {
     _ir.nodes.push_back({Op::assign, output.shape, output.type, {destination, source}, {}, _location});
     _ir.nodes.back().block = _builder.current_block();
 }
-ValueId Lowering::load(ValueId offsets, ValueId mask, ast::NodeId other, runes::Type type,
-                       const std::function<ast::NodeId(ast::NodeId)> &reader, std::uint32_t parameter,
+ValueId Lowering::load(ValueId offsets, ValueId mask, ast::ExprId other, runes::Type type,
+                       const std::function<ast::ExprId(ast::ExprId)> &reader, std::uint32_t parameter,
                        bool fp16_storage) {
     auto shape = broadcast(_values.at(offsets).shape, _values.at(mask).shape);
     if (_values[offsets].shape != shape) share(offsets);
@@ -368,7 +368,7 @@ ValueId Lowering::load(ValueId offsets, ValueId mask, ast::NodeId other, runes::
     _ir.nodes.back().fp16_storage = fp16_storage;
     const auto &fill = _builder.function().node(other);
     _values[value.id].storage->fp16_exact =
-        fp16_storage && fill.kind == ast::NodeKind::constant && (fill.immediate[0] & 0x7fffffff) == 0;
+        fp16_storage && fill.kind == ast::ExpressionKind::constant && (fill.immediate[0] & 0x7fffffff) == 0;
     compute(value, [&](auto flat, auto slot) {
         auto result = _builder.local(type, other, _location);
         auto block = _builder.create_block();
@@ -385,7 +385,7 @@ ValueId Lowering::load(ValueId offsets, ValueId mask, ast::NodeId other, runes::
     return value.id;
 }
 void Lowering::store(ValueId offsets, ValueId values, ValueId mask,
-                     const std::function<void(ast::NodeId, ast::NodeId)> &writer, std::uint32_t parameter) {
+                     const std::function<void(ast::ExprId, ast::ExprId)> &writer, std::uint32_t parameter) {
     auto shape = broadcast(broadcast(_values.at(offsets).shape, _values.at(values).shape), _values.at(mask).shape);
     for (auto id : {offsets, values, mask})
         if (_values[id].shape != shape) share(id);

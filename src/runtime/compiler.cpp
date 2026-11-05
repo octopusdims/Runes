@@ -1,5 +1,5 @@
 #include <runes/runtime/rhi/device_interface.hpp>
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include "ir/uniformity.hpp"
@@ -13,14 +13,13 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(std::sha
                                                                         std::span<const CaptureBinding> captures) {
     return prepare(std::move(function), options, captures, nullptr);
 }
-std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(const RecordedKernel &kernel,
-                                                                        CompileOptions options) {
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(const Kernel &kernel, CompileOptions options) {
     return prepare(kernel.compilation_signature(), options, kernel.captures(), &kernel);
 }
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::shared_ptr<const ir::Function> function,
                                                                         CompileOptions options,
                                                                         std::span<const CaptureBinding> captures,
-                                                                        const RecordedKernel *recorded) {
+                                                                        const Kernel *recorded) {
     if (options.diagnostics) *options.diagnostics = {};
     if (!function) {
         return std::unexpected(
@@ -87,10 +86,10 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
                 {capture.parameter_index, buffer->type, buffer->count, buffer->element_size, buffer});
         remaining -= words.size_bytes();
     }
-    if (recorded && recorded->recording().function) {
-        auto entry = ir::lower_entry(recorded->recording().function, {.specialize_calls = options.optimize_ir,
-                                                                      .layout = &recorded->entry_layout(),
-                                                                      .immutable_buffers = immutable_buffers});
+    if (recorded && recorded->recording().ast) {
+        auto entry = ir::lower_entry(recorded->recording().ast, {.specialize_calls = options.optimize_ir,
+                                                                 .layout = &recorded->entry_layout(),
+                                                                 .immutable_buffers = immutable_buffers});
         if (!entry) return std::unexpected(entry.error());
         function = std::move(entry->function);
         expansion = std::move(entry->diagnostics);

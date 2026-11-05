@@ -9,7 +9,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
-#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/dsl/resource_parameter.hpp>
 #include <runes/dsl/struct.hpp>
 #include <runes/dsl/stmt.hpp>
 
@@ -46,14 +46,14 @@ template <typename R> std::vector<runes::Type> callable_return_types() {
     }
 }
 
-template <typename R, typename Value> void record_callable_return(RecordingContext &builder, Value &&value) {
+template <typename R, typename Value> void record_callable_return(Recorder &builder, Value &&value) {
     using T = native_callable_type_t<R>;
     auto expression = as_value<T>(std::forward<Value>(value));
     builder.return_values({expression.node()});
 }
 
 struct CallablePlaceholder {
-    ast::NodeId node{ast::invalid_node};
+    ast::ExprId node{ast::invalid_expr};
     std::uint32_t resource{0};
     std::shared_ptr<void> reference_proxy;
 };
@@ -89,7 +89,7 @@ template <typename Result, typename... Actual, typename... Formal>
 struct callable_definition_parameters<Result (*)(Actual...) noexcept, std::tuple<Formal...>, false>
     : callable_definition_parameters<Result (*)(Actual...), std::tuple<Formal...>> {};
 
-template <typename Formal, typename Declared> CallablePlaceholder callable_placeholder(RecordingContext &builder) {
+template <typename Formal, typename Declared> CallablePlaceholder callable_placeholder(Recorder &builder) {
     using T = native_callable_type_t<Formal>;
     using D = std::remove_cvref_t<Declared>;
     CallablePlaceholder placeholder;
@@ -122,7 +122,7 @@ template <typename Formal, typename Declared> CallablePlaceholder callable_place
 }
 
 template <typename Declared, typename Formal>
-decltype(auto) callable_definition_argument(RecordingContext &builder, CallablePlaceholder &placeholder) {
+decltype(auto) callable_definition_argument(Recorder &builder, CallablePlaceholder &placeholder) {
     using T = native_callable_type_t<Formal>;
     using D = std::remove_cvref_t<Declared>;
     if constexpr (callable_resource_v<T>) {
@@ -137,7 +137,7 @@ decltype(auto) callable_definition_argument(RecordingContext &builder, CallableP
 }
 
 template <typename Formal, typename Actual>
-void callable_argument(RecordingContext &builder, std::vector<ast::CallArgument> &arguments, Actual &&actual) {
+void callable_argument(Recorder &builder, std::vector<ast::CallArgument> &arguments, Actual &&actual) {
     using T = native_callable_type_t<Formal>;
     if constexpr (callable_resource_v<T>) {
         T proxy = std::forward<Actual>(actual);
@@ -145,7 +145,7 @@ void callable_argument(RecordingContext &builder, std::vector<ast::CallArgument>
             throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                      .message = "Callable resource belongs to another recording context"}};
         }
-        arguments.push_back({ast::PassingMode::resource, ast::invalid_node, proxy.parameter()});
+        arguments.push_back({ast::PassingMode::resource, ast::invalid_expr, proxy.parameter()});
     } else {
         constexpr bool reference =
             std::is_lvalue_reference_v<Formal> && !std::is_const_v<std::remove_reference_t<Formal>>;
@@ -193,11 +193,11 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
                      DataType<detail::native_callable_type_t<Args>>)) &&
                    ...),
                   "Callable references require mutable data T& signatures");
-    Recording _recording;
+    Function _recording;
     std::optional<Error> _error;
 
     template <typename Definition, std::size_t... I>
-    void record(Definition &definition, detail::RecordingContext &builder, std::index_sequence<I...>) {
+    void record(Definition &definition, detail::Recorder &builder, std::index_sequence<I...>) {
         using declared = typename detail::callable_definition_parameters<Definition, std::tuple<Args...>>::type;
         static_assert(std::tuple_size_v<declared> == sizeof...(Args), "Callable definition arity mismatch");
         std::array<detail::CallablePlaceholder, sizeof...(Args)> placeholders{
@@ -232,12 +232,12 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         body->name = "callable";
         body->blocks.push_back({0, {}});
         try {
-            detail::RecordingContext builder{body};
-            detail::BuilderScope scope{builder};
+            detail::Recorder builder{body};
+            detail::RecorderScope scope{builder};
             builder.set_callable(detail::callable_return_types<R>());
             _recording = builder.recording();
             record(definition, builder, std::index_sequence_for<Args...>{});
-            if (auto valid = ast::validate(*_recording.function); !valid) {
+            if (auto valid = ast::validate(*_recording.ast); !valid) {
                 _error = valid.error();
             }
         } catch (const detail::BuildFailure &e) {
@@ -262,10 +262,10 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         if (_error) {
             throw detail::BuildFailure{*_error};
         }
-        if (!_recording.function) {
+        if (!_recording.ast) {
             throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "empty Callable"}};
         }
-        auto &builder = detail::RecordingContext::current();
+        auto &builder = detail::Recorder::current();
         std::vector<ast::CallArgument> arguments;
         arguments.reserve(sizeof...(Args));
         (detail::callable_argument<Args>(builder, arguments, std::forward<Actual>(actual)), ...);
@@ -279,11 +279,11 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
     }
 
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] const Recording &recording() const noexcept { return _recording; }
-    [[nodiscard]] const ast::Function &ast_function() const { return *_recording.function; }
-    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.function; }
+    [[nodiscard]] const Function &recording() const noexcept { return _recording; }
+    [[nodiscard]] const ast::Function &ast_function() const { return *_recording.ast; }
+    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
     [[nodiscard]] std::string dump_ast() const {
-        return _recording.function ? ast::dump(*_recording.function) : "<empty Callable>";
+        return _recording.ast ? ast::dump(*_recording.ast) : "<empty Callable>";
     }
 };
 

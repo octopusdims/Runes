@@ -5,11 +5,11 @@
 #include <string>
 #include <tuple>
 #include <utility>
-#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/dsl/resource_parameter.hpp>
 
 namespace runes::dsl {
 template <unsigned Dimensions, typename Definition> class KernelDefinition {
-    Recording _recording;
+    Function _recording;
     std::optional<Error> _error;
   public:
     using definition_type = Definition;
@@ -19,12 +19,12 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
     explicit KernelDefinition(Definition definition) {
         auto body = std::make_shared<ast::Function>();
         body->dimensions = static_cast<std::uint8_t>(Dimensions);
-        _recording.function = body;
+        _recording.ast = body;
         try {
             static_assert(std::same_as<typename traits::return_type, void>, "Runes kernel lambdas must return void");
             const auto start = std::chrono::steady_clock::now();
-            detail::RecordingContext builder{body};
-            detail::BuilderScope scope{builder};
+            detail::Recorder builder{body};
+            detail::RecorderScope scope{builder};
             _recording = builder.recording();
             detail::invoke_kernel<Definition, args_tuple>(definition, builder,
                                                           std::make_index_sequence<traits::arity>{});
@@ -42,9 +42,9 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
                            .message = std::string{"kernel recording failed: "} + e.what()};
         }
     }
-    [[nodiscard]] const Recording &recording() const noexcept { return _recording; }
-    [[nodiscard]] const ast::Function &ast_function() const { return *_recording.function; }
-    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.function; }
+    [[nodiscard]] const Function &recording() const noexcept { return _recording; }
+    [[nodiscard]] const ast::Function &ast_function() const { return *_recording.ast; }
+    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
     [[nodiscard]] std::string dump_ast() const { return ast::dump(ast_function()); }
 };

@@ -1,16 +1,16 @@
 #pragma once
 #include <mutex>
 #include <atomic>
-#include <runes/dsl/recording.hpp>
-#include <runes/ir/translators/ast_to_ir.hpp>
+#include <runes/dsl/function.hpp>
+#include <runes/ir/translators/ast2ir.hpp>
 #include <runes/runtime/capture_binding.hpp>
 
 namespace runes {
 // Runtime retains resources independently of the immutable AST. Direct IR
 // frontends use the same validation and backend preparation path.
-class RecordedKernel {
+class Kernel {
     std::shared_ptr<const ir::Function> _function;
-    dsl::Recording _recording;
+    dsl::Function _recording;
     ir::EntryLayout _layout;
     ir::PreparationDiagnostics _diagnostics;
     std::vector<CaptureBinding> _captures;
@@ -22,18 +22,18 @@ class RecordedKernel {
         std::atomic<bool> ready{false};
     };
     std::shared_ptr<Expansion> _expansion = std::make_shared<Expansion>();
-    RecordedKernel() = default;
+    Kernel() = default;
 
   public:
-    [[nodiscard]] static std::expected<RecordedKernel, Error> create(dsl::Recording recording);
-    [[nodiscard]] static std::expected<RecordedKernel, Error> create(ir::Function function);
+    [[nodiscard]] static std::expected<Kernel, Error> create(dsl::Function recording);
+    [[nodiscard]] static std::expected<Kernel, Error> create(ir::Function function);
     [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const;
     [[nodiscard]] std::shared_ptr<const ir::Function> compilation_signature() const noexcept { return _function; }
     [[nodiscard]] const ir::PreparationDiagnostics &preparation_diagnostics() const noexcept {
         return _expansion->ready.load(std::memory_order_acquire) ? _expansion->diagnostics : _diagnostics;
     }
-    [[nodiscard]] const dsl::Recording &recording() const noexcept { return _recording; }
+    [[nodiscard]] const dsl::Function &recording() const noexcept { return _recording; }
     [[nodiscard]] const ir::EntryLayout &entry_layout() const noexcept { return _layout; }
     [[nodiscard]] const auto &captures() const noexcept { return _captures; }
     [[nodiscard]] std::size_t parameter_count() const noexcept { return _explicit_count; }

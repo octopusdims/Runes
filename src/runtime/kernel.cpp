@@ -1,5 +1,5 @@
-#include <runes/runtime/recorded_kernel.hpp>
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/runtime/kernel.hpp>
+#include <runes/runtime/capture.hpp>
 #include <unordered_set>
 #include <numeric>
 
@@ -7,7 +7,7 @@ namespace runes {
 namespace {
 struct Instance {
     const ast::Function *function;
-    const dsl::CaptureBindings *bindings;
+    const dsl::FunctionBindings *bindings;
     bool operator==(const Instance &) const = default;
 };
 struct InstanceHash {
@@ -22,7 +22,7 @@ struct CaptureCollector {
     [[noreturn]] static void fail(std::string message) {
         throw ast::BuildFailure{Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}};
     }
-    ResourceLease bound(const ast::Function &function, const dsl::CaptureBindings *bindings, std::size_t slot) {
+    ResourceLease bound(const ast::Function &function, const dsl::FunctionBindings *bindings, std::size_t slot) {
         if (!bindings || bindings->captures.size() != function.captures.size())
             fail("capture binding table has the wrong size");
         return bindings->captures.at(slot);
@@ -48,7 +48,7 @@ struct CaptureCollector {
         captures.push_back({std::move(resource), std::move(descriptor), lease.device_id(), parameter});
         return parameter;
     }
-    void visit(const ast::Function &function, const dsl::CaptureBindings *bindings, bool root = false) {
+    void visit(const ast::Function &function, const dsl::FunctionBindings *bindings, bool root = false) {
         if (!seen.insert({&function, bindings}).second) return;
         if (bindings &&
             (bindings->captures.size() != function.captures.size() || bindings->calls.size() != function.calls.size()))
@@ -86,13 +86,13 @@ struct CaptureCollector {
 };
 } // namespace
 
-std::expected<RecordedKernel, Error> RecordedKernel::create(dsl::Recording recording) {
-    if (!recording.function || recording.function->callable)
+std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
+    if (!recording.ast || recording.ast->callable)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "recorded kernel is not an entry"});
-    if (auto valid = ast::validate(*recording.function); !valid) return std::unexpected(valid.error());
+    if (auto valid = ast::validate(*recording.ast); !valid) return std::unexpected(valid.error());
     try {
-        RecordedKernel kernel;
-        const auto &source = *recording.function;
+        Kernel kernel;
+        const auto &source = *recording.ast;
         kernel._explicit_count = source.parameters.size() - source.captures.size();
         CaptureCollector collector;
         collector.layout.parameter_indices.resize(source.parameters.size(), ~0u);
@@ -104,7 +104,7 @@ std::expected<RecordedKernel, Error> RecordedKernel::create(dsl::Recording recor
                 collector.layout.parameters.push_back(source.parameters[i]);
             }
         collector.visit(source, recording.bindings.get(), true);
-        auto description = ir::describe_entry(recording.function, &collector.layout);
+        auto description = ir::describe_entry(recording.ast, &collector.layout);
         if (!description) return std::unexpected(description.error());
         kernel._function = std::move(description->function);
         kernel._layout = std::move(description->layout);
@@ -119,17 +119,17 @@ std::expected<RecordedKernel, Error> RecordedKernel::create(dsl::Recording recor
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = error.what()});
     }
 }
-std::expected<RecordedKernel, Error> RecordedKernel::create(ir::Function function) {
+std::expected<Kernel, Error> Kernel::create(ir::Function function) {
     if (auto valid = ir::validate(function); !valid) return std::unexpected(valid.error());
-    RecordedKernel kernel;
+    Kernel kernel;
     kernel._explicit_count = function.parameters.size();
     kernel._function = std::make_shared<const ir::Function>(std::move(function));
     return kernel;
 }
-std::shared_ptr<const ir::Function> RecordedKernel::ir_ptr() const {
-    if (!_recording.function) return _function;
+std::shared_ptr<const ir::Function> Kernel::ir_ptr() const {
+    if (!_recording.ast) return _function;
     std::call_once(_expansion->once, [&] {
-        auto lowered = ir::lower_entry(_recording.function, {.layout = &_layout});
+        auto lowered = ir::lower_entry(_recording.ast, {.layout = &_layout});
         if (!lowered) throw ast::BuildFailure{lowered.error()};
         _expansion->function = std::move(lowered->function);
         _expansion->diagnostics = std::move(lowered->diagnostics);

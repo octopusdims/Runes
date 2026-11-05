@@ -70,7 +70,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
 | `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
-| `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/detail/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
+| `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
 | `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/dsl/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
@@ -129,9 +129,9 @@ are optional and link `Runes::RayTracing`.
 | --- | --- | --- |
 | `runes/ir.hpp` | `runes::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
 | `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `runes::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
-| `runes/ast/function.hpp`, `runes/ast/builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
-| `runes/ir/translators/ast_to_ir.hpp` | `ir::EntryLayout`, `ASTLoweringOptions`, `TranslatedEntry`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
-| `runes/runtime/recorded_kernel.hpp` | `RecordedKernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |
+| `runes/ast/expression.hpp`, `runes/ast/statement.hpp`, `runes/ast/function.hpp`, `runes/ast/function_builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
+| `runes/ir/translators/ast2ir.hpp` | `ir::EntryLayout`, `ASTToIROptions`, `ASTToIRResult`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
+| `runes/runtime/kernel.hpp` | `Kernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |
 | `runes/codegen/binding_layout.hpp` | `codegen::ParameterBinding`, `BindingLayout`, `msl_binding_layout` | [MSL lowering](architecture.md#msl-lowering) |
 | `runes/codegen/msl.hpp` | `codegen::MslArtifact`, `compile_msl`, `generate_msl` | [MSL lowering](architecture.md#msl-lowering) |
 
@@ -143,7 +143,7 @@ Avoid using them for ordinary application resource access.
 
 | Header group | Principal interfaces | Contract |
 | --- | --- | --- |
-| `runes/dsl/detail/recording_context.hpp` | `RecordingContext`, `BuilderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
+| `runes/dsl/recorder.hpp` | `Recorder`, `RecorderScope`, recording failures | [Recording and execution flow](architecture.md#recording-and-execution-flow) |
 | `runes/runtime/rhi/device_interface.hpp` | `DeviceImpl`, `submit_commands` | [Device/backend contracts](backends.md#devices-resources-and-pipelines) |
 | `runes/runtime/rhi/device_extension.hpp` | `DeviceExtension`, base interface for named optional device capabilities | [Commands and extensions](backends.md#commands-and-extensions) |
 | `runes/runtime/rhi/resource.hpp`, `pipeline.hpp` | Resource states/descriptors/bindings, `PipelineImpl` | [Ownership and storage](backends.md#devices-resources-and-pipelines) |

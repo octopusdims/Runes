@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 #include <runes/dsl/var.hpp>
-#include <runes/dsl/detail/resource_argument.hpp>
+#include <runes/dsl/resource_argument.hpp>
 #include <runes/dsl/storage_ref.hpp>
 
 namespace runes::dsl {
@@ -17,7 +17,7 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
   private:
     static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
                   "bool buffer elements are not supported in Runes v0.1");
-    detail::RecordingContext *_builder{nullptr};
+    detail::Recorder *_builder{nullptr};
     std::uint32_t _parameter{0};
     std::weak_ptr<const ast::Function> _context;
 
@@ -27,10 +27,9 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
 
     BufferArg() = delete;
 
-    [[nodiscard]] detail::RecordingContext &builder() const {
-        return detail::require_recording_context(
-            _builder, _context,
-            "resource proxy belongs to a different or expired recording context");
+    [[nodiscard]] detail::Recorder &builder() const {
+        return detail::require_recorder(_builder, _context,
+                                        "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -82,7 +81,7 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
     }
 
   public:
-    BufferArg(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    BufferArg(detail::Recorder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
@@ -92,7 +91,7 @@ template <typename T> using BufferReadWrite = BufferArg<T, runes::ResourceAccess
 
 template <DataType T> class Uniform {
   private:
-    detail::RecordingContext *_builder{nullptr};
+    detail::Recorder *_builder{nullptr};
     std::uint32_t _parameter{0};
     std::weak_ptr<const ast::Function> _context;
 
@@ -102,10 +101,9 @@ template <DataType T> class Uniform {
 
     Uniform() = delete;
 
-    [[nodiscard]] detail::RecordingContext &builder() const {
-        return detail::require_recording_context(
-            _builder, _context,
-            "resource proxy belongs to a different or expired recording context");
+    [[nodiscard]] detail::Recorder &builder() const {
+        return detail::require_recorder(_builder, _context,
+                                        "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -113,7 +111,7 @@ template <DataType T> class Uniform {
     }
     [[nodiscard]] const Uniform *operator->() const noexcept { return this; }
 
-    Uniform(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    Uniform(detail::Recorder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] auto ref() const {

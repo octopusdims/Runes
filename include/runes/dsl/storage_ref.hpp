@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/dsl/detail/resource_argument.hpp>
+#include <runes/dsl/resource_argument.hpp>
 
 namespace runes::dsl {
 template <DataType T, typename Access> class StorageRef;
@@ -21,21 +21,20 @@ template <DataType T, typename Access> struct storage_fields {
 
 enum class StorageKind { buffer, uniform, private_array };
 template <StorageKind Kind, runes::ResourceAccess Mode> class StorageAccess {
-    RecordingContext *_builder;
+    Recorder *_builder;
     std::weak_ptr<const ast::Function> _context;
     std::uint32_t _slot;
-    ast::NodeId _index;
+    ast::ExprId _index;
 
-    [[nodiscard]] RecordingContext &builder() const {
-        return require_recording_context(
-            _builder, _context,
-            "storage reference belongs to a different or expired recording context");
+    [[nodiscard]] Recorder &builder() const {
+        return require_recorder(_builder, _context,
+                                "storage reference belongs to a different or expired recording context");
     }
 
   public:
     static constexpr bool readable = Mode != runes::ResourceAccess::write;
     static constexpr bool writable = Mode != runes::ResourceAccess::read;
-    StorageAccess(RecordingContext &builder, std::uint32_t slot, ast::NodeId index = ast::invalid_node)
+    StorageAccess(Recorder &builder, std::uint32_t slot, ast::ExprId index = ast::invalid_expr)
         : _builder{&builder}, _context{builder.function_ptr()}, _slot{slot}, _index{index} {}
 
     template <DataType T>

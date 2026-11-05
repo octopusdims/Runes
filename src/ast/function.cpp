@@ -2,14 +2,14 @@
 #include <stdexcept>
 
 namespace runes::ast {
-const Node &Function::node(NodeId id) const {
+const Expression &Function::node(ExprId id) const {
     if (id >= nodes.size()) {
         throw std::out_of_range{"invalid Runes node id"};
     }
     return nodes[id];
 }
 
-Node &Function::node(NodeId id) {
+Expression &Function::node(ExprId id) {
     if (id >= nodes.size()) {
         throw std::out_of_range{"invalid Runes node id"};
     }

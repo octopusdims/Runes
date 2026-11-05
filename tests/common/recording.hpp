@@ -1,5 +1,5 @@
 #pragma once
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #include <stdexcept>
 namespace runes::test {
 template <typename Target, typename Source> Target body_fixture(const Source &source) {
@@ -218,14 +218,14 @@ template <typename Target, typename Source> Target body_fixture(const Source &so
 }
 inline ast::Function ast_fixture(const ir::Function &source) { return body_fixture<ast::Function>(source); }
 inline ir::Function ir_fixture(const ast::Function &source) { return body_fixture<ir::Function>(source); }
-template <typename Kernel> RecordedKernel entry(const Kernel &kernel) {
+template <typename Definition> Kernel entry(const Definition &kernel) {
     if constexpr (requires { kernel.build_error(); })
         if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
-    auto result = RecordedKernel::create(kernel.recording());
+    auto result = Kernel::create(kernel.recording());
     if (!result) throw std::runtime_error{result.error().describe()};
     return std::move(*result);
 }
-template <typename Kernel> std::shared_ptr<const ir::Function> executable_ptr(const Kernel &kernel) {
+template <typename Definition> std::shared_ptr<const ir::Function> executable_ptr(const Definition &kernel) {
     if constexpr (requires { kernel.ir_ptr(); })
         return kernel.ir_ptr();
     else {
@@ -234,17 +234,17 @@ template <typename Kernel> std::shared_ptr<const ir::Function> executable_ptr(co
         return std::move(result->function);
     }
 }
-template <typename Kernel> ir::Function executable(const Kernel &kernel) { return *executable_ptr(kernel); }
-template <typename Kernel> std::string dump_executable(const Kernel &kernel) {
+template <typename Definition> ir::Function executable(const Definition &kernel) { return *executable_ptr(kernel); }
+template <typename Definition> std::string dump_executable(const Definition &kernel) {
     return ir::dump(*executable_ptr(kernel));
 }
-template <typename Kernel> std::vector<CaptureBinding> bindings(const Kernel &kernel) {
+template <typename Definition> std::vector<CaptureBinding> bindings(const Definition &kernel) {
     if constexpr (requires { kernel.captures(); })
         return kernel.captures();
     else
         return entry(kernel).captures();
 }
-template <typename Kernel> ir::PreparationDiagnostics preparation(const Kernel &kernel) {
+template <typename Definition> ir::PreparationDiagnostics preparation(const Definition &kernel) {
     if constexpr (requires { kernel.preparation_diagnostics(); })
         return kernel.preparation_diagnostics();
     else {

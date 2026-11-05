@@ -76,33 +76,33 @@ double binary(runes::BinaryOp op, double a, double b) {
 } // namespace
 std::optional<NativeMatmul> recognize_native_matmul(const Function &tiles, const ast::Function &scalar) {
     try {
-        std::unordered_map<ast::NodeId, ast::NodeId> initializers;
+        std::unordered_map<ast::ExprId, ast::ExprId> initializers;
         std::size_t stores = 0;
         for (const auto &block : scalar.blocks)
             for (const auto &s : block.statements) {
                 if (s.kind == ast::StatementKind::return_) throw Unsupported{};
                 if (s.kind == ast::StatementKind::declare_local) initializers[s.operands[0]] = s.operands[1];
-                if (s.kind == ast::StatementKind::assign_local) initializers[s.operands[0]] = ast::invalid_node;
+                if (s.kind == ast::StatementKind::assign_local) initializers[s.operands[0]] = ast::invalid_expr;
                 stores += s.kind == ast::StatementKind::buffer_write;
             }
-        std::unordered_map<ast::NodeId, double> memo;
-        std::function<double(ast::NodeId)> evaluate = [&](ast::NodeId id) -> double {
+        std::unordered_map<ast::ExprId, double> memo;
+        std::function<double(ast::ExprId)> evaluate = [&](ast::ExprId id) -> double {
             if (memo.contains(id)) return memo.at(id);
             const auto &node = scalar.node(id);
             double value;
-            if (node.kind == ast::NodeKind::constant)
+            if (node.kind == ast::ExpressionKind::constant)
                 value = node.type.scalar == runes::ScalarKind::f32 ? double(std::bit_cast<float>(node.immediate[0]))
                         : node.type.scalar == runes::ScalarKind::i32
                             ? double(std::bit_cast<std::int32_t>(node.immediate[0]))
                             : double(node.immediate[0]);
-            else if (node.kind == ast::NodeKind::threadgroup_id)
+            else if (node.kind == ast::ExpressionKind::threadgroup_id)
                 value = 0; // The native plan dispatches one program.
-            else if (node.kind == ast::NodeKind::local && initializers.contains(id) &&
-                     initializers.at(id) != ast::invalid_node)
+            else if (node.kind == ast::ExpressionKind::local && initializers.contains(id) &&
+                     initializers.at(id) != ast::invalid_expr)
                 value = evaluate(initializers.at(id));
-            else if (node.kind == ast::NodeKind::cast)
+            else if (node.kind == ast::ExpressionKind::cast)
                 value = evaluate(node.operands[0]);
-            else if (node.kind == ast::NodeKind::binary)
+            else if (node.kind == ast::ExpressionKind::binary)
                 value = binary(node.binary, evaluate(node.operands[0]), evaluate(node.operands[1]));
             else
                 throw Unsupported{};

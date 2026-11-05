@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
-#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/dsl/resource_parameter.hpp>
 #include <runes/graphics/stage_io.hpp>
-#include <runes/runtime/detail/binding.hpp>
+#include <runes/runtime/binding.hpp>
 
 namespace runes::graphics {
 
@@ -92,12 +92,12 @@ private:
     std::tuple<typename Slots::proxy_type...> _resources;
 
     template <std::size_t... I>
-    explicit ShaderResources(dsl::detail::RecordingContext &builder, std::index_sequence<I...>)
+    explicit ShaderResources(dsl::detail::Recorder &builder, std::index_sequence<I...>)
         : _resources{
               dsl::detail::make_placeholder<typename Slots::proxy_type>(builder, static_cast<std::uint32_t>(I))...} {}
 
   public:
-    explicit ShaderResources(dsl::detail::RecordingContext &builder)
+    explicit ShaderResources(dsl::detail::Recorder &builder)
         : ShaderResources{builder, std::index_sequence_for<Slots...>{}} {}
 
     template<FixedString Name>

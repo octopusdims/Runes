@@ -46,7 +46,7 @@ recording independently; `Device::compile` also propagates it.
 function. `recording()` returns its immutable AST together with the resource
 lease sidecar and recording/validation timings. DSL links only AST and Core.
 
-Use `RecordedKernel::create(kernel.recording())` when a Runtime entry with a
+Use `Kernel::create(kernel.recording())` when a Runtime entry with a
 stable capture layout is needed. Its `ir_function()`, `ir_ptr()` and `dump_ir()`
 lazily provide executable IR; `captures()` exposes retained Runtime bindings.
 For resource-independent offline generation, `ir::lower_entry(kernel.ast_ptr())`

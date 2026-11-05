@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <runes/dsl/detail/resource_argument.hpp>
+#include <runes/dsl/resource_argument.hpp>
 
 namespace runes::dsl {
 
@@ -17,18 +17,18 @@ template <DslPrimitive T, std::size_t N> class ThreadgroupArray {
                   "Runes threadgroup array count must be in [1, UINT32_MAX]");
 
   private:
-    detail::RecordingContext *_builder;
+    detail::Recorder *_builder;
     std::uint32_t _allocation;
     std::weak_ptr<const ast::Function> _context;
 
-    [[nodiscard]] detail::RecordingContext &builder() const {
-        return detail::require_recording_context(_builder, _context,
-                                                 "array belongs to a different or expired recording context");
+    [[nodiscard]] detail::Recorder &builder() const {
+        return detail::require_recorder(_builder, _context,
+                                        "array belongs to a different or expired recording context");
     }
 
   public:
     explicit ThreadgroupArray(std::string name = "shared")
-        : _builder{&detail::RecordingContext::current()},
+        : _builder{&detail::Recorder::current()},
           _allocation{_builder->add_shared(runes::type_of<T>(), static_cast<std::uint32_t>(N), std::move(name))},
           _context{_builder->function_ptr()} {}
 
@@ -53,7 +53,7 @@ template <DslPrimitive T, std::size_t N> class ThreadgroupArray {
 };
 
 inline void threadgroup_barrier(const std::source_location &where = std::source_location::current()) {
-    detail::RecordingContext::current().barrier(SourceLocation::current(where));
+    detail::Recorder::current().barrier(SourceLocation::current(where));
 }
 
 } // namespace runes::dsl

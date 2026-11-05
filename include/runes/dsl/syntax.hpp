@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/dsl/detail/resource_parameter.hpp>
+#include <runes/dsl/resource_parameter.hpp>
 #include <runes/dsl/buffer.hpp>
 #include <runes/dsl/builtin.hpp>
 #include <runes/dsl/value.hpp>

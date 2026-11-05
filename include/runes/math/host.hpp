@@ -2,8 +2,8 @@
 
 // Standalone host math: no recording builder, runtime, or backend dependencies.
 #include <runes/math/types.hpp>
-#include <runes/math/detail/geometry.hpp>
-#include <runes/math/detail/determinant.hpp>
+#include <runes/math/geometry.hpp>
+#include <runes/math/determinant.hpp>
 #include <bit>
 #include <cmath>
 #include <utility>

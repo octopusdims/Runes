@@ -2,7 +2,7 @@
 #include <runes/runtime/diagnostics.hpp>
 #include <runes/dsl.hpp>
 #include <runes/codegen/spirv.hpp>
-#include <runes/raytracing/detail/capture.hpp>
+#include <runes/raytracing/capture.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/backends/vulkan.hpp>
 #endif

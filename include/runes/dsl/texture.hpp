@@ -8,24 +8,23 @@
 #include <type_traits>
 #include <utility>
 #include <runes/dsl/var.hpp>
-#include <runes/dsl/detail/resource_argument.hpp>
-#include <runes/dsl/detail/builtin_value.hpp>
+#include <runes/dsl/resource_argument.hpp>
+#include <runes/dsl/builtin.hpp>
 
 namespace runes::dsl {
 
 class SamplerRef {
   private:
-    detail::RecordingContext *_builder{nullptr};
+    detail::Recorder *_builder{nullptr};
     std::uint32_t _parameter{0};
     std::weak_ptr<const ast::Function> _context;
 
   public:
     SamplerRef() = delete;
 
-    [[nodiscard]] detail::RecordingContext &builder() const {
-        return detail::require_recording_context(
-            _builder, _context,
-            "resource proxy belongs to a different or expired recording context");
+    [[nodiscard]] detail::Recorder &builder() const {
+        return detail::require_recorder(_builder, _context,
+                                        "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -33,14 +32,14 @@ class SamplerRef {
     }
     [[nodiscard]] const SamplerRef *operator->() const noexcept { return this; }
 
-    SamplerRef(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    SamplerRef(detail::Recorder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 };
 
 template <typename T, runes::ResourceAccess Access> class TextureArg {
   private:
     static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
-    detail::RecordingContext *_builder{nullptr};
+    detail::Recorder *_builder{nullptr};
     std::uint32_t _parameter{0};
     std::weak_ptr<const ast::Function> _context;
 
@@ -50,10 +49,9 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
 
     TextureArg() = delete;
 
-    [[nodiscard]] detail::RecordingContext &builder() const {
-        return detail::require_recording_context(
-            _builder, _context,
-            "resource proxy belongs to a different or expired recording context");
+    [[nodiscard]] detail::Recorder &builder() const {
+        return detail::require_recorder(_builder, _context,
+                                        "resource proxy belongs to a different or expired recording context");
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -61,7 +59,7 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
     }
     [[nodiscard]] const TextureArg *operator->() const noexcept { return this; }
 
-    TextureArg(detail::RecordingContext &builder, std::uint32_t parameter, std::in_place_t) noexcept
+    TextureArg(detail::Recorder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
     [[nodiscard]] BuiltinUInt3 size(const std::source_location &where = std::source_location::current()) const {

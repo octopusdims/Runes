@@ -4,7 +4,7 @@
 #include <span>
 #include <vector>
 #include <runes/interop/common.hpp>
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #include <runes/runtime/device.hpp>
 
 // Native addresses below are borrowed Objective-C protocol objects. This header

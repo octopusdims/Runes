@@ -5,17 +5,17 @@
 namespace runes::dsl {
 // A binding table is a function instance. AST definitions may be shared by
 // instances with different resources; each call retains its own child table.
-struct CaptureBindings {
+struct FunctionBindings {
     std::vector<ResourceLease> captures;
-    std::vector<std::shared_ptr<const CaptureBindings>> calls;
+    std::vector<std::shared_ptr<const FunctionBindings>> calls;
 };
 struct RecordingDiagnostics {
     double recording_ms{};
     double validation_ms{};
 };
-struct Recording {
-    std::shared_ptr<const ast::Function> function;
-    std::shared_ptr<const CaptureBindings> bindings;
+struct Function {
+    std::shared_ptr<const ast::Function> ast;
+    std::shared_ptr<const FunctionBindings> bindings;
     RecordingDiagnostics diagnostics;
 };
 } // namespace runes::dsl

@@ -3,32 +3,32 @@
 
 namespace runes::dsl::detail {
 namespace {
-thread_local RecordingContext *active_builder = nullptr;
+thread_local Recorder *active_builder = nullptr;
 }
 
-std::vector<ast::NodeId> RecordingContext::call(const Recording &callee, std::vector<ast::CallArgument> arguments,
-                                                SourceLocation location) {
-    if (!callee.function || !callee.function->callable || !callee.bindings ||
-        callee.bindings->captures.size() != callee.function->captures.size())
+std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast::CallArgument> arguments,
+                                        SourceLocation location) {
+    if (!callee.ast || !callee.ast->callable || !callee.bindings ||
+        callee.bindings->captures.size() != callee.ast->captures.size())
         throw BuildFailure{Error{.code = ErrorCode::invalid_program,
                                  .message = "call target has an invalid recording or capture table",
                                  .location = location}};
     std::vector<std::uint32_t> captures;
-    captures.reserve(callee.function->captures.size());
+    captures.reserve(callee.ast->captures.size());
     // Import in first-use order, preserving the entry signature while leaving
     // resource ownership outside the AST. Runtime verifies every instance.
-    for (std::size_t i = 0; i < callee.function->captures.size(); ++i) {
-        const auto &slot = callee.function->captures[i];
+    for (std::size_t i = 0; i < callee.ast->captures.size(); ++i) {
+        const auto &slot = callee.ast->captures[i];
         captures.push_back(capture_resource(slot.descriptor.kind, slot.descriptor.element_type, slot.descriptor.access,
                                             callee.bindings->captures[i], location));
     }
-    auto results = ast::FunctionBuilder::call(callee.function, std::move(arguments), std::move(captures), location);
+    auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), location);
     _bindings->calls.push_back(callee.bindings);
     return results;
 }
 
-std::uint32_t RecordingContext::capture_resource(ParameterKind kind, Type type, ResourceAccess access,
-                                                 ResourceLease lease, SourceLocation location) {
+std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, ResourceAccess access, ResourceLease lease,
+                                         SourceLocation location) {
     if (!lease)
         throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                  .message = "cannot capture an empty runtime resource",
@@ -54,7 +54,7 @@ std::uint32_t RecordingContext::capture_resource(ParameterKind kind, Type type, 
     return index;
 }
 
-RecordingContext &RecordingContext::current() {
+Recorder &Recorder::current() {
     if (active_builder == nullptr) {
         throw BuildFailure{
             Error{.code = ErrorCode::invalid_program, .message = "DSL expression was used outside kernel recording"}};
@@ -62,13 +62,13 @@ RecordingContext &RecordingContext::current() {
     return *active_builder;
 }
 
-RecordingContext *RecordingContext::try_current() noexcept { return active_builder; }
-void RecordingContext::set_current(RecordingContext *builder) noexcept { active_builder = builder; }
+Recorder *Recorder::try_current() noexcept { return active_builder; }
+void Recorder::set_current(Recorder *builder) noexcept { active_builder = builder; }
 
-BuilderScope::BuilderScope(RecordingContext &builder) noexcept : _previous{RecordingContext::try_current()} {
-    RecordingContext::set_current(&builder);
+RecorderScope::RecorderScope(Recorder &builder) noexcept : _previous{Recorder::try_current()} {
+    Recorder::set_current(&builder);
 }
-BuilderScope::~BuilderScope() { RecordingContext::set_current(_previous); }
+RecorderScope::~RecorderScope() { Recorder::set_current(_previous); }
 
 } // namespace runes::dsl::detail
 
@@ -76,8 +76,8 @@ namespace runes::dsl {
 
 namespace {
 
-BuiltinUInt3 builtin3(ast::NodeKind kind, const std::source_location &where) {
-    auto &builder = detail::RecordingContext::current();
+BuiltinUInt3 builtin3(ast::ExpressionKind kind, const std::source_location &where) {
+    auto &builder = detail::Recorder::current();
     const auto location = SourceLocation::current(where);
     return BuiltinUInt3{
         .x = detail::adopt_value<std::uint32_t>(builder, builder.builtin(kind, 0, location)),
@@ -88,14 +88,18 @@ BuiltinUInt3 builtin3(ast::NodeKind kind, const std::source_location &where) {
 
 } // namespace
 
-BuiltinUInt3 dispatch_id(const std::source_location &where) { return builtin3(ast::NodeKind::dispatch_id, where); }
-BuiltinUInt3 dispatch_size(const std::source_location &where) { return builtin3(ast::NodeKind::dispatch_size, where); }
-BuiltinUInt3 thread_id(const std::source_location &where) { return builtin3(ast::NodeKind::thread_id, where); }
+BuiltinUInt3 dispatch_id(const std::source_location &where) {
+    return builtin3(ast::ExpressionKind::dispatch_id, where);
+}
+BuiltinUInt3 dispatch_size(const std::source_location &where) {
+    return builtin3(ast::ExpressionKind::dispatch_size, where);
+}
+BuiltinUInt3 thread_id(const std::source_location &where) { return builtin3(ast::ExpressionKind::thread_id, where); }
 BuiltinUInt3 threadgroup_id(const std::source_location &where) {
-    return builtin3(ast::NodeKind::threadgroup_id, where);
+    return builtin3(ast::ExpressionKind::threadgroup_id, where);
 }
 BuiltinUInt3 threadgroup_size(const std::source_location &where) {
-    return builtin3(ast::NodeKind::threadgroup_size, where);
+    return builtin3(ast::ExpressionKind::threadgroup_size, where);
 }
 
 } // namespace runes::dsl

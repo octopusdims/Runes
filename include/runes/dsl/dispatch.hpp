@@ -54,7 +54,7 @@ void dispatch_branch(const UInt &tag, std::uint32_t candidate, Match &&match, Ot
     const auto condition = builder.binary(runes::BinaryOp::equal, tag.node(), key, runes::type_of<bool>());
     builder.append_statement(
         ast::Statement{.kind = ast::StatementKind::if_,
-                       .operands = {condition, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                       .operands = {condition, ast::invalid_expr, ast::invalid_expr, ast::invalid_expr},
                        .body = body,
                        .else_body = fallback,
                        .dispatch_selector = tag.node(),

@@ -407,7 +407,7 @@ void tile_output(Device &device) {
         {"a", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"b", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read},
         {"out", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write}};
-    dsl::detail::RecordingContext builder{recorded};
+    dsl::detail::Recorder builder{recorded};
     tile::Lowering lowering{builder, 32};
     auto mask = lowering.splat(builder.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {});
     auto offsets = lowering.reshape(lowering.arange(0, 1), {1, 1});

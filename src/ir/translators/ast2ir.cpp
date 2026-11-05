@@ -1,4 +1,4 @@
-#include "ast_to_ir.hpp"
+#include "ast2ir.hpp"
 #include "ast/statement_payloads.hpp"
 #include "ir/validation_stages.hpp"
 #include <chrono>
@@ -6,109 +6,109 @@
 #include <unordered_set>
 
 namespace runes::ir::translation {
-Node translate_node(const ast::Node &source) {
+Node translate_node(const ast::Expression &source) {
     NodeKind kind;
     switch (source.kind) {
-    case ast::NodeKind::constant:
+    case ast::ExpressionKind::constant:
         kind = NodeKind::constant;
         break;
-    case ast::NodeKind::local:
+    case ast::ExpressionKind::local:
         kind = NodeKind::local;
         break;
-    case ast::NodeKind::unary:
+    case ast::ExpressionKind::unary:
         kind = NodeKind::unary;
         break;
-    case ast::NodeKind::binary:
+    case ast::ExpressionKind::binary:
         kind = NodeKind::binary;
         break;
-    case ast::NodeKind::cast:
+    case ast::ExpressionKind::cast:
         kind = NodeKind::cast;
         break;
-    case ast::NodeKind::construct:
+    case ast::ExpressionKind::construct:
         kind = NodeKind::construct;
         break;
-    case ast::NodeKind::extract:
+    case ast::ExpressionKind::extract:
         kind = NodeKind::extract;
         break;
-    case ast::NodeKind::dispatch_id:
+    case ast::ExpressionKind::dispatch_id:
         kind = NodeKind::dispatch_id;
         break;
-    case ast::NodeKind::dispatch_size:
+    case ast::ExpressionKind::dispatch_size:
         kind = NodeKind::dispatch_size;
         break;
-    case ast::NodeKind::thread_id:
+    case ast::ExpressionKind::thread_id:
         kind = NodeKind::thread_id;
         break;
-    case ast::NodeKind::threadgroup_id:
+    case ast::ExpressionKind::threadgroup_id:
         kind = NodeKind::threadgroup_id;
         break;
-    case ast::NodeKind::threadgroup_size:
+    case ast::ExpressionKind::threadgroup_size:
         kind = NodeKind::threadgroup_size;
         break;
-    case ast::NodeKind::stage_input:
+    case ast::ExpressionKind::stage_input:
         kind = NodeKind::stage_input;
         break;
-    case ast::NodeKind::vertex_id:
+    case ast::ExpressionKind::vertex_id:
         kind = NodeKind::vertex_id;
         break;
-    case ast::NodeKind::instance_id:
+    case ast::ExpressionKind::instance_id:
         kind = NodeKind::instance_id;
         break;
-    case ast::NodeKind::buffer_size:
+    case ast::ExpressionKind::buffer_size:
         kind = NodeKind::buffer_size;
         break;
-    case ast::NodeKind::buffer_read:
+    case ast::ExpressionKind::buffer_read:
         kind = NodeKind::buffer_read;
         break;
-    case ast::NodeKind::uniform_read:
+    case ast::ExpressionKind::uniform_read:
         kind = NodeKind::uniform_read;
         break;
-    case ast::NodeKind::texture_size:
+    case ast::ExpressionKind::texture_size:
         kind = NodeKind::texture_size;
         break;
-    case ast::NodeKind::texture_read:
+    case ast::ExpressionKind::texture_read:
         kind = NodeKind::texture_read;
         break;
-    case ast::NodeKind::texture_sample_level:
+    case ast::ExpressionKind::texture_sample_level:
         kind = NodeKind::texture_sample_level;
         break;
-    case ast::NodeKind::private_read:
+    case ast::ExpressionKind::private_read:
         kind = NodeKind::private_read;
         break;
-    case ast::NodeKind::shared_read:
+    case ast::ExpressionKind::shared_read:
         kind = NodeKind::shared_read;
         break;
-    case ast::NodeKind::atomic_fetch_add:
+    case ast::ExpressionKind::atomic_fetch_add:
         kind = NodeKind::atomic_fetch_add;
         break;
-    case ast::NodeKind::intrinsic:
+    case ast::ExpressionKind::intrinsic:
         kind = NodeKind::intrinsic;
         break;
-    case ast::NodeKind::bitcast:
+    case ast::ExpressionKind::bitcast:
         kind = NodeKind::bitcast;
         break;
-    case ast::NodeKind::trace_closest:
+    case ast::ExpressionKind::trace_closest:
         kind = NodeKind::trace_closest;
         break;
-    case ast::NodeKind::trace_occluded:
+    case ast::ExpressionKind::trace_occluded:
         kind = NodeKind::trace_occluded;
         break;
-    case ast::NodeKind::trace_result:
+    case ast::ExpressionKind::trace_result:
         kind = NodeKind::trace_result;
         break;
-    case ast::NodeKind::subgroup_size:
+    case ast::ExpressionKind::subgroup_size:
         kind = NodeKind::subgroup_size;
         break;
-    case ast::NodeKind::subgroup_lane_id:
+    case ast::ExpressionKind::subgroup_lane_id:
         kind = NodeKind::subgroup_lane_id;
         break;
-    case ast::NodeKind::subgroup_sum:
+    case ast::ExpressionKind::subgroup_sum:
         kind = NodeKind::subgroup_sum;
         break;
-    case ast::NodeKind::aggregate_extract:
+    case ast::ExpressionKind::aggregate_extract:
         kind = NodeKind::aggregate_extract;
         break;
-    case ast::NodeKind::aggregate_insert:
+    case ast::ExpressionKind::aggregate_insert:
         kind = NodeKind::aggregate_insert;
         break;
     default:
@@ -205,7 +205,7 @@ StageMetrics measure(const ast::Function &f) {
                         .private_allocations = f.private_allocations.size(),
                         .shared_allocations = f.shared_allocations.size()};
     for (const auto &n : f.nodes)
-        if (n.kind == ast::NodeKind::local) ++result.locals;
+        if (n.kind == ast::ExpressionKind::local) ++result.locals;
     for (const auto &b : f.blocks) result.statements += b.statements.size();
     for (const auto &a : f.private_allocations) result.private_bytes += a.element_type.size_bytes() * a.count;
     for (const auto &a : f.shared_allocations) result.shared_bytes += a.element_type.size_bytes() * a.count;
@@ -243,11 +243,11 @@ EntryLayout entry_layout(const ast::Function &source, const EntryLayout *request
 } // namespace runes::ir::translation
 
 namespace runes::ir {
-std::expected<TranslatedEntry, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
-                                                     const EntryLayout *layout) {
+std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
+                                                   const EntryLayout *layout) {
     if (!source || source->callable)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "expected a recorded entry"});
-    TranslatedEntry result;
+    ASTToIRResult result;
     const auto begin = std::chrono::steady_clock::now();
     if (auto valid = ast::validate(*source); !valid) return std::unexpected(valid.error());
     result.diagnostics.record_validation_ms =

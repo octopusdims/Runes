@@ -13,9 +13,9 @@ using detail::Failure;
 using detail::fail;
 using detail::StatementPayloads;
 namespace {
-using Rules = runes::detail::ProgramRules<Function, Node, Statement>;
-constexpr bool is_collective(NodeKind kind) { return kind == NodeKind::subgroup_sum; }
-std::expected<void, Error> validate_node(const Function &f, const Node &node) {
+using Rules = runes::detail::ProgramRules<Function, Expression, Statement>;
+constexpr bool is_collective(ExpressionKind kind) { return kind == ExpressionKind::subgroup_sum; }
+std::expected<void, Error> validate_node(const Function &f, const Expression &node) {
     if (auto valid = Rules::validate_node_types(f, node); !valid) return valid;
     return Rules::validate_node_resources(f, node);
 }
@@ -37,8 +37,8 @@ class ScopeValidator {
     std::vector<bool> available, declared;
     std::vector<std::uint64_t> visited;
     std::uint64_t epoch{0};
-    void visit(NodeId id) {
-        if (id == invalid_node) {
+    void visit(ExprId id) {
+        if (id == invalid_expr) {
             return;
         }
         if (id >= available.size()) {
@@ -49,8 +49,8 @@ class ScopeValidator {
         }
         visited[id] = epoch;
         const auto &n = function.node(id);
-        if (n.kind == NodeKind::local || is_collective(n.kind) || n.kind == NodeKind::atomic_fetch_add ||
-            n.kind == NodeKind::trace_closest || n.kind == NodeKind::trace_occluded) {
+        if (n.kind == ExpressionKind::local || is_collective(n.kind) || n.kind == ExpressionKind::atomic_fetch_add ||
+            n.kind == ExpressionKind::trace_closest || n.kind == ExpressionKind::trace_occluded) {
             if (!available[id]) {
                 fail("recorded value is used before its declaration or outside its scope", n.location);
             }
@@ -60,12 +60,12 @@ class ScopeValidator {
             visit(operand);
         }
     }
-    void use(NodeId id) {
+    void use(ExprId id) {
         ++epoch;
         visit(id);
     }
-    void declare(NodeId id) {
-        if (id == invalid_node || id >= declared.size()) {
+    void declare(ExprId id) {
+        if (id == invalid_expr || id >= declared.size()) {
             fail("recorded declaration has an invalid node");
         }
         if (declared[id]) {
@@ -74,7 +74,7 @@ class ScopeValidator {
         declared[id] = available[id] = true;
     }
     void block(BlockId id) {
-        std::vector<NodeId> locals;
+        std::vector<ExprId> locals;
         const auto &statements = function.block(id).statements;
         for (std::size_t i = 0; i < statements.size(); ++i) {
             const auto &s = statements[i];
@@ -112,12 +112,12 @@ class ScopeValidator {
                 available[s.operands[0]] = false;
                 continue;
             }
-            if (s.kind == StatementKind::expression && s.operands[0] != invalid_node &&
+            if (s.kind == StatementKind::expression && s.operands[0] != invalid_expr &&
                 s.operands[0] < function.nodes.size() &&
                 (is_collective(function.node(s.operands[0]).kind) ||
-                 function.node(s.operands[0]).kind == NodeKind::atomic_fetch_add ||
-                 function.node(s.operands[0]).kind == NodeKind::trace_closest ||
-                 function.node(s.operands[0]).kind == NodeKind::trace_occluded)) {
+                 function.node(s.operands[0]).kind == ExpressionKind::atomic_fetch_add ||
+                 function.node(s.operands[0]).kind == ExpressionKind::trace_closest ||
+                 function.node(s.operands[0]).kind == ExpressionKind::trace_occluded)) {
                 for (auto operand : function.node(s.operands[0]).operands) {
                     use(operand);
                 }
@@ -143,7 +143,7 @@ class ScopeValidator {
   public:
     ScopeValidator(const Function &f, const StatementPayloads &index)
         : function{f}, sites{index}, available(f.nodes.size()), declared(f.nodes.size()), visited(f.nodes.size()) {}
-    void run(std::span<const NodeId> collective_nodes) {
+    void run(std::span<const ExprId> collective_nodes) {
         for (const auto &p : function.formals) {
             if (p.mode != PassingMode::resource) {
                 declare(p.node);
@@ -227,13 +227,13 @@ class GraphValidator {
                 const auto site = sites.at(static_cast<BlockId>(i), j);
                 if (site.call || site.returned) {
                     if (s.body != invalid_block || s.else_body != invalid_block ||
-                        std::any_of(s.operands.begin(), s.operands.end(), [](auto id) { return id != invalid_node; }))
+                        std::any_of(s.operands.begin(), s.operands.end(), [](auto id) { return id != invalid_expr; }))
                         fail("call/return statement has unexpected operands or child blocks", s.location);
                     auto &uses = site.call ? call_uses : return_uses;
                     if (++uses[s.index] != 1) fail("call/return payload is used more than once", s.location);
                 }
                 for (auto operand : s.operands) {
-                    if (operand != invalid_node && operand >= body.nodes.size()) {
+                    if (operand != invalid_expr && operand >= body.nodes.size()) {
                         fail("recorded statement references an invalid node", s.location);
                     }
                 }
@@ -245,7 +245,7 @@ class GraphValidator {
                 if (f.callable && s.kind == StatementKind::return_) {
                     fail("Callable return does not belong to its recorded return domain", s.location);
                 }
-                if (s.kind == StatementKind::expression && s.operands[0] == invalid_node && !site.call &&
+                if (s.kind == StatementKind::expression && s.operands[0] == invalid_expr && !site.call &&
                     !site.returned) {
                     fail("recorded expression has no operand or call/return anchor", s.location);
                 }
@@ -254,13 +254,13 @@ class GraphValidator {
         if (std::find(call_uses.begin(), call_uses.end(), 0u) != call_uses.end() ||
             std::find(return_uses.begin(), return_uses.end(), 0u) != return_uses.end())
             fail("call/return payload has no statement");
-        std::vector<NodeId> collective_nodes;
+        std::vector<ExprId> collective_nodes;
         for (std::size_t i = 0; i < body.nodes.size(); ++i) {
             if (body.nodes[i].id != i) {
                 fail("recorded node ids are not contiguous");
             }
             for (auto operand : body.nodes[i].operands) {
-                if (operand != invalid_node && operand >= body.nodes.size()) {
+                if (operand != invalid_expr && operand >= body.nodes.size()) {
                     fail("recorded node references an invalid operand", body.nodes[i].location);
                 }
             }
@@ -272,8 +272,8 @@ class GraphValidator {
             }
         }
         std::vector<std::uint8_t> marks(body.nodes.size());
-        std::function<void(NodeId)> node_graph = [&](NodeId id) {
-            if (id == invalid_node || marks[id] == 2) {
+        std::function<void(ExprId)> node_graph = [&](ExprId id) {
+            if (id == invalid_expr || marks[id] == 2) {
                 return;
             }
             if (marks[id] == 1) {
@@ -288,7 +288,7 @@ class GraphValidator {
         for (const auto &node : body.nodes) {
             node_graph(node.id);
         }
-        std::unordered_set<NodeId> formal_nodes;
+        std::unordered_set<ExprId> formal_nodes;
         std::unordered_set<std::uint32_t> resource_parameters;
         for (const auto &formal : f.formals) {
             if (!f.callable) {
@@ -299,7 +299,7 @@ class GraphValidator {
                     !resource_parameters.insert(formal.resource_parameter).second) {
                     fail("Callable resource formal is invalid or duplicated");
                 }
-            } else if (formal.node >= body.nodes.size() || body.node(formal.node).kind != NodeKind::local ||
+            } else if (formal.node >= body.nodes.size() || body.node(formal.node).kind != ExpressionKind::local ||
                        body.node(formal.node).type != formal.type || !formal_nodes.insert(formal.node).second) {
                 fail("Callable value/reference formal is invalid or duplicated");
             }
@@ -319,19 +319,19 @@ class GraphValidator {
         }
         for (const auto &block : body.blocks)
             for (const auto &statement : block.statements) {
-                if (statement.dispatch_selector == invalid_node) continue;
+                if (statement.dispatch_selector == invalid_expr) continue;
                 if (statement.dispatch_selector >= body.nodes.size() ||
                     body.node(statement.dispatch_selector).type != type_of<std::uint32_t>())
                     fail("dispatch candidate has an invalid selector");
                 if (statement.kind != StatementKind::if_ || statement.body == invalid_block ||
-                    statement.else_body == invalid_block || statement.operands[0] == invalid_node)
+                    statement.else_body == invalid_block || statement.operands[0] == invalid_expr)
                     fail("dispatch candidate must retain its body and default");
                 const auto &test = body.node(statement.operands[0]);
-                if (test.kind != NodeKind::binary || test.binary != BinaryOp::equal ||
-                    test.operands[0] != statement.dispatch_selector || test.operands[1] == invalid_node)
+                if (test.kind != ExpressionKind::binary || test.binary != BinaryOp::equal ||
+                    test.operands[0] != statement.dispatch_selector || test.operands[1] == invalid_expr)
                     fail("dispatch candidate test was modified");
                 const auto &tag = body.node(test.operands[1]);
-                if (tag.kind != NodeKind::constant || tag.type != type_of<std::uint32_t>() ||
+                if (tag.kind != ExpressionKind::constant || tag.type != type_of<std::uint32_t>() ||
                     tag.immediate[0] != statement.dispatch_tag)
                     fail("dispatch candidate tag disagrees with its test");
             }
@@ -392,7 +392,7 @@ class GraphValidator {
                 fail("Callable capture violates its access/type contract", c.location, ErrorCode::invalid_binding);
         }
         for (std::size_t i = 0; i < c.results.size(); ++i) {
-            if (c.results[i] >= body.nodes.size() || body.node(c.results[i]).kind != NodeKind::local ||
+            if (c.results[i] >= body.nodes.size() || body.node(c.results[i]).kind != ExpressionKind::local ||
                 body.node(c.results[i]).type != c.callee->return_types[i]) {
                 fail("Callable result local has the wrong type", c.location, ErrorCode::type_mismatch);
             }

@@ -3,9 +3,15 @@
 #include <cstdint>
 #include <source_location>
 
-#include <runes/dsl/detail/builtin_value.hpp>
+#include <runes/dsl/var.hpp>
 
 namespace runes::dsl {
+
+struct BuiltinUInt3 {
+    Value<std::uint32_t> x;
+    Value<std::uint32_t> y;
+    Value<std::uint32_t> z;
+};
 
 [[nodiscard]] BuiltinUInt3 dispatch_id(const std::source_location &where = std::source_location::current());
 [[nodiscard]] BuiltinUInt3 dispatch_size(const std::source_location &where = std::source_location::current());

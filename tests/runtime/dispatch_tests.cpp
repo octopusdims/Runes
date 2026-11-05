@@ -19,7 +19,7 @@ template <typename Function> auto candidates(Function &function) {
     std::vector<Statement *> result;
     for (auto &block : function.blocks)
         for (auto &statement : block.statements)
-            if (statement.dispatch_selector != ast::invalid_node) result.push_back(&statement);
+            if (statement.dispatch_selector != ast::invalid_expr) result.push_back(&statement);
     return result;
 }
 

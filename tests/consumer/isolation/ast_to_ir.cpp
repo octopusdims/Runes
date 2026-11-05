@@ -1,5 +1,5 @@
-#include <runes/ast/builder.hpp>
-#include <runes/ir/translators/ast_to_ir.hpp>
+#include <runes/ast/function_builder.hpp>
+#include <runes/ir/translators/ast2ir.hpp>
 
 int main() {
     auto source = std::make_shared<runes::ast::Function>();

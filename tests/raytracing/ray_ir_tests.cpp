@@ -1,6 +1,6 @@
 #include "../common/recording.hpp"
 #include <runes/dsl.hpp>
-#include <runes/raytracing/detail/capture.hpp>
+#include <runes/raytracing/capture.hpp>
 #include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_SPIRV
@@ -141,7 +141,7 @@ void contracts() {
     const auto recorded_anchor =
         std::find_if(recorded_statements.begin(), recorded_statements.end(), [&](const auto &statement) {
             return statement.kind == ast::StatementKind::expression &&
-                   recorded_body->node(statement.operands[0]).kind == ast::NodeKind::trace_closest;
+                   recorded_body->node(statement.operands[0]).kind == ast::ExpressionKind::trace_closest;
         });
     recorded_statements.erase(recorded_anchor);
     check(!ast::validate(recorded), "recorded graph accepted an unanchored trace");

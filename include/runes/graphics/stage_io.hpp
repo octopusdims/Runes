@@ -158,17 +158,16 @@ inline constexpr bool has_color0_v =
 
 class StageIOProxy {
 private:
-  dsl::detail::RecordingContext *_builder;
+  dsl::detail::Recorder *_builder;
   std::weak_ptr<const ast::Function> _context;
 
 protected:
-  [[nodiscard]] dsl::detail::RecordingContext &builder() const {
-      return dsl::detail::require_recording_context(
-          _builder, _context, "stage I/O proxy belongs to a different or expired recording context");
+  [[nodiscard]] dsl::detail::Recorder &builder() const {
+      return dsl::detail::require_recorder(_builder, _context,
+                                           "stage I/O proxy belongs to a different or expired recording context");
   }
 
-  explicit StageIOProxy(dsl::detail::RecordingContext &builder)
-      : _builder{&builder}, _context{builder.function_ptr()} {}
+  explicit StageIOProxy(dsl::detail::Recorder &builder) : _builder{&builder}, _context{builder.function_ptr()} {}
 };
 
 } // namespace detail
@@ -178,7 +177,7 @@ using EmptyIO = StageIO<>;
 template<typename Inputs>
 class VertexInput : private detail::StageIOProxy {
 public:
-  explicit VertexInput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
+  explicit VertexInput(dsl::detail::Recorder &builder) : StageIOProxy{builder} {}
 
   template <std::uint32_t Location>
   [[nodiscard]] auto get(const std::source_location &where = std::source_location::current()) const {
@@ -195,8 +194,8 @@ public:
         const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
         auto &context = builder();
-        return dsl::detail::materialize<std::uint32_t>(context, context.builtin(ast::NodeKind::vertex_id, 0u, location),
-                                                       location);
+        return dsl::detail::materialize<std::uint32_t>(
+            context, context.builtin(ast::ExpressionKind::vertex_id, 0u, location), location);
     }
 
     [[nodiscard]] dsl::Value<std::uint32_t> instance_id(
@@ -204,14 +203,14 @@ public:
         const auto location = SourceLocation::current(where);
         auto &context = builder();
         return dsl::detail::materialize<std::uint32_t>(
-            context, context.builtin(ast::NodeKind::instance_id, 0u, location), location);
+            context, context.builtin(ast::ExpressionKind::instance_id, 0u, location), location);
     }
 };
 
 template<typename Outputs>
 class VertexOutput : private detail::StageIOProxy {
 public:
-  explicit VertexOutput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
+  explicit VertexOutput(dsl::detail::Recorder &builder) : StageIOProxy{builder} {}
 
   template <typename V>
       requires(dsl::detail::is_value_v<V> || std::convertible_to<V, float4>)
@@ -239,7 +238,7 @@ public:
 template<typename Inputs>
 class FragmentInput : private detail::StageIOProxy {
 public:
-  explicit FragmentInput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
+  explicit FragmentInput(dsl::detail::Recorder &builder) : StageIOProxy{builder} {}
 
   template <std::uint32_t Location>
   [[nodiscard]] auto get(const std::source_location &where = std::source_location::current()) const {
@@ -256,7 +255,7 @@ public:
 template<typename Outputs>
 class FragmentOutput : private detail::StageIOProxy {
 public:
-  explicit FragmentOutput(dsl::detail::RecordingContext &builder) : StageIOProxy{builder} {}
+  explicit FragmentOutput(dsl::detail::Recorder &builder) : StageIOProxy{builder} {}
 
   template <std::uint32_t Attachment = 0u, typename V>
   void color(V &&value, const std::source_location &where = std::source_location::current()) const {

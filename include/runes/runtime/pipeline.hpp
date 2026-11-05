@@ -7,9 +7,9 @@
 #include <utility>
 #include <vector>
 #include <runes/dsl/kernel.hpp>
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #include <runes/dsl/callable.hpp>
-#include <runes/runtime/detail/binding.hpp>
+#include <runes/runtime/binding.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 
 namespace runes {
@@ -24,20 +24,19 @@ class BoundKernel {
 
     template <unsigned, typename> friend class ComputePipeline;
     friend class CommandEncoder;
-    friend class RecordedPipeline;
+    friend class DynamicPipeline;
 };
 
-class RecordedPipeline {
+class DynamicPipeline {
     std::shared_ptr<detail::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
     std::size_t _explicit_count{};
-    RecordedPipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures,
-                     std::size_t count)
+    DynamicPipeline(std::shared_ptr<detail::PipelineImpl> impl, std::vector<CaptureBinding> captures, std::size_t count)
         : _impl{std::move(impl)}, _captures{std::move(captures)}, _explicit_count{count} {}
     friend class Device;
 
   public:
-    RecordedPipeline() = default;
+    DynamicPipeline() = default;
     [[nodiscard]] std::expected<BoundKernel, Error> bind(std::span<const detail::ResourceBinding> bindings) const {
         if (!_impl || bindings.size() != _explicit_count)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,

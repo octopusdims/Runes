@@ -32,10 +32,10 @@ component list, including optional extensions, is in [the build manual](build.md
 Each main source module owns its CMake targets and dependencies. Files within IR,
 Codegen and each backend are flat; prefixes identify specialized implementations.
 Runtime RHI is a distinct interface boundary. Public template implementation
-headers retain `detail` directories where needed. Private cross-module headers
+headers are flat within their owning module. Private cross-module headers
 use the build-only source include root and are never installed. Interop registry
 helpers live in `src/interop/registry.hpp`; only the access seam required by
-public resource templates remains in `include/runes/interop/detail`.
+public resource templates remains in `include/runes/interop/access.hpp`.
 
 ```mermaid
 graph TD
@@ -147,7 +147,7 @@ and clears values for each top-level expression use.
 Host C++ definition
         |
         v
-DSL RecordingContext -> ast::Function + independent resource lease sidecar
+DSL Recorder -> ast::Function + independent resource lease sidecar
         |
         v
 Runtime capture collection -> describe_entry + symbolic parameter layout
@@ -174,7 +174,7 @@ Resources + typed pipeline bindings -> CommandEncoder -> CommandList
                                       readback publication -> Completion
 ```
 
-The active DSL `RecordingContext` is thread-local; it uses AST `FunctionBuilder`. `BuilderScope` establishes and
+The active DSL `Recorder` is thread-local; it uses AST `FunctionBuilder`. `RecorderScope` establishes and
 restores it while synchronous kernel/shader/callable construction runs. Resource
 parameters are recorded in deterministic left-to-right order. An immutable
 `Value<T>` identifies a snapshot; copies and moves record no IR. A noncopyable
@@ -206,7 +206,7 @@ addresses never enter a program hash.
 `Device::compile` supplies immutable resource facts and propagates known actual
 arguments before expanding reachable calls. `ir::lower_entry` remaps locals and
 resources, lowers callable returns, and validates the resulting `ir::Function`.
-`RecordedKernel::create(recording)` exposes the Runtime capture layout and a
+`Kernel::create(recording)` exposes the Runtime capture layout and a
 concurrent-safe lazy `ir_function()`/`ir_ptr()` inspection path. It also accepts
 an independently constructed `ir::Function`. Its signature contains parameters
 only and is not executable IR. Raster construction uses the same translator.
@@ -302,8 +302,8 @@ The independent source AST is defined in `include/runes/ast/function.hpp`:
 | `ast::FormalParameter`, `ast::CallArgument` | Typed value/reference/resource passing contracts |
 | `ast::Call`, `ast::Return` | Direct statement payloads containing callee, arguments and values |
 | `ast::CaptureSlot` | A resource descriptor and its local logical parameter index |
-| `dsl::Recording` | Immutable source function plus an independent resource lease sidecar |
-| `ir::TranslatedEntry` | Executable IR, symbolic layout and translation diagnostics |
+| `dsl::Function` | Immutable source function plus an independent resource lease sidecar |
+| `ir::ASTToIRResult` | Executable IR, symbolic layout and translation diagnostics |
 
 AST has no executable IR member or base class and retains no Runtime resources.
 `ir::describe_entry` validates source and returns only its signature/layout;
@@ -357,7 +357,7 @@ Source locations do not enter the structural cache hash.
 ## Preparation diagnostics
 
 `Kernel1D/2D/3D::recording().diagnostics` exposes construction and AST validation
-timings. `RecordedKernel::preparation_diagnostics()` initially describes the
+timings. `Kernel::preparation_diagnostics()` initially describes the
 source graph and, after lazy IR inspection, also reports expansion metrics and
 Callable contributions. `CompileOptions::diagnostics`
 reports the actual compilation's expansion, shared optimization, and inclusive

@@ -2,7 +2,7 @@
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/artifact_snapshot.hpp"
 #include <runes/ir/pipeline.hpp>
-#include <runes/ir/translators/ast_to_ir.hpp>
+#include <runes/ir/translators/ast2ir.hpp>
 #include <runes/codegen/msl.hpp>
 #include <runes/dsl.hpp>
 #include <runes/backends/interpreter.hpp>

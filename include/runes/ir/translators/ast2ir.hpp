@@ -12,12 +12,12 @@ struct EntryLayout {
     std::vector<std::uint32_t> parameter_indices;
     std::vector<std::uint32_t> capture_indices;
 };
-struct ASTLoweringOptions {
+struct ASTToIROptions {
     bool specialize_calls{false};
     const EntryLayout *layout{};
     std::span<const ImmutableBufferFacts> immutable_buffers{};
 };
-struct TranslatedEntry {
+struct ASTToIRResult {
     std::shared_ptr<const Function> function;
     EntryLayout layout;
     PreparationDiagnostics diagnostics;
@@ -25,9 +25,9 @@ struct TranslatedEntry {
 
 // Description validates the AST and returns a signature without executable
 // blocks. Lowering expands the graph into statement-time executable IR.
-[[nodiscard]] std::expected<TranslatedEntry, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
-                                                                   const EntryLayout *layout = nullptr);
-[[nodiscard]] std::expected<TranslatedEntry, Error> lower_entry(const std::shared_ptr<const ast::Function> &source,
-                                                                ASTLoweringOptions options = {});
+[[nodiscard]] std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
+                                                                 const EntryLayout *layout = nullptr);
+[[nodiscard]] std::expected<ASTToIRResult, Error> lower_entry(const std::shared_ptr<const ast::Function> &source,
+                                                              ASTToIROptions options = {});
 
 } // namespace runes::ir

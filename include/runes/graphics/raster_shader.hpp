@@ -12,7 +12,7 @@
 
 #include <runes/graphics/resource.hpp>
 #include <runes/graphics/stage_io.hpp>
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/ir/pipeline.hpp>
 
@@ -22,7 +22,7 @@ template<typename Inputs, typename Outputs, typename Resources, typename Definit
 class VertexShader {
 private:
     std::shared_ptr<const ir::Function> _function;
-    dsl::Recording _recording;
+    dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
     ir::PreparationDiagnostics _preparation_diagnostics;
@@ -44,9 +44,9 @@ public:
         function->blocks.push_back(ast::Block{.id = 0u});
         try {
             const auto recording_start = std::chrono::steady_clock::now();
-            dsl::detail::RecordingContext builder{function};
+            dsl::detail::Recorder builder{function};
             _recording = builder.recording();
-            dsl::detail::BuilderScope scope{builder};
+            dsl::detail::RecorderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
             if constexpr (Resources::size == 0u &&
                           std::invocable<Definition &, VertexInput<Inputs>,
@@ -64,7 +64,7 @@ public:
             const double recording_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - recording_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
-            auto prepared = RecordedKernel::create(_recording);
+            auto prepared = Kernel::create(_recording);
             if (!prepared) {
                 _error = prepared.error();
             } else {
@@ -89,10 +89,10 @@ public:
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
-    [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.function); }
-    [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.function; }
-    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.function; }
-    [[nodiscard]] const dsl::Recording &recording() const noexcept { return _recording; }
+    [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
+    [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.ast; }
+    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
+    [[nodiscard]] const dsl::Function &recording() const noexcept { return _recording; }
     [[nodiscard]] const std::vector<CaptureBinding> &captures() const noexcept { return _captures; }
 };
 
@@ -107,7 +107,7 @@ template<typename Inputs, typename Outputs, typename Resources, typename Definit
 class FragmentShader {
 private:
     std::shared_ptr<const ir::Function> _function;
-    dsl::Recording _recording;
+    dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
     ir::PreparationDiagnostics _preparation_diagnostics;
@@ -129,9 +129,9 @@ public:
         function->blocks.push_back(ast::Block{.id = 0u});
         try {
             const auto recording_start = std::chrono::steady_clock::now();
-            dsl::detail::RecordingContext builder{function};
+            dsl::detail::Recorder builder{function};
             _recording = builder.recording();
-            dsl::detail::BuilderScope scope{builder};
+            dsl::detail::RecorderScope scope{builder};
             detail::ShaderResources<Resources> resources{builder};
             if constexpr (Resources::size == 0u &&
                           std::invocable<Definition &, FragmentInput<Inputs>,
@@ -149,7 +149,7 @@ public:
             const double recording_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - recording_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
-            auto prepared = RecordedKernel::create(_recording);
+            auto prepared = Kernel::create(_recording);
             if (!prepared) {
                 _error = prepared.error();
             } else {
@@ -174,10 +174,10 @@ public:
     [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
     [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
-    [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.function); }
-    [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.function; }
-    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.function; }
-    [[nodiscard]] const dsl::Recording &recording() const noexcept { return _recording; }
+    [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
+    [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.ast; }
+    [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
+    [[nodiscard]] const dsl::Function &recording() const noexcept { return _recording; }
     [[nodiscard]] const std::vector<CaptureBinding> &captures() const noexcept { return _captures; }
 };
 

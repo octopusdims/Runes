@@ -86,7 +86,7 @@ Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0) {
     return {[factory, verify] {
         const auto start = Clock::now();
         auto kernel = factory();
-        auto entry = require(RecordedKernel::create(kernel.recording()));
+        auto entry = require(Kernel::create(kernel.recording()));
         const auto elapsed = microseconds(Clock::now() - start);
         if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
         Program program;
@@ -150,8 +150,8 @@ inline Counts count_flat(const Program &program) {
     return result;
 }
 
-inline std::vector<ir::TranslatedEntry> finalize(const Program &program) {
-    std::vector<ir::TranslatedEntry> result;
+inline std::vector<ir::ASTToIRResult> finalize(const Program &program) {
+    std::vector<ir::ASTToIRResult> result;
     for (const auto &f : program.recorded) result.push_back(require(ir::lower_entry(f)));
     return result;
 }

@@ -3,5 +3,5 @@
 #include <functional>
 namespace runes::ast::detail {
 [[nodiscard]] std::shared_ptr<const Function> lower_aggregates(const std::shared_ptr<const Function> &);
-[[nodiscard]] NodeId compose_aggregate(Type, std::span<const NodeId>, const std::function<NodeId(Node)> &);
+[[nodiscard]] ExprId compose_aggregate(Type, std::span<const ExprId>, const std::function<ExprId(Expression)> &);
 } // namespace runes::ast::detail

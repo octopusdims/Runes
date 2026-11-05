@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/math/functions.hpp>
-#include <runes/math/detail/determinant.hpp>
+#include <runes/math/determinant.hpp>
 
 namespace runes::dsl {
 namespace detail {

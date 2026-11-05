@@ -1,4 +1,4 @@
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #include "interop/registry.hpp"
 #include <runes/backends/interpreter.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>

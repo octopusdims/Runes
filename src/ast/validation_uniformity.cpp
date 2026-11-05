@@ -10,7 +10,7 @@ using SynchronizationMap = std::unordered_map<const Function *, bool>;
 bool recorded_synchronization(const Function &function, SynchronizationMap &known) {
     if (const auto found = known.find(&function); found != known.end()) return found->second;
     bool synchronization = std::any_of(function.nodes.begin(), function.nodes.end(),
-                                       [](const auto &node) { return node.kind == NodeKind::subgroup_sum; });
+                                       [](const auto &node) { return node.kind == ExpressionKind::subgroup_sum; });
     for (const auto &block : function.blocks)
         for (const auto &statement : block.statements)
             synchronization |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot;
@@ -80,53 +80,53 @@ class UniformityValidator {
         for (std::size_t i = 0; i < member; ++i) begin += leaf_count(type_from_layout(type.aggregate->member_type(i)));
         return begin;
     }
-    std::size_t place(NodeId id, std::size_t leaf = 0) const {
+    std::size_t place(ExprId id, std::size_t leaf = 0) const {
         const auto &node = _function.node(id);
-        if (node.kind == NodeKind::aggregate_extract)
+        if (node.kind == ExpressionKind::aggregate_extract)
             return place(node.operands[0], member_begin(_function.node(node.operands[0]).type, node.index) + leaf);
         return _aliases[_offsets[id] + leaf];
     }
-    bool visit(NodeId id, std::size_t leaf, const State &values) {
-        if (id == invalid_node) return true;
+    bool visit(ExprId id, std::size_t leaf, const State &values) {
+        if (id == invalid_expr) return true;
         const auto slot = _offsets[id] + leaf;
         if (_visited[slot] == _epoch) return _memo[slot] != 0;
         _visited[slot] = _epoch;
         const auto &node = _function.node(id);
         bool uniform = false;
         switch (node.kind) {
-        case NodeKind::constant:
-        case NodeKind::uniform_read:
-        case NodeKind::dispatch_size:
-        case NodeKind::threadgroup_id:
-        case NodeKind::threadgroup_size:
-        case NodeKind::buffer_size:
-        case NodeKind::texture_size:
+        case ExpressionKind::constant:
+        case ExpressionKind::uniform_read:
+        case ExpressionKind::dispatch_size:
+        case ExpressionKind::threadgroup_id:
+        case ExpressionKind::threadgroup_size:
+        case ExpressionKind::buffer_size:
+        case ExpressionKind::texture_size:
             uniform = true;
             break;
-        case NodeKind::local:
+        case ExpressionKind::local:
             uniform = values[place(id, leaf)] != 0;
             break;
-        case NodeKind::aggregate_extract:
+        case ExpressionKind::aggregate_extract:
             uniform =
                 visit(node.operands[0], member_begin(_function.node(node.operands[0]).type, node.index) + leaf, values);
             break;
-        case NodeKind::aggregate_insert: {
+        case ExpressionKind::aggregate_insert: {
             const auto begin = member_begin(node.type, node.index);
             const auto count = leaf_count(type_from_layout(node.type.aggregate->member_type(node.index)));
             uniform = leaf >= begin && leaf < begin + count ? visit(node.operands[1], leaf - begin, values)
                                                             : visit(node.operands[0], leaf, values);
             break;
         }
-        case NodeKind::unary:
-        case NodeKind::binary:
-        case NodeKind::cast:
-        case NodeKind::construct:
-        case NodeKind::extract:
-        case NodeKind::intrinsic:
-        case NodeKind::bitcast:
+        case ExpressionKind::unary:
+        case ExpressionKind::binary:
+        case ExpressionKind::cast:
+        case ExpressionKind::construct:
+        case ExpressionKind::extract:
+        case ExpressionKind::intrinsic:
+        case ExpressionKind::bitcast:
             uniform = true;
             for (auto operand : node.operands)
-                if (operand != invalid_node)
+                if (operand != invalid_expr)
                     for (std::size_t i = 0; i < leaf_count(_function.node(operand).type); ++i)
                         uniform &= visit(operand, i, values);
             break;
@@ -136,7 +136,7 @@ class UniformityValidator {
         _memo[slot] = static_cast<std::uint8_t>(uniform);
         return uniform;
     }
-    bool uniform(NodeId id, const State &values, std::size_t leaf = 0) {
+    bool uniform(ExprId id, const State &values, std::size_t leaf = 0) {
         // Each evaluation gets its own epoch: mutable inputs may have changed.
         ++_epoch;
         return visit(id, leaf, values);
@@ -150,8 +150,8 @@ class UniformityValidator {
             const auto &statement = statements[i];
             if (const auto *call = call_at(id, i)) found |= _synchronization->at(call->callee.get());
             found |= statement.kind == StatementKind::barrier || statement.kind == StatementKind::tile_dot ||
-                     (statement.kind == StatementKind::expression && statement.operands[0] != invalid_node &&
-                      (_function.node(statement.operands[0]).kind == NodeKind::subgroup_sum)) ||
+                     (statement.kind == StatementKind::expression && statement.operands[0] != invalid_expr &&
+                      (_function.node(statement.operands[0]).kind == ExpressionKind::subgroup_sum)) ||
                      contains_barrier(statement.body) || contains_barrier(statement.else_body);
         }
         _barriers[id] = static_cast<std::int8_t>(found);
@@ -279,7 +279,7 @@ class UniformityValidator {
                 break;
             }
             case StatementKind::expression:
-                if ((_function.node(statement.operands[0]).kind == NodeKind::subgroup_sum) && !result.converged)
+                if ((_function.node(statement.operands[0]).kind == ExpressionKind::subgroup_sum) && !result.converged)
                     return fail(statement, "subgroup collective requires provably workgroup-uniform control flow");
                 break;
             case StatementKind::barrier:

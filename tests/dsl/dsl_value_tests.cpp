@@ -33,12 +33,12 @@ void recording_contracts() {
     static_assert(!std::is_copy_constructible_v<Var<float>> && std::is_copy_assignable_v<Var<float>>);
     static_assert(std::is_nothrow_move_constructible_v<Var<float>> && std::is_move_assignable_v<Var<float>>);
     static_assert(std::is_convertible_v<Var<float>, Float>);
-    static_assert(!std::is_constructible_v<Float, dsl::detail::RecordingContext &, ir::NodeId>);
-    static_assert(!std::is_constructible_v<Var<float>, dsl::detail::RecordingContext &, ir::NodeId>);
+    static_assert(!std::is_constructible_v<Float, dsl::detail::Recorder &, ir::NodeId>);
+    static_assert(!std::is_constructible_v<Var<float>, dsl::detail::Recorder &, ir::NodeId>);
     Kernel1D kernel = [] {
         Var<std::uint32_t> storage = 3u;
         const auto snapshot = storage.load();
-        auto &builder = dsl::detail::RecordingContext::current();
+        auto &builder = dsl::detail::Recorder::current();
         const auto nodes = builder.function().nodes.size();
         const auto statements = builder.function().block(builder.current_block()).statements.size();
         auto copied = snapshot;

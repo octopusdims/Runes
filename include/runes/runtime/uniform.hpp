@@ -1,7 +1,7 @@
 #pragma once
 
-#include <runes/runtime/detail/capture.hpp>
-#include <runes/detail/data_io.hpp>
+#include <runes/runtime/capture.hpp>
+#include <runes/core/data_io.hpp>
 #include <cstddef>
 #include <cstring>
 #include <expected>
@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include <runes/runtime/detail/buffer_capture.hpp>
+#include <runes/runtime/buffer_capture.hpp>
 
 namespace runes {
 

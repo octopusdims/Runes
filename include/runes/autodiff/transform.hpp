@@ -9,10 +9,10 @@ struct TransformRequest {
     TransformOptions options;
     runes::Type result_type{};
 };
-struct TransformProduct {
-    std::shared_ptr<const ast::Function> recorded;
+struct TransformResult {
+    std::shared_ptr<const ast::Function> function;
     TransformReport report;
 };
-[[nodiscard]] std::expected<TransformProduct, Error> transform_recorded(std::shared_ptr<const ast::Function>,
-                                                                        const TransformRequest &);
+[[nodiscard]] std::expected<TransformResult, Error> transform(std::shared_ptr<const ast::Function>,
+                                                              const TransformRequest &);
 } // namespace runes::ad::detail

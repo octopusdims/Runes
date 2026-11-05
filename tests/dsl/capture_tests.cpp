@@ -221,16 +221,16 @@ void rejected_captures(const runes::Device &device) {
           "resource proxy escaped into another recording context");
     // Retaining the first IR does not make its proxy usable under a new builder
     // even when both builders occupy exactly the same stack address.
-    alignas(dsl::detail::RecordingContext) std::byte storage[sizeof(dsl::detail::RecordingContext)];
+    alignas(dsl::detail::Recorder) std::byte storage[sizeof(dsl::detail::Recorder)];
     auto body1 = std::make_shared<ast::Function>();
-    auto *builder1 = std::construct_at(reinterpret_cast<dsl::detail::RecordingContext *>(storage), body1);
+    auto *builder1 = std::construct_at(reinterpret_cast<dsl::detail::Recorder *>(storage), body1);
     auto proxy = BufferRead<float>{*builder1, 0u, std::in_place};
     std::destroy_at(builder1);
     auto body2 = std::make_shared<ast::Function>();
-    auto *builder2 = std::construct_at(reinterpret_cast<dsl::detail::RecordingContext *>(storage), body2);
+    auto *builder2 = std::construct_at(reinterpret_cast<dsl::detail::Recorder *>(storage), body2);
     bool reused_rejected = false;
     {
-        dsl::detail::BuilderScope scope{*builder2};
+        dsl::detail::RecorderScope scope{*builder2};
         try { (void)proxy.parameter(); } catch (const dsl::detail::BuildFailure &) { reused_rejected = true; }
     }
     std::destroy_at(builder2);
@@ -448,14 +448,14 @@ void bound_ast_instances(Device &device) {
     root.buffer_write(output_parameter, root.literal(type, {}), root.binary(BinaryOp::add, a, b, type), {});
     const auto hash = ast::stable_hash(*source);
     for (bool alias : {false, true}) {
-        auto first_bindings = std::make_shared<dsl::CaptureBindings>();
-        auto second_bindings = std::make_shared<dsl::CaptureBindings>();
+        auto first_bindings = std::make_shared<dsl::FunctionBindings>();
+        auto second_bindings = std::make_shared<dsl::FunctionBindings>();
         first_bindings->captures.emplace_back(left.state(), device.id());
         second_bindings->captures.emplace_back(alias ? left.state() : right.state(), device.id());
-        auto bindings = std::make_shared<dsl::CaptureBindings>();
+        auto bindings = std::make_shared<dsl::FunctionBindings>();
         bindings->captures = {first_bindings->captures[0], second_bindings->captures[0]};
         bindings->calls = {first_bindings, second_bindings};
-        auto kernel = require(RecordedKernel::create(dsl::Recording{source, bindings}));
+        auto kernel = require(Kernel::create(dsl::Function{source, bindings}));
         check(kernel.parameter_count() == 1 && kernel.captures().size() == (alias ? 1u : 2u),
               "Runtime did not deduplicate capture identities across function instances");
         auto output = device.create_buffer<unsigned>(1);
@@ -467,15 +467,15 @@ void bound_ast_instances(Device &device) {
         check(require(output.download_at(0)) == (alias ? 14u : 18u),
               "shared AST definition confused separate binding instances");
         check(ast::stable_hash(*source) == hash, "resource identity entered the AST hash");
-        auto malformed = std::make_shared<dsl::CaptureBindings>(*bindings);
-        auto unrelated = std::make_shared<dsl::CaptureBindings>();
+        auto malformed = std::make_shared<dsl::FunctionBindings>(*bindings);
+        auto unrelated = std::make_shared<dsl::FunctionBindings>();
         unrelated->captures.emplace_back(device.create_buffer<unsigned>(1).state(), device.id());
         malformed->calls[0] = unrelated;
-        check(!RecordedKernel::create(dsl::Recording{source, malformed}),
+        check(!Kernel::create(dsl::Function{source, malformed}),
               "Runtime accepted a child binding inconsistent with its symbolic parent slot");
-        malformed = std::make_shared<dsl::CaptureBindings>(*bindings);
+        malformed = std::make_shared<dsl::FunctionBindings>(*bindings);
         malformed->captures[0] = ResourceLease{std::make_shared<ResourceLifetime>(), device.id()};
-        check(!RecordedKernel::create(dsl::Recording{source, malformed}),
+        check(!Kernel::create(dsl::Function{source, malformed}),
               "Runtime accepted an opaque lease that was not a Runtime resource");
     }
 }

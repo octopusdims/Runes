@@ -28,14 +28,14 @@ class ElseIfBuilder;
 
 class IfChain {
   private:
-    RecordingContext *_builder;
+    Recorder *_builder;
     ast::BlockId _parent;
     std::size_t _statement;
 
     friend class ElseIfBuilder;
 
   public:
-    IfChain(RecordingContext &builder, ast::BlockId parent, std::size_t statement)
+    IfChain(Recorder &builder, ast::BlockId parent, std::size_t statement)
         : _builder{&builder}, _parent{parent}, _statement{statement} {}
 
     template <typename Body> void operator/(Body &&body) {
@@ -69,7 +69,7 @@ template <typename Body> IfChain IfBuilder::operator%(Body &&body) {
     const auto statement_index = builder.function().block(parent).statements.size();
     builder.append_statement(ast::Statement{
         .kind = ast::StatementKind::if_,
-        .operands = {_condition.node(), ast::invalid_node, ast::invalid_node, ast::invalid_node},
+        .operands = {_condition.node(), ast::invalid_expr, ast::invalid_expr, ast::invalid_expr},
         .body = body_block,
         .location = std::move(_location),
     });
@@ -84,7 +84,7 @@ template <typename Condition> ElseIfBuilder IfChain::operator*(Condition &&condi
 }
 
 template <typename Body> IfChain ElseIfBuilder::operator%(Body &&body) {
-    auto &builder = RecordingContext::current();
+    auto &builder = Recorder::current();
     _chain.operator/([&] {
         auto condition = _condition();
         IfBuilder nested{condition, SourceLocation::current()};
@@ -111,7 +111,7 @@ template <typename Predicate> class WhileBuilder {
     }
 
     template <typename Body> void operator%(Body &&body) {
-        auto &builder = RecordingContext::current();
+        auto &builder = Recorder::current();
         auto block = builder.create_block();
         builder.append_statement(ast::Statement{
             .kind = ast::StatementKind::loop,
@@ -138,7 +138,7 @@ class LoopBuilder {
     explicit LoopBuilder(SourceLocation location) : _location{std::move(location)} {}
 
     template <typename Body> void operator%(Body &&body) {
-        auto &builder = RecordingContext::current();
+        auto &builder = Recorder::current();
         auto block = builder.create_block();
         builder.append_statement(
             ast::Statement{.kind = ast::StatementKind::loop, .body = block, .location = std::move(_location)});
@@ -161,8 +161,8 @@ class ForBuilder {
 
     template <typename Body> void operator%(Body &&body) {
         auto &builder = _begin.builder();
-        const auto local = builder.append_node(ast::Node{
-            .kind = ast::NodeKind::local,
+        const auto local = builder.append_node(ast::Expression{
+            .kind = ast::ExpressionKind::local,
             .type = runes::type_of<std::uint32_t>(),
             .location = _location,
         });
@@ -255,16 +255,14 @@ void for_(Begin &&begin, End &&end, Step &&step, Body &&body,
 }
 
 inline void break_(const std::source_location &where = std::source_location::current()) {
-    detail::RecordingContext::current().break_(SourceLocation::current(where));
+    detail::Recorder::current().break_(SourceLocation::current(where));
 }
 inline void continue_(const std::source_location &where = std::source_location::current()) {
-    detail::RecordingContext::current().continue_(SourceLocation::current(where));
+    detail::Recorder::current().continue_(SourceLocation::current(where));
 }
-inline void return_at(const SourceLocation &location) {
-    detail::RecordingContext::current().return_(std::nullopt, location);
-}
+inline void return_at(const SourceLocation &location) { detail::Recorder::current().return_(std::nullopt, location); }
 template <DataType T> inline void return_at(const SourceLocation &location, const Value<T> &value) {
-    detail::RecordingContext::current().return_(value.node(), location);
+    detail::Recorder::current().return_(value.node(), location);
 }
 
 template <DataType T> inline void return_at(const SourceLocation &location, const Var<T> &value) {

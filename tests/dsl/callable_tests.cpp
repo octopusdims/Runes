@@ -564,7 +564,7 @@ void specialize_recorded_calls(Device &device) {
     auto boolean_body = boolean_graph;
     bool changed = false;
     for (auto &node : boolean_body->nodes)
-        if (!changed && node.kind == ast::NodeKind::constant && node.type.is_bool() && node.immediate[0]) {
+        if (!changed && node.kind == ast::ExpressionKind::constant && node.type.is_bool() && node.immediate[0]) {
             node.immediate[0] = 2u; // Every nonzero boolean word denotes true.
             changed = true;
         }
@@ -626,7 +626,7 @@ void source_resource_contracts() {
     auto bad_first = std::make_shared<ast::Function>(first.ast_function());
     auto first_body = bad_first;
     for (auto &node : first_body->nodes) {
-        if (node.kind == ast::NodeKind::private_read) {
+        if (node.kind == ast::ExpressionKind::private_read) {
             node.index = static_cast<std::uint32_t>(first_body->private_allocations.size());
         }
     }
@@ -735,7 +735,7 @@ void lazy_compilation(Device &device) {
     const auto input = require(device.create_immutable_buffer<unsigned>(data));
     Callable<unsigned()> helper = [input] { return input->read(0u); };
     Kernel1D kernel = [helper](BufferWrite<unsigned> out) { out.write(0u, helper()); };
-    auto inspected = require(RecordedKernel::create(kernel.recording()));
+    auto inspected = require(Kernel::create(kernel.recording()));
     check(!kernel.build_error() && inspected.preparation_diagnostics().expanded.nodes == 0 &&
               inspected.captures().size() == 1,
           "recording expanded calls or lost transitive captures");
@@ -795,8 +795,8 @@ void diagnostics() {
           "const Value reference did not remain a by-value Callable formal");
     Callable<float(float)> valid = [](Float value) { return value; };
     auto graph = std::make_shared<ast::Function>(valid.ast_function());
-    const auto result = static_cast<ast::NodeId>(graph->nodes.size());
-    graph->nodes.push_back({.id = result, .kind = ast::NodeKind::local, .type = runes::type_of<float>()});
+    const auto result = static_cast<ast::ExprId>(graph->nodes.size());
+    graph->nodes.push_back({.id = result, .kind = ast::ExpressionKind::local, .type = runes::type_of<float>()});
     graph->blocks[0].statements.push_back({.kind = ast::StatementKind::call, .index = 0});
     graph->calls.push_back({graph, {{ast::PassingMode::value, graph->formals[0].node, 0}}, {result}, {}, {}});
     check(!ast::validate(*graph), "recursive Callable graph was accepted");

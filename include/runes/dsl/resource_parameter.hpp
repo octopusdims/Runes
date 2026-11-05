@@ -23,7 +23,7 @@ template <typename T, runes::ResourceAccess A> struct is_texture_arg<TextureArg<
 template <typename T> struct is_uniform_arg : std::false_type {};
 template <DataType T> struct is_uniform_arg<Uniform<T>> : std::true_type {};
 
-template <typename Arg> [[nodiscard]] Arg make_placeholder(RecordingContext &builder, std::uint32_t index) {
+template <typename Arg> [[nodiscard]] Arg make_placeholder(Recorder &builder, std::uint32_t index) {
     using A = std::remove_cvref_t<Arg>;
     runes::Parameter parameter{.name = "arg" + std::to_string(index), .access = runes::ResourceAccess::read};
     if constexpr (is_buffer_arg<A>::value || is_uniform_arg<A>::value || is_texture_arg<A>::value) {
@@ -44,7 +44,7 @@ template <typename Arg> [[nodiscard]] Arg make_placeholder(RecordingContext &bui
 }
 
 template <typename Definition, typename Tuple, std::size_t... I>
-void invoke_kernel(Definition &definition, RecordingContext &builder, std::index_sequence<I...>) {
+void invoke_kernel(Definition &definition, Recorder &builder, std::index_sequence<I...>) {
     // Braced initialization fixes parameter recording order across C++ compilers.
     auto arguments = std::tuple<std::tuple_element_t<I, Tuple>...>{
         make_placeholder<std::tuple_element_t<I, Tuple>>(builder, static_cast<std::uint32_t>(I))...};

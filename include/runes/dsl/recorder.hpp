@@ -15,8 +15,8 @@
 #include <type_traits>
 #include <utility>
 
-#include <runes/ast/builder.hpp>
-#include <runes/dsl/recording.hpp>
+#include <runes/ast/function_builder.hpp>
+#include <runes/dsl/function.hpp>
 
 namespace runes::dsl {
 
@@ -34,40 +34,39 @@ class BuildFailure final : public std::exception {
     [[nodiscard]] const Error &error() const noexcept { return _error; }
 };
 
-class RecordingContext : public ast::FunctionBuilder {
-    std::shared_ptr<CaptureBindings> _bindings = std::make_shared<CaptureBindings>();
+class Recorder : public ast::FunctionBuilder {
+    std::shared_ptr<FunctionBindings> _bindings = std::make_shared<FunctionBindings>();
 
   public:
-    explicit RecordingContext(std::shared_ptr<ast::Function> function) : ast::FunctionBuilder{std::move(function)} {}
-    [[nodiscard]] Recording recording() const { return {function_ptr(), _bindings}; }
-    [[nodiscard]] std::vector<ast::NodeId> call(const Recording &callee, std::vector<ast::CallArgument> arguments,
+    explicit Recorder(std::shared_ptr<ast::Function> function) : ast::FunctionBuilder{std::move(function)} {}
+    [[nodiscard]] Function recording() const { return {function_ptr(), _bindings}; }
+    [[nodiscard]] std::vector<ast::ExprId> call(const Function &callee, std::vector<ast::CallArgument> arguments,
                                                 SourceLocation location = {});
     [[nodiscard]] std::uint32_t capture_resource(ParameterKind kind, Type type, ResourceAccess access,
                                                  ResourceLease resource, SourceLocation location = {});
-    [[nodiscard]] static RecordingContext &current();
-    [[nodiscard]] static RecordingContext *try_current() noexcept;
-    static void set_current(RecordingContext *builder) noexcept;
+    [[nodiscard]] static Recorder &current();
+    [[nodiscard]] static Recorder *try_current() noexcept;
+    static void set_current(Recorder *builder) noexcept;
 };
 
-[[nodiscard]] inline RecordingContext &require_recording_context(RecordingContext *owner,
-                                                                 const std::weak_ptr<const ast::Function> &recording,
-                                                                 const char *message) {
-    auto *current = RecordingContext::try_current();
+[[nodiscard]] inline Recorder &require_recorder(Recorder *owner, const std::weak_ptr<const ast::Function> &recording,
+                                                const char *message) {
+    auto *current = Recorder::try_current();
     const auto context = recording.lock();
     if (!current || current != owner || !context || context.get() != &current->function())
         throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message}};
     return *current;
 }
 
-class BuilderScope {
+class RecorderScope {
   private:
-    RecordingContext *_previous;
+    Recorder *_previous;
 
   public:
-    explicit BuilderScope(RecordingContext &builder) noexcept;
-    ~BuilderScope();
-    BuilderScope(const BuilderScope &) = delete;
-    BuilderScope &operator=(const BuilderScope &) = delete;
+    explicit RecorderScope(Recorder &builder) noexcept;
+    ~RecorderScope();
+    RecorderScope(const RecorderScope &) = delete;
+    RecorderScope &operator=(const RecorderScope &) = delete;
 };
 
 template <typename T> [[nodiscard]] std::array<std::uint32_t, 4> literal_words(const T &value) {

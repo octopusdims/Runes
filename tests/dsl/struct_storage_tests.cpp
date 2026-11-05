@@ -6,7 +6,7 @@
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif
-#include <runes/detail/data_io.hpp>
+#include <runes/core/data_io.hpp>
 #ifdef RUNES_TEST_CPU
 #include "../common/cpu_test_device.hpp"
 #endif
@@ -400,7 +400,7 @@ void storage_contracts(Device &device) {
     Kernel1D reader = [](BufferRead<Padded> input, BufferWrite<unsigned> output) {
         output.write(0u, input[0u].tag.load());
     };
-    auto pipeline = require(device.compile(require(RecordedKernel::create(runes::test::executable(reader)))));
+    auto pipeline = require(device.compile(require(Kernel::create(runes::test::executable(reader)))));
     auto wrong = device.create_buffer<OtherPadded>(1);
     auto output = device.create_buffer<unsigned>(1);
     std::array bindings{wrong.binding(), output.binding()};

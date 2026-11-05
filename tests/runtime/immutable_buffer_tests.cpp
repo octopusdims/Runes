@@ -3,7 +3,7 @@
 #include "../common/backend_device.hpp"
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_NATIVE_INTEROP
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #endif
 #ifdef RUNES_TEST_VULKAN_INTEROP
 #include <runes/interop/vulkan.hpp>
@@ -354,7 +354,7 @@ void write_guards(const Device &device) {
         require(device.implementation()->compile(std::make_shared<ir::Function>(runes::test::executable(writer)), {}));
     rejected(raw_submit(
         rd::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1), ThreadgroupSize::one(1)}));
-    auto pipeline = require(device.compile(require(RecordedKernel::create(runes::test::executable(writer)))));
+    auto pipeline = require(device.compile(require(Kernel::create(runes::test::executable(writer)))));
     std::array bindings{fixed.binding()};
     CommandEncoder forged;
     rejected(forged.dispatch(require(pipeline.bind(bindings)), 1u, 1u));

@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 #include <runes/interop/common.hpp>
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #include <runes/runtime/device.hpp>
 
 // Opt-in header: ordinary Runtime headers do not include the Vulkan SDK.

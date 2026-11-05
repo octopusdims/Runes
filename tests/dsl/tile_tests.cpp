@@ -1,6 +1,6 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #include <runes/dsl/tile.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_TEST_VULKAN
@@ -21,7 +21,7 @@ void require(std::expected<void, Error> result) {
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
-using Builder = dsl::detail::RecordingContext;
+using Builder = dsl::detail::Recorder;
 ir::NodeId u32(Builder &b, std::uint32_t value) { return b.literal(runes::type_of<std::uint32_t>(), {value, 0, 0, 0}); }
 
 void dynamic_signature(const Device &device) {
@@ -33,7 +33,7 @@ void dynamic_signature(const Device &device) {
             {"input", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::read});
     function->parameters.push_back(
         {"output", runes::ParameterKind::buffer, runes::type_of<float>(), runes::ResourceAccess::write});
-    auto index = b.builtin(ast::NodeKind::dispatch_id, 0);
+    auto index = b.builtin(ast::ExpressionKind::dispatch_id, 0);
     auto block = b.create_block();
     b.append_statement({.kind = ast::StatementKind::if_,
                         .operands = {b.binary(runes::BinaryOp::less, index, u32(b, 9), runes::type_of<bool>())},
@@ -45,7 +45,7 @@ void dynamic_signature(const Device &device) {
                           runes::type_of<float>());
     b.buffer_write(16, index, result, {});
     b.pop_block();
-    auto kernel = require(RecordedKernel::create(b.recording()));
+    auto kernel = require(Kernel::create(b.recording()));
     check(kernel.parameter_count() == 17, "runtime signature lost parameters");
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
     auto input = device.create_uninitialized_buffer<float>(9), output = device.create_uninitialized_buffer<float>(9);
@@ -123,7 +123,7 @@ void tile_dot(const Device &device) {
     auto invalid_function = *executable;
     invalid_function.tile_dots.front().shared_a = UINT32_MAX;
     check(!ir::validate(invalid_function), "invalid tile dot storage was accepted");
-    auto kernel = require(RecordedKernel::create(b.recording()));
+    auto kernel = require(Kernel::create(b.recording()));
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
     check(!device.compile(kernel, {.initial_threadgroup = {16, 1, 1}}),
           "tile dot compile accepted a different layout group");
@@ -191,7 +191,7 @@ void reshape_storage(const Device &device) {
     store(2, t.reduce(alias, 1, false));
     store(4, t.binary(runes::BinaryOp::add, alias, t.splat(u32(b, 0), {2, 2})));
     // Re-entering a collective must read the current allocation on every iteration.
-    const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ast::ExpressionKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
     b.append_statement(
         {.kind = ast::StatementKind::for_, .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
@@ -201,8 +201,7 @@ void reshape_storage(const Device &device) {
     b.pop_block();
     store(10, t.reduce(local, 0, false));
     auto output = device.create_buffer<std::uint32_t>(11);
-    auto pipeline =
-        require(device.compile(require(RecordedKernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
     std::array bindings{output.binding()};
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
@@ -221,7 +220,7 @@ void first_collective_in_loop(const Device &device) {
     // read/write barrier at the first lexical collective in this loop.
     const auto mask = t.splat(b.literal(runes::type_of<bool>(), {1, 0, 0, 0}), {2, 2});
     const auto source = t.local(t.reshape(t.arange(0, 4), {2, 2}));
-    const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = runes::type_of<std::uint32_t>()});
+    const auto counter = b.append_node({.kind = ast::ExpressionKind::local, .type = runes::type_of<std::uint32_t>()});
     const auto body = b.create_block();
     b.append_statement(
         {.kind = ast::StatementKind::for_, .operands = {counter, u32(b, 0), u32(b, 2), u32(b, 1)}, .body = body});
@@ -238,8 +237,7 @@ void first_collective_in_loop(const Device &device) {
     t.assign(source, t.binary(runes::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
     b.pop_block();
     auto output = device.create_buffer<std::uint32_t>(8);
-    auto pipeline =
-        require(device.compile(require(RecordedKernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
     std::array bindings{output.binding()};
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));

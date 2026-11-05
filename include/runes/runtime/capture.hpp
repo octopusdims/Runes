@@ -4,7 +4,7 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
-#include <runes/dsl/detail/recording_context.hpp>
+#include <runes/dsl/recorder.hpp>
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/resource.hpp>
 
@@ -12,7 +12,7 @@ namespace runes::detail {
 
 inline void reject_host_access_during_recording(std::string_view resource,
                                                 const std::source_location &where = std::source_location::current()) {
-    if (dsl::detail::RecordingContext::try_current() != nullptr) {
+    if (dsl::detail::Recorder::try_current() != nullptr) {
         throw dsl::detail::BuildFailure{Error{
             .code = ErrorCode::invalid_binding,
             .message = "host " + std::string{resource} +
@@ -25,7 +25,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
 [[nodiscard]] inline std::uint32_t capture_parameter(const ResourceBinding &binding, runes::ParameterKind kind,
                                                      runes::Type type, runes::ResourceAccess access,
                                                      SourceLocation location) {
-    auto &builder = dsl::detail::RecordingContext::current();
+    auto &builder = dsl::detail::Recorder::current();
     std::shared_ptr<ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {

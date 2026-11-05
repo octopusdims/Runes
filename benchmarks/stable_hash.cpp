@@ -1,5 +1,5 @@
 #include <runes/dsl.hpp>
-#include <runes/ir/translators/ast_to_ir.hpp>
+#include <runes/ir/translators/ast2ir.hpp>
 
 #include <algorithm>
 #include <array>

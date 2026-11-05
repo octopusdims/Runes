@@ -3,7 +3,7 @@
 #include "vulkan_submission.hpp"
 #include "vulkan_command_encoder.hpp"
 #include <runes/interop/vulkan.hpp>
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #include "interop/registry.hpp"
 
 #include <algorithm>

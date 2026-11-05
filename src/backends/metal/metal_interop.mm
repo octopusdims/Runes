@@ -1,7 +1,7 @@
 #include "metal_device.hpp"
 #include "metal_resource.hpp"
 #include <runes/interop/metal.hpp>
-#include <runes/interop/detail/access.hpp>
+#include <runes/interop/access.hpp>
 #include "interop/registry.hpp"
 
 #include <algorithm>

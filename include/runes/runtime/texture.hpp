@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/runtime/capture.hpp>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include <runes/runtime/detail/texture_capture.hpp>
+#include <runes/runtime/texture_capture.hpp>
 
 namespace runes {
 

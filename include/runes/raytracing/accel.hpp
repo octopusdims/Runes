@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/raytracing/mesh.hpp>
-#include <runes/raytracing/detail/capture.hpp>
+#include <runes/raytracing/capture.hpp>
 
 namespace runes::raytracing {
 

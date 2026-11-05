@@ -113,7 +113,7 @@ void field_uniformity() {
     ast::FunctionBuilder child{callee};
     child.set_callable({type_of<MixedUniformity>()});
     auto one = child.literal(type_of<std::uint32_t>(), {1});
-    auto lane = child.builtin(ast::NodeKind::thread_id, 0);
+    auto lane = child.builtin(ast::ExpressionKind::thread_id, 0);
     auto record = child.literal(type_of<MixedUniformity>(), {});
     record = child.insert_field(record, 0, one);
     record = child.insert_field(record, 1, lane);
@@ -128,7 +128,7 @@ void field_uniformity() {
         auto condition = builder.binary(BinaryOp::equal, value, one, type_of<bool>());
         auto arm = builder.create_block();
         builder.append_statement({.kind = ast::StatementKind::if_,
-                                  .operands = {condition, ast::invalid_node, ast::invalid_node, ast::invalid_node},
+                                  .operands = {condition, ast::invalid_expr, ast::invalid_expr, ast::invalid_expr},
                                   .body = arm});
         builder.push_block(arm);
         builder.barrier({});

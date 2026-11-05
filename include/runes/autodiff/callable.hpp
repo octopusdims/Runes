@@ -6,7 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <runes/autodiff/detail/transform.hpp>
+#include <runes/autodiff/transform.hpp>
 #include <runes/dsl/callable.hpp>
 
 namespace runes::ad {
@@ -139,11 +139,11 @@ struct CallableAccess {
                                                                  TransformOptions options) {
         constexpr auto mode = Wrapper::mode;
         if (source.build_error()) return std::unexpected{*source.build_error()};
-        auto product = transform_recorded(
+        auto product = detail::transform(
             source.ast_ptr(), TransformRequest{mode, options, runes::type_of<typename Wrapper::result_type>()});
         if (!product) return std::unexpected{product.error()};
         dsl::Callable<typename Wrapper::signature> callable;
-        callable._recording = {std::move(product->recorded), std::make_shared<const dsl::CaptureBindings>()};
+        callable._recording = {std::move(product->function), std::make_shared<const dsl::FunctionBindings>()};
         return Wrapper{std::move(callable), std::move(product->report)};
     }
 };

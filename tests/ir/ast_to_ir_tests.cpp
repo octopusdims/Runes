@@ -1,5 +1,5 @@
 #include <runes/ast.hpp>
-#include <runes/ir/translators/ast_to_ir.hpp>
+#include <runes/ir/translators/ast2ir.hpp>
 #include <runes/backends/interpreter.hpp>
 #include <array>
 #include <iostream>
@@ -23,7 +23,7 @@ void require(std::expected<void, Error> result) {
 }
 void dispatch(const Device &device, const ir::Function &function,
               std::span<const runes::detail::ResourceBinding> bindings, bool optimize) {
-    auto pipeline = require(device.compile(require(RecordedKernel::create(function)), {.optimize_ir = optimize}));
+    auto pipeline = require(device.compile(require(Kernel::create(function)), {.optimize_ir = optimize}));
     CommandEncoder commands;
     require(commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u));
     require(require(device.submit(std::move(commands))).wait());

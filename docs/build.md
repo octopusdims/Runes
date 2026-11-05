@@ -191,7 +191,7 @@ with `find_package`. The matching build option controls optional components.
 | `Core` | `runes/core.hpp`, `runes/struct.hpp`, `runes/math/host.hpp` | Host types/layouts/math, errors and version |
 | `IR` | `runes/ir.hpp` | Core; executable representation, validation, optimization and hashing |
 | `AST` | `runes/ast/function.hpp` | Core; independent source functions and validation |
-| `ASTToIR` | `runes/ir/translators/ast_to_ir.hpp` | AST and IR; symbolic entry layouts and executable lowering |
+| `ASTToIR` | `runes/ir/translators/ast2ir.hpp` | AST and IR; symbolic entry layouts and executable lowering |
 | `DSL` | `runes/dsl.hpp` | AST; C++ recording and resource lease sidecars |
 | `Runtime` | `runes/runtime.hpp` | DSL, ASTToIR, IR and Threads; resources, compilation and submission |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | IR; offline MSL generation |

@@ -162,8 +162,8 @@ class Device {
 
     [[nodiscard]] std::expected<Submission, Error> submit(CommandEncoder encoder) const;
 
-    [[nodiscard]] std::expected<RecordedPipeline, Error> compile(const RecordedKernel &kernel,
-                                                                 CompileOptions options = {}) const {
+    [[nodiscard]] std::expected<DynamicPipeline, Error> compile(const Kernel &kernel,
+                                                                CompileOptions options = {}) const {
         if (!_impl)
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
@@ -173,7 +173,7 @@ class Device {
             return std::unexpected(validation.error());
         auto compiled = _impl->compile(kernel, options);
         if (!compiled) return std::unexpected(compiled.error());
-        return RecordedPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
+        return DynamicPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
     }
 
   private:
@@ -187,7 +187,7 @@ class Device {
         if (kernel.build_error()) {
             return std::unexpected(*kernel.build_error());
         }
-        auto recorded = RecordedKernel::create(kernel.recording());
+        auto recorded = runes::Kernel::create(kernel.recording());
         if (!recorded) return std::unexpected(recorded.error());
         if (auto validation = detail::validate_captures(recorded->captures(), *recorded->compilation_signature(),
                                                         std::tuple_size_v<Tuple>, id());

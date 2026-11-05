@@ -1,33 +1,32 @@
 #pragma once
 
 #include <runes/raytracing/trace.hpp>
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/runtime/capture.hpp>
 
 namespace runes::detail {
 
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
-[[nodiscard]] inline dsl::AccelRef capture_accel(
-    const ResourceBinding &binding, SourceLocation location = {}) {
+[[nodiscard]] inline dsl::AccelRef capture_accel(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter = capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
                                              runes::ResourceAccess::read, std::move(location));
-    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
+    return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
 class CapturedAccel {
     ResourceBinding _binding;
 
-public:
+  public:
     explicit CapturedAccel(ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedAccel *operator->() const noexcept { return this; }
-    template<dsl::detail::ResourceIndexArgument M = std::uint32_t>
+    template <dsl::detail::ResourceIndexArgument M = std::uint32_t>
     [[nodiscard]] dsl::Hit trace_closest(const dsl::Ray &ray, M &&mask = 0xffu,
-        const std::source_location &where = std::source_location::current()) const {
+                                         const std::source_location &where = std::source_location::current()) const {
         return capture_accel(_binding, SourceLocation::current(where)).trace_closest(ray, std::forward<M>(mask), where);
     }
-    template<dsl::detail::ResourceIndexArgument M = std::uint32_t>
+    template <dsl::detail::ResourceIndexArgument M = std::uint32_t>
     [[nodiscard]] dsl::Bool occluded(const dsl::Ray &ray, M &&mask = 0xffu,
-        const std::source_location &where = std::source_location::current()) const {
+                                     const std::source_location &where = std::source_location::current()) const {
         return capture_accel(_binding, SourceLocation::current(where)).occluded(ray, std::forward<M>(mask), where);
     }
 };

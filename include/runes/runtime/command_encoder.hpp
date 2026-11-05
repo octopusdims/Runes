@@ -46,7 +46,7 @@ class CommandEncoder {
     }
 
     // Adds a dependency for the entire submission, regardless of recording order.
-    // Recording a wait neither submits work nor blocks the calling thread.
+    // Function a wait neither submits work nor blocks the calling thread.
     [[nodiscard]] std::expected<void, Error> wait(const Event &event);
 
     // Records a texture read in this stream's dependency graph. False means no

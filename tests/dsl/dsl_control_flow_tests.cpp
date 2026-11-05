@@ -1,7 +1,7 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include "../common/msl_local_cases.hpp"
-#include <runes/runtime/recorded_kernel.hpp>
+#include <runes/runtime/kernel.hpp>
 #ifdef RUNES_TEST_VULKAN
 #include <runes/codegen/spirv.hpp>
 #endif
@@ -77,13 +77,13 @@ void raw_for_values(Device &device) {
         function->blocks.push_back({.id = 0});
         function->parameters = {
             {"out", runes::ParameterKind::buffer, runes::type_of<std::uint32_t>(), runes::ResourceAccess::write}};
-        dsl::detail::RecordingContext b{function};
+        dsl::detail::Recorder b{function};
         const auto type = runes::type_of<std::uint32_t>();
         auto literal = [&](unsigned value) { return b.literal(type, {value, 0, 0, 0}); };
         for (unsigned test = 0; test != 2; ++test) {
             const auto end = b.local(type, literal(test == 0 ? 3 : 5), {});
             const auto count = b.local(type, literal(0), {});
-            const auto counter = b.append_node({.kind = ast::NodeKind::local, .type = type});
+            const auto counter = b.append_node({.kind = ast::ExpressionKind::local, .type = type});
             const auto body = b.create_block();
             b.append_statement(
                 {.kind = ast::StatementKind::for_, .operands = {counter, literal(0), end, literal(1)}, .body = body});
@@ -96,10 +96,11 @@ void raw_for_values(Device &device) {
             b.append_statement({.kind = ast::StatementKind::continue_});
             b.pop_block();
             b.buffer_write(
-                0, b.binary(runes::BinaryOp::add, b.builtin(ast::NodeKind::dispatch_id, 0), literal(test * 4), type),
+                0,
+                b.binary(runes::BinaryOp::add, b.builtin(ast::ExpressionKind::dispatch_id, 0), literal(test * 4), type),
                 count, {});
         }
-        const auto kernel = require(RecordedKernel::create(b.recording()));
+        const auto kernel = require(Kernel::create(b.recording()));
         for (const bool optimized : {false, true}) {
             auto output = device.create_buffer<std::uint32_t>(8);
             auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimized}));

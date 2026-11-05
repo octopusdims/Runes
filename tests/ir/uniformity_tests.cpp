@@ -229,7 +229,7 @@ void callable_context() {
 
 void raw_while_condition() {
     using namespace ir;
-    Function function;
+    ir::Function function;
     function.nodes = {
         Node{.id = 0, .kind = NodeKind::constant, .type = type_of<std::uint32_t>()},
         Node{.id = 1, .kind = NodeKind::constant, .type = type_of<std::uint32_t>(), .immediate = {4}},
@@ -275,7 +275,7 @@ void raw_while_condition() {
 
 void raw_for_condition() {
     using namespace ir;
-    Function function;
+    ir::Function function;
     function.nodes = {
         Node{.id = 0, .kind = NodeKind::constant, .type = type_of<std::uint32_t>()},
         Node{.id = 1, .kind = NodeKind::constant, .type = type_of<std::uint32_t>(), .immediate = {4}},

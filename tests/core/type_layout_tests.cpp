@@ -1,4 +1,4 @@
-#include <runes/detail/data_io.hpp>
+#include <runes/core/data_io.hpp>
 
 #include <algorithm>
 #include <iostream>

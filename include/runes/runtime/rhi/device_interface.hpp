@@ -15,7 +15,7 @@
 #include <runes/runtime/rhi/swapchain_interface.hpp>
 
 namespace runes {
-class RecordedKernel;
+class Kernel;
 }
 
 namespace runes::detail {
@@ -52,13 +52,13 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> function, CompileOptions options,
             std::span<const CaptureBinding> captures = {});
-    [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error> compile(const RecordedKernel &kernel,
+    [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error> compile(const Kernel &kernel,
                                                                               CompileOptions options);
 
   private:
     [[nodiscard]] std::expected<std::shared_ptr<PipelineImpl>, Error>
     prepare(std::shared_ptr<const ir::Function> function, CompileOptions options,
-            std::span<const CaptureBinding> captures, const RecordedKernel *recording);
+            std::span<const CaptureBinding> captures, const Kernel *recording);
 
   protected:
     // Receives a non-null, validated compute entry before any backend cache lookup.

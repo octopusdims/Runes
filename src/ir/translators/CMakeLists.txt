@@ -1,4 +1,4 @@
-add_library(runes_ast_to_ir ast_to_ir.cpp ast_lowering.cpp)
+add_library(runes_ast_to_ir ast2ir.cpp ast2ir_lowering.cpp)
 add_library(Runes::ASTToIR ALIAS runes_ast_to_ir)
 target_link_libraries(runes_ast_to_ir PUBLIC Runes::AST Runes::IR)
 set_target_properties(runes_ast_to_ir PROPERTIES OUTPUT_NAME runes-ast-to-ir EXPORT_NAME ASTToIR)

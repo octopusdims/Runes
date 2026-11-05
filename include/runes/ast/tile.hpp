@@ -35,7 +35,7 @@ struct Node {
     SourceLocation location;
     ValueId result{~0u};
     std::uint32_t parameter{~0u};
-    ast::NodeId scalar{ast::invalid_node};
+    ast::ExprId scalar{ast::invalid_expr};
     bool fp16_storage{};
     ast::BlockId block{};
 };

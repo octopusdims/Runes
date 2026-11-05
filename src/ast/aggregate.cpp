@@ -14,7 +14,7 @@ class GraphLowering {
         const auto has_aggregates =
             std::any_of(source->nodes.begin(), source->nodes.end(),
                         [](const auto &node) {
-                            return node.type.is_aggregate() || node.kind == ast::NodeKind::aggregate_extract;
+                            return node.type.is_aggregate() || node.kind == ast::ExpressionKind::aggregate_extract;
                         }) ||
             std::any_of(source->private_allocations.begin(), source->private_allocations.end(),
                         [](const auto &a) { return a.element_type.is_aggregate(); });
@@ -32,7 +32,7 @@ class GraphLowering {
         memo.emplace(source.get(), result);
         for (std::size_t i = 0; i < result->calls.size(); ++i) result->calls[i].callee = std::move(callees[i]);
         if (!has_aggregates) return result;
-        runes::detail::AggregateLowering<ast::Function, ast::Node, ast::Statement> lowering{*source};
+        runes::detail::AggregateLowering<ast::Function, ast::Expression, ast::Statement> lowering{*source};
         auto lowered = lowering.run();
         lowered->calls = std::move(result->calls);
         result = std::move(lowered);
@@ -59,7 +59,7 @@ class GraphLowering {
                 for (const auto node : lowering.map_node(argument.node)) arguments.push_back({argument.mode, node, 0});
             }
             call.arguments = std::move(arguments);
-            std::vector<NodeId> results;
+            std::vector<ExprId> results;
             for (const auto node : call.results) {
                 const auto &fields = lowering.map_node(node);
                 results.insert(results.end(), fields.begin(), fields.end());
@@ -67,7 +67,7 @@ class GraphLowering {
             call.results = std::move(results);
         }
         for (auto &site : result->returns) {
-            std::vector<NodeId> values;
+            std::vector<ExprId> values;
             for (const auto value : site.values) {
                 const auto &fields = lowering.map_node(value);
                 values.insert(values.end(), fields.begin(), fields.end());
@@ -84,20 +84,20 @@ std::shared_ptr<const ast::Function> lower_aggregates(const std::shared_ptr<cons
 } // namespace runes::ast::detail
 
 namespace runes::ast::detail {
-NodeId compose_aggregate(Type type, std::span<const NodeId> values, const std::function<NodeId(Node)> &append) {
+ExprId compose_aggregate(Type type, std::span<const ExprId> values, const std::function<ExprId(Expression)> &append) {
     std::size_t index = 0;
-    const auto compose = [&](auto &&self, Type type) -> NodeId {
+    const auto compose = [&](auto &&self, Type type) -> ExprId {
         if (!type.is_aggregate()) {
             if (index >= values.size()) throw std::invalid_argument{"aggregate is missing a value"};
             return values[index++];
         }
-        auto result = append(Node{.kind = NodeKind::constant, .type = type});
+        auto result = append(Expression{.kind = ExpressionKind::constant, .type = type});
         for (std::size_t i = 0; i < type.aggregate->member_count(); ++i) {
             const auto field = self(self, type_from_layout(type.aggregate->member_type(i)));
-            result = append(Node{.kind = NodeKind::aggregate_insert,
-                                 .type = type,
-                                 .operands = {result, field, invalid_node, invalid_node},
-                                 .index = static_cast<std::uint32_t>(i)});
+            result = append(Expression{.kind = ExpressionKind::aggregate_insert,
+                                       .type = type,
+                                       .operands = {result, field, invalid_expr, invalid_expr},
+                                       .index = static_cast<std::uint32_t>(i)});
         }
         return result;
     };

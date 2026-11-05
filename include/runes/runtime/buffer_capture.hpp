@@ -1,7 +1,7 @@
 #pragma once
 
 #include <runes/dsl/buffer.hpp>
-#include <runes/runtime/detail/capture.hpp>
+#include <runes/runtime/capture.hpp>
 
 namespace runes::detail {
 
@@ -9,14 +9,14 @@ template <typename T, runes::ResourceAccess Access>
 [[nodiscard]] dsl::BufferArg<T, Access> capture_buffer(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter =
         capture_parameter(binding, runes::ParameterKind::buffer, runes::type_of<T>(), Access, std::move(location));
-    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
+    return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
 template <DataType T>
 [[nodiscard]] dsl::Uniform<T> capture_uniform(const ResourceBinding &binding, SourceLocation location = {}) {
     const auto parameter = capture_parameter(binding, runes::ParameterKind::uniform, runes::type_of<T>(),
                                              runes::ResourceAccess::read, std::move(location));
-    return {dsl::detail::RecordingContext::current(), parameter, std::in_place};
+    return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
 // Registration happens at each operation, so read-only captures do not acquire
@@ -24,10 +24,10 @@ template <DataType T>
 template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class CapturedStorageAccess {
     ResourceBinding _binding;
     std::weak_ptr<const ast::Function> _context;
-    ast::NodeId _index;
+    ast::ExprId _index;
 
     template <runes::ResourceAccess Mode> auto access(SourceLocation location) const {
-        auto &builder = dsl::detail::RecordingContext::current();
+        auto &builder = dsl::detail::Recorder::current();
         const auto context = _context.lock();
         if (!context || context.get() != &builder.function())
             throw dsl::detail::BuildFailure{
@@ -42,9 +42,8 @@ template <DataType Root, dsl::detail::StorageKind Kind, bool Writable> class Cap
   public:
     static constexpr bool readable = true;
     static constexpr bool writable = Writable;
-    CapturedStorageAccess(ResourceBinding binding, ast::NodeId index = ast::invalid_node)
-        : _binding{std::move(binding)}, _context{dsl::detail::RecordingContext::current().function_ptr()},
-          _index{index} {}
+    CapturedStorageAccess(ResourceBinding binding, ast::ExprId index = ast::invalid_expr)
+        : _binding{std::move(binding)}, _context{dsl::detail::Recorder::current().function_ptr()}, _index{index} {}
     template <DataType T> auto read(std::uint32_t offset, SourceLocation location) const {
         return access<runes::ResourceAccess::read>(location).template read<T>(offset, std::move(location));
     }
