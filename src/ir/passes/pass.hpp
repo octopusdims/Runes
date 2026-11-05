@@ -33,6 +33,8 @@ struct PassContext {
 
     PassContext(Function &, OptimizationStatistics &, OptimizationOptions);
     [[nodiscard]] OptimizationOptions remaining_options() const;
+    bool charge_work(std::size_t amount = 1);
+    void fallback(const char *reason, bool budget = true);
 };
 
 struct Pass {
@@ -54,4 +56,5 @@ class PassPipeline {
 
 PassResult cleanup(PassContext &);
 PassResult structured_dataflow(PassContext &);
+PassResult private_store_dce(PassContext &);
 } // namespace runes::ir::detail

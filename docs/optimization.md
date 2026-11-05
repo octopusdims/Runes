@@ -298,3 +298,22 @@ its iteration limit or disabled optimization separately. Runtime also exposes
 these values in `PreparationDiagnostics` alongside recording and translation.
 `OptimizationStatistics::fallbacks` records aggregated reasons for rejected
 proofs and exhausted budgets. `dump_diagnostics` includes both.
+
+## Optional private-store elimination
+
+`OptimizationOptions::eliminate_dead_private_writes` and the corresponding
+`CompileOptions` field enable `private-store-dce` after structured dataflow.
+It is disabled by default pending qualification on complete rendering workloads.
+The pass analyzes mutable locals and statically indexed scalar private storage
+backwards. A branch merge retains any location live on either path. Unknown or
+out-of-range private indices, incompatible storage views and native Tile outputs
+do not receive an alias proof. Loops, synchronization and loop exits conservatively
+end overwrite proofs.
+
+A dead write becomes evaluation of its original right-hand side at the same
+statement; ordinary cleanup can discard that evaluation only when it is total
+and effect-free. This preserves bounds checks and invalid arithmetic. Writes
+whose value is an existing atomic, collective or trace anchor are retained.
+Analysis shares the preparation work budget and commits no partial edits if
+that budget or its traversal depth limit is reached. `private_writes_removed`
+counts eliminated assignments and private-array writes.

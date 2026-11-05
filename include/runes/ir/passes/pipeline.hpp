@@ -18,6 +18,7 @@ struct OptimizationStatistics {
     std::size_t expressions_reused{}, table_components_folded{}, value_classes_specialized{};
     std::size_t fact_bytes{}, budget_fallbacks{}, dataflow_iterations{};
     std::size_t private_reads_forwarded{}, immutable_reads_reused{};
+    std::size_t private_writes_removed{};
     std::size_t specialization_nodes_added{}, specialization_statements_added{};
     struct Fallback {
         std::string reason;
@@ -38,6 +39,7 @@ struct OptimizationPassDiagnostics {
     PassExitReason exit_reason{PassExitReason::unchanged};
     std::size_t constants_folded{}, branches_removed{}, dead_nodes_removed{}, dead_statements_removed{};
     std::size_t expressions_reused{}, private_reads_forwarded{}, immutable_reads_reused{};
+    std::size_t private_writes_removed{};
 };
 struct OptimizationDiagnostics {
     bool optimization_enabled{};
@@ -59,6 +61,8 @@ struct ImmutableBufferFacts {
 };
 struct OptimizationOptions {
     bool enabled{true};
+    // Experimental: enable explicitly until real-render performance is qualified.
+    bool eliminate_dead_private_writes{false};
     std::span<const ImmutableBufferFacts> immutable_buffers{};
     std::size_t immutable_fact_bytes{64 * 1024};
     // Per region: zero disables value-class bodies; the generic arm remains.

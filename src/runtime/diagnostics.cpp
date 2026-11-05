@@ -50,6 +50,7 @@ std::string dump_diagnostics(const PreparationDiagnostics &d) {
         << " fact_bytes=" << d.optimizations.fact_bytes << " budget_fallbacks=" << d.optimizations.budget_fallbacks
         << " dataflow_iterations=" << d.optimizations.dataflow_iterations
         << " private_reads=" << d.optimizations.private_reads_forwarded
+        << " private_writes_removed=" << d.optimizations.private_writes_removed
         << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
     for (const auto &pass : d.optimization_passes)
         out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms

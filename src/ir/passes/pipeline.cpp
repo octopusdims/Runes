@@ -51,9 +51,14 @@ std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Fu
         detail::PassPipeline pipeline{context, result.diagnostics};
         // Literal-only pruning precedes flow environments and FP preflight.
         pipeline.run({"initial-constant-cfg-dce", detail::cleanup}, 0);
-        const detail::Pass iteration[] = {{"structured-dataflow", detail::structured_dataflow},
-                                          {"constant-cfg-dce", detail::cleanup}};
-        pipeline.fixed_point(iteration, 4);
+        std::array<detail::Pass, 3> iteration{};
+        std::size_t pass_count{};
+        iteration[pass_count++] = {"structured-dataflow", detail::structured_dataflow};
+        if (options.eliminate_dead_private_writes)
+            iteration[pass_count++] = {"private-store-dce", detail::private_store_dce,
+                                      detail::PreservedAnalyses::reachability};
+        iteration[pass_count++] = {"constant-cfg-dce", detail::cleanup};
+        pipeline.fixed_point(std::span{iteration.data(), pass_count}, 4);
         result.diagnostics.optimization_ms = milliseconds(begin);
         begin = Clock::now();
         if (auto valid = validate(*optimized); !valid) {
@@ -96,6 +101,7 @@ std::string dump_diagnostics(const OptimizationDiagnostics &d) {
         << " fact_bytes=" << d.optimizations.fact_bytes << " budget_fallbacks=" << d.optimizations.budget_fallbacks
         << " dataflow_iterations=" << d.optimizations.dataflow_iterations
         << " private_reads=" << d.optimizations.private_reads_forwarded
+        << " private_writes_removed=" << d.optimizations.private_writes_removed
         << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
     for (const auto &pass : d.optimization_passes)
         out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms

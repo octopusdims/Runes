@@ -58,6 +58,24 @@ OptimizationOptions PassContext::remaining_options() const {
     remaining.max_growth_percent = 100;
     return remaining;
 }
+bool PassContext::charge_work(std::size_t amount) {
+    if (amount > work.remaining) {
+        work.remaining = 0;
+        work.exhausted = true;
+        return false;
+    }
+    work.remaining -= amount;
+    return true;
+}
+void PassContext::fallback(const char *reason, bool budget) {
+    if (budget) ++statistics.budget_fallbacks;
+    const auto found = std::find_if(statistics.fallbacks.begin(), statistics.fallbacks.end(),
+                                    [&](const auto &entry) { return entry.reason == reason; });
+    if (found != statistics.fallbacks.end())
+        ++found->count;
+    else
+        statistics.fallbacks.push_back({reason, 1});
+}
 
 PassResult structured_dataflow(PassContext &context) {
     const auto before = context.statistics.budget_fallbacks;
@@ -88,6 +106,7 @@ bool PassPipeline::run(Pass pass, unsigned iteration) {
     report.expressions_reused = current.expressions_reused - prior.expressions_reused;
     report.private_reads_forwarded = current.private_reads_forwarded - prior.private_reads_forwarded;
     report.immutable_reads_reused = current.immutable_reads_reused - prior.immutable_reads_reused;
+    report.private_writes_removed = current.private_writes_removed - prior.private_writes_removed;
     _diagnostics.optimization_passes.push_back(std::move(report));
     if (result.changed) _context.analyses.invalidate(pass.preserved);
     return result.changed;
