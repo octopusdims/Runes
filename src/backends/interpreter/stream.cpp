@@ -4,8 +4,9 @@
 #include <deque>
 #include <thread>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
+namespace {
 class InterpreterStream final : public rhi::StreamImpl {
     struct Work {
         rhi::CommandList list;
@@ -85,7 +86,8 @@ class InterpreterStream final : public rhi::StreamImpl {
         return completion;
     }
 };
+} // namespace
 
 std::shared_ptr<rhi::StreamImpl> create_stream(DeviceId device) { return std::make_shared<InterpreterStream>(device); }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

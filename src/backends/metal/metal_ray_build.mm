@@ -2,7 +2,7 @@
 #include "metal_ray_device.hpp"
 #include <algorithm>
 
-namespace runes::metal::rt {
+namespace runes::metal::detail {
 
 std::vector<rhi::ResourceUsage> BuildCommand::resource_usages() const {
     constexpr auto stage = rhi::PipelineStage::acceleration_build;
@@ -91,4 +91,4 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::finish(std::shared_p
     return command->target;
 }
 
-} // namespace runes::metal::rt
+} // namespace runes::metal::detail

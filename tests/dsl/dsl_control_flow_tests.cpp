@@ -60,7 +60,7 @@ static_assert(!AcceptsWhileCondition<Value<bool>>);
 
 template <typename Kernel> std::vector<std::uint32_t> run(Device &device, const Kernel &kernel, std::size_t count) {
     check(!kernel.build_error(), "control-flow kernel did not record");
-    require(ir::validate(runes::test::executable(kernel)));
+    require(ir::validate(runes::tests::executable(kernel)));
     auto output = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
@@ -353,7 +353,7 @@ void local_assignment_selections(Device &device) {
         output.write(id, value.load());
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto artifact = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     std::istringstream instructions{artifact.assembly};
     unsigned labels = 0, selects = 0;
     for (std::string line; std::getline(instructions, line);) {
@@ -392,7 +392,7 @@ void guarded_operations(Device &device) {
         output.write(id * 4u + 3u, hash.load());
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto artifact = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     std::istringstream instructions{artifact.assembly};
     unsigned labels = 0;
     for (std::string line; std::getline(instructions, line);) labels += line.find("OpLabel") != std::string::npos;
@@ -440,7 +440,7 @@ void vector_selection_bits(Device &device) {
         output.write(id * 3u + 2u, bitcast<std::uint32_t>(extract<2>(selected.load())));
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto artifact = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto artifact = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     check(artifact.assembly.find("OpSelect %v3float") != std::string::npos,
           "vector local assignment did not use OpSelect");
 #endif
@@ -518,14 +518,14 @@ void negate_selection_bits(Device &device) {
         }
         return count;
     };
-    const auto old_source = require(codegen::compile_spirv(runes::test::executable(reference)));
-    const auto new_source = require(codegen::compile_spirv(runes::test::executable(selected)));
+    const auto old_source = require(codegen::compile_spirv(runes::tests::executable(reference)));
+    const auto new_source = require(codegen::compile_spirv(runes::tests::executable(selected)));
     check(count_op(old_source.assembly, "OpSelectionMerge") == 6u &&
               count_op(new_source.assembly, "OpSelectionMerge") == 3u,
           "native negate selection or its control-flow reference changed");
     check(count_op(old_source.assembly, "OpFNegate") == 5u && count_op(new_source.assembly, "OpFNegate") == 5u,
           "selection changed native negate lowering");
-    const auto fast = require(codegen::compile_spirv(runes::test::executable(selected), {.fast_math = true}));
+    const auto fast = require(codegen::compile_spirv(runes::tests::executable(selected), {.fast_math = true}));
     check(count_op(fast.assembly, "OpSelectionMerge") == 6u && count_op(fast.assembly, "OpFNegate") == 5u,
           "fast-math negation/control flow changed");
     Kernel1D rejected = [](BufferRead<float> input, BufferWrite<float> output) {
@@ -543,7 +543,7 @@ void negate_selection_bits(Device &device) {
         if_(id == 0u, [&] { b.store(extract<0>(extract<0>(-matrix))); });
         output.write(id, b.load());
     };
-    const auto guarded = require(codegen::compile_spirv(runes::test::executable(rejected)));
+    const auto guarded = require(codegen::compile_spirv(runes::tests::executable(rejected)));
     check(count_op(guarded.assembly, "OpSelectionMerge") == 5u && count_op(guarded.assembly, "OpFSub") == 3u,
           "resource reads, mutable sequences, FP multiply or matrix negate were speculated");
 #endif

@@ -5,7 +5,7 @@
 #include <expected>
 #include <utility>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 struct Value {
     runes::Type type{};
@@ -26,4 +26,4 @@ struct Value {
 
 [[nodiscard]] std::expected<Value, Error> apply_binary(const ir::Node &, const Value &, const Value &);
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

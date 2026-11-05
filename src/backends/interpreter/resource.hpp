@@ -3,7 +3,7 @@
 #include <runes/runtime/rhi/resource.hpp>
 #include "bindings.hpp"
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 class CpuBuffer final : public rhi::BufferState {
     std::vector<std::byte> _bytes;
@@ -24,4 +24,4 @@ public:
 [[nodiscard]] std::expected<std::vector<BindingView>, Error>
 resolve_bindings(const std::vector<rhi::ResourceBinding> &bindings);
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

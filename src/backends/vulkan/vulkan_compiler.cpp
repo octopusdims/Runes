@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <chrono>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 namespace {
 void validate_pipeline_resources(const NativeDevice &native,
                                  std::initializer_list<const codegen::SpirvArtifact *> stages) {
@@ -330,4 +330,4 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         return std::unexpected(diagnostic);
     }
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

@@ -4,7 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
-namespace runes::window_detail {
+namespace runes::detail {
 void resize_rgba8(std::span<const std::uint8_t> input, WindowSize source, std::size_t stride, WindowSize destination,
                   std::vector<std::uint8_t> &output) {
     const auto count = std::uint64_t(destination.width) * destination.height;
@@ -47,4 +47,4 @@ void resize_rgba8(std::span<const std::uint8_t> input, WindowSize source, std::s
     }
 }
 
-} // namespace runes::window_detail
+} // namespace runes::detail

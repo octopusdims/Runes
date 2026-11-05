@@ -5,11 +5,11 @@
 #include <iomanip>
 #include <stdexcept>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 
-std::string Generator::id() { return "%r" + std::to_string(++next); }
+std::string SpirvGenerator::id() { return "%r" + std::to_string(++next); }
 
-std::string Generator::type(T t) {
+std::string SpirvGenerator::type(T t) {
     if (auto it = types.find(t); it != types.end()) return it->second;
     const auto name = id();
     if (t.is_matrix()) {
@@ -29,7 +29,7 @@ std::string Generator::type(T t) {
     return types[t] = name;
 }
 
-std::string Generator::pointer(const std::string &t, const std::string &storage) {
+std::string SpirvGenerator::pointer(const std::string &t, const std::string &storage) {
     const auto key = storage + t;
     if (auto it = pointers.find(key); it != pointers.end()) return it->second;
     auto p = id();
@@ -37,14 +37,14 @@ std::string Generator::pointer(const std::string &t, const std::string &storage)
     return pointers[key] = p;
 }
 
-std::string Generator::zero(const std::string &t) {
+std::string SpirvGenerator::zero(const std::string &t) {
     if (auto it = nulls.find(t); it != nulls.end()) return it->second;
     auto z = id();
     declarations << z << " = OpConstantNull " << t << '\n';
     return nulls[t] = z;
 }
 
-std::string Generator::constant(std::uint32_t word, T t) {
+std::string SpirvGenerator::constant(std::uint32_t word, T t) {
     const auto key = std::pair{t, word};
     if (auto it = constants.find(key); it != constants.end()) return it->second;
     auto n = id();
@@ -75,11 +75,12 @@ std::string Generator::constant(std::uint32_t word, T t) {
     return n;
 }
 
-Generator::ConstantCandidates Generator::matching_constants(T t, const std::string &x, const std::string &y) const {
-    return constant_lookup::matching(constant_keys, t, x, y);
+SpirvGenerator::ConstantCandidates SpirvGenerator::matching_constants(T t, const std::string &x,
+                                                                      const std::string &y) const {
+    return matching_spirv_constants(constant_keys, t, x, y);
 }
 
-std::string Generator::array_type(const std::string &tid, std::uint32_t count) {
+std::string SpirvGenerator::array_type(const std::string &tid, std::uint32_t count) {
     auto key = tid + ':' + std::to_string(count);
     if (auto it = arrays.find(key); it != arrays.end()) return it->second;
     auto n = id();
@@ -88,11 +89,11 @@ std::string Generator::array_type(const std::string &tid, std::uint32_t count) {
     return arrays[key] = n;
 }
 
-std::string Generator::array_type(T t, std::uint32_t count) { return array_type(type(t), count); }
+std::string SpirvGenerator::array_type(T t, std::uint32_t count) { return array_type(type(t), count); }
 
-T Generator::io_type(T t) {
+T SpirvGenerator::io_type(T t) {
     if (t.is_bool()) t.scalar = S::u32;
     return t;
 }
 
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

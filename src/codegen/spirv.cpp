@@ -10,7 +10,7 @@ std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function, 
         return compile_spirv(*ir::lower_aggregates(std::make_shared<const ir::Function>(function)), options);
     SpirvArtifact artifact;
     try {
-        artifact = spirv::Generator{function, options}.generate();
+        artifact = detail::SpirvGenerator{function, options}.generate();
     } catch (const std::exception &e) {
         return std::unexpected(Error{.code = ErrorCode::compilation_failed, .message = e.what()});
     }

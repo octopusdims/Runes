@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 std::shared_ptr<rhi::BufferState> MetalDevice::create_buffer(rhi::BufferDesc desc) {
     @autoreleasepool {
@@ -76,4 +76,4 @@ std::shared_ptr<rhi::SamplerState> MetalDevice::create_sampler(rhi::Filter filte
     }
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

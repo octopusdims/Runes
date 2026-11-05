@@ -25,18 +25,18 @@ void require(std::expected<void, Error> r) {
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error{message};
 }
-bool same_history(const vulkan::ResourceHistory &a, const vulkan::ResourceHistory &b) {
+bool same_history(const vulkan::detail::ResourceHistory &a, const vulkan::detail::ResourceHistory &b) {
     return a.writer.stages == b.writer.stages && a.writer.access == b.writer.access &&
            a.readers.stages == b.readers.stages && a.readers.access == b.readers.access;
 }
 
 struct BarrierProbe {
     inline static BarrierProbe *active{};
-    vulkan::NativeDevice &native;
+    vulkan::detail::NativeDevice &native;
     PFN_vkCmdPipelineBarrier2 original;
     VkBuffer buffer;
     unsigned barriers{};
-    BarrierProbe(vulkan::NativeDevice &device, VkBuffer tracked)
+    BarrierProbe(vulkan::detail::NativeDevice &device, VkBuffer tracked)
         : native{device}, original{device.vk.vkCmdPipelineBarrier2}, buffer{tracked} {
         active = this;
         native.vk.vkCmdPipelineBarrier2 = record;
@@ -57,14 +57,14 @@ struct BarrierProbe {
 
 struct SubmissionPoolProbe {
     inline static SubmissionPoolProbe *active{};
-    vulkan::NativeDevice &native;
+    vulkan::detail::NativeDevice &native;
     VolkDeviceTable original;
     std::atomic<unsigned> command_creates{}, command_destroys{}, command_resets{}, command_buffer_allocations{};
     std::atomic<unsigned> descriptor_creates{}, descriptor_destroys{}, descriptor_resets{};
     std::atomic<unsigned> query_creates{}, query_destroys{};
     std::atomic<bool> fail_next_reset{false};
     std::atomic<VkResult> next_descriptor_result{VK_SUCCESS};
-    explicit SubmissionPoolProbe(vulkan::NativeDevice &device) : native{device}, original{device.vk} {
+    explicit SubmissionPoolProbe(vulkan::detail::NativeDevice &device) : native{device}, original{device.vk} {
         active = this;
         native.vk.vkCreateCommandPool = create_command;
         native.vk.vkDestroyCommandPool = destroy_command;
@@ -157,8 +157,8 @@ void read_only_dependencies(Device device) {
     auto input = device.create_buffer<std::uint32_t>(1);
     auto first = device.create_buffer<std::uint32_t>(1), second = device.create_buffer<std::uint32_t>(1);
     auto pipeline = require(device.compile(copy));
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
-    auto buffer = std::dynamic_pointer_cast<vulkan::VulkanBuffer>(input.binding().buffer);
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    auto buffer = std::dynamic_pointer_cast<vulkan::detail::VulkanBuffer>(input.binding().buffer);
     {
         BarrierProbe probe{*native, buffer->buffer};
         CommandEncoder commands;
@@ -180,7 +180,7 @@ void read_only_dependencies(Device device) {
 void empty_texture_transfers(Device device) {
     for (auto extent : {std::array{0u, 0u}, std::array{0u, 7u}, std::array{9u, 0u}}) {
         auto texture = device.create_texture2d<float4>(extent[0], extent[1]);
-        auto native = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+        auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanTexture>(texture.binding().texture);
         const auto layout = native->layout;
         const auto history = native->history;
         require(texture.upload(std::span<const float4>{}));
@@ -197,11 +197,11 @@ void empty_texture_transfers(Device device) {
 }
 
 void staging_padding(Device device) {
-    vulkan::NativeSubmission work;
-    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
-    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    vulkan::detail::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::detail::SubmissionContext>(work.native);
     work.context->initialize();
-    vulkan::VulkanCommandEncoder encoder{work};
+    vulkan::detail::VulkanCommandEncoder encoder{work};
     for (std::size_t size = 0; size <= 9; ++size) {
         const std::vector<std::byte> bytes(size, std::byte{0xa5});
         auto staging = encoder.staging(bytes);
@@ -213,9 +213,9 @@ void staging_padding(Device device) {
 }
 
 void transfer_buffer_reuse(Device device) {
-    vulkan::NativeSubmission work;
-    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
-    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    vulkan::detail::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::detail::SubmissionContext>(work.native);
     work.context->initialize();
     auto &context = *work.context;
     auto first = context.allocate_transfer(33), second = context.allocate_transfer(33);
@@ -223,7 +223,7 @@ void transfer_buffer_reuse(Device device) {
           "transfers in one submission shared writable storage");
     context.reset();
     first.buffer->history = {.writer = {VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT}};
-    vulkan::VulkanCommandEncoder encoder{work};
+    vulkan::detail::VulkanCommandEncoder encoder{work};
     auto reused = encoder.staging(std::vector<std::byte>(5, std::byte{0x72}));
     check(reused == first.buffer && context.transfer_buffers.size() == 2 &&
               reused->history.writer.access == VK_ACCESS_2_HOST_WRITE_BIT && !reused->history.readers.access,
@@ -231,11 +231,11 @@ void transfer_buffer_reuse(Device device) {
     const auto *mapped = static_cast<const std::byte *>(reused->mapped);
     for (unsigned i = 0; i < 8; ++i)
         check(mapped[i] == (i < 5 ? std::byte{0x72} : std::byte{0}), "reused transfer padding is stale");
-    auto oversized = context.allocate_transfer(vulkan::SubmissionContext::max_transfer_bytes + 1);
+    auto oversized = context.allocate_transfer(vulkan::detail::SubmissionContext::max_transfer_bytes + 1);
     check(!oversized.pooled && context.transfer_bytes == 72, "oversized transfer exceeded the cache budget");
-    for (unsigned i = 0; i < vulkan::SubmissionContext::max_transfer_buffers + 2; ++i)
+    for (unsigned i = 0; i < vulkan::detail::SubmissionContext::max_transfer_buffers + 2; ++i)
         (void)context.allocate_transfer(64);
-    check(context.transfer_buffers.size() == vulkan::SubmissionContext::max_transfer_buffers,
+    check(context.transfer_buffers.size() == vulkan::detail::SubmissionContext::max_transfer_buffers,
           "transfer cache exceeded its slot limit");
 
     // A warm large staging buffer must copy only the next request's payload,
@@ -268,11 +268,11 @@ void transfer_buffer_reuse(Device device) {
 }
 
 void parameter_buffer_reuse(Device device) {
-    vulkan::NativeSubmission work;
-    work.native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
-    work.context = std::make_unique<vulkan::SubmissionContext>(work.native);
+    vulkan::detail::NativeSubmission work;
+    work.native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    work.context = std::make_unique<vulkan::detail::SubmissionContext>(work.native);
     work.context->initialize();
-    vulkan::VulkanCommandEncoder encoder{work};
+    vulkan::detail::VulkanCommandEncoder encoder{work};
     const std::vector<std::byte> first(7, std::byte{0xa5}), second(9, std::byte{0xb6});
     auto a = encoder.parameters(first), b = encoder.parameters(second);
     check(a.buffer == b.buffer && b.offset >= a.size && work.context->parameter_pages.size() == 1,
@@ -302,15 +302,16 @@ void parameter_buffer_reuse(Device device) {
     check(grown.buffer == a.buffer && grown.offset == 0 && grown.size == 20,
           "larger parameter data did not adjust its descriptor range");
     const auto before = work.context->parameter_pages.size();
-    auto oversized = encoder.parameters(std::vector<std::byte>(vulkan::SubmissionContext::parameter_page_bytes + 1));
+    auto oversized =
+        encoder.parameters(std::vector<std::byte>(vulkan::detail::SubmissionContext::parameter_page_bytes + 1));
     check(work.context->parameter_pages.size() == before && !oversized.pooled && oversized.buffer != grown.buffer,
           "oversized parameter data expanded retained storage");
-    work.context->parameter_cursor = vulkan::SubmissionContext::max_parameter_pages;
+    work.context->parameter_cursor = vulkan::detail::SubmissionContext::max_parameter_pages;
     auto overflow = encoder.parameters(first), next = encoder.parameters(first);
     check(overflow.buffer != next.buffer && !overflow.pooled && work.context->parameter_pages.size() == before,
           "parameter cache limit lost distinct uncached storage");
     work.context->reset();
-    auto full = encoder.parameters(std::vector<std::byte>(vulkan::SubmissionContext::parameter_page_bytes));
+    auto full = encoder.parameters(std::vector<std::byte>(vulkan::detail::SubmissionContext::parameter_page_bytes));
     auto extra = encoder.parameters(first);
     check(full.buffer != extra.buffer && extra.offset == 0 && work.context->parameter_pages.size() == 2,
           "full parameter page overlapped the next dispatch");
@@ -395,7 +396,7 @@ void submission_context_reuse(Device device) {
     const std::array<std::uint32_t, 1> values{31u};
     require(input.upload(std::span{values}));
     require(require(device.default_stream()).synchronize());
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     SubmissionPoolProbe probe{*native};
     {
         auto stream = require(device.create_stream());
@@ -511,7 +512,7 @@ void constants_and_layout(Device device) {
     Kernel1D constants = [bits](BufferWrite<float> out) {
         for (unsigned i = 0; i < bits.size(); ++i) out.write(def(i), std::bit_cast<float>(bits[i]));
     };
-    auto artifact = require(codegen::compile_spirv(runes::test::executable(constants)));
+    auto artifact = require(codegen::compile_spirv(runes::tests::executable(constants)));
     check(artifact.entry == runes::EntryKind::compute && artifact.parameters[0].element_stride == 4 &&
               artifact.assembly.find("LocalSizeId") != std::string::npos,
           "missing SPIR-V reflection");
@@ -592,7 +593,7 @@ struct RetirementMarker : rhi::ExtensionCommand {
 };
 void bounded_submission_cache(Device device) {
     require(require(device.default_stream()).synchronize());
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     SubmissionPoolProbe probe{*native};
     {
         auto stream = require(device.implementation()->create_stream());
@@ -660,7 +661,7 @@ void retirement_before_completion(Device device) {
 void rollback_and_reentrancy(Device device) {
     auto stream = require(device.create_stream());
     auto texture = device.create_texture2d<float4>(2, 2);
-    auto native_texture = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+    auto native_texture = std::dynamic_pointer_cast<vulkan::detail::VulkanTexture>(texture.binding().texture);
     const auto layout = native_texture->layout;
     const auto history = native_texture->history;
     rhi::CommandList failed;
@@ -714,17 +715,17 @@ void pipeline_resource_limits(Device device) {
     using Output = StageIO<Color<0, float4>>;
     auto fragment = make_fragment_shader<EmptyIO, Output>(
         [](FragmentInput<EmptyIO>, FragmentOutput<Output> out) { out.color(dsl::make_float4(1.f, 1.f, 1.f, 1.f)); });
-    auto va = require(codegen::compile_spirv(runes::test::executable(vertex)));
-    auto fa = require(codegen::compile_spirv(runes::test::executable(fragment)));
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto va = require(codegen::compile_spirv(runes::tests::executable(vertex)));
+    auto fa = require(codegen::compile_spirv(runes::tests::executable(fragment)));
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     auto &limit = native->properties.limits.maxDescriptorSetStorageBuffers;
     const auto previous = limit;
     // Each stage fits alone, but together their metadata/vertex buffers exceed this limit.
     limit = 2;
     bool rejected = false;
     try {
-        (void)vulkan::create_raster_pipeline(native, va, fa);
-    } catch (const vulkan::Failure &failure) {
+        (void)vulkan::detail::create_raster_pipeline(native, va, fa);
+    } catch (const vulkan::detail::Failure &failure) {
         rejected = failure.error.message.find("pipeline descriptor limits") != std::string::npos;
     }
     // Compute compilation adds diagnostics without replacing the classified error.
@@ -736,36 +737,36 @@ void pipeline_resource_limits(Device device) {
               !compiled.error().generated_source.empty(),
           "compute descriptor limit failure lost classification or diagnostics");
     check(rejected, "combined graphics descriptor limit was not checked before pipeline creation");
-    (void)vulkan::create_raster_pipeline(native, std::move(va), std::move(fa));
+    (void)vulkan::detail::create_raster_pipeline(native, std::move(va), std::move(fa));
 }
 void strict_float_controls(Device device) {
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     Kernel1D kernel = [](BufferRead<float> input, BufferWrite<float> output) {
         const auto i = dispatch_id().x;
         output.write(i, exp(input.read(i)));
     };
-    const auto strict = require(codegen::compile_spirv(runes::test::executable(kernel)));
-    const auto relaxed = require(codegen::compile_spirv(runes::test::executable(kernel), {.fast_math = true}));
+    const auto strict = require(codegen::compile_spirv(runes::tests::executable(kernel)));
+    const auto relaxed = require(codegen::compile_spirv(runes::tests::executable(kernel), {.fast_math = true}));
     check(strict.uses_strict_float32 && !relaxed.uses_strict_float32,
           "SPIR-V float-control requirements must follow the requested math policy");
     struct Restore {
-        vulkan::NativeDevice &native;
+        vulkan::detail::NativeDevice &native;
         VkPhysicalDeviceFloatControlsProperties original;
         ~Restore() { native.float_controls = original; }
     } restore{*native, native->float_controls};
     native->float_controls.shaderRoundingModeRTEFloat32 = VK_FALSE;
-    (void)vulkan::create_module(native, strict);
+    (void)vulkan::detail::create_module(native, strict);
     native->float_controls = restore.original;
     native->float_controls.shaderSignedZeroInfNanPreserveFloat32 = VK_FALSE;
     bool rejected = false;
     try {
-        (void)vulkan::create_module(native, strict);
-    } catch (const vulkan::Failure &failure) {
+        (void)vulkan::detail::create_module(native, strict);
+    } catch (const vulkan::detail::Failure &failure) {
         rejected = failure.error.code == ErrorCode::unsupported;
     }
     check(rejected, "unsupported strict float preservation must fail before native shader creation");
     // An explicitly requested relaxed shader does not claim preservation.
-    (void)vulkan::create_module(native, relaxed);
+    (void)vulkan::detail::create_module(native, relaxed);
 }
 void initial_workgroup(Device device) {
     Kernel2D kernel = [](BufferWrite<std::uint32_t> out) {
@@ -773,8 +774,8 @@ void initial_workgroup(Device device) {
         out.write(i.y * 16u + i.x, i.x + i.y * 16u);
     };
     const auto implementation = require(
-        device.implementation()->compile(runes::test::executable_ptr(kernel), {.initial_threadgroup = {8, 8, 1}}));
-    const auto compiled = std::dynamic_pointer_cast<vulkan::VulkanPipeline>(implementation);
+        device.implementation()->compile(runes::tests::executable_ptr(kernel), {.initial_threadgroup = {8, 8, 1}}));
+    const auto compiled = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(implementation);
     auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
     check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8, 8, 1}),
           "compile must create only the requested workgroup variant");
@@ -784,7 +785,7 @@ void initial_workgroup(Device device) {
     require(require(device.submit(std::move(commands))).wait());
     check(compiled->variants.size() == 1, "first dispatch repeated pipeline creation");
     auto second = require(
-        device.implementation()->compile(runes::test::executable_ptr(kernel), {.initial_threadgroup = {4, 4, 1}}));
+        device.implementation()->compile(runes::tests::executable_ptr(kernel), {.initial_threadgroup = {4, 4, 1}}));
     check(second == implementation && compiled->variants.size() == 2 && compiled->variants.contains({4, 4, 1}),
           "cache hit must prepare the requested variant on the shared pipeline");
     check(!device.compile(kernel, {.initial_threadgroup = {0, 8, 1}}), "zero workgroup accepted at compile time");
@@ -794,10 +795,10 @@ void initial_workgroup(Device device) {
     for (unsigned i = 0; i < values.size(); ++i) check(values[i] == i, "prepared workgroup changed dispatch results");
 }
 void submission_failures(Device device) {
-    auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     auto stream = require(device.create_stream());
     auto texture = device.create_texture2d<float4>(2, 2);
-    auto resource = std::dynamic_pointer_cast<vulkan::VulkanTexture>(texture.binding().texture);
+    auto resource = std::dynamic_pointer_cast<vulkan::detail::VulkanTexture>(texture.binding().texture);
     const auto layout = resource->layout;
     const auto history = resource->history;
     CommandEncoder commands;
@@ -842,7 +843,7 @@ int main() {
         pipeline_resource_limits(device);
         strict_float_controls(device);
         initial_workgroup(device);
-        auto native = std::dynamic_pointer_cast<vulkan::VulkanDevice>(device.implementation())->native;
+        auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
         require(require(device.default_stream()).synchronize());
         check(native->validation_errors == 0, "Vulkan validation errors were reported");
         submission_failures(device);

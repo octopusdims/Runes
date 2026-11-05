@@ -4,7 +4,7 @@
 #include "dispatch.hpp"
 #include <cstring>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded) {
     return std::visit([](const auto &command) -> std::expected<void, Error> {
@@ -69,4 +69,4 @@ std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded)
     }, recorded);
 }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

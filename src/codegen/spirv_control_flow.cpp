@@ -5,22 +5,22 @@
 #include <iomanip>
 #include <stdexcept>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 
-void Generator::store(const std::string &p, const std::string &v) { body << "OpStore " << p << ' ' << v << '\n'; }
+void SpirvGenerator::store(const std::string &p, const std::string &v) { body << "OpStore " << p << ' ' << v << '\n'; }
 
-void Generator::label(const std::string &l) {
+void SpirvGenerator::label(const std::string &l) {
     body << l << " = OpLabel\n";
     current_block = l;
     terminated = false;
 }
 
-void Generator::branch(const std::string &l) {
+void SpirvGenerator::branch(const std::string &l) {
     if (!terminated) body << "OpBranch " << l << '\n';
     terminated = true;
 }
 
-bool Generator::speculatable(ir::NodeId node, std::size_t &cost) const {
+bool SpirvGenerator::speculatable(ir::NodeId node, std::size_t &cost) const {
     std::vector<ir::NodeId> pending{node};
     while (!pending.empty()) {
         const auto id = pending.back();
@@ -56,7 +56,7 @@ bool Generator::speculatable(ir::NodeId node, std::size_t &cost) const {
     return true;
 }
 
-const ir::Statement *Generator::selection_assignment(ir::BlockId block) const {
+const ir::Statement *SpirvGenerator::selection_assignment(ir::BlockId block) const {
     const auto &statements = f.block(block).statements;
     // Bound speculation by counting snapshot
     // declarations and value operations per arm.
@@ -75,7 +75,7 @@ const ir::Statement *Generator::selection_assignment(ir::BlockId block) const {
     return &assignment;
 }
 
-bool Generator::select_assignment(const ir::Statement &s, const std::string &condition) {
+bool SpirvGenerator::select_assignment(const ir::Statement &s, const std::string &condition) {
     const auto *yes = selection_assignment(s.body);
     if (!yes) return false;
     const bool has_else = s.else_body != ir::invalid_block && !f.block(s.else_body).statements.empty();
@@ -97,8 +97,8 @@ bool Generator::select_assignment(const ir::Statement &s, const std::string &con
     return true;
 }
 
-void Generator::selection(const std::string &condition, const std::function<void()> &yes,
-                          const std::function<void()> &no) {
+void SpirvGenerator::selection(const std::string &condition, const std::function<void()> &yes,
+                               const std::function<void()> &no) {
     auto a = id(), merge = id();
     const auto b = no ? id() : merge;
     body << "OpSelectionMerge " << merge << " None\nOpBranchConditional " << condition << ' ' << a << ' ' << b << '\n';
@@ -113,7 +113,7 @@ void Generator::selection(const std::string &condition, const std::function<void
     label(merge);
 }
 
-void Generator::block(ir::BlockId b) {
+void SpirvGenerator::block(ir::BlockId b) {
     for (auto &s : f.block(b).statements) {
         if (terminated) break;
         statement(s);
@@ -122,8 +122,8 @@ void Generator::block(ir::BlockId b) {
 
 // The generated loops use SSA induction values, so native matrix lowering
 // adds no function variables or changes to the scalar/vector type system.
-void Generator::indexed_loop(const std::string &start, std::uint32_t end, std::uint32_t step,
-                             const std::function<void(const std::string &)> &emit) {
+void SpirvGenerator::indexed_loop(const std::string &start, std::uint32_t end, std::uint32_t step,
+                                  const std::function<void(const std::string &)> &emit) {
     const auto entry = current_block;
     const auto header = id(), begin = id(), cont = id(), merge = id(), index = id(), next_index = id();
     branch(header);
@@ -143,15 +143,15 @@ void Generator::indexed_loop(const std::string &start, std::uint32_t end, std::u
     label(merge);
 }
 
-std::string Generator::matrix_pointer(const std::string &array, const std::string &element, bool half) {
+std::string SpirvGenerator::matrix_pointer(const std::string &array, const std::string &element, bool half) {
     return result("OpAccessChain", pointer(half ? half_type : type(f32), "Workgroup"), array + ' ' + element);
 }
 
-void Generator::matrix_barrier() {
+void SpirvGenerator::matrix_barrier() {
     body << "OpControlBarrier " << constant(2) << ' ' << constant(2) << ' ' << constant(0x108) << '\n';
 }
 
-void Generator::tile_dot(const ir::Statement &statement) {
+void SpirvGenerator::tile_dot(const ir::Statement &statement) {
     const auto &layout = matrices.layouts.at(statement.index);
     if (!layout) {
         block(statement.body);
@@ -233,7 +233,7 @@ void Generator::tile_dot(const ir::Statement &statement) {
     matrix_barrier();
 }
 
-void Generator::statement(const ir::Statement &s) {
+void SpirvGenerator::statement(const ir::Statement &s) {
     using K = ir::StatementKind;
     switch (s.kind) {
     case K::declare_local:
@@ -369,4 +369,4 @@ void Generator::statement(const ir::Statement &s) {
     }
 }
 
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

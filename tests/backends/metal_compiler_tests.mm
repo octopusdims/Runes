@@ -81,7 +81,7 @@ void initial_workgroup(Device &device) {
 void pipeline_limit(Device &device) {
     auto native = (__bridge id<MTLDevice>)device.implementation()->native_handle();
     auto limited = (id<MTLDevice>)[[LimitedThreads alloc] initWithTarget:native];
-    Device constrained{std::make_shared<metal::MetalDevice>(limited)};
+    Device constrained{std::make_shared<metal::detail::MetalDevice>(limited)};
     Kernel2D kernel = [] {};
     const auto compile = [&](ThreadgroupSize group) {
         return constrained.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = group});
@@ -102,7 +102,7 @@ void pipeline_limit(Device &device) {
 void math_policy(Device &device) {
     auto native = (__bridge id<MTLDevice>)device.implementation()->native_handle();
     auto observed = [[LimitedThreads alloc] initWithTarget:native];
-    Device constrained{std::make_shared<metal::MetalDevice>((id<MTLDevice>)observed)};
+    Device constrained{std::make_shared<metal::detail::MetalDevice>((id<MTLDevice>)observed)};
     Kernel2D kernel = [](BufferRead<float> input, BufferWrite<std::uint32_t> output) {
         output.write(0u, cast<std::uint32_t>(input.read(0u) == 0.f));
     };

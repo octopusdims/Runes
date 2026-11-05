@@ -7,7 +7,7 @@
 #include <deque>
 #include <thread>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 class VulkanStream final : public rhi::StreamImpl {
     struct Queue {
@@ -36,4 +36,4 @@ class VulkanStream final : public rhi::StreamImpl {
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList commands) override;
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

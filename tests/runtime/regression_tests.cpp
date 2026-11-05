@@ -56,7 +56,7 @@ void structural_hashing() {
     Kernel1D kernel = [](TextureRead<float4> image, BufferWrite<std::uint32_t> out) {
         out.write(def(0u), image.size().x);
     };
-    auto width = runes::test::executable(kernel);
+    auto width = runes::tests::executable(kernel);
     auto height = width;
     for (auto &node : height.nodes) {
         if (node.kind == ir::NodeKind::texture_size && node.immediate[0] == 0u) {
@@ -360,7 +360,7 @@ void graphics_matrix_columns() {
             out.color(float4{1.0f, 0.0f, 0.0f, 1.0f});
         });
     const auto source = require(runes::codegen::generate_graphics_msl(
-        runes::test::executable(vertex), runes::test::executable(fragment), VertexLayout{sizeof(float4)}));
+        runes::tests::executable(vertex), runes::tests::executable(fragment), VertexLayout{sizeof(float4)}));
     check(source.find("[1]") != std::string::npos,
           "graphics MSL indexes matrix columns instead of using vector swizzles");
 }

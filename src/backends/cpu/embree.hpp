@@ -8,7 +8,7 @@
 #include <mutex>
 #include <span>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 struct RayPacketCapabilities {
     bool width4{true}, width8{true}, width16{true};
     [[nodiscard]] constexpr unsigned select(unsigned width) const noexcept {
@@ -43,4 +43,4 @@ class EmbreeScene {
                     bool any_hit, unsigned width, std::uint32_t *) const noexcept;
     void trace(const float *ray, std::uint32_t mask, bool any_hit, std::uint32_t *result) const noexcept;
 };
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

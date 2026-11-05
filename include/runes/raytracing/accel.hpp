@@ -16,11 +16,9 @@ class Accel {
     [[nodiscard]] runes::rhi::ResourceBinding binding() const noexcept {
         return {.kind = runes::ParameterKind::acceleration_structure, .acceleration_structure = _state};
     }
-    [[nodiscard]] runes::detail::CapturedAccel operator->() const {
-        return runes::detail::CapturedAccel{binding()};
-    }
+    [[nodiscard]] detail::CapturedAccel operator->() const { return detail::CapturedAccel{binding()}; }
     [[nodiscard]] operator dsl::AccelRef() const {
-        return runes::detail::capture_accel(binding(), SourceLocation::current());
+        return detail::capture_accel(binding(), SourceLocation::current());
     }
 };
 

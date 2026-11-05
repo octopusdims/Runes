@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-namespace runes::vulkan::rt {
+namespace runes::vulkan::detail {
 namespace {
 constexpr auto build_input_usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                                    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -56,4 +56,4 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(std::sp
     } catch (const Failure &f) { return std::unexpected(f.error); }
       catch (const std::exception &e) { return std::unexpected(error(e.what())); }
 }
-} // namespace runes::vulkan::rt
+} // namespace runes::vulkan::detail

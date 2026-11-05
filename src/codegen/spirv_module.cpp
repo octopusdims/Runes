@@ -7,9 +7,9 @@
 #include <iomanip>
 #include <stdexcept>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 
-void Generator::classify_locals() {
+void SpirvGenerator::classify_locals() {
     const auto count = f.nodes.size();
     immutable_locals.resize(count);
     immutable_values.resize(count);
@@ -57,7 +57,7 @@ void Generator::classify_locals() {
     }
 }
 
-Generator::Generator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {
+SpirvGenerator::SpirvGenerator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {
     classify_locals();
     if (o.native_tile_matmul) {
         const auto &mode = *o.native_tile_matmul;
@@ -68,7 +68,7 @@ Generator::Generator(const ir::Function &function, const SpirvOptions &o) : f{fu
     artifact.uses_tile_matmul = matrices.used();
 }
 
-SpirvArtifact Generator::generate() {
+SpirvArtifact SpirvGenerator::generate() {
     artifact.entry = f.entry;
     uses_ray_query = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &parameter) {
         return parameter.kind == runes::ParameterKind::acceleration_structure;
@@ -297,4 +297,4 @@ SpirvArtifact Generator::generate() {
     return std::move(artifact);
 }
 
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

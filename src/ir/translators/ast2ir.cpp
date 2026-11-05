@@ -6,7 +6,7 @@
 #include <numeric>
 #include <unordered_set>
 
-namespace runes::ir::translation {
+namespace runes::ir::detail {
 Node translate_node(const ast::Expression &source) {
     NodeKind kind;
     switch (source.kind) {
@@ -241,9 +241,9 @@ EntryLayout entry_layout(const ast::Function &source, const EntryLayout *request
         ast::detail::fail("AST capture mapping disagrees with entry parameters", {}, ErrorCode::invalid_binding);
     return result;
 }
-} // namespace runes::ir::translation
+} // namespace runes::ir::detail
 
-namespace runes::ir::translation {
+namespace runes::ir::detail {
 std::expected<ASTToIRResult, Error> describe_validated_entry(const ast::Function &source, const EntryLayout *layout) {
     ASTToIRResult result;
     try {
@@ -253,13 +253,12 @@ std::expected<ASTToIRResult, Error> describe_validated_entry(const ast::Function
         signature->entry = source.entry;
         signature->dimensions = source.dimensions;
         signature->parameters = result.layout.parameters;
-        if (auto valid = validation::validate_resource_metadata(*signature); !valid)
-            return std::unexpected(valid.error());
+        if (auto valid = detail::validate_resource_metadata(*signature); !valid) return std::unexpected(valid.error());
         result.function = std::move(signature);
         std::unordered_set<const ast::Function *> seen;
         const auto count = [&](auto &&self, const ast::Function &function) -> void {
             if (!seen.insert(&function).second) return;
-            const auto m = translation::measure(function);
+            const auto m = detail::measure(function);
             auto &r = result.diagnostics.recorded;
             r.functions += m.functions;
             r.nodes += m.nodes;
@@ -281,7 +280,7 @@ std::expected<ASTToIRResult, Error> describe_validated_entry(const ast::Function
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = failure.what()});
     }
 }
-} // namespace runes::ir::translation
+} // namespace runes::ir::detail
 
 namespace runes::ir {
 std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const ast::Function> &source,
@@ -292,7 +291,7 @@ std::expected<ASTToIRResult, Error> describe_entry(const std::shared_ptr<const a
     if (auto valid = ast::validate(*source); !valid) return std::unexpected(valid.error());
     const auto validation_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-    auto result = translation::describe_validated_entry(*source, layout);
+    auto result = detail::describe_validated_entry(*source, layout);
     if (result) result->diagnostics.record_validation_ms = validation_ms;
     return result;
 }

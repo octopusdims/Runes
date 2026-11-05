@@ -3,7 +3,7 @@
 #include <runes/ast/function_builder.hpp>
 #include <functional>
 
-namespace runes::ir::translation {
+namespace runes::ir::detail {
 using tile::ValueId;
 using tile::Shape;
 using tile::Op;
@@ -64,4 +64,4 @@ class TileExpansion {
                const std::function<void(ast::ExprId, ast::ExprId)> &write, std::uint32_t parameter = ~0u);
 };
 [[nodiscard]] std::shared_ptr<const ast::Function> expand_tiles(const std::shared_ptr<const ast::Function> &);
-} // namespace runes::ir::translation
+} // namespace runes::ir::detail

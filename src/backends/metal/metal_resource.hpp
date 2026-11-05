@@ -8,7 +8,7 @@
 #include <map>
 #include <mutex>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
 // Applies only while invoking a native compute-encoding callback. Ordinary
@@ -73,4 +73,4 @@ inline id<MTLTexture> native_texture(const rhi::TextureState &state) {
     return (__bridge id<MTLTexture>)state.native_handle();
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

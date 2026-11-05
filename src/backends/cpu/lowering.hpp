@@ -12,7 +12,7 @@ namespace runes::ir {
 struct Function;
 }
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 struct FrozenBuffer;
 struct LoweringResult {
     unsigned segment_count{};
@@ -26,4 +26,4 @@ struct LoweringResult {
                                             std::span<const FrozenBuffer> = {},
                                             std::string_view entry_prefix = "runes_cpu_entry_",
                                             unsigned vector_width = 1);
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

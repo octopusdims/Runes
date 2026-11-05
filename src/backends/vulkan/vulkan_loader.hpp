@@ -3,7 +3,7 @@
 #include <volk.h>
 #include <mutex>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 inline std::mutex &loader_mutex() {
     static std::mutex mutex;
     return mutex;
@@ -21,4 +21,4 @@ inline void load_device_table(VolkDeviceTable &table, VkDevice device,
     volkLoadDeviceTable(&table, device);
     ::vkGetDeviceProcAddr = previous;
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

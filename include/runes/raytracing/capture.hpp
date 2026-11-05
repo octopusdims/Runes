@@ -3,13 +3,13 @@
 #include <runes/raytracing/trace.hpp>
 #include <runes/runtime/capture.hpp>
 
-namespace runes::detail {
+namespace runes::raytracing::detail {
 
 // Registration happens at each operation, so read-only captures do not acquire
 // write permissions merely because the runtime handle also supports writes.
 [[nodiscard]] inline dsl::AccelRef capture_accel(const rhi::ResourceBinding &binding, SourceLocation location = {}) {
-    const auto parameter = capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
-                                             runes::ResourceAccess::read, std::move(location));
+    const auto parameter = runes::detail::capture_parameter(binding, runes::ParameterKind::acceleration_structure, {},
+                                                            runes::ResourceAccess::read, std::move(location));
     return {dsl::detail::Recorder::current(), parameter, std::in_place};
 }
 
@@ -31,4 +31,4 @@ class CapturedAccel {
     }
 };
 
-} // namespace runes::detail
+} // namespace runes::raytracing::detail

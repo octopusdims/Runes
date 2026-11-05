@@ -285,7 +285,7 @@ void fused_contracts() {
     Kernel1D kernel = [](BufferRead<float> in, BufferWrite<float> out) {
         out.write(0u, runes::fma(in.read(0u), in.read(1u), in.read(2u)));
     };
-    const auto &function = runes::test::executable(kernel);
+    const auto &function = runes::tests::executable(kernel);
     const auto found = std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &n) {
         return n.kind == ir::NodeKind::intrinsic && n.intrinsic == runes::IntrinsicOp::fma;
     });
@@ -412,7 +412,7 @@ template <std::size_t N> void determinant_values(Device &device) {
         matrix.store(zero);
         out.write(i, result);
     };
-    require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
     auto input = require(device.create_buffer<Matrix>(std::span{inputs}));
     auto output = device.create_buffer<float>(inputs.size());
     auto pipeline = require(device.compile(kernel));
@@ -445,7 +445,7 @@ template <std::size_t N> void determinant_values(Device &device) {
 void contracts() {
     Kernel1D kernel = [](BufferWrite<float> out) { out.write(0u, sqrt(def(4.f))); };
     check(!kernel.build_error(), "math recording failed");
-    const auto &function = runes::test::executable(kernel);
+    const auto &function = runes::tests::executable(kernel);
     const auto found = std::find_if(function.nodes.begin(), function.nodes.end(),
                                     [](const auto &n) { return n.kind == ir::NodeKind::intrinsic; });
     check(found != function.nodes.end(), "math was not recorded as an intrinsic");
@@ -572,8 +572,8 @@ template <typename V> void acos_accuracy(Device &device) {
         output.write(i, acos(input.read(i)));
     };
 #ifdef RUNES_TEST_VULKAN
-    const auto strict = require(codegen::compile_spirv(runes::test::executable(kernel)));
-    const auto fast = require(codegen::compile_spirv(runes::test::executable(kernel), {.fast_math = true}));
+    const auto strict = require(codegen::compile_spirv(runes::tests::executable(kernel)));
+    const auto fast = require(codegen::compile_spirv(runes::tests::executable(kernel), {.fast_math = true}));
     check(strict.assembly.find(" Acos ") == std::string::npos &&
               strict.assembly.find("NoContraction") != std::string::npos &&
               fast.assembly.find(" Acos ") != std::string::npos,
@@ -718,7 +718,7 @@ void polynomial_values(Device &device) {
     };
     check(!kernel.build_error(), "Horner expression failed to record");
     std::size_t declarations = 0, assignments = 0;
-    for (const auto &block : runes::test::executable(kernel).blocks) {
+    for (const auto &block : runes::tests::executable(kernel).blocks) {
         for (const auto &statement : block.statements) {
             declarations += statement.kind == ir::StatementKind::declare_local;
             assignments += statement.kind == ir::StatementKind::assign_local;

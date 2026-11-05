@@ -10,24 +10,24 @@
 #include <unordered_map>
 #include <utility>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 using T = runes::Type;
 using S = runes::ScalarKind;
 constexpr T u32{S::u32}, i32{S::i32}, f32{S::f32}, boolean{S::bool_};
 
 // Reverse lookup is separate from declaration interning: IDs and declaration order
-// remain owned by Generator. At most the two operand names can match.
-namespace constant_lookup {
-using Key = std::pair<T, std::uint32_t>;
-struct Matches {
-    std::array<std::pair<Key, std::string>, 2> entries{};
+// remain owned by SpirvGenerator. At most the two operand names can match.
+using SpirvConstantKey = std::pair<T, std::uint32_t>;
+struct SpirvConstantMatches {
+    std::array<std::pair<SpirvConstantKey, std::string>, 2> entries{};
     std::size_t count{};
     auto begin() const { return entries.begin(); }
     auto end() const { return entries.begin() + count; }
 };
 
-template <class Index> Matches matching(const Index &index, T type, const std::string &x, const std::string &y) {
-    Matches candidates;
+template <class Index>
+SpirvConstantMatches matching_spirv_constants(const Index &index, T type, const std::string &x, const std::string &y) {
+    SpirvConstantMatches candidates;
     const auto add = [&](const std::string &name) {
         if (const auto it = index.find(name); it != index.end() && it->second.first == type)
             candidates.entries[candidates.count++] = {it->second, name};
@@ -39,18 +39,17 @@ template <class Index> Matches matching(const Index &index, T type, const std::s
         std::swap(candidates.entries[0], candidates.entries[1]);
     return candidates;
 }
-} // namespace constant_lookup
 
 // A single generator owns all IDs, caches, resource reflection and output streams.
-class Generator {
+class SpirvGenerator {
     const ir::Function &f;
     const SpirvOptions &options;
     SpirvArtifact artifact;
     std::ostringstream declarations, annotations, body;
     std::map<T, std::string> types;
     std::map<std::string, std::string> pointers, nulls, arrays;
-    using ConstantKey = constant_lookup::Key;
-    using ConstantCandidates = constant_lookup::Matches;
+    using ConstantKey = SpirvConstantKey;
+    using ConstantCandidates = SpirvConstantMatches;
     std::map<ConstantKey, std::string> constants;
     std::unordered_map<std::string, ConstantKey> constant_keys;
     ConstantCandidates matching_constants(T t, const std::string &x, const std::string &y) const;
@@ -125,7 +124,7 @@ class Generator {
     void resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer = false);
 
   public:
-    Generator(const ir::Function &function, const SpirvOptions &o);
+    SpirvGenerator(const ir::Function &function, const SpirvOptions &o);
     SpirvArtifact generate();
 };
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

@@ -3,7 +3,7 @@
 #include <volk.h>
 #include <map>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct VulkanBuffer;
 struct VulkanTexture;
@@ -48,4 +48,4 @@ public:
     void commit();
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

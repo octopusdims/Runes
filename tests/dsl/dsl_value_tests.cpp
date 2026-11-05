@@ -135,9 +135,9 @@ void values(Device &device) {
     if (kernel.build_error()) {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
-    require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(runes::test::executable(kernel)));
+    require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto memory = device.create_buffer<std::uint32_t>(1);
     auto output = device.create_buffer<std::uint32_t>(16);

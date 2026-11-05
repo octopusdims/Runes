@@ -3,7 +3,7 @@
 #include "vulkan_device.hpp"
 #include "vulkan_resource.hpp"
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct VulkanAccelerationStructure final : rhi::AccelerationStructureState {
     std::shared_ptr<NativeDevice> native;
@@ -16,4 +16,4 @@ struct VulkanAccelerationStructure final : rhi::AccelerationStructureState {
     void *native_handle() const noexcept override { return reinterpret_cast<void *>(handle); }
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

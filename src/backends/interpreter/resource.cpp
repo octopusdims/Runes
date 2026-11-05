@@ -1,6 +1,6 @@
 #include "resource.hpp"
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 namespace {
 Error wrong_resource() {
     return {.code = ErrorCode::invalid_binding, .message = "resource has no interpreter storage"};
@@ -36,4 +36,4 @@ std::expected<std::vector<BindingView>, Error> resolve_bindings(const std::vecto
     }
     return result;
 }
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

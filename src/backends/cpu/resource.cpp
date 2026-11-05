@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 void sample_level(Invocation *call, unsigned texture, unsigned sampler, float input_u, float input_v, float lod,
                   float *result) noexcept {
     if (lod != 0.0f) {
@@ -55,4 +55,4 @@ std::span<std::byte> storage(rhi::TextureState &state) {
     return texture->bytes;
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

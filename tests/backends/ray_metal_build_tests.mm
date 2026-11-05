@@ -29,7 +29,7 @@ void near(float actual, float expected, const char *message) {
 }
 
 raytracing::Device ray_device(const Device &device) {
-    auto extension = require(metal::create_metal_raytracing_extension(device.implementation()));
+    auto extension = require(metal::detail::create_metal_raytracing_extension(device.implementation()));
     auto implementation = std::dynamic_pointer_cast<raytracing::RayTracingDeviceImpl>(extension);
     check(static_cast<bool>(implementation), "Metal ray tracing extension type mismatch");
     return raytracing::Device{std::move(implementation)};
@@ -72,17 +72,19 @@ kernel void check_build(instance_acceleration_structure scene [[buffer(0)]],
 
 void verify_native_query(Device &device, const raytracing::Accel &accel) {
     auto native = (__bridge id<MTLDevice>)device.implementation()->native_handle();
-    auto structure = std::dynamic_pointer_cast<metal::MetalAccelerationStructure>(accel.state());
+    auto structure = std::dynamic_pointer_cast<metal::detail::MetalAccelerationStructure>(accel.state());
     check(structure && structure->handle, "missing native Metal TLAS");
     NSError *error = nil;
     auto options = [[MTLCompileOptions alloc] init];
     options.languageVersion = MTLLanguageVersion2_3;
     auto source = [NSString stringWithUTF8String:query_source];
     auto library = [native newLibraryWithSource:source options:options error:&error];
-    if (!library) throw std::runtime_error{"native query compile failed: " + metal::from_ns(error.localizedDescription)};
+    if (!library)
+        throw std::runtime_error{"native query compile failed: " + metal::detail::from_ns(error.localizedDescription)};
     auto function = [library newFunctionWithName:@"check_build"];
     auto pipeline = [native newComputePipelineStateWithFunction:function error:&error];
-    if (!pipeline) throw std::runtime_error{"native query pipeline failed: " + metal::from_ns(error.localizedDescription)};
+    if (!pipeline)
+        throw std::runtime_error{"native query pipeline failed: " + metal::detail::from_ns(error.localizedDescription)};
     auto values = [native newBufferWithLength:6 * sizeof(float4) options:MTLResourceStorageModeShared];
     auto ids = [native newBufferWithLength:6 * sizeof(uint4) options:MTLResourceStorageModeShared];
     auto queue = [native newCommandQueue];
@@ -92,7 +94,7 @@ void verify_native_query(Device &device, const raytracing::Accel &accel) {
     [encoder setComputePipelineState:pipeline];
     [encoder setAccelerationStructure:structure->handle atBufferIndex:0];
     for (const auto &child : structure->children) {
-        auto mesh = std::dynamic_pointer_cast<metal::MetalAccelerationStructure>(child);
+        auto mesh = std::dynamic_pointer_cast<metal::detail::MetalAccelerationStructure>(child);
         check(mesh && mesh->handle, "TLAS lost its native BLAS");
         [encoder useResource:mesh->handle usage:MTLResourceUsageRead];
     }
@@ -103,7 +105,8 @@ void verify_native_query(Device &device, const raytracing::Accel &accel) {
     [command_buffer commit];
     [command_buffer waitUntilCompleted];
     if (command_buffer.status == MTLCommandBufferStatusError) {
-        throw std::runtime_error{"native query execution failed: " + metal::from_ns(command_buffer.error.localizedDescription)};
+        throw std::runtime_error{"native query execution failed: " +
+                                 metal::detail::from_ns(command_buffer.error.localizedDescription)};
     }
     const auto *actual_values = static_cast<const float4 *>(values.contents);
     const auto *actual_ids = static_cast<const uint4 *>(ids.contents);
@@ -165,20 +168,22 @@ void invalid_resources(Device &device, const raytracing::Accel &accel) {
     invalid(rt.create_mesh(vertices, device.create_buffer<std::uint32_t>(4u, BufferUsage::acceleration_build_input)),
             "incomplete index triple accepted");
     // Oversized metadata must be rejected before native descriptor sizing reads the tiny buffer.
-    auto oversized_indices = std::make_shared<metal::MetalBuffer>();
+    auto oversized_indices = std::make_shared<metal::detail::MetalBuffer>();
     oversized_indices->owner = device.implementation();
     oversized_indices->device_id = device.id();
     oversized_indices->type = runes::type_of<std::uint32_t>();
     oversized_indices->element_size = sizeof(std::uint32_t);
-    oversized_indices->count = (metal::rt::max_triangle_count + 1) * 3;
+    oversized_indices->count = (metal::detail::max_triangle_count + 1) * 3;
     oversized_indices->usage = BufferUsage::acceleration_build_input;
-    oversized_indices->handle = metal::native_buffer(*indices.state());
-    metal::rt::RayTracingDevice native_rt{std::dynamic_pointer_cast<metal::MetalDevice>(device.implementation())};
+    oversized_indices->handle = metal::detail::native_buffer(*indices.state());
+    metal::detail::RayTracingDevice native_rt{
+        std::dynamic_pointer_cast<metal::detail::MetalDevice>(device.implementation())};
     invalid(native_rt.create_mesh(vertices.state(), oversized_indices),
             "Metal standard primitive limit was not checked before native allocation");
     // A fake oversized span would itself be invalid; test the factory's guard directly instead.
-    check(metal::rt::valid_instance_count(metal::rt::max_instance_count), "valid instance limit rejected");
-    check(!metal::rt::valid_instance_count(metal::rt::max_instance_count + 1), "Metal standard instance limit accepted");
+    check(metal::detail::valid_instance_count(metal::detail::max_instance_count), "valid instance limit rejected");
+    check(!metal::detail::valid_instance_count(metal::detail::max_instance_count + 1),
+          "Metal standard instance limit accepted");
     invalid(rt.create_accel({}), "empty TLAS accepted");
     std::array<raytracing::Instance, 1> instance{};
     invalid(rt.create_accel(instance), "empty instance mesh accepted");
@@ -209,7 +214,7 @@ void invalid_resources(Device &device, const raytracing::Accel &accel) {
     auto foreign_rt = ray_device(foreign);
     instance[0].mesh = mesh(foreign, foreign_rt);
     invalid(rt.create_accel(instance), "foreign BLAS accepted");
-    check(!metal::create_metal_raytracing_extension({}), "empty compute device accepted");
+    check(!metal::detail::create_metal_raytracing_extension({}), "empty compute device accepted");
 }
 
 } // namespace

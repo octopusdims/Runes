@@ -2,7 +2,6 @@
 #include "uniformity.hpp"
 
 namespace runes::ir {
-using namespace validation;
 
 std::expected<void, Error> validate(const Function &f) {
     if (f.blocks.empty() || f.entry_block >= f.blocks.size()) {
@@ -20,7 +19,7 @@ std::expected<void, Error> validate(const Function &f) {
                 Error{.code = ErrorCode::invalid_program, .message = "block ids are not stable and contiguous"});
         }
     }
-    if (auto result = validate_resource_metadata(f); !result) {
+    if (auto result = detail::validate_resource_metadata(f); !result) {
         return result;
     }
     if (!f.shared_allocations.empty() && f.entry != EntryKind::compute) {
@@ -43,10 +42,10 @@ std::expected<void, Error> validate(const Function &f) {
             }
         }
         const auto &node = f.nodes[i];
-        if (auto result = validate_node_types(f, node); !result) {
+        if (auto result = detail::validate_node_types(f, node); !result) {
             return result;
         }
-        if (auto result = validate_node_resources(f, node); !result) {
+        if (auto result = detail::validate_node_resources(f, node); !result) {
             return result;
         }
         switch (node.kind) {
@@ -102,19 +101,19 @@ std::expected<void, Error> validate(const Function &f) {
             .location = kernel_return->location,
         });
     }
-    if (auto result = validate_block(f, f.entry_block, 0u, active); !result) {
+    if (auto result = detail::validate_block(f, f.entry_block, 0u, active); !result) {
         return result;
     }
-    if (auto result = validate_node_graph(f); !result) {
+    if (auto result = detail::validate_node_graph(f); !result) {
         return result;
     }
-    if (auto result = validate_scope(f, collective_nodes); !result) {
+    if (auto result = detail::validate_scope(f, collective_nodes); !result) {
         return result;
     }
     // Preserve the legacy flat-barrier path, and avoid allocating any dataflow
     // state for the overwhelmingly common barrier-free graphics kernels.
     if (!collective && (barrier == nullptr || !detail::has_nested_barriers(f))) return {};
-    return validate_uniformity(f);
+    return detail::validate_uniformity(f);
 }
 
 } // namespace runes::ir

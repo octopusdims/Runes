@@ -7,7 +7,7 @@
 #include <atomic>
 #include <map>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 #if defined(RUNES_ENABLE_NATIVE_INTEROP)
 struct VulkanInteropRegistry;
@@ -76,4 +76,4 @@ class VulkanDevice final : public rhi::DeviceImpl {
                                                                           CompileOptions options) override;
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

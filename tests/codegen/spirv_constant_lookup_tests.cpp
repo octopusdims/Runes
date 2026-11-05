@@ -37,7 +37,7 @@ std::size_t occurrences(std::string_view text, std::string_view token) {
     return count;
 }
 
-using Key = codegen::spirv::constant_lookup::Key;
+using Key = codegen::detail::SpirvConstantKey;
 using Entry = std::pair<Key, std::string>;
 struct CountingIndex {
     std::unordered_map<std::string, Key> entries;
@@ -78,7 +78,7 @@ void bounded_queries() {
             for (const auto &[key, name] : forward)
                 if (key.first == type && (name == x || name == y)) expected.emplace_back(key, name);
             reverse.lookups = 0;
-            const auto actual = codegen::spirv::constant_lookup::matching(reverse, type, x, y);
+            const auto actual = codegen::detail::matching_spirv_constants(reverse, type, x, y);
             check(std::vector<Entry>(actual.begin(), actual.end()) == expected,
                   "Reverse lookup changed the ordered typed candidates");
             check(actual.count <= 2, "A query returned more than its two operands");
@@ -110,7 +110,7 @@ void typed_interning() {
         output.write(2u, cast<std::uint32_t>(x > 1.f));
         output.write(3u, bitcast<std::uint32_t>(def(1.f)));
     };
-    const auto artifact = compile(runes::test::executable(kernel));
+    const auto artifact = compile(runes::tests::executable(kernel));
     // Decode only the standard SPIR-V type/constant records needed by this
     // assertion, without fixing result IDs, declaration order, or whole binaries.
     constexpr std::uint16_t type_int = 21, type_float = 22, constant = 43;
@@ -151,7 +151,7 @@ void ordered_literal_choice() {
             output.write(0u,
                          cast<std::uint32_t>(def(std::bit_cast<float>(entry.x)) < def(std::bit_cast<float>(entry.y))));
         };
-        const auto artifact = compile(runes::test::executable(kernel));
+        const auto artifact = compile(runes::tests::executable(kernel));
         check(occurrences(artifact.assembly, "OpFOrdLessThan ") == (entry.native ? 1u : 0u),
               "First eligible literal no longer follows the original typed-key order");
     }
@@ -165,7 +165,7 @@ void minmax_continuation() {
             output.write(0u, min(x, bound));
             output.write(1u, max(bound, x));
         };
-        const auto artifact = compile(runes::test::executable(kernel));
+        const auto artifact = compile(runes::tests::executable(kernel));
         const bool nonnegative = (word & 0x80000000u) == 0u;
         check(occurrences(artifact.assembly, " SMin ") == (nonnegative ? 1u : 0u) &&
                   occurrences(artifact.assembly, " SMax ") == (nonnegative ? 1u : 0u),
@@ -204,7 +204,7 @@ void public_boundary_corpus() {
             };
             for (bool fast : {false, true})
                 for (bool immutable : {false, true}) {
-                    const auto artifact = compile(runes::test::executable(kernel), fast, immutable);
+                    const auto artifact = compile(runes::tests::executable(kernel), fast, immutable);
                     check(occurrences(artifact.assembly, "OpConstantNull ") != 0,
                           "Public boundary fixture did not exercise null constants");
                     check(occurrences(artifact.assembly, "OpConstantComposite ") != 0,
@@ -218,7 +218,7 @@ void public_boundary_corpus() {
         const auto value = make_float3x3(column, column, column);
         output.write(0u, extract<0>(extract<0>(-value)));
     };
-    const auto artifact = compile(runes::test::executable(matrix));
+    const auto artifact = compile(runes::tests::executable(matrix));
     check(occurrences(artifact.assembly, "OpTypeMatrix ") != 0 && occurrences(artifact.assembly, "OpFSub ") != 0,
           "The separate matrix lowering path was not exercised");
 }
@@ -232,7 +232,7 @@ void live_large_pool() {
             output.write(i, cast<std::uint32_t>(x < std::bit_cast<float>(word)));
         }
     };
-    const auto function = runes::test::executable(kernel);
+    const auto function = runes::tests::executable(kernel);
     std::size_t comparisons = 0, stores = 0;
     for (const auto &node : function.nodes)
         comparisons += node.kind == ir::NodeKind::binary && node.binary == runes::BinaryOp::less;

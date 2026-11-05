@@ -139,7 +139,8 @@ inline void snapshots(Device &device, const raytracing::Accel &accel) {
         if_(def(false), [&] { write_hit(closest(current_ray()), def(true), def(0u), values, ids); });
         write_hit(saved, saved.hit, def(6u), values, ids);
     };
-    check(!kernel.build_error() && runes::test::bindings(kernel).size() == 1u, "captured trace recording/dedup failed");
+    check(!kernel.build_error() && runes::tests::bindings(kernel).size() == 1u,
+          "captured trace recording/dedup failed");
     auto pipeline = require(device.compile(kernel));
     auto values = device.create_buffer<float4>(7u);
     auto ids = device.create_buffer<uint3>(7u);
@@ -395,7 +396,7 @@ inline void many_resources(Device &device, const raytracing::Accel &accel) {
         output.write(0u, scene.trace_closest(ray).t + sum.load());
         output.write(1u, cast<float>(scene.occluded(ray)));
     };
-    check(!kernel.build_error() && runes::test::executable(kernel).parameters.size() == 32u,
+    check(!kernel.build_error() && runes::tests::executable(kernel).parameters.size() == 32u,
           "high-resource ray kernel did not record 32 bindings");
     auto output = device.create_buffer<float>(2u);
     auto compiled = device.compile(kernel);

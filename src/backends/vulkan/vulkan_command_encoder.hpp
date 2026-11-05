@@ -3,7 +3,7 @@
 #include "vulkan_compiler.hpp"
 #include "vulkan_submission.hpp"
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 // All state changes remain provisional until the command buffer is submitted.
 class VulkanCommandEncoder {
@@ -27,4 +27,4 @@ class VulkanCommandEncoder {
     SubmissionContext::ParameterRange parameters(std::span<const std::byte> bytes);
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

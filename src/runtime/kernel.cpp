@@ -109,7 +109,7 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
                 collector.layout.parameters.push_back(source.parameters[i]);
             }
         collector.visit(source, recording.bindings.get(), true);
-        auto description = ir::translation::describe_validated_entry(source, &collector.layout);
+        auto description = ir::detail::describe_validated_entry(source, &collector.layout);
         if (!description) return std::unexpected(description.error());
         description->diagnostics.record_validation_ms = validation_ms;
         kernel._function = std::move(description->function);

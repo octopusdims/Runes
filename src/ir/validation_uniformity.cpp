@@ -9,12 +9,13 @@
 #include <span>
 #include <unordered_map>
 
-namespace runes::ir::validation {
+namespace runes::ir::detail {
 
 // This runs on structurally validated entry IR. A value is uniform
 // only when all active invocations in a threadgroup are proven to agree. Memory
 // loads remain divergent even with a uniform address: aliasing and intervening
 // writes are deliberately outside this analysis.
+namespace {
 class UniformityValidator {
     using State = std::vector<std::uint8_t>;
     struct Flow {
@@ -268,6 +269,7 @@ class UniformityValidator {
         return {};
     }
 };
+} // namespace
 
 std::expected<void, Error> validate_uniformity(const Function &f) {
     if (!has_aggregate_values(f)) return UniformityValidator{f}.run();
@@ -278,4 +280,4 @@ std::expected<void, Error> validate_uniformity(const Function &f) {
     return UniformityValidator{*lower_aggregates(source)}.run();
 }
 
-} // namespace runes::ir::validation
+} // namespace runes::ir::detail

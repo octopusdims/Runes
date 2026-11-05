@@ -70,9 +70,9 @@ void default_members(Device &device) {
         out.write(id * 9u + 8u, value.indices[1]);
     };
     if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
-    require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(runes::test::executable(kernel)));
+    require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto output = device.create_buffer<std::uint32_t>(18);
     for (const bool optimize : {false, true}) {
@@ -136,14 +136,14 @@ void values_and_calls(Device &device) {
     };
     if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
     check(kernel.dump_ast().find("fixture::State") != std::string::npos, "source IR lost its named aggregate type");
-    require(ir::validate(runes::test::executable(kernel)));
-    for (const auto &node : runes::test::executable(kernel).nodes)
+    require(ir::validate(runes::tests::executable(kernel)));
+    for (const auto &node : runes::tests::executable(kernel).nodes)
         check(!node.type.is_aggregate() && node.kind != ir::NodeKind::aggregate_extract &&
                   node.kind != ir::NodeKind::aggregate_insert,
               "shared lowering left aggregate operations");
-    require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(runes::test::executable(kernel)));
+    require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto tags = device.create_buffer<std::uint32_t>(1);
     auto output = device.create_buffer<std::uint32_t>(12);
@@ -226,33 +226,33 @@ void lifetime_and_validation() {
         Value<fixture::Pair> value;
         out.write(0u, value.first);
     };
-    require(codegen::compile_msl(runes::test::ir_fixture(source.ast_function())));
+    require(codegen::compile_msl(runes::tests::ir_fixture(source.ast_function())));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(runes::test::ir_fixture(source.ast_function())));
+    require(codegen::compile_spirv(runes::tests::ir_fixture(source.ast_function())));
 #endif
-    auto bad = std::make_shared<ir::Function>(runes::test::ir_fixture(source.ast_function()));
+    auto bad = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));
     for (auto &node : bad->nodes)
         if (node.kind == ir::NodeKind::aggregate_extract) {
             node.index = 99;
             break;
         }
     check(!ir::validate(*bad), "malformed aggregate projection was accepted");
-    auto before = ir::stable_hash(runes::test::ir_fixture(source.ast_function()));
-    bad = std::make_shared<ir::Function>(runes::test::ir_fixture(source.ast_function()));
+    auto before = ir::stable_hash(runes::tests::ir_fixture(source.ast_function()));
+    bad = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));
     for (auto &node : bad->nodes)
         if (node.kind == ir::NodeKind::aggregate_extract) {
             node.index = 1;
             break;
         }
     check(before != ir::stable_hash(*bad), "field identity was omitted from the structural hash");
-    auto unreachable = std::make_shared<ir::Function>(runes::test::ir_fixture(source.ast_function()));
+    auto unreachable = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));
     unreachable->blocks.push_back(
         {.id = static_cast<ir::BlockId>(unreachable->blocks.size()),
          .statements = {{.kind = ir::StatementKind::assign_local,
                          .operands = {ir::invalid_node, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
     require(ir::validate(*unreachable));
     require(ir::validate(*ir::lower_aggregates(unreachable)));
-    auto empty = std::make_shared<ir::Function>(runes::test::ir_fixture(source.ast_function()));
+    auto empty = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));
     const auto id = static_cast<ir::NodeId>(empty->nodes.size());
     empty->nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = runes::type_of<std::tuple<>>()});
     empty->blocks[empty->entry_block].statements.push_back(
@@ -311,7 +311,7 @@ void aggregate_uniformity(Device &device) {
         if_(state.first.load() == 0u, [&] { threadgroup_barrier(); });
     };
     check(!raw.build_error(), "uniform aggregate field was rejected");
-    require(ir::validate(runes::test::ir_fixture(raw.ast_function())));
+    require(ir::validate(runes::tests::ir_fixture(raw.ast_function())));
     Kernel1D divergent = [] {
         Var<fixture::Pair> state{Value<fixture::Pair>{threadgroup_id().x, thread_id().x}};
         if_(state.second.load() == 0u, [&] { threadgroup_barrier(); });

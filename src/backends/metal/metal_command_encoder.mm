@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedCommand &recorded,
                                                        const rhi::NativeCommandContext &context,
@@ -271,4 +271,4 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
     return status;
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

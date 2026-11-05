@@ -1,7 +1,7 @@
 #include "presenter.hpp"
 #define NOMINMAX
 #include <windows.h>
-namespace runes::window_detail {
+namespace runes::detail {
 namespace {
 class Win32Presenter final : public NativePresenter {
     NativeSurface surface;
@@ -34,4 +34,4 @@ class Win32Presenter final : public NativePresenter {
 std::unique_ptr<NativePresenter> make_win32_presenter(NativeSurface native) {
     return std::make_unique<Win32Presenter>(std::move(native));
 }
-} // namespace runes::window_detail
+} // namespace runes::detail

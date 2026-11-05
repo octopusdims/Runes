@@ -6,7 +6,7 @@
 #include <cstring>
 #include <limits>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 namespace {
 struct HostCompletion final : VulkanCompletion {
     std::atomic_bool signaled{false};
@@ -248,4 +248,4 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
         return std::unexpected(error(e.what()));
     }
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

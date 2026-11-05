@@ -5,7 +5,7 @@
 #include <map>
 #include <span>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 class MetalCompiler {
     std::mutex _cache_mutex;
@@ -20,4 +20,4 @@ class MetalCompiler {
 [[nodiscard]] std::expected<std::shared_ptr<MetalPipeline>, Error>
 specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi::ResourceBinding> bindings);
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

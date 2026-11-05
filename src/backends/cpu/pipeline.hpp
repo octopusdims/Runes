@@ -4,7 +4,7 @@
 #include "thread_pool.hpp"
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/command.hpp>
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 struct Pipeline final : rhi::PipelineImpl {
     NativeProgram program;
     std::vector<FrozenBuffer> frozen;
@@ -33,4 +33,4 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<con
               CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
               unsigned vector_width);
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

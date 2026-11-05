@@ -1,7 +1,7 @@
 #include "vulkan_ray_device.hpp"
 #include "vulkan_ray_build.hpp"
 #include <limits>
-namespace runes::vulkan::rt {
+namespace runes::vulkan::detail {
 std::expected<std::shared_ptr<AS>, Error>
 RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
                               const std::shared_ptr<rhi::BufferState> &indices) {
@@ -43,4 +43,4 @@ RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
     } catch (const Failure &f) { return std::unexpected(f.error); }
       catch (const std::exception &e) { return std::unexpected(error(e.what())); }
 }
-} // namespace runes::vulkan::rt
+} // namespace runes::vulkan::detail

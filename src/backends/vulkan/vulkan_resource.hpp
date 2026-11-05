@@ -3,7 +3,7 @@
 #include "vulkan_device.hpp"
 #include "vulkan_resource_state.hpp"
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct VulkanBuffer final : rhi::BufferState {
     std::shared_ptr<NativeDevice> native;
@@ -43,4 +43,4 @@ std::shared_ptr<VulkanBuffer> allocate_buffer(std::shared_ptr<NativeDevice> nati
                                               VkBufferUsageFlags extra_usage = 0);
 std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> native, rhi::TextureDesc desc);
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

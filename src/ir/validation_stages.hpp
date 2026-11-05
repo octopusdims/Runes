@@ -5,10 +5,7 @@
 #include <span>
 #include <limits>
 
-namespace runes::ir {
-}
-
-namespace runes::ir::validation {
+namespace runes::ir::detail {
 
 [[nodiscard]] bool valid_layout(const DataLayout &layout, unsigned depth = 0) noexcept;
 
@@ -32,4 +29,4 @@ std::expected<void, Error> validate_node_graph(const Function &);
 std::expected<void, Error> validate_scope(const Function &, std::span<const NodeId>);
 std::expected<void, Error> validate_uniformity(const Function &);
 
-} // namespace runes::ir::validation
+} // namespace runes::ir::detail

@@ -6,7 +6,7 @@
 #include <runes/runtime/rhi/pipeline.hpp>
 #include <optional>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 struct GroupMemory {
     std::vector<std::vector<Value>> allocations;
@@ -34,4 +34,4 @@ struct LaneContext {
     return size.z;
 }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

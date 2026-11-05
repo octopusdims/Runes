@@ -436,7 +436,7 @@ class Inliner {
         std::vector<bool> copied(body.nodes.size());
         for (const auto &n : body.nodes) {
             if (f.nodes[n.id] == invalid_node) {
-                f.nodes[n.id] = node(translation::translate_node(n));
+                f.nodes[n.id] = node(detail::translate_node(n));
                 copied[n.id] = true;
             }
         }
@@ -545,7 +545,7 @@ class Inliner {
                 assign(destination, done, constant(type_of<bool>(), 1), r->location);
                 return true;
             }
-            auto statement = translation::translate_statement(statements[i]);
+            auto statement = detail::translate_statement(statements[i]);
             if (f.source.callable && statement.kind == StatementKind::return_) {
                 fail("Callable contains a return outside its recorded return domain", statement.location);
             }
@@ -695,7 +695,7 @@ std::expected<ASTToIRResult, Error> lower_entry(const std::shared_ptr<const ast:
     if (!description) return std::unexpected(description.error());
     try {
         return Inliner{std::move(description->diagnostics), std::move(description->layout), options}.run(
-            *ast::detail::lower_aggregates(translation::expand_tiles(function)));
+            *ast::detail::lower_aggregates(detail::expand_tiles(function)));
     } catch (const Failure &e) {
         return std::unexpected(e.error);
     } catch (const std::exception &e) {

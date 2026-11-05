@@ -63,11 +63,11 @@ void expression_and_control_flow() {
         });
     };
 
-    const auto dump = runes::test::dump_executable(kernel);
+    const auto dump = runes::tests::dump_executable(kernel);
     check(dump.find("binary") != std::string::npos, "recorded arithmetic in IR");
     check(dump.find("if") != std::string::npos, "recorded if in IR");
     check(dump.find("for") != std::string::npos, "recorded for in IR");
-    auto msl = codegen::generate_msl(runes::test::executable(kernel));
+    auto msl = codegen::generate_msl(runes::tests::executable(kernel));
     check(msl.has_value() && msl->find("kernel void") != std::string::npos,
           "generated compute MSL");
 }
@@ -118,11 +118,11 @@ void stable_hashing() {
                                      BufferWrite<float> output) {
         output.write(dispatch_id().x, input.read(dispatch_id().x) + 2.0f);
     };
-    check(ir::stable_hash(runes::test::executable(first)) ==
-              ir::stable_hash(runes::test::executable(same_on_another_line)),
+    check(ir::stable_hash(runes::tests::executable(first)) ==
+              ir::stable_hash(runes::tests::executable(same_on_another_line)),
           "source locations do not perturb the stable pipeline hash");
-    check(ir::stable_hash(runes::test::executable(first)) !=
-              ir::stable_hash(runes::test::executable(different_constant)),
+    check(ir::stable_hash(runes::tests::executable(first)) !=
+              ir::stable_hash(runes::tests::executable(different_constant)),
           "constant bit patterns participate in the stable pipeline hash");
 }
 

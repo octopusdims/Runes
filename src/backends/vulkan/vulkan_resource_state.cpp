@@ -1,7 +1,7 @@
 #include "vulkan_device.hpp"
 #include "vulkan_resource.hpp"
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 namespace {
 constexpr VkAccessFlags2 write_access = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT |
     VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
@@ -109,4 +109,4 @@ void VulkanResourceTracker::commit() {
     }
 }
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

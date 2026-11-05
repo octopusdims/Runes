@@ -12,7 +12,7 @@ unsigned vector_width = 0;
 void split_packets() {
     using namespace runes;
     using namespace runes::tests::ray;
-    using namespace runes::cpu::internal;
+    using namespace runes::cpu::detail;
     for (unsigned bits = 0; bits < 8; ++bits) {
         const RayPacketCapabilities caps{bool(bits & 1), bool(bits & 2), bool(bits & 4)};
         for (unsigned width : {1u, 4u, 8u, 16u}) {
@@ -90,8 +90,8 @@ void packet_queries() {
     second.object_to_world.columns[3] = float4{0, 0, 2, 1};
     const std::array instances{first, second};
     const auto accel = require(rt.create_accel(instances));
-    void *native = cpu::internal::acceleration_binding(*accel.state());
-    cpu::internal::Invocation invocation{};
+    void *native = cpu::detail::acceleration_binding(*accel.state());
+    cpu::detail::Invocation invocation{};
     invocation.buffers = &native;
     // Sparse SIMD packets retain their original lane positions, including
     // inactive NaN rays. Exercise every mask rather than only active prefixes.
@@ -110,9 +110,9 @@ void packet_queries() {
                 if (!(active & (1u << lane))) continue;
                 const std::array ray{lane == 3 ? 10.f : .1f, .2f, 4.f, .001f, 0.f, 0.f, -1.f, 10.f};
                 for (unsigned c = 0; c < 8; ++c) rays[c * width + lane] = ray[c];
-                cpu::internal::trace_ray(&invocation, 0, ray.data(), masks[lane], any_hit, expected[lane].data());
+                cpu::detail::trace_ray(&invocation, 0, ray.data(), masks[lane], any_hit, expected[lane].data());
             }
-            cpu::internal::trace_simd(&invocation, 0, rays.data(), masks.data(), active, any_hit, width, results.data());
+            cpu::detail::trace_simd(&invocation, 0, rays.data(), masks.data(), active, any_hit, width, results.data());
             for (unsigned lane = 0; lane < width; ++lane)
                 for (unsigned c = 0; c < 6; ++c) {
                     const auto actual = results[c * width + lane], reference = expected[lane][c];
@@ -237,8 +237,8 @@ void offset_plane_queries() {
         require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input))));
     const std::array instances{raytracing::Instance{.mesh = mesh}};
     const auto accel = require(rt.create_accel(instances));
-    void *native = cpu::internal::acceleration_binding(*accel.state());
-    cpu::internal::Invocation invocation{};
+    void *native = cpu::detail::acceleration_binding(*accel.state());
+    cpu::detail::Invocation invocation{};
     invocation.buffers = &native;
     // Keep intersections separated from tnear/tfar. Native Embree does not
     // promise an exact hit/miss at a numerically ambiguous interval endpoint.
@@ -248,7 +248,7 @@ void offset_plane_queries() {
                 for (const auto any_hit : {0u, 1u}) {
                     const std::array ray{.1f, .23f, offset, 0.f, x, .0211108f, z * .97486f, 1.f};
                     std::array<std::uint32_t, 6> result{};
-                    cpu::internal::trace_ray(&invocation, 0, ray.data(), 255u, any_hit, result.data());
+                    cpu::detail::trace_ray(&invocation, 0, ray.data(), 255u, any_hit, result.data());
                     check(bool(result[0]) == (z < 0.f), "offset plane ray has incorrect visibility");
                     if (!any_hit && result[0])
                         near(std::bit_cast<float>(result[1]), offset / .97486f, "offset plane distance");
@@ -275,9 +275,9 @@ void singleton_accel() {
     masked.mask = 0;
     const std::array two{instance, masked};
     const auto singleton = require(rt.create_accel(one)), general = require(rt.create_accel(two));
-    void *single_native = cpu::internal::acceleration_binding(*singleton.state());
-    void *general_native = cpu::internal::acceleration_binding(*general.state());
-    cpu::internal::Invocation single_invocation{}, general_invocation{};
+    void *single_native = cpu::detail::acceleration_binding(*singleton.state());
+    void *general_native = cpu::detail::acceleration_binding(*general.state());
+    cpu::detail::Invocation single_invocation{}, general_invocation{};
     single_invocation.buffers = &single_native;
     general_invocation.buffers = &general_native;
     const auto tiny = std::numeric_limits<float>::denorm_min();
@@ -295,8 +295,8 @@ void singleton_accel() {
         for (const auto mask : {0u, 1u, 2u, 3u, 255u, 256u, UINT32_MAX})
             for (const auto any_hit : {0u, 1u}) {
                 std::array<std::uint32_t, 6> direct{}, traversed{};
-                cpu::internal::trace_ray(&single_invocation, 0, rays[i].data(), mask, any_hit, direct.data());
-                cpu::internal::trace_ray(&general_invocation, 0, rays[i].data(), mask, any_hit, traversed.data());
+                cpu::detail::trace_ray(&single_invocation, 0, rays[i].data(), mask, any_hit, direct.data());
+                cpu::detail::trace_ray(&general_invocation, 0, rays[i].data(), mask, any_hit, traversed.data());
                 check(direct[0] == traversed[0], "singleton and general Embree scenes disagree on visibility");
                 if (direct[0] && !any_hit) {
                     near(std::bit_cast<float>(direct[1]), std::bit_cast<float>(traversed[1]), "singleton hit distance");
@@ -404,14 +404,14 @@ void build_input_snapshot() {
     const std::array instances{raytracing::Instance{.mesh = original, .mask = 1u},
                                raytracing::Instance{.mesh = shifted, .mask = 2u}};
     const auto accel = require(require(raytracing::create_device(device)).create_accel(instances));
-    void *native = cpu::internal::acceleration_binding(*accel.state());
-    cpu::internal::Invocation invocation{};
+    void *native = cpu::detail::acceleration_binding(*accel.state());
+    cpu::detail::Invocation invocation{};
     invocation.buffers = &native;
     const std::array ray{.25f, .25f, 3.f, 0.f, 0.f, 0.f, -1.f, 10.f};
     for (const auto mask : {1u, 2u, 255u}) {
         std::array<std::uint32_t, 6> hit{}, blocked{};
-        cpu::internal::trace_ray(&invocation, 0, ray.data(), mask, 0u, hit.data());
-        cpu::internal::trace_ray(&invocation, 0, ray.data(), mask, 1u, blocked.data());
+        cpu::detail::trace_ray(&invocation, 0, ray.data(), mask, 0u, hit.data());
+        cpu::detail::trace_ray(&invocation, 0, ray.data(), mask, 1u, blocked.data());
         check(hit[0] == 1u && blocked[0] == 1u, "overwriting build inputs changed visibility");
         check(hit[2] == (mask == 1u ? 0u : 1u) && hit[3] == 0u, "cross-extension instance IDs changed");
         near(std::bit_cast<float>(hit[1]), mask == 1u ? 3.f : 1.f, "mesh did not retain its build snapshot");
@@ -430,8 +430,8 @@ void closest_retry_progress() {
         require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input))));
     const std::array instances{raytracing::Instance{.mesh = mesh}};
     const auto accel = require(rt.create_accel(instances));
-    void *native = cpu::internal::acceleration_binding(*accel.state());
-    cpu::internal::Invocation invocation{};
+    void *native = cpu::detail::acceleration_binding(*accel.state());
+    cpu::detail::Invocation invocation{};
     invocation.buffers = &native;
     for (unsigned y = 0; y < 32; ++y)
         for (unsigned x = 0; x < 32; ++x) {
@@ -439,11 +439,11 @@ void closest_retry_progress() {
             const auto length = std::sqrt(dx * dx + dy * dy + 1.f);
             std::array ray{0.f, 0.f, 2.f, 0.f, dx / length, dy / length, -1.f / length, 10.f};
             std::array<std::uint32_t, 6> hit{}, retry{};
-            cpu::internal::trace_ray(&invocation, 0, ray.data(), 255u, 0u, hit.data());
+            cpu::detail::trace_ray(&invocation, 0, ray.data(), 255u, 0u, hit.data());
             check(hit[0] == 1u, "wide plane did not produce its first hit");
             ray[3] = std::nextafter(std::bit_cast<float>(hit[1]), INFINITY);
             for (unsigned any_hit = 0; any_hit < 2; ++any_hit) {
-                cpu::internal::trace_ray(&invocation, 0, ray.data(), 255u, any_hit, retry.data());
+                cpu::detail::trace_ray(&invocation, 0, ray.data(), 255u, any_hit, retry.data());
                 check(retry[0] == 0u, "advancing one ULP repeated a rejected triangle");
             }
         }

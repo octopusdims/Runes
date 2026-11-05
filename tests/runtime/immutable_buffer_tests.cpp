@@ -131,8 +131,8 @@ void captures_and_cache(const Device &device) {
         return Kernel1D{[input](BufferWrite<float> result) { result.write(0u, input->read(0u) + 2.f); }};
     };
     auto ka = record(a), kb = record(b);
-    check(runes::test::bindings(ka).size() == 1 &&
-              runes::test::bindings(ka)[0].descriptor.access == runes::ResourceAccess::read,
+    check(runes::tests::bindings(ka).size() == 1 &&
+              runes::tests::bindings(ka)[0].descriptor.access == runes::ResourceAccess::read,
           "immutable capture is not read-only");
     CompilationDiagnostics first, repeated, changed, policy;
     auto pa = require(device.compile(ka, {.diagnostics = &first}));
@@ -178,7 +178,7 @@ void captures_and_cache(const Device &device) {
     check(require(output.download_at(0)) == 9.f, "optimization-disabled output changed");
     run(device, require(device.compile(ka, {.immutable_fact_bytes = 0}))(output));
     check(require(output.download_at(0)) == 9.f, "fact budget fallback changed output");
-    const auto &function = runes::test::executable(ka);
+    const auto &function = runes::tests::executable(ka);
     check(ir::preparation_cache_hash(function, true, false, 1) != ir::preparation_cache_hash(function, true, false, 2),
           "cache ignored preparation context");
 
@@ -282,11 +282,12 @@ void specialization_bindings(const Device &device) {
         return Kernel1D{[input](BufferWrite<float> target) { target.write(0u, input->read(0u) + 2.f); }};
     };
     auto kernel = record(original);
-    auto function = std::make_shared<ir::Function>(runes::test::executable(kernel));
-    auto pipeline = require(device.implementation()->compile(function, {}, runes::test::bindings(kernel)));
+    auto function = std::make_shared<ir::Function>(runes::tests::executable(kernel));
+    auto pipeline = require(device.implementation()->compile(function, {}, runes::tests::bindings(kernel)));
     auto same_kernel = record(equivalent);
-    auto same_pipeline = require(device.implementation()->compile(
-        std::make_shared<ir::Function>(runes::test::executable(same_kernel)), {}, runes::test::bindings(same_kernel)));
+    auto same_pipeline =
+        require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(same_kernel)),
+                                                 {}, runes::tests::bindings(same_kernel)));
     const auto stream = require(device.implementation()->default_stream());
     auto dispatch = [&](const std::shared_ptr<rhi::PipelineImpl> &selected, rhi::ResourceBinding input,
                         bool direct = false) {
@@ -309,7 +310,7 @@ void specialization_bindings(const Device &device) {
     }
     // Without shared facts, ordinary low-level rebinding remains supported.
     auto generic =
-        require(device.implementation()->compile(function, {.optimize_ir = false}, runes::test::bindings(kernel)));
+        require(device.implementation()->compile(function, {.optimize_ir = false}, runes::tests::bindings(kernel)));
     require(require(dispatch(generic, changed.binding()))->wait());
     check(require(output.download_at(0)) == 13.f, "generic pipeline acquired an immutable specialization restriction");
     require(mutable_copy.upload_at(0u, 19.f));
@@ -351,10 +352,10 @@ void write_guards(const Device &device) {
     rejected(require(device.implementation()->default_stream())->enqueue(std::move(direct)));
     Kernel1D writer = [](BufferWrite<float> target) { target.write(0u, 99.f); };
     auto native_pipeline =
-        require(device.implementation()->compile(std::make_shared<ir::Function>(runes::test::executable(writer)), {}));
+        require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(writer)), {}));
     rejected(raw_submit(
         rhi::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1), ThreadgroupSize::one(1)}));
-    auto pipeline = require(device.compile(require(Kernel::create(runes::test::executable(writer)))));
+    auto pipeline = require(device.compile(require(Kernel::create(runes::tests::executable(writer)))));
     std::array bindings{fixed.binding()};
     CommandEncoder forged;
     rejected(forged.dispatch(require(pipeline.bind(bindings)), 1u, 1u));
@@ -417,15 +418,15 @@ void floating_specialization(const Device &device) {
         }
     }
 #ifdef RUNES_TEST_VULKAN
-    const auto strict = require(codegen::compile_spirv(runes::test::executable(kernel)));
+    const auto strict = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     check(strict.uses_strict_float32 && strict.assembly.find("SignedZeroInfNanPreserve 32") != std::string::npos &&
               strict.assembly.find("RoundingModeRTE") == std::string::npos,
           "strict floating SPIR-V must preserve exceptions without imposing a new rounding mode");
-    const auto fast = require(codegen::compile_spirv(runes::test::executable(kernel), {.fast_math = true}));
+    const auto fast = require(codegen::compile_spirv(runes::tests::executable(kernel), {.fast_math = true}));
     check(!fast.uses_strict_float32 && fast.assembly.find("SignedZeroInfNanPreserve") == std::string::npos,
           "fast floating SPIR-V unexpectedly requires strict modes");
     Kernel1D integers = [](BufferWrite<std::uint32_t> output) { output.write(0u, 7u); };
-    check(!require(codegen::compile_spirv(runes::test::executable(integers))).uses_strict_float32,
+    check(!require(codegen::compile_spirv(runes::tests::executable(integers))).uses_strict_float32,
           "integer SPIR-V unnecessarily requires floating controls");
 #endif
 }
@@ -616,11 +617,11 @@ void constant_bound_comparisons(const Device &device) {
         };
         const auto magnitude = word & 0x7fffffffu;
         const bool eligible = magnitude >= 0x00800000u && magnitude <= 0x7f800000u;
-        const auto msl = require(codegen::compile_msl(runes::test::executable(predicate))).source;
+        const auto msl = require(codegen::compile_msl(runes::tests::executable(predicate))).source;
         check((msl.find("0x7fffffffu") == std::string::npos) == eligible,
               "MSL literal-bound shortcut eligibility is incorrect");
 #ifdef RUNES_TEST_VULKAN
-        const auto spirv = require(codegen::compile_spirv(runes::test::executable(predicate))).assembly;
+        const auto spirv = require(codegen::compile_spirv(runes::tests::executable(predicate))).assembly;
         check((spirv.find("OpFOrdLessThan ") != std::string::npos) == eligible,
               "SPIR-V literal-bound shortcut eligibility is incorrect");
 #endif

@@ -2,7 +2,7 @@
 
 #include "value.hpp"
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 [[nodiscard]] inline std::expected<std::size_t, Error>
 checked_index(const Value &index, std::size_t count,
@@ -17,4 +17,4 @@ checked_index(const Value &index, std::size_t count,
     }
     return i;
 }
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

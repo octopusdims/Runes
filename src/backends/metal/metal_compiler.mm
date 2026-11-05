@@ -6,7 +6,7 @@
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <algorithm>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
@@ -246,4 +246,4 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
     return variant;
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

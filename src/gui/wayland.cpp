@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <sys/mman.h>
 #include <unistd.h>
-namespace runes::window_detail {
+namespace runes::detail {
 namespace {
 class WaylandPresenter final : public NativePresenter {
     NativeSurface surface;
@@ -131,4 +131,4 @@ class WaylandPresenter final : public NativePresenter {
 std::unique_ptr<NativePresenter> make_wayland_presenter(NativeSurface native, std::uint32_t count) {
     return std::make_unique<WaylandPresenter>(std::move(native), count);
 }
-} // namespace runes::window_detail
+} // namespace runes::detail

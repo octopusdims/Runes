@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 [[nodiscard]] inline std::string from_ns(NSString *text) {
     if (text == nil) {
@@ -15,4 +15,4 @@ namespace runes::metal {
     return utf8 == nullptr ? std::string{} : std::string{utf8};
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

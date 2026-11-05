@@ -6,7 +6,7 @@
 #include <runes/runtime/device.hpp>
 #include <sstream>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 namespace {
 Error matrix_error(std::string message, ErrorCode code = ErrorCode::unsupported) {
     return {.code = code, .message = std::move(message)};
@@ -196,4 +196,4 @@ std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<rhi::DeviceImpl> &owner) {
     return std::make_shared<MatrixDevice>(owner);
 }
-} // namespace runes::metal
+} // namespace runes::metal::detail

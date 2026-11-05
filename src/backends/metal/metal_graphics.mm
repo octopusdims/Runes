@@ -13,35 +13,35 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace runes::graphics {
+namespace runes::metal::detail {
 namespace {
 
-[[nodiscard]] std::string from_ns(NSString *text) {
+[[nodiscard]] std::string raster_from_ns(NSString *text) {
     if (text == nil || text.UTF8String == nullptr) {
         return {};
     }
     return std::string{text.UTF8String};
 }
 
-[[nodiscard]] MTLCullMode metal_cull(CullMode mode) {
+[[nodiscard]] MTLCullMode metal_cull(graphics::CullMode mode) {
     switch (mode) {
-    case CullMode::none:
+    case graphics::CullMode::none:
         return MTLCullModeNone;
-    case CullMode::front:
+    case graphics::CullMode::front:
         return MTLCullModeFront;
-    case CullMode::back:
+    case graphics::CullMode::back:
         return MTLCullModeBack;
     }
     return MTLCullModeNone;
 }
 
-[[nodiscard]] MTLCompareFunction metal_compare(CompareFunction function) {
+[[nodiscard]] MTLCompareFunction metal_compare(graphics::CompareFunction function) {
     switch (function) {
-    case CompareFunction::always:
+    case graphics::CompareFunction::always:
         return MTLCompareFunctionAlways;
-    case CompareFunction::less:
+    case graphics::CompareFunction::less:
         return MTLCompareFunctionLess;
-    case CompareFunction::less_equal:
+    case graphics::CompareFunction::less_equal:
         return MTLCompareFunctionLessEqual;
     }
     return MTLCompareFunctionAlways;
@@ -57,7 +57,8 @@ class MetalRenderPipeline final : public graphics::RenderPipelineImpl {
 };
 
 [[nodiscard]] std::uint64_t pipeline_key(const ir::Function &vertex, const ir::Function &fragment,
-                                         const VertexLayout &layout, const PipelineDesc &descriptor) {
+                                         const graphics::VertexLayout &layout,
+                                         const graphics::PipelineDesc &descriptor) {
     auto hash = ir::preparation_cache_hash(vertex, descriptor.optimize_ir, false);
     auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
     mix(ir::preparation_cache_hash(fragment, descriptor.optimize_ir, false));
@@ -101,7 +102,7 @@ class MetalDrawCommand final : public runes::rhi::ExtensionCommand {
         @autoreleasepool {
             auto command_buffer = (__bridge id<MTLCommandBuffer>)context.command_buffer;
             auto device = command_buffer.device;
-            auto resource_buffer = [](runes::rhi::BufferState &state) { return metal::native_buffer(state); };
+            auto resource_buffer = [](runes::rhi::BufferState &state) { return native_buffer(state); };
             auto vertex_buffer = [&](graphics::VertexBufferState &state) { return resource_buffer(*state.storage); };
             auto index_buffer = [&](graphics::IndexBufferState &state) { return resource_buffer(*state.storage); };
             auto texture = [](runes::rhi::TextureState &state) {
@@ -231,7 +232,7 @@ class MetalDrawCommand final : public runes::rhi::ExtensionCommand {
                 }
                 [encoder setRenderPipelineState:pipeline->state];
                 [encoder setCullMode:metal_cull(pipeline->descriptor.cull)];
-                [encoder setFrontFacingWinding:pipeline->descriptor.front_face == FrontFace::counter_clockwise
+                [encoder setFrontFacingWinding:pipeline->descriptor.front_face == graphics::FrontFace::counter_clockwise
                                                    ? MTLWindingCounterClockwise
                                                    : MTLWindingClockwise];
                 if (pipeline->depth_state != nil) {
@@ -294,14 +295,14 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
   public:
     explicit MetalGraphicsDevice(std::shared_ptr<runes::rhi::DeviceImpl> owner)
         : _owner{std::move(owner)}, _device{(__bridge id<MTLDevice>)_owner->native_handle()} {}
-    std::string name() const override { return "Metal Graphics: " + from_ns(_device.name); }
+    std::string name() const override { return "Metal Graphics: " + raster_from_ns(_device.name); }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _owner; }
     std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand command) override {
         return std::make_shared<MetalDrawCommand>(std::move(command));
     }
     [[nodiscard]] std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            VertexLayout layout, PipelineDesc descriptor) override {
+            graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
         @autoreleasepool {
             const auto key = pipeline_key(*vertex, *fragment, layout, descriptor);
             {
@@ -323,14 +324,15 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
                                                              encoding:NSUTF8StringEncoding];
             NSError *library_error = nil;
             auto compile_options = [[MTLCompileOptions alloc] init];
-            metal::configure_math_options(compile_options);
+            configure_math_options(compile_options);
             id<MTLLibrary> library = [_device newLibraryWithSource:source_string
                                                            options:compile_options
                                                              error:&library_error];
             if (library == nil) {
                 return std::unexpected(Error{
                     .code = ErrorCode::compilation_failed,
-                    .message = "Metal failed to compile graphics MSL: " + from_ns(library_error.localizedDescription),
+                    .message =
+                        "Metal failed to compile graphics MSL: " + raster_from_ns(library_error.localizedDescription),
                     .generated_source = *source,
                 });
             }
@@ -369,8 +371,8 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             if (state == nil) {
                 return std::unexpected(Error{
                     .code = ErrorCode::compilation_failed,
-                    .message =
-                        "Metal failed to create graphics pipeline: " + from_ns(pipeline_error.localizedDescription),
+                    .message = "Metal failed to create graphics pipeline: " +
+                               raster_from_ns(pipeline_error.localizedDescription),
                     .generated_source = *source,
                 });
             }
@@ -422,4 +424,4 @@ create_metal_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &dev
     return std::make_shared<MetalGraphicsDevice>(device);
 }
 
-} // namespace runes::graphics
+} // namespace runes::metal::detail

@@ -5,7 +5,7 @@
 #include <array>
 #include <map>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct ShaderModule {
     std::shared_ptr<NativeDevice> native;
@@ -47,4 +47,4 @@ std::shared_ptr<NativeRasterPipeline> create_raster_pipeline(std::shared_ptr<Nat
                                                              codegen::SpirvArtifact fragment,
                                                              RasterOptions options = {});
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

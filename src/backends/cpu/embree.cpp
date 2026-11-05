@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 using Geometry = std::unique_ptr<RTCGeometryTy, decltype(&rtcReleaseGeometry)>;
 } // namespace
@@ -173,4 +173,4 @@ void EmbreeScene::trace_simd(const float *rays, const std::uint32_t *masks, std:
         for (unsigned c = 0; c < 6; ++c) result[c * width + lane] = hit[c];
     }
 }
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

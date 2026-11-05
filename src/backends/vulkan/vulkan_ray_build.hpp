@@ -1,7 +1,7 @@
 #pragma once
 
 #include "vulkan_ray_resource.hpp"
-namespace runes::vulkan::rt {
+namespace runes::vulkan::detail {
 
 VkDeviceAddress address(const VulkanBuffer &buffer);
 
@@ -18,4 +18,4 @@ class BuildCommand final : public rhi::ExtensionCommand {
     std::expected<void, Error> validate(DeviceId device) const override;
     std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override;
 };
-} // namespace runes::vulkan::rt
+} // namespace runes::vulkan::detail

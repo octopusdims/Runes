@@ -10,13 +10,13 @@
 
 #ifdef RUNES_BACKEND_GRAPHICS
 #include <runes/graphics/device_interface.hpp>
-namespace runes::graphics {
+namespace runes::vulkan::detail {
 std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
 create_vulkan_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &);
 }
 #endif
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<VulkanDevice> &owner);
 #ifdef RUNES_BACKEND_RAYTRACING
@@ -284,7 +284,11 @@ NativeDevice::~NativeDevice() {
     if (instance) instance_api.vkDestroyInstance(instance, nullptr);
 }
 
+} // namespace runes::vulkan::detail
+
+namespace runes::vulkan {
 std::expected<Device, Error> create_device(DeviceOptions options) {
+    using namespace detail;
     try {
         auto n = std::make_shared<NativeDevice>();
         {
@@ -530,6 +534,10 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         return std::unexpected(error(e.what(), ErrorCode::backend_unavailable));
     }
 }
+} // namespace runes::vulkan
+
+namespace runes::vulkan::detail {
+
 std::expected<std::shared_ptr<rhi::StreamImpl>, Error> VulkanDevice::create_stream() {
     try {
         return std::make_shared<VulkanStream>(native, device_id());
@@ -570,10 +578,10 @@ std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> VulkanDevice::extens
 #endif
 #ifdef RUNES_BACKEND_GRAPHICS
     if (name == graphics::GraphicsDeviceImpl::extension_name) {
-        return graphics::create_vulkan_raster_extension(shared_from_this());
+        return create_vulkan_raster_extension(shared_from_this());
     }
 #endif
     return rhi::DeviceImpl::extension(name);
 }
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

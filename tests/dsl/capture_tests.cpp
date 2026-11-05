@@ -62,8 +62,8 @@ void compute_captures(const runes::Device &device) {
         buffer->write(0u, before + before);
     };
     check(!fixed.build_error(), "buffer capture did not record");
-    check(runes::test::bindings(fixed).size() == 1, "read/write capture was not deduplicated");
-    check(runes::test::bindings(fixed)[0].descriptor.access == runes::ResourceAccess::read_write,
+    check(runes::tests::bindings(fixed).size() == 1, "read/write capture was not deduplicated");
+    check(runes::tests::bindings(fixed)[0].descriptor.access == runes::ResourceAccess::read_write,
           "deduplicated capture did not merge read/write access");
     buffer = device.create_buffer<float>(1);
     require(buffer.upload_at(0, 99.f));
@@ -81,9 +81,9 @@ void compute_captures(const runes::Device &device) {
     Callable<float()> outer = [inner] { return inner() + inner(); };
     Kernel1D nested = [outer](BufferWrite<float> destination) { destination.write(UInt{0u}, outer()); };
     check(!nested.build_error(), "nested resource Callable failed");
-    check(runes::test::bindings(nested).size() == 2 && runes::test::executable(nested).parameters.size() == 3,
+    check(runes::tests::bindings(nested).size() == 2 && runes::tests::executable(nested).parameters.size() == 3,
           "nested capture did not propagate or deduplicate at the entry");
-    for (const auto &capture : runes::test::bindings(nested)) {
+    for (const auto &capture : runes::tests::bindings(nested)) {
         check(capture.parameter_index > 0u, "implicit capture precedes an explicit parameter");
         check(capture.descriptor.access == runes::ResourceAccess::read, "read-only capture gained write access");
     }
@@ -157,7 +157,7 @@ void compute_captures(const runes::Device &device) {
     Kernel1D image_kernel = [texture, sampler, sample](BufferWrite<float4> result) {
         result.write(UInt{0u}, sample(texture, sampler));
     };
-    check(runes::test::bindings(image_kernel).size() == 2, "texture/sampler arguments were not captured");
+    check(runes::tests::bindings(image_kernel).size() == 2, "texture/sampler arguments were not captured");
     run(device, require(device.compile(image_kernel))(colors));
     check(require(colors.download_at(0))[0] == 1.f, "captured texture sampling failed");
 
@@ -193,7 +193,7 @@ void rejected_captures(const runes::Device &device) {
         check(buffer.size() == 1 && !buffer.empty() && image.width() == 2 && image.height() == 3,
               "host allocation metadata is unavailable while recording");
     };
-    check(!metadata.build_error() && runes::test::bindings(metadata).empty(),
+    check(!metadata.build_error() && runes::tests::bindings(metadata).empty(),
           "host metadata unnecessarily captured a resource");
     Kernel1D host_read = [buffer] { (void)buffer.download_at(0); };
     check(host_read.build_error() && host_read.build_error()->code == ErrorCode::invalid_binding,
@@ -297,12 +297,12 @@ void graphics_captures(const runes::Device &compute) {
             });
     };
     auto fa = make_fragment(a); auto fb = make_fragment(b);
-    check(!fa.build_error() && runes::test::bindings(fa).size() == 1 &&
-              runes::test::bindings(fa)[0].parameter_index == 1u,
+    check(!fa.build_error() && runes::tests::bindings(fa).size() == 1 &&
+              runes::tests::bindings(fa)[0].parameter_index == 1u,
           "graphics Callable capture did not follow its explicit ResourceContract");
     VertexLayout layout{sizeof(float4)}; layout.attribute<float4>(0, 0);
     const auto msl =
-        require(codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fa), layout));
+        require(codegen::compile_graphics_msl(runes::tests::executable(vertex), runes::tests::executable(fa), layout));
     check(!msl.source.empty() && msl.fragment_bindings.parameters.size() == 2,
           "graphics MSL lost an explicit or captured resource binding");
     auto pa = require(device.compile<float4>(vertex, fa, layout));
@@ -366,7 +366,7 @@ void native_graphics_captures(const runes::Device &compute) {
                 output.set<0>(float4{1,1,1,1});
             });
     }();
-    check(!vertex.build_error() && runes::test::bindings(vertex).size() == 1,
+    check(!vertex.build_error() && runes::tests::bindings(vertex).size() == 1,
           "native vertex Callable resource capture failed to record");
     VertexLayout layout{sizeof(float4)}; layout.attribute<float4>(0, 0);
     auto make_pipeline = [&](float4 pixel) {
@@ -387,10 +387,10 @@ void native_graphics_captures(const runes::Device &compute) {
                 factor.store(float4{});
                 output.color(shade() * resources.get<"gain">().value() * original_factor);
             });
-        check(!fragment.build_error() && runes::test::bindings(fragment).size() == 3,
+        check(!fragment.build_error() && runes::tests::bindings(fragment).size() == 3,
               "native fragment nested Callable captures failed to record");
-        const auto msl = require(
-            codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fragment), layout));
+        const auto msl = require(codegen::compile_graphics_msl(runes::tests::executable(vertex),
+                                                               runes::tests::executable(fragment), layout));
         check(!msl.source.empty() && msl.vertex_bindings.parameters.size() == 1 &&
               msl.fragment_bindings.parameters.size() == 4,
               "graphics MSL lost transitive captures or the explicit ResourceContract");

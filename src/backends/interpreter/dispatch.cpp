@@ -3,7 +3,7 @@
 #include "control_flow.hpp"
 #include <algorithm>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 [[nodiscard]] std::expected<void, Error> execute_group(const ExecutionRequest &command, DispatchSize group_id,
                                                        DispatchWorkspace &workspace, bool run_to_completion) {
@@ -107,4 +107,4 @@ execute_dispatch(const ExecutionRequest &command) {
     return {};
 }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

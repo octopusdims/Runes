@@ -9,13 +9,13 @@
 
 #ifdef RUNES_BACKEND_GRAPHICS
 #include <runes/graphics/device_interface.hpp>
-namespace runes::graphics {
+namespace runes::metal::detail {
 std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
 create_metal_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &);
 }
 #endif
 
-namespace runes::metal {
+namespace runes::metal::detail {
 std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<rhi::DeviceImpl> &owner);
 
@@ -126,7 +126,11 @@ std::expected<std::shared_ptr<rhi::StreamImpl>, Error> MetalDevice::create_strea
     }
 }
 
+} // namespace runes::metal::detail
+
+namespace runes::metal {
 std::expected<Device, Error> create_device() {
+    using namespace detail;
     @autoreleasepool {
         auto device = MTLCreateSystemDefaultDevice();
         if (device == nil) {
@@ -136,6 +140,9 @@ std::expected<Device, Error> create_device() {
         return Device{std::make_shared<MetalDevice>(device)};
     }
 }
+} // namespace runes::metal
+
+namespace runes::metal::detail {
 
 std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> MetalDevice::extension(std::string_view name) {
     if (name == rhi::CooperativeMatmulDeviceImpl::extension_name)
@@ -150,10 +157,10 @@ std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> MetalDevice::extensi
 #endif
 #ifdef RUNES_BACKEND_GRAPHICS
     if (name == graphics::GraphicsDeviceImpl::extension_name) {
-        return graphics::create_metal_raster_extension(shared_from_this());
+        return create_metal_raster_extension(shared_from_this());
     }
 #endif
     return rhi::DeviceImpl::extension(name);
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

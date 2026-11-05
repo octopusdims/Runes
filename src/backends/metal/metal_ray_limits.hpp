@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace runes::metal::rt {
+namespace runes::metal::detail {
 
 // The descriptors use standard limits, without MTLAccelerationStructureUsageExtendedLimits.
 inline constexpr std::size_t max_triangle_count = std::size_t{1} << 28;
@@ -12,4 +12,4 @@ inline constexpr std::size_t max_instance_count = std::size_t{1} << 24;
     return count != 0 && count <= max_instance_count;
 }
 
-} // namespace runes::metal::rt
+} // namespace runes::metal::detail

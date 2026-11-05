@@ -27,7 +27,7 @@ void reject_non_cpu_storage() {
                                          rhi::RecordedCommand{rhi::BufferCopyCommand{buffer, buffer, 0, 0, 0}},
                                          rhi::RecordedCommand{rhi::TextureUploadCommand{texture, {std::byte{1}}}},
                                          rhi::RecordedCommand{rhi::TextureDownloadCommand{texture, readback}}}) {
-        auto result = interpreter::internal::execute_command(command);
+        auto result = interpreter::detail::execute_command(command);
         check(!result && result.error().code == ErrorCode::invalid_binding,
               "non-CPU storage was accepted by the interpreter");
     }
@@ -220,7 +220,7 @@ void leaf_reads_follow_assignments(Device &device) {
 }
 
 void leaf_reads_follow_context() {
-    using namespace interpreter::internal;
+    using namespace interpreter::detail;
     const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     function.nodes = {
@@ -271,7 +271,7 @@ void leaf_reads_follow_context() {
 }
 
 void lane_state_storage() {
-    using namespace interpreter::internal;
+    using namespace interpreter::detail;
     const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     for (ir::NodeId id = 0; id < 1024; ++id)
@@ -307,7 +307,7 @@ void lane_state_storage() {
 }
 
 void sparse_lane_state_reset(ir::NodeId local_id, ir::NodeId effect_id) {
-    using namespace interpreter::internal;
+    using namespace interpreter::detail;
     const auto type = runes::type_of<std::uint32_t>();
     ir::Function function;
     for (ir::NodeId id = 0; id < 1024; ++id)

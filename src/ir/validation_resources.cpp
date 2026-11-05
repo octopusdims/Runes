@@ -1,7 +1,7 @@
 #include "validation_stages.hpp"
 #include "core/program_validation.hpp"
 
-namespace runes::ir::validation {
+namespace runes::ir::detail {
 using Rules = runes::detail::ProgramRules<Function, Node, Statement>;
 
 std::expected<void, Error> validate_resource_metadata(const Function &f) {
@@ -16,4 +16,4 @@ std::expected<void, Error> validate_statement_resources(const Function &f, const
     return Rules::validate_statement_resources(f, statement);
 }
 
-} // namespace runes::ir::validation
+} // namespace runes::ir::detail

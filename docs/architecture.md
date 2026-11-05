@@ -39,6 +39,36 @@ use the build-only source include root and are never installed. Interop registry
 helpers live in `src/interop/registry.hpp`; only the access seam required by
 public resource templates remains in `include/runes/interop/access.hpp`.
 
+### Namespace ownership
+
+Namespaces follow API ownership, not individual source directories. Public
+interfaces and backend extension contracts live in their owning namespace;
+private cross-file implementation and template helpers use that namespace's
+`detail` namespace. Free functions and types used only by one translation unit
+live in an anonymous namespace. Definitions of types declared in headers keep
+the declaration's namespace.
+
+| Interface | Private implementation |
+| --- | --- |
+| Core types, host math, typed Runtime and Window APIs in `runes` | `runes::detail` |
+| AST in `runes::ast` | `runes::ast::detail` |
+| DSL in `runes::dsl` | `runes::dsl::detail` |
+| IR, translation and pass entry points in `runes::ir` | `runes::ir::detail` |
+| Offline generators in `runes::codegen` | `runes::codegen::detail` |
+| Runtime backend contracts in `runes::rhi` | Backend implementation namespaces below |
+| Factories in `runes::interpreter`, `runes::cpu`, `runes::metal`, `runes::vulkan` | Each backend's `detail` namespace, including native ray-tracing and raster helpers |
+| Graphics, RayTracing, Interop and AD APIs | Their owning namespace's `detail` namespace |
+
+Tile, algorithms and precision APIs retain `runes::tile`, `runes::algorithms`
+and `runes::precision`; their helpers follow the same ownership rule.
+
+An installed header may need private template helpers; installation alone does
+not make those helpers API. Conversely, an extension contract is not private
+merely because applications usually use a typed wrapper. Native Interop APIs
+remain in `runes::metal::interop` and `runes::vulkan::interop`, with their own
+`detail` helpers. Cross-module references name their owner explicitly to avoid
+confusing sibling `detail` namespaces. No old namespace aliases are provided.
+
 ```mermaid
 graph TD
     IR --> Core
@@ -135,7 +165,8 @@ are organized by responsibility, with no additional installed API:
 | `src/backends/interpreter/stream.*` | Worker queue, dependencies, completion and retained command ownership |
 | `src/backends/interpreter/device.cpp`, `pipeline.hpp` | Backend factory, capabilities, allocations and compiled pipeline state |
 
-All these private implementation types use `runes::interpreter::internal`.
+Shared private implementation types use `runes::interpreter::detail`;
+file-local concrete devices and streams use anonymous namespaces.
 Runtime/RHI contracts use `runes::rhi`, separate from private Runtime helpers in
 `runes::detail`. `src/runtime` contains the common Runtime implementation; CPU backend
 adaptation remains in `src/backends/interpreter` beside the native backends.

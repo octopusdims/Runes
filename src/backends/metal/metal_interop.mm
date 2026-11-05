@@ -8,7 +8,7 @@
 #include <limits>
 #include <unordered_map>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 namespace {
 thread_local bool native_interop_callback_active = false;
@@ -39,17 +39,18 @@ std::shared_ptr<MetalInteropRegistry> MetalDevice::interop_registry() {
     return _interop_registry;
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail
 
 namespace runes::metal::interop {
+namespace backend = runes::metal::detail;
 namespace detail {
 struct ContextState {
-    std::shared_ptr<MetalDevice> device;
-    std::shared_ptr<MetalInteropRegistry> registry;
+    std::shared_ptr<backend::MetalDevice> device;
+    std::shared_ptr<backend::MetalInteropRegistry> registry;
 };
 struct BufferLeaseState {
     std::shared_ptr<ContextState> context;
-    std::shared_ptr<MetalBuffer> buffer;
+    std::shared_ptr<backend::MetalBuffer> buffer;
 };
 struct Access {
     static const std::shared_ptr<ContextState> &context(const Context &value) { return value._state; }
@@ -112,9 +113,9 @@ Result check_native_buffer(id<MTLBuffer> buffer, id<MTLDevice> device, runes::Ty
     return {};
 }
 
-Result check_buffer_state(const std::shared_ptr<MetalDevice> &device,
+Result check_buffer_state(const std::shared_ptr<backend::MetalDevice> &device,
                           const std::shared_ptr<runes::rhi::BufferState> &state) {
-    const auto buffer = std::dynamic_pointer_cast<MetalBuffer>(state);
+    const auto buffer = std::dynamic_pointer_cast<backend::MetalBuffer>(state);
     if (!device || !buffer || buffer->owner != device || buffer->device_id != device->device_id() ||
         buffer->element_size != sizeof(float) || buffer->usage != BufferUsage::ordinary)
         return failure("Metal interop buffer state does not belong to this context");
@@ -122,7 +123,7 @@ Result check_buffer_state(const std::shared_ptr<MetalDevice> &device,
                                buffer->count, buffer->interop_automatic_heap && bool(buffer->allocation_owner));
 }
 
-Result check_uses(const std::shared_ptr<MetalDevice> &device, std::span<const BufferUse> uses) {
+Result check_uses(const std::shared_ptr<backend::MetalDevice> &device, std::span<const BufferUse> uses) {
     if (!device) return failure("Metal interop context is empty");
     for (const auto &use : uses) {
         if (use.access() != runes::ResourceAccess::read && use.access() != runes::ResourceAccess::write &&
@@ -138,7 +139,7 @@ Result check_uses(const std::shared_ptr<MetalDevice> &device, std::span<const Bu
 // outgoing dependency fence without accessing any buffer bytes.
 class InteropCommand final : public runes::rhi::ExtensionCommand {
   public:
-    std::shared_ptr<MetalDevice> device;
+    std::shared_ptr<backend::MetalDevice> device;
     std::vector<BufferUse> uses;
     std::vector<std::shared_ptr<runes::rhi::Completion>> waits;
     ComputeCallback callback;
@@ -157,7 +158,7 @@ class InteropCommand final : public runes::rhi::ExtensionCommand {
         return {};
     }
     Result encode(const runes::rhi::NativeCommandContext &context) const override {
-        if (native_interop_callback_running())
+        if (backend::native_interop_callback_running())
             return failure("native interop callbacks cannot recursively encode Runes work",
                            ErrorCode::invalid_control_flow);
         if (context.backend != runes::rhi::BackendKind::metal || !context.command_buffer)
@@ -174,7 +175,7 @@ class InteropCommand final : public runes::rhi::ExtensionCommand {
                 try {
                     for (auto fence : context.wait_fences) [encoder waitForFence:(__bridge id<MTLFence>)fence];
                     for (const auto &use : uses) {
-                        const auto buffer = std::static_pointer_cast<MetalBuffer>(RuntimeAccess::buffer(use));
+                        const auto buffer = std::static_pointer_cast<backend::MetalBuffer>(RuntimeAccess::buffer(use));
                         const auto usage = acquire || use.access() == runes::ResourceAccess::read_write
                                                ? MTLResourceUsageRead | MTLResourceUsageWrite
                                            : use.access() == runes::ResourceAccess::read ? MTLResourceUsageRead
@@ -182,7 +183,7 @@ class InteropCommand final : public runes::rhi::ExtensionCommand {
                         [encoder useResource:buffer->handle usage:usage];
                     }
                     if (callback) {
-                        const NativeCallbackScope callback_scope;
+                        const backend::NativeCallbackScope callback_scope;
                         result = callback(ComputeContext{(__bridge void *)encoder});
                     }
                     if (result && context.signal_fence)
@@ -194,7 +195,7 @@ class InteropCommand final : public runes::rhi::ExtensionCommand {
                     result = failure("Metal interop compute callback threw", ErrorCode::execution_failed);
                 }
             } @catch (NSException *error) {
-                result = failure("Metal interop compute encoding exception: " + from_ns(error.reason),
+                result = failure("Metal interop compute encoding exception: " + backend::from_ns(error.reason),
                                  ErrorCode::execution_failed);
             } @finally {
                 [encoder endEncoding];
@@ -208,7 +209,7 @@ Result check_signal(const std::shared_ptr<detail::ContextState> &context, const 
                     bool check_ready_failure) {
     if (!same_context(context, detail::Access::context(signal)))
         return failure("Metal interop signal belongs to another or empty context");
-    const auto point = std::dynamic_pointer_cast<MetalCompletion>(detail::Access::completion(signal));
+    const auto point = std::dynamic_pointer_cast<backend::MetalCompletion>(detail::Access::completion(signal));
     if (!point || !point->event || !point->value || point->device_id != context->device->device_id() ||
         (point->event.device && point->event.device != (__bridge id<MTLDevice>)context->device->native_handle()))
         return failure("Metal interop signal has an invalid native point");
@@ -223,16 +224,16 @@ DeviceId NativeDeviceLease::device_id() const noexcept { return valid() ? _state
 void *NativeDeviceLease::device() const noexcept { return valid() ? _state->device->native_handle() : nullptr; }
 
 bool SignalLease::valid() const noexcept {
-    const auto point = std::dynamic_pointer_cast<MetalCompletion>(_completion);
+    const auto point = std::dynamic_pointer_cast<backend::MetalCompletion>(_completion);
     return valid_context(_context) && point && point->event && point->value &&
            point->device_id == _context->device->device_id();
 }
 void *SignalLease::shared_event() const noexcept {
-    const auto point = std::dynamic_pointer_cast<MetalCompletion>(_completion);
+    const auto point = std::dynamic_pointer_cast<backend::MetalCompletion>(_completion);
     return valid() ? (__bridge void *)point->event : nullptr;
 }
 std::uint64_t SignalLease::value() const noexcept {
-    const auto point = std::dynamic_pointer_cast<MetalCompletion>(_completion);
+    const auto point = std::dynamic_pointer_cast<backend::MetalCompletion>(_completion);
     return valid() ? point->value : 0;
 }
 DeviceId SignalLease::device_id() const noexcept { return valid() ? _completion->device_id : 0; }
@@ -243,7 +244,7 @@ Result SignalLease::on_complete(CompletionCallback callback) const {
 }
 
 std::expected<Context, Error> open(const Device &device) {
-    auto native = std::dynamic_pointer_cast<MetalDevice>(device.implementation());
+    auto native = std::dynamic_pointer_cast<backend::MetalDevice>(device.implementation());
     if (!native) return failure("Metal interop requires a Metal device", ErrorCode::unsupported);
     auto state = std::make_shared<detail::ContextState>();
     state->device = std::move(native);
@@ -274,21 +275,21 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
                 check_native_buffer(native, (__bridge id<MTLDevice>)token.device(), type, count, automatic_heap);
             !checked)
             return std::unexpected(checked.error());
-        auto candidate = std::make_shared<MetalBuffer>();
+        auto candidate = std::make_shared<backend::MetalBuffer>();
         candidate->allocation_owner = allocation_owner;
         candidate->interop_automatic_heap = automatic_heap;
         candidate->handle = native;
         runes::rhi::initialize_resource(*candidate, {.type = type, .element_size = sizeof(float), .count = count},
                                         owner->device);
         const auto key = reinterpret_cast<std::uintptr_t>(address);
-        const MetalInteropRegistry::Entry descriptor{.state = candidate,
-                                                     .type = type,
-                                                     .count = count,
-                                                     .byte_extent = native.length,
-                                                     .storage_mode = std::uint64_t(native.storageMode),
-                                                     .hazard_mode = std::uint64_t(native.hazardTrackingMode),
-                                                     .imported = true,
-                                                     .automatic_heap = automatic_heap};
+        const backend::MetalInteropRegistry::Entry descriptor{.state = candidate,
+                                                              .type = type,
+                                                              .count = count,
+                                                              .byte_extent = native.length,
+                                                              .storage_mode = std::uint64_t(native.storageMode),
+                                                              .hazard_mode = std::uint64_t(native.hazardTrackingMode),
+                                                              .imported = true,
+                                                              .automatic_heap = automatic_heap};
         // Strong resources are declared before the lock so losing candidates
         // and owner tokens cannot run their destruction under the registry lock.
         std::shared_ptr<runes::rhi::BufferState> existing;
@@ -305,7 +306,7 @@ import_buffer_state(const Context &context, const NativeDeviceLease &token, void
                     entry.byte_extent != descriptor.byte_extent || entry.storage_mode != descriptor.storage_mode ||
                     entry.hazard_mode != descriptor.hazard_mode || entry.automatic_heap != descriptor.automatic_heap ||
                     !runes::interop::detail::same_owner(
-                        std::static_pointer_cast<MetalBuffer>(existing)->allocation_owner, allocation_owner))
+                        std::static_pointer_cast<backend::MetalBuffer>(existing)->allocation_owner, allocation_owner))
                     return failure("Metal native buffer already has a conflicting live import descriptor/owner");
                 return existing;
             }
@@ -326,16 +327,16 @@ export_buffer_state(const Context &context, const std::shared_ptr<runes::rhi::Bu
     if (auto checked = check_buffer_state(owner->device, state); !checked) return std::unexpected(checked.error());
     auto lease = std::make_shared<BufferLeaseState>();
     lease->context = owner;
-    lease->buffer = std::static_pointer_cast<MetalBuffer>(state);
+    lease->buffer = std::static_pointer_cast<backend::MetalBuffer>(state);
     const auto native = lease->buffer->handle;
     const auto key = reinterpret_cast<std::uintptr_t>((__bridge void *)native);
-    const MetalInteropRegistry::Entry descriptor{.state = state,
-                                                 .type = type,
-                                                 .count = state->count,
-                                                 .byte_extent = native.length,
-                                                 .storage_mode = std::uint64_t(native.storageMode),
-                                                 .hazard_mode = std::uint64_t(native.hazardTrackingMode),
-                                                 .imported = false};
+    const backend::MetalInteropRegistry::Entry descriptor{.state = state,
+                                                          .type = type,
+                                                          .count = state->count,
+                                                          .byte_extent = native.length,
+                                                          .storage_mode = std::uint64_t(native.storageMode),
+                                                          .hazard_mode = std::uint64_t(native.hazardTrackingMode),
+                                                          .imported = false};
     std::shared_ptr<runes::rhi::BufferState> existing;
     const std::lock_guard lock{owner->registry->mutex};
     runes::interop::detail::prune_expired(owner->registry->buffers);
@@ -393,7 +394,7 @@ Result record_compute(const Context &context, CommandEncoder &encoder, std::span
 std::expected<SignalLease, Error> export_signal(const Context &context, const Submission &submission) {
     const auto &owner = detail::Access::context(context);
     if (!valid_context(owner)) return failure("Metal interop context is empty");
-    const auto point = std::dynamic_pointer_cast<MetalCompletion>(RuntimeAccess::completion(submission));
+    const auto point = std::dynamic_pointer_cast<backend::MetalCompletion>(RuntimeAccess::completion(submission));
     if (!point || !point->event || !point->value || point->device_id != context.device_id() ||
         (point->event.device && point->event.device != (__bridge id<MTLDevice>)owner->device->native_handle()))
         return failure("submission is not a point on this Metal device");
@@ -415,7 +416,7 @@ std::expected<SignalLease, Error> import_signal(const Context &context, const Si
         if (![event conformsToProtocol:@protocol(MTLSharedEvent)] ||
             (event.device && event.device != (__bridge id<MTLDevice>)description.device.device()))
             return failure("Metal shared event has an incompatible native device");
-        auto completion = std::make_shared<MetalCompletion>();
+        auto completion = std::make_shared<backend::MetalCompletion>();
         completion->device_id = context.device_id();
         completion->interop_device = owner->device;
         completion->external_owner = description.external_owner;

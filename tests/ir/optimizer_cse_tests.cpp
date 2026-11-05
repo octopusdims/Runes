@@ -418,7 +418,7 @@ void unrolled_float_conversions(const Device &device) {
                         retained_loop |= statement.kind == ir::StatementKind::for_;
                 if (!retained_loop)
                     std::cerr << "raw_bits=" << raw_bits << '\n'
-                              << ir::dump(*runes::test::executable_ptr(kernel)) << '\n'
+                              << ir::dump(*runes::tests::executable_ptr(kernel)) << '\n'
                               << ir::dump(*pipeline.prepared_ir()) << '\n';
                 check(retained_loop, "an unmodeled floating conversion lost its runtime induction source");
             }

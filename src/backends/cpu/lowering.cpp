@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 using Values = std::vector<llvm::Value *>;
 using Kind = runes::ScalarKind;
@@ -1143,4 +1143,4 @@ LoweringResult lower_function(const ir::Function &source, llvm::LLVMContext &con
             lower.resumable,
             lower.continuation_word};
 }
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

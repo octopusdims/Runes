@@ -2,7 +2,7 @@
 
 #include "vulkan_device.hpp"
 #include <runes/raytracing/device_interface.hpp>
-namespace runes::vulkan::rt {
+namespace runes::vulkan::detail {
 
 using AS = rhi::AccelerationStructureState;
 class BuildCommand;
@@ -20,4 +20,4 @@ public:
 
     std::expected<std::shared_ptr<AS>, Error> create_accel(std::span<const raytracing::Instance> instances) override;
 };
-} // namespace runes::vulkan::rt
+} // namespace runes::vulkan::detail

@@ -24,7 +24,7 @@ template <typename X>
         return detail::materialize<float>(builder,
                                           builder.extract(columns[column].node(), row, runes::type_of<float>()));
     };
-    return runes::math_detail::determinant<n, detail::DslFma>(m);
+    return runes::detail::determinant<n, detail::DslFma>(m);
 }
 
 template <std::size_t N> [[nodiscard]] Value<FloatMatrix<N>> transpose(Value<FloatMatrix<N>> m) {

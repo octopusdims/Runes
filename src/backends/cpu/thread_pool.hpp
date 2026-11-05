@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 
 // A device owns one pool. Concurrent streams serialize dispatch scheduling,
 // while groups within each dispatch execute concurrently. No per-lane tasks.
@@ -94,4 +94,4 @@ class ThreadPool {
     }
 };
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

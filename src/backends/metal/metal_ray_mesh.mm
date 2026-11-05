@@ -3,7 +3,7 @@
 #include "metal_ray_limits.hpp"
 #include <limits>
 
-namespace runes::metal::rt {
+namespace runes::metal::detail {
 
 std::expected<std::shared_ptr<AS>, Error>
 RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
@@ -52,4 +52,4 @@ RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
     }
 }
 
-} // namespace runes::metal::rt
+} // namespace runes::metal::detail

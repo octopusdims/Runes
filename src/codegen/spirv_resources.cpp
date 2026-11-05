@@ -5,9 +5,9 @@
 #include <iomanip>
 #include <stdexcept>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 
-std::string Generator::global(const std::string &tid, const std::string &storage, const std::string &name) {
+std::string SpirvGenerator::global(const std::string &tid, const std::string &storage, const std::string &name) {
     auto n = name.empty() ? id() : name;
     auto p = pointer(tid, storage);
     declarations << n << " = OpVariable " << p << ' ' << storage << '\n';
@@ -15,26 +15,26 @@ std::string Generator::global(const std::string &tid, const std::string &storage
     return n;
 }
 
-std::string Generator::builtin(T t, const char *semantic) {
+std::string SpirvGenerator::builtin(T t, const char *semantic) {
     auto n = global(type(t), "Input");
     annotations << "OpDecorate " << n << " BuiltIn " << semantic << '\n';
     return n;
 }
 
-std::string Generator::word_pointer(const std::string &buffer, const std::string &index) {
+std::string SpirvGenerator::word_pointer(const std::string &buffer, const std::string &index) {
     return result("OpAccessChain", pointer(type(u32), "StorageBuffer"), buffer + ' ' + constant(0) + ' ' + index);
 }
 
-std::string Generator::float_pointer(const std::string &buffer, const std::string &index) {
+std::string SpirvGenerator::float_pointer(const std::string &buffer, const std::string &index) {
     return result("OpAccessChain", pointer(type(f32), "StorageBuffer"), buffer + ' ' + constant(0) + ' ' + index);
 }
 
-std::string Generator::word(const std::string &buffer, const std::string &index) {
+std::string SpirvGenerator::word(const std::string &buffer, const std::string &index) {
     return load(u32, word_pointer(buffer, index));
 }
 
-std::string Generator::storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned,
-                                    bool word_bool) {
+std::string SpirvGenerator::storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned,
+                                         bool word_bool) {
     std::vector<std::string> components;
     for (unsigned c = 0; c < t.columns; ++c) {
         std::string column;
@@ -81,7 +81,7 @@ std::string Generator::storage_read(T t, const std::string &buffer, const std::s
     return value("OpCompositeConstruct", t, all);
 }
 
-void Generator::storage_write(T t, const std::string &buffer, const std::string &index, const std::string &v) {
+void SpirvGenerator::storage_write(T t, const std::string &buffer, const std::string &index, const std::string &v) {
     for (unsigned c = 0; c < t.columns; ++c) {
         auto col = t.is_matrix() ? extract({t.scalar, t.lanes}, v, c) : v;
         for (unsigned l = 0; l < t.lanes; ++l) {
@@ -95,20 +95,20 @@ void Generator::storage_write(T t, const std::string &buffer, const std::string 
     }
 }
 
-std::string Generator::array_pointer(bool shared, unsigned index, const std::string &element) {
+std::string SpirvGenerator::array_pointer(bool shared, unsigned index, const std::string &element) {
     auto t = (shared ? f.shared_allocations : f.private_allocations).at(index).element_type;
     return result("OpAccessChain", pointer(type(t), shared ? "Workgroup" : "Function"),
                   (shared ? shared_arrays : private_arrays).at(index) + ' ' + element);
 }
 
-const SpirvVarying &Generator::varying(unsigned index) const {
+const SpirvVarying &SpirvGenerator::varying(unsigned index) const {
     const auto it = std::find_if(options.varyings.begin(), options.varyings.end(),
                                  [&](const auto &v) { return v.logical_location == index; });
     if (it == options.varyings.end()) throw std::runtime_error{"missing SPIR-V stage varying"};
     return *it;
 }
 
-void Generator::trace(const ir::Node &node) {
+void SpirvGenerator::trace(const ir::Node &node) {
     const auto packed_origin = expression(node.operands[0]);
     const auto packed_direction = expression(node.operands[1]);
     const auto mask = expression(node.operands[2]);
@@ -154,7 +154,7 @@ void Generator::trace(const ir::Node &node) {
     }
 }
 
-void Generator::resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer) {
+void SpirvGenerator::resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer) {
     std::string t = float_buffer ? "%floats_block" : "%words_block", storage = "StorageBuffer";
     if (kind == SpirvResourceKind::sampled_image) {
         t = "%texture_sampled";
@@ -177,4 +177,4 @@ void Generator::resource(const std::string &n, SpirvResourceKind kind, unsigned 
                 << " Binding " << binding << '\n';
 }
 
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

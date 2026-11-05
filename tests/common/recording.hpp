@@ -1,7 +1,7 @@
 #pragma once
 #include <runes/runtime/kernel.hpp>
 #include <stdexcept>
-namespace runes::test {
+namespace runes::tests {
 template <typename Target, typename Source> Target body_fixture(const Source &source) {
     Target target;
     target.name = source.name;

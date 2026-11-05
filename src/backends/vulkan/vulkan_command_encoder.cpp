@@ -6,7 +6,7 @@
 #include <cstring>
 #include <limits>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 SubmissionContext::~SubmissionContext() {
     // Serialize actual pool destruction with recording/submission. Local stalls
     // were observed here after GPU completion; their driver-internal cause is
@@ -389,4 +389,4 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
         recorded);
     flush();
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

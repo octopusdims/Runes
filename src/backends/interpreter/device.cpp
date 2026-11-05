@@ -6,8 +6,9 @@
 #include "ir/uniformity.hpp"
 #include <limits>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
+namespace {
 class InterpreterDevice final : public rhi::DeviceImpl {
   public:
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::interpreter; }
@@ -38,7 +39,7 @@ class InterpreterDevice final : public rhi::DeviceImpl {
         return state;
     }
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
-        return internal::create_stream(device_id());
+        return detail::create_stream(device_id());
     }
 
 protected:
@@ -69,9 +70,10 @@ protected:
       return pipeline;
   }
 };
+} // namespace
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail
 
 namespace runes::interpreter {
-Device create_device() { return Device{std::make_shared<internal::InterpreterDevice>()}; }
+Device create_device() { return Device{std::make_shared<detail::InterpreterDevice>()}; }
 } // namespace runes::interpreter

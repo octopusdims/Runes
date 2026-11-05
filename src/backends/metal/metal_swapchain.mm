@@ -4,7 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 namespace {
 
 Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
@@ -214,4 +214,4 @@ std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> MetalDevice::create_sw
     }
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

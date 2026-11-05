@@ -476,12 +476,12 @@ void snapshot_lowering() {
             threadgroup_barrier();
         });
     };
-    const auto arithmetic_ir = runes::test::executable(arithmetic), flat_ir = runes::test::executable(flat),
-               nested_ir = runes::test::executable(nested);
+    const auto arithmetic_ir = runes::tests::executable(arithmetic), flat_ir = runes::tests::executable(flat),
+               nested_ir = runes::tests::executable(nested);
     for (const auto *function : {&arithmetic_ir, &flat_ir, &nested_ir}) {
         runes::tests::artifact_snapshot("ir", std::to_string(ir::stable_hash(*function)) + "\n" + ir::dump(*function));
         for (const bool fast_math : {false, true})
-            (void)check(cpu::internal::compile(*function, {.fast_math = fast_math}, {}));
+            (void)check(cpu::detail::compile(*function, {.fast_math = fast_math}, {}));
     }
 }
 

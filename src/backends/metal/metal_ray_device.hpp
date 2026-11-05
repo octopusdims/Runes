@@ -3,12 +3,10 @@
 #include "metal_device.hpp"
 #include <runes/raytracing/device_interface.hpp>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_metal_raytracing_extension(const std::shared_ptr<rhi::DeviceImpl> &device);
-
-namespace rt {
 
 using AS = rhi::AccelerationStructureState;
 class BuildCommand;
@@ -31,5 +29,4 @@ class RayTracingDevice final : public raytracing::RayTracingDeviceImpl {
         std::span<const raytracing::Instance> instances) override;
 };
 
-} // namespace rt
-} // namespace runes::metal
+} // namespace runes::metal::detail

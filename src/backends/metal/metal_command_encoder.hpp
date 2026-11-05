@@ -3,7 +3,7 @@
 #include "metal_resource.hpp"
 #include <runes/runtime/rhi/command.hpp>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 class MetalCommandEncoder {
     __strong id<MTLDevice> _device;
@@ -21,4 +21,4 @@ class MetalCommandEncoder {
                                       std::vector<PendingReadback> &readbacks);
 };
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

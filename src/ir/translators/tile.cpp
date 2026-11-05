@@ -1,7 +1,7 @@
 #include "tile.hpp"
 #include <unordered_map>
 
-namespace runes::ir::translation {
+namespace runes::ir::detail {
 namespace {
 class TileGraphExpansion {
     std::unordered_map<const ast::Function *, std::shared_ptr<const ast::Function>> memo;
@@ -182,4 +182,4 @@ class TileGraphExpansion {
 std::shared_ptr<const ast::Function> expand_tiles(const std::shared_ptr<const ast::Function> &function) {
     return TileGraphExpansion{}.run(function);
 }
-} // namespace runes::ir::translation
+} // namespace runes::ir::detail

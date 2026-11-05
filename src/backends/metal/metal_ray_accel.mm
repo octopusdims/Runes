@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace runes::metal::rt {
+namespace runes::metal::detail {
 namespace {
 
 bool valid_transform(const float4x4 &transform) {
@@ -80,4 +80,4 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(
     }
 }
 
-} // namespace runes::metal::rt
+} // namespace runes::metal::detail

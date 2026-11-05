@@ -4,7 +4,7 @@
 #include "program.hpp"
 #include <runes/runtime/rhi/pipeline.hpp>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 struct ExecutionRequest {
     const ir::Function &function;
@@ -17,4 +17,4 @@ struct ExecutionRequest {
 };
 [[nodiscard]] std::expected<void, Error> execute_dispatch(const ExecutionRequest &command);
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

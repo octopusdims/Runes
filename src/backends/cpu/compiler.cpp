@@ -28,7 +28,7 @@
 extern "C" void __chkstk();
 #endif
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(error)); }
 
@@ -293,4 +293,4 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
     }
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

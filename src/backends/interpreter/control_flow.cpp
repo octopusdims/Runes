@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 [[nodiscard]] std::expected<Signal, Error> execute_statement(const ir::Statement &statement, LaneContext &context) {
     const auto &function = *context.function;
@@ -303,4 +303,4 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
     return nullptr;
 }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

@@ -2,7 +2,7 @@
 #include "vulkan_command_encoder.hpp"
 #include "vulkan_ray_device.hpp"
 #include <limits>
-namespace runes::vulkan::rt {
+namespace runes::vulkan::detail {
 namespace {
 constexpr auto build_stage = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
 constexpr auto build_read = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
@@ -90,4 +90,4 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::finish(std::shared_p
     if (!result) return std::unexpected(result.error());
     return command->target;
 }
-} // namespace runes::vulkan::rt
+} // namespace runes::vulkan::detail

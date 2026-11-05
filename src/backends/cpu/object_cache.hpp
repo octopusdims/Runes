@@ -21,7 +21,7 @@
 #include <windows.h>
 #endif
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 inline std::string digest(llvm::StringRef bytes) {
     llvm::SHA256 hash;
     hash.update(bytes);
@@ -139,4 +139,4 @@ class ObjectCache final : public llvm::ObjectCache {
 #endif
     }
 };
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

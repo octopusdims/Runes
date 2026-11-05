@@ -194,14 +194,14 @@ template <typename L, typename R>
     using T = detail::binary_value_t<L, R>;
     auto a = detail::as_value<T>(std::forward<L>(lhs));
     auto b = detail::as_value<T>(std::forward<R>(rhs));
-    return runes::math_detail::dot<detail::GeometryOps>(a, b, std::make_index_sequence<is_vec<T>::size>{});
+    return runes::detail::dot<detail::GeometryOps>(a, b, std::make_index_sequence<is_vec<T>::size>{});
 }
 template <typename L, typename R>
     requires detail::FloatMathOperands<L, R> && std::same_as<detail::binary_value_t<L, R>, float3>
 [[nodiscard]] auto cross(L &&lhs, R &&rhs) {
     auto a = detail::as_value<float3>(std::forward<L>(lhs));
     auto b = detail::as_value<float3>(std::forward<R>(rhs));
-    return runes::math_detail::cross<detail::GeometryOps>(a, b);
+    return runes::detail::cross<detail::GeometryOps>(a, b);
 }
 
 template <detail::FloatMathValue X>

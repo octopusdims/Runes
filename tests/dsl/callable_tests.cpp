@@ -43,10 +43,10 @@ void call_site_locations() {
               calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
               calls[0].location.function == requested.function_name(),
           "call_at lost the supplied caller location");
-    check(runes::test::executable(explicit_site).nodes.size() == runes::test::executable(ordinary).nodes.size() &&
-              runes::test::executable(explicit_site).blocks.size() == runes::test::executable(ordinary).blocks.size(),
+    check(runes::tests::executable(explicit_site).nodes.size() == runes::tests::executable(ordinary).nodes.size() &&
+              runes::tests::executable(explicit_site).blocks.size() == runes::tests::executable(ordinary).blocks.size(),
           "call_at changed expanded code instead of only source diagnostics");
-    const auto &sources = runes::test::preparation(explicit_site).expansion_sources;
+    const auto &sources = runes::tests::preparation(explicit_site).expansion_sources;
     check(std::any_of(sources.begin(), sources.end(),
                       [&](const auto &source) {
                           return source.call_site.file == requested.file_name() &&
@@ -84,9 +84,9 @@ template <typename K, typename... A> void dispatch(Device &device, const K &kern
     CommandEncoder commands;
     require(commands.dispatch(pipeline(std::forward<A>(arguments)...), 1u));
     require(require(device.submit(std::move(commands))).wait());
-    require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
 #ifdef RUNES_TEST_VULKAN
-    require(codegen::compile_spirv(runes::test::executable(kernel)));
+    require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
 }
 
@@ -296,13 +296,13 @@ void capture_order(Device &device) {
         first->write(0u, value + next);
         output.write(def(0u), value);
     };
-    check(runes::test::bindings(kernel).size() == 2 && runes::test::bindings(kernel)[0].resource == first.state() &&
-              runes::test::bindings(kernel)[1].resource == second.state(),
+    check(runes::tests::bindings(kernel).size() == 2 && runes::tests::bindings(kernel)[0].resource == first.state() &&
+              runes::tests::bindings(kernel)[1].resource == second.state(),
           "captures did not follow nested-call then direct-use order");
-    check(runes::test::bindings(kernel)[0].parameter_index == 1u &&
-              runes::test::bindings(kernel)[1].parameter_index == 2u &&
-              runes::test::bindings(kernel)[0].descriptor.access == runes::ResourceAccess::read_write &&
-              runes::test::bindings(kernel)[1].descriptor.access == runes::ResourceAccess::read,
+    check(runes::tests::bindings(kernel)[0].parameter_index == 1u &&
+              runes::tests::bindings(kernel)[1].parameter_index == 2u &&
+              runes::tests::bindings(kernel)[0].descriptor.access == runes::ResourceAccess::read_write &&
+              runes::tests::bindings(kernel)[1].descriptor.access == runes::ResourceAccess::read,
           "transitive capture merging changed binding order or access requirements");
     check(outer.ast_function().captures[0].descriptor.access == runes::ResourceAccess::read,
           "entry access merging mutated the independently recorded Callable");
@@ -329,19 +329,19 @@ void specialize_recorded_calls(Device &device) {
         return result.load();
     };
     Kernel1D kernel = [select](BufferWrite<std::uint32_t> out) { out.write(0u, select(def(false))); };
-    check(runes::test::entry(kernel).preparation_diagnostics().expanded.nodes == 0 &&
-              runes::test::preparation(kernel).recorded.functions > 1,
+    check(runes::tests::entry(kernel).preparation_diagnostics().expanded.nodes == 0 &&
+              runes::tests::preparation(kernel).recorded.functions > 1,
           "recording eagerly expanded the call graph");
     auto specialized = require(ir::lower_entry(kernel.ast_ptr(), {.specialize_calls = true}));
     check(specialized.function->private_allocations.empty(), "dead nested call still cloned private storage");
-    check(specialized.function->nodes.size() < runes::test::executable(kernel).nodes.size(),
+    check(specialized.function->nodes.size() < runes::tests::executable(kernel).nodes.size(),
           "literal call argument did not reduce expansion");
-    const auto bindings = runes::test::bindings(kernel);
+    const auto bindings = runes::tests::bindings(kernel);
     check(specialized.layout.capture_indices.size() == bindings.size(),
           "call pruning changed the public captured binding layout");
     for (unsigned i = 0; i < bindings.size(); ++i)
         check(specialized.layout.capture_indices[i] == bindings[i].parameter_index &&
-                  runes::test::bindings(kernel)[i].resource == bindings[i].resource,
+                  runes::tests::bindings(kernel)[i].resource == bindings[i].resource,
               "call pruning reordered a live capture");
     auto output = device.create_buffer<std::uint32_t>(1);
     dispatch(device, kernel, output);
@@ -355,7 +355,7 @@ void specialize_recorded_calls(Device &device) {
     auto table_pipeline = require(device.compile(from_table, {.diagnostics = &table_report}));
     check(table_report.preparation.expanded.private_allocations == 0,
           "immutable argument facts arrived only after unreachable call expansion");
-    check(runes::test::entry(from_table).preparation_diagnostics().expanded.nodes == 0,
+    check(runes::tests::entry(from_table).preparation_diagnostics().expanded.nodes == 0,
           "compilation eagerly requested the generic expanded inspection IR");
     auto table_output = device.create_buffer<std::uint32_t>(2);
     CommandEncoder table_commands;
@@ -457,7 +457,7 @@ void specialize_recorded_calls(Device &device) {
         const auto divisor = divisors->read(dispatch_id().x);
         if_(4u / divisor == 9u, [&] { out.write(0u, expensive()); });
     };
-    const auto divisor_layout = runes::test::bindings(trapping_bound);
+    const auto divisor_layout = runes::tests::bindings(trapping_bound);
     ir::ImmutableBufferFacts divisor_facts{.parameter_index = divisor_layout[0].parameter_index,
                                            .type = runes::type_of<std::uint32_t>(),
                                            .count = 2,
@@ -521,7 +521,7 @@ void specialize_recorded_calls(Device &device) {
         out.write(dispatch_id().x, make_uint2(bitcast<std::uint32_t>(numeric_underflow(extract<0>(row))),
                                               bitcast<std::uint32_t>(bit_underflow(extract<1>(row)))));
     };
-    const auto integer_layout = runes::test::bindings(floating_consumers);
+    const auto integer_layout = runes::tests::bindings(floating_consumers);
     const ir::ImmutableBufferFacts integer_facts{.parameter_index = integer_layout[0].parameter_index,
                                                  .type = runes::type_of<uint2>(),
                                                  .count = 1,

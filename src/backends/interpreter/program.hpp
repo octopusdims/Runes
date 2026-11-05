@@ -2,7 +2,7 @@
 #include <runes/ir.hpp>
 #include <vector>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 // Immutable classification shared by dispatches of a compiled function.
 struct LaneStateLayout {
     std::vector<ir::NodeId> local_nodes;
@@ -30,4 +30,4 @@ struct StatementRange { std::size_t begin, end; };
     }
     return result;
 }
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

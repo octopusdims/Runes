@@ -25,7 +25,7 @@
 
 namespace runes {
 #ifdef __APPLE__
-namespace window_detail {
+namespace detail {
 void *cocoa_view(void *window);
 }
 #endif
@@ -93,7 +93,7 @@ NativeSurface native_surface(GLFWwindow *window) {
 #ifdef _WIN32
     return {.kind = SurfaceKind::win32_window, .handle = glfwGetWin32Window(window)};
 #elif defined(__APPLE__)
-    return {.kind = SurfaceKind::cocoa_view, .handle = window_detail::cocoa_view(glfwGetCocoaWindow(window))};
+    return {.kind = SurfaceKind::cocoa_view, .handle = detail::cocoa_view(glfwGetCocoaWindow(window))};
 #else
     if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
         return {.kind = SurfaceKind::wayland_surface,
@@ -108,7 +108,7 @@ struct Window::Impl {
     std::shared_ptr<WindowSystem> context;
     GLFWwindow *window{};
     std::array<bool, keys.size()> pressed{};
-    std::shared_ptr<window_detail::Presenter> presenter;
+    std::shared_ptr<detail::Presenter> presenter;
     explicit Impl(const WindowOptions &options) : context{acquire_system(options.platform)} {
         glfwDefaultWindowHints();
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -118,8 +118,8 @@ struct Window::Impl {
                                   options.title.c_str(), nullptr, nullptr);
         if (!window) throw glfw_error("create window");
         try {
-            presenter = std::make_shared<window_detail::Presenter>(native_surface(window),
-                                                                   [window = window] { return drawable_size(window); });
+            presenter = std::make_shared<detail::Presenter>(native_surface(window),
+                                                            [window = window] { return drawable_size(window); });
             context->windows.push_back(window);
         } catch (...) {
             glfwDestroyWindow(window);

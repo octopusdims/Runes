@@ -5,15 +5,15 @@
 #include <iomanip>
 #include <stdexcept>
 
-namespace runes::codegen::spirv {
+namespace runes::codegen::detail {
 
-std::string Generator::result(const std::string &op, const std::string &tid, const std::string &operands) {
+std::string SpirvGenerator::result(const std::string &op, const std::string &tid, const std::string &operands) {
     auto n = id();
     body << n << " = " << op << ' ' << tid << ' ' << operands << '\n';
     return n;
 }
 
-std::string Generator::value(const std::string &op, T t, const std::string &operands) {
+std::string SpirvGenerator::value(const std::string &op, T t, const std::string &operands) {
     auto n = result(op, type(t), operands);
     if (!options.fast_math && t.scalar == S::f32 &&
         (op == "OpFAdd" || op == "OpFSub" || op == "OpFMul" || op == "OpFDiv" || op.starts_with("OpMatrixTimes")))
@@ -21,13 +21,13 @@ std::string Generator::value(const std::string &op, T t, const std::string &oper
     return n;
 }
 
-std::string Generator::extract(T t, const std::string &v, unsigned component) {
+std::string SpirvGenerator::extract(T t, const std::string &v, unsigned component) {
     return value("OpCompositeExtract", t, v + ' ' + std::to_string(component));
 }
 
-std::string Generator::load(T t, const std::string &p) { return value("OpLoad", t, p); }
+std::string SpirvGenerator::load(T t, const std::string &p) { return value("OpLoad", t, p); }
 
-std::string Generator::cast(T from, T to, const std::string &v) {
+std::string SpirvGenerator::cast(T from, T to, const std::string &v) {
     if (from == to) return v;
     if (to.is_bool() && from.scalar == S::f32 && !options.fast_math)
         return strict_float_compare(runes::BinaryOp::not_equal, from, v, constant(0u, from));
@@ -44,11 +44,11 @@ std::string Generator::cast(T from, T to, const std::string &v) {
     return value(op, to, v);
 }
 
-std::string Generator::add(const std::string &a, std::uint32_t b) {
+std::string SpirvGenerator::add(const std::string &a, std::uint32_t b) {
     return b ? value("OpIAdd", u32, a + ' ' + constant(b)) : a;
 }
 
-std::string Generator::strict_float_compare(runes::BinaryOp op, T t, const std::string &x, const std::string &y) {
+std::string SpirvGenerator::strict_float_compare(runes::BinaryOp op, T t, const std::string &x, const std::string &y) {
     using B = runes::BinaryOp;
     T u = t, predicate = t;
     u.scalar = S::u32;
@@ -137,7 +137,7 @@ std::string Generator::strict_float_compare(runes::BinaryOp op, T t, const std::
     return value("OpLogicalAnd", predicate, ordered + ' ' + result);
 }
 
-std::string Generator::binary(runes::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
+std::string SpirvGenerator::binary(runes::BinaryOp op, T a, T b, T out, std::string x, std::string y) {
     using B = runes::BinaryOp;
     if (op == B::multiply && (a.is_matrix() || b.is_matrix())) {
         if (a.is_matrix() && b.is_matrix()) return value("OpMatrixTimesMatrix", out, x + ' ' + y);
@@ -221,7 +221,7 @@ std::string Generator::binary(runes::BinaryOp op, T a, T b, T out, std::string x
     return value(instruction, out, x + ' ' + y);
 }
 
-std::string Generator::accurate_acos(T t, const std::string &x) {
+std::string SpirvGenerator::accurate_acos(T t, const std::string &x) {
     const auto fp = [&](float c) { return constant(std::bit_cast<std::uint32_t>(c), t); };
     const auto add = [&](const std::string &a, const std::string &b) { return value("OpFAdd", t, a + ' ' + b); };
     const auto sub = [&](const std::string &a, const std::string &b) { return value("OpFSub", t, a + ' ' + b); };
@@ -246,11 +246,11 @@ std::string Generator::accurate_acos(T t, const std::string &x) {
     return value("OpSelect", t, negative + ' ' + sub(fp(3.14159265358979323846f), positive) + ' ' + positive);
 }
 
-std::string Generator::expression(ir::NodeId id_) {
+std::string SpirvGenerator::expression(ir::NodeId id_) {
     return expression_cache.evaluate(id_, [&] { return emit_expression(id_); });
 }
 
-std::string Generator::emit_expression(ir::NodeId id_) {
+std::string SpirvGenerator::emit_expression(ir::NodeId id_) {
     const auto &n = f.node(id_);
     using N = ir::NodeKind;
     switch (n.kind) {
@@ -493,4 +493,4 @@ std::string Generator::emit_expression(ir::NodeId id_) {
     throw std::runtime_error{"unhandled SPIR-V expression"};
 }
 
-} // namespace runes::codegen::spirv
+} // namespace runes::codegen::detail

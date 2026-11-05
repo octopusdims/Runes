@@ -19,7 +19,7 @@
 #include <runes/error.hpp>
 #include <exception>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct Failure : std::exception {
     Error error;
@@ -35,4 +35,4 @@ inline void check(VkResult result, const char *operation) {
 }
 
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

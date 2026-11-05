@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace runes::ir::validation {
+namespace runes::ir::detail {
 
 [[nodiscard]] std::expected<void, Error> validate_block(const Function &f, BlockId id, std::uint32_t loop_depth,
                                                         std::vector<bool> &active) {
@@ -98,6 +98,7 @@ namespace runes::ir::validation {
 
 // Type checking is not enough: a well-typed node may still refer to a value
 // whose declaration is in another branch or has not executed yet.
+namespace {
 class ScopeValidator {
     const Function &_function;
     std::vector<bool> _available, _declared;
@@ -223,6 +224,7 @@ class ScopeValidator {
         return {};
     }
 };
+} // namespace
 
 std::expected<void, Error> validate_node_graph(const Function &function) {
     std::vector<std::uint8_t> marks(function.nodes.size());
@@ -257,4 +259,4 @@ std::expected<void, Error> validate_scope(const Function &f, std::span<const Nod
     return ScopeValidator{f}.run(collectives);
 }
 
-} // namespace runes::ir::validation
+} // namespace runes::ir::detail

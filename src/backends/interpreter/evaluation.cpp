@@ -6,7 +6,7 @@
 #include <cstring>
 #include <limits>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 namespace {
 std::expected<Value, Error> evaluate_node(const ir::Node &, LaneContext &);
@@ -472,4 +472,4 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
 
 } // namespace
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

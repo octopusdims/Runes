@@ -60,16 +60,16 @@ template <std::size_t N> constexpr FloatVec<N> splat(float v) {
     return r;
 }
 template <std::size_t N> constexpr auto scale(FloatVec<N> v, float s) { return v * s; }
-namespace math_detail {
+namespace detail {
 struct HostGeometry {
     template <std::size_t I, class V> static constexpr auto get(V v) { return v[I]; }
     template <class... T> static constexpr auto make(T... v) { return float3{v...}; }
 };
-} // namespace math_detail
+} // namespace detail
 template <std::size_t N> constexpr float dot(FloatVec<N> a, FloatVec<N> b) {
-    return math_detail::dot<math_detail::HostGeometry>(a, b, std::make_index_sequence<N>{});
+    return detail::dot<detail::HostGeometry>(a, b, std::make_index_sequence<N>{});
 }
-constexpr float3 cross(float3 a, float3 b) { return math_detail::cross<math_detail::HostGeometry>(a, b); }
+constexpr float3 cross(float3 a, float3 b) { return detail::cross<detail::HostGeometry>(a, b); }
 template <std::size_t N> constexpr float length_squared(FloatVec<N> v) { return dot(v, v); }
 template <std::size_t N> float length(FloatVec<N> v) { return std::sqrt(length_squared(v)); }
 template <std::size_t N> auto normalize(FloatVec<N> v) { return v / length(v); }
@@ -169,13 +169,12 @@ template <std::size_t N> constexpr auto operator*(const FloatMatrix<N> &a, Float
         for (std::size_t k = 0; k < N; ++k) r[i] += a(i, k) * b[k];
     return r;
 }
-namespace math_detail {
+namespace detail {
 struct HostFma {
     static float fma(float a, float b, float c) { return std::fma(a, b, c); }
 };
-} // namespace math_detail
+} // namespace detail
 template <std::size_t N> float determinant(const FloatMatrix<N> &matrix) {
-    return math_detail::determinant<N, math_detail::HostFma>(
-        [&](unsigned row, unsigned column) { return matrix(row, column); });
+    return detail::determinant<N, detail::HostFma>([&](unsigned row, unsigned column) { return matrix(row, column); });
 }
 } // namespace runes

@@ -1,7 +1,7 @@
 #pragma once
 #include <cstddef>
 
-namespace runes::math_detail {
+namespace runes::detail {
 // Host values and DSL snapshots use the same compensated arithmetic order.
 template <class Ops, class T> auto difference_of_products(T a, T b, T c, T d) {
     const auto cd = c * d;
@@ -40,4 +40,4 @@ template <std::size_t N, class Ops, class Element> auto determinant(Element m) {
         return result.value + result.error;
     }
 }
-} // namespace runes::math_detail
+} // namespace runes::detail

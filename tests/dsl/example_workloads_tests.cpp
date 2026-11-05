@@ -52,16 +52,16 @@ void reduction_semantics(const Device &device) {
         auto source = require(device.create_buffer<std::uint32_t>(input));
         auto partials = device.create_buffer<std::uint32_t>(groups);
         auto kernel = make_reduction_kernel(source);
-        check(!kernel.build_error() && runes::test::bindings(kernel).size() == 1u,
+        check(!kernel.build_error() && runes::tests::bindings(kernel).size() == 1u,
               "reduction load Callable did not capture its input");
         std::size_t barriers = 0;
-        for (const auto &block : runes::test::executable(kernel).blocks) {
+        for (const auto &block : runes::tests::executable(kernel).blocks) {
             for (const auto &statement : block.statements) {
                 barriers += statement.kind == ir::StatementKind::barrier;
             }
         }
         check(barriers == 1u, "example reduction must use exactly one group barrier");
-        compile_compute(runes::test::executable(kernel));
+        compile_compute(runes::tests::executable(kernel));
         auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
         require(commands.dispatch(pipeline(partials), groups * reduction_group_size, reduction_group_size));
@@ -106,11 +106,11 @@ void fractal_semantics(const Device &device) {
     auto camera = device.create_uniform(float4{});
     auto limit = device.create_uniform<std::uint32_t>(0u);
     auto kernel = make_fractal_kernel(camera, limit);
-    check(!kernel.build_error() && runes::test::bindings(kernel).size() == 2u,
+    check(!kernel.build_error() && runes::tests::bindings(kernel).size() == 2u,
           "fractal uniforms were not captured by the shared factory");
     std::size_t uniform_reads = 0;
-    const auto entry = runes::test::executable(kernel).block(runes::test::executable(kernel).entry_block);
-    for (const auto &node : runes::test::executable(kernel).nodes) {
+    const auto entry = runes::tests::executable(kernel).block(runes::tests::executable(kernel).entry_block);
+    for (const auto &node : runes::tests::executable(kernel).nodes) {
         if (node.kind != ir::NodeKind::uniform_read) { continue; }
         ++uniform_reads;
         const auto declarations = std::count_if(entry.statements.begin(), entry.statements.end(),
@@ -120,7 +120,7 @@ void fractal_semantics(const Device &device) {
         check(declarations == 1, "fractal uniform read was moved into device loop/control flow");
     }
     check(uniform_reads == 2u, "fractal must read camera and limit exactly once per pixel");
-    compile_compute(runes::test::executable(kernel));
+    compile_compute(runes::tests::executable(kernel));
     auto pipeline = require(device.compile(kernel));
     const std::array<float4, 3> views{{{-.75f,0.f,.18f,0.f}, {.32f,.04f,.025f,.2f}, {-1.1f,.2f,.05f,.95f}}};
     for (std::uint32_t frame = 0; frame < views.size(); ++frame) {
@@ -155,13 +155,13 @@ void texture_semantics(const Device &compute, bool native) {
     auto tint = compute.create_uniform(tint_value);
     auto vertex = make_textured_vertex_shader();
     auto fragment = make_textured_fragment_shader(image, sampler, tint);
-    check(!vertex.build_error() && !fragment.build_error() && runes::test::bindings(fragment).size() == 3u,
+    check(!vertex.build_error() && !fragment.build_error() && runes::tests::bindings(fragment).size() == 3u,
           "textured example did not capture image, sampler, and tint through Callable");
-    require(ir::validate(runes::test::executable(vertex)));
-    require(ir::validate(runes::test::executable(fragment)));
+    require(ir::validate(runes::tests::executable(vertex)));
+    require(ir::validate(runes::tests::executable(fragment)));
     const auto layout = textured_vertex_layout();
     const auto msl = require(
-        codegen::compile_graphics_msl(runes::test::executable(vertex), runes::test::executable(fragment), layout));
+        codegen::compile_graphics_msl(runes::tests::executable(vertex), runes::tests::executable(fragment), layout));
     check(!msl.source.empty(), "textured example graphics MSL generation returned empty code");
 #ifdef RUNES_TEST_VULKAN
     codegen::SpirvOptions vertex_options;
@@ -172,9 +172,9 @@ void texture_semantics(const Device &compute, bool native) {
     vertex_options.varyings.push_back({0u, 0u, runes::type_of<float2>()});
     codegen::SpirvOptions fragment_options;
     fragment_options.varyings = vertex_options.varyings;
-    check(!require(codegen::compile_spirv(runes::test::executable(vertex), vertex_options)).words.empty(),
+    check(!require(codegen::compile_spirv(runes::tests::executable(vertex), vertex_options)).words.empty(),
           "textured example vertex SPIR-V generation returned empty code");
-    check(!require(codegen::compile_spirv(runes::test::executable(fragment), fragment_options)).words.empty(),
+    check(!require(codegen::compile_spirv(runes::tests::executable(fragment), fragment_options)).words.empty(),
           "textured example fragment SPIR-V generation returned empty code");
 #endif
     if (!native) { return; }

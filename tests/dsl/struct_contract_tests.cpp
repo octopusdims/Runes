@@ -109,7 +109,7 @@ void definition_identity() {
         out.write(0u, saved);
     };
     check(!kernel.build_error(), "definition fixture did not record");
-    auto function = runes::test::executable(kernel);
+    auto function = runes::tests::executable(kernel);
     const auto found =
         std::find_if(function.nodes.begin(), function.nodes.end(), [](const auto &node) { return node.immutable; });
     check(found != function.nodes.end() && found->kind == ir::NodeKind::local,
@@ -143,7 +143,7 @@ void definition_identity() {
     expression->immutable = true;
     check(!ir::validate(expression_marker), "raw IR put definition identity on an expression");
     Kernel1D loop = [] { for_(2u, [](UInt) {}); };
-    auto loop_ir = runes::test::executable(loop);
+    auto loop_ir = runes::tests::executable(loop);
     for (auto &block : loop_ir.blocks)
         for (auto &statement : block.statements)
             if (statement.kind == ir::StatementKind::for_) loop_ir.node(statement.operands[0]).immutable = true;

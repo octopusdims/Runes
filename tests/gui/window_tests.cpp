@@ -46,12 +46,12 @@ void software_scaling() {
     const std::array<std::uint8_t, 24> pixels{255, 0, 0,   0, 0,   255, 0,   0, 99, 99, 99, 99,
                                               0,   0, 255, 0, 255, 255, 255, 0, 99, 99, 99, 99};
     std::vector<std::uint8_t> output;
-    runes::window_detail::resize_rgba8(pixels, {2, 2}, 12, {3, 3}, output);
+    runes::detail::resize_rgba8(pixels, {2, 2}, 12, {3, 3}, output);
     check(output.size() == 36 && output[0] == 255 && output[8 + 1] == 255 && output[24 + 2] == 255,
           "software scaling changed top-down corner orientation or read row padding");
     check(output[16] == 128 && output[17] == 128 && output[18] == 128 && output[19] == 255,
           "software scaling does not interpolate the pixel centre or force opaque alpha");
-    runes::window_detail::resize_rgba8(pixels, {2, 2}, 12, {2, 2}, output);
+    runes::detail::resize_rgba8(pixels, {2, 2}, 12, {2, 2}, output);
     check(output.size() == 16 && output[8 + 2] == 255 && output[12] == 255 && output[15] == 255,
           "unscaled software copy retained padding or input alpha");
 }

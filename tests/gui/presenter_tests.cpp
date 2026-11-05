@@ -19,7 +19,7 @@ struct Probe {
     std::vector<std::uint8_t> colors;
     WindowSize size;
 };
-class Native final : public window_detail::NativePresenter {
+class Native final : public detail::NativePresenter {
     Probe &_probe;
 
   public:
@@ -42,8 +42,8 @@ class Native final : public window_detail::NativePresenter {
 void contracts() {
     Probe probe;
     WindowSize drawable{4, 3};
-    auto presenter = std::make_shared<window_detail::Presenter>(
-        NativeSurface{}, [&] { return drawable; }, std::make_unique<Native>(probe));
+    auto presenter =
+        std::make_shared<detail::Presenter>(NativeSurface{}, [&] { return drawable; }, std::make_unique<Native>(probe));
     check(!presenter->configure({0, 1}), "zero extent configured");
     require(presenter->configure({2, 2, false, 3}));
     check(probe.colors.empty(), "configuration painted outside event polling");

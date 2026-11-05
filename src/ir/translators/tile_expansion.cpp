@@ -4,7 +4,7 @@
 #include <sstream>
 #include <bit>
 
-namespace runes::ir::translation {
+namespace runes::ir::detail {
 namespace {
 template <class T> std::array<std::uint32_t, 4> literal_words(T value) {
     return {std::bit_cast<std::uint32_t>(value), 0, 0, 0};
@@ -413,4 +413,4 @@ void TileExpansion::store(ValueId offsets, ValueId values, ValueId mask,
     _ir.nodes.back().parameter = parameter;
     _ir.nodes.back().block = _builder.current_block();
 }
-} // namespace runes::ir::translation
+} // namespace runes::ir::detail

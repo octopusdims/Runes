@@ -6,6 +6,7 @@
 
 namespace runes::ast::detail {
 
+namespace {
 using SynchronizationMap = std::unordered_map<const Function *, bool>;
 bool recorded_synchronization(const Function &function, SynchronizationMap &known) {
     if (const auto found = known.find(&function); found != known.end()) return found->second;
@@ -392,6 +393,8 @@ class UniformityValidator {
         return {};
     }
 };
+
+} // namespace
 
 std::expected<void, Error> validate_uniformity(const Function &f) {
     SynchronizationMap synchronization;

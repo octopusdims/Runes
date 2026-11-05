@@ -2,7 +2,7 @@
 #include "pipeline.hpp"
 #include "resource.hpp"
 #include <cstring>
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 std::expected<void, Error> execute(const rhi::RecordedCommand &recorded, ThreadPool &pool, DeviceId device) {
     return std::visit(
@@ -106,4 +106,4 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> CommandQueue::enqueue(rhi
     return completion;
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

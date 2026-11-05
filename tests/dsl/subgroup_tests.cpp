@@ -35,7 +35,7 @@ void collective_diagnostic_order() {
         (void)subgroup_sum(def(1.f));
         (void)subgroup_sum(def(2.f));
     };
-    auto body = std::make_shared<ir::Function>(runes::test::executable(kernel));
+    auto body = std::make_shared<ir::Function>(runes::tests::executable(kernel));
     std::vector<ir::NodeId> sums;
     for (auto &node : body->nodes) {
         if (!ir::is_collective(node.kind)) continue;
@@ -46,9 +46,9 @@ void collective_diagnostic_order() {
         sums.push_back(node.id);
     }
     check(sums.size() == 2, "collective diagnostic fixture changed");
-    auto recorded = runes::test::ast_fixture(*body);
+    auto recorded = runes::tests::ast_fixture(*body);
     take(ir::validate(*body));
-    take(ast::validate(runes::test::ast_fixture(*body)));
+    take(ast::validate(runes::tests::ast_fixture(*body)));
     const auto check_error = [&](const auto &result, const char *message, bool ordinary) {
         check(!result, "invalid collective fixture was accepted");
         const auto &error = result.error();
@@ -65,15 +65,15 @@ void collective_diagnostic_order() {
                                .operands = {sums[0], ir::invalid_node, ir::invalid_node, ir::invalid_node}};
     statements = {anchor, anchor};
     check_error(ir::validate(*body), "value has multiple declarations", true);
-    check_error(ast::validate(runes::test::ast_fixture(*body)), "recorded local has multiple declarations", false);
+    check_error(ast::validate(runes::tests::ast_fixture(*body)), "recorded local has multiple declarations", false);
     statements.clear();
     check_error(ir::validate(*body), "collective result requires one anchored expression statement", true);
-    check_error(ast::validate(runes::test::ast_fixture(*body)),
+    check_error(ast::validate(runes::tests::ast_fixture(*body)),
                 "collective result requires one anchored expression statement", false);
     // Existing type errors must still precede orphan-anchor detection.
     body->nodes[sums[0]].type = runes::type_of<std::uint32_t>();
     const auto ordinary_type = ir::validate(*body);
-    const auto recorded_type = ast::validate(runes::test::ast_fixture(*body));
+    const auto recorded_type = ast::validate(runes::tests::ast_fixture(*body));
     check(!ordinary_type && !recorded_type && ordinary_type.error().code == ErrorCode::type_mismatch &&
               recorded_type.error().code == ErrorCode::type_mismatch && ordinary_type.error().node_id == sums[0] &&
               recorded_type.error().node_id == sums[0],
@@ -130,12 +130,12 @@ void validation() {
         });
     };
     if (accepted.build_error()) throw std::runtime_error(accepted.build_error()->describe());
-    auto prepared = take(ir::prepare_function(runes::test::executable_ptr(accepted)));
+    auto prepared = take(ir::prepare_function(runes::tests::executable_ptr(accepted)));
     check(ir::has_collectives(*prepared.function), "optimization removed collective effect");
     auto msl = take(codegen::generate_msl(*prepared.function));
     check(msl.find("simd_sum(") != std::string::npos, "MSL collective lowering missing");
     Kernel1D unused = [] { (void)subgroup_sum(def(1.f)); };
-    auto optimized = take(ir::prepare_function(runes::test::executable_ptr(unused)));
+    auto optimized = take(ir::prepare_function(runes::tests::executable_ptr(unused)));
     check(ir::has_collectives(*optimized.function), "unused collective was treated as pure math");
     auto raw = *optimized.function;
     raw.entry = runes::EntryKind::vertex;
@@ -165,7 +165,7 @@ void validation() {
           "SPIR-V collective lowering missing");
 #endif
     Kernel1D ordinary = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
-    check(take(codegen::generate_msl(runes::test::executable(ordinary))).find("threads_per_simdgroup") ==
+    check(take(codegen::generate_msl(runes::tests::executable(ordinary))).find("threads_per_simdgroup") ==
               std::string::npos,
           "ordinary kernel acquired subgroup ABI parameters");
 }

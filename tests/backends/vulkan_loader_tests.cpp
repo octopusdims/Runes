@@ -27,13 +27,13 @@ PFN_vkVoidFunction VKAPI_CALL instance_proc(VkInstance handle, const char *name)
 }
 VolkInstanceTable load_instance(unsigned index) {
     VolkInstanceTable table{};
-    std::scoped_lock lock{runes::vulkan::loader_mutex()};
+    std::scoped_lock lock{runes::vulkan::detail::loader_mutex()};
     volkLoadInstanceTable(&table, instance(index));
     return table;
 }
 bool load_device(unsigned index, const VolkInstanceTable &instance_table) {
     VolkDeviceTable table{};
-    runes::vulkan::load_device_table(table, device(index), instance_table.vkGetDeviceProcAddr);
+    runes::vulkan::detail::load_device_table(table, device(index), instance_table.vkGetDeviceProcAddr);
     return table.vkQueueSubmit2 == (index == 1 ? submit_a : submit_b);
 }
 }

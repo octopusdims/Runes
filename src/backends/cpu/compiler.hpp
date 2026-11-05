@@ -9,7 +9,7 @@ namespace runes::cpu {
 struct CpuOptions;
 }
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 
 // Explicit, pointer-only C ABI between generated code and the runtime. Resource
 // storage stays owned by the command list until its completion is published.
@@ -56,4 +56,4 @@ struct FrozenBuffer {
 [[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,
                                                           std::span<const FrozenBuffer> = {}, unsigned vector_width = 0);
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

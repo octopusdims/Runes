@@ -2,7 +2,7 @@
 
 #import <Metal/Metal.h>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 inline void configure_math_options(MTLCompileOptions *options, bool fast_math = false) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
@@ -21,4 +21,4 @@ inline void configure_math_options(MTLCompileOptions *options, bool fast_math = 
     }
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

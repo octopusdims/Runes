@@ -6,7 +6,7 @@
 #include <runes/graphics/raster_shader.hpp>
 #include <algorithm>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 namespace {
 struct Surface {
     std::shared_ptr<NativeDevice> native;
@@ -459,4 +459,4 @@ std::expected<std::shared_ptr<rhi::SwapchainImpl>, Error> VulkanDevice::create_s
         return std::unexpected(f.error);
     }
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

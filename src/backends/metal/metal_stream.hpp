@@ -3,7 +3,7 @@
 #include "metal_resource.hpp"
 #include <runes/runtime/rhi/stream_interface.hpp>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 class MetalStream final : public rhi::StreamImpl {
     DeviceId _device_id;
@@ -21,4 +21,4 @@ class MetalStream final : public rhi::StreamImpl {
     std::expected<void, Error> validate_submission() const override;
 };
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

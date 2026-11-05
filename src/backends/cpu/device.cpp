@@ -8,7 +8,8 @@
 #include "raytracing.hpp"
 #include "embree.hpp"
 #endif
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
+namespace {
 class Device final : public rhi::DeviceImpl {
     CpuOptions _options;
     unsigned _vector_width;
@@ -79,16 +80,17 @@ class Device final : public rhi::DeviceImpl {
         return make_pipeline(shared_from_this(), std::move(function), options, _options, captures, _vector_width);
     }
 };
+} // namespace
 
 std::shared_ptr<rhi::DeviceImpl> make_device(CpuOptions options, unsigned vector_width) {
     return std::make_shared<Device>(std::move(options), vector_width);
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail
 namespace runes::cpu {
 std::expected<Device, Error> create_device(CpuOptions options) {
     try {
-        return Device{internal::make_device(std::move(options))};
+        return Device{detail::make_device(std::move(options))};
     } catch (const std::exception &error) {
         return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = error.what()});
     }

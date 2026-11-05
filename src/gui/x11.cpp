@@ -3,7 +3,7 @@
 #include <X11/Xutil.h>
 #include <cstdlib>
 #include <stdexcept>
-namespace runes::window_detail {
+namespace runes::detail {
 namespace {
 class X11Presenter final : public NativePresenter {
     NativeSurface surface;
@@ -59,4 +59,4 @@ class X11Presenter final : public NativePresenter {
 std::unique_ptr<NativePresenter> make_x11_presenter(NativeSurface native) {
     return std::make_unique<X11Presenter>(std::move(native));
 }
-} // namespace runes::window_detail
+} // namespace runes::detail

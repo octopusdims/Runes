@@ -3,7 +3,7 @@
 #include <runes/runtime/rhi/resource.hpp>
 #include <optional>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 // Borrowed only while the runtime command retains the owning resources.
 struct BufferView {
@@ -27,4 +27,4 @@ struct BindingView {
     std::optional<SamplerView> sampler;
 };
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

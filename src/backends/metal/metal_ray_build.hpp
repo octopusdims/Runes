@@ -3,7 +3,7 @@
 #include "metal_ray_resource.hpp"
 #include <runes/runtime/rhi/command.hpp>
 
-namespace runes::metal::rt {
+namespace runes::metal::detail {
 
 class BuildCommand final : public rhi::ExtensionCommand {
   public:
@@ -17,4 +17,4 @@ class BuildCommand final : public rhi::ExtensionCommand {
     std::expected<void, Error> encode(const rhi::NativeCommandContext &context) const override;
 };
 
-} // namespace runes::metal::rt
+} // namespace runes::metal::detail

@@ -8,7 +8,7 @@
 #include <cstring>
 #include <limits>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 VulkanBuffer::~VulkanBuffer() {
     if (buffer && owns_native)
         vmaDestroyBuffer(native->allocator, buffer, allocation);
@@ -133,4 +133,4 @@ std::shared_ptr<rhi::SamplerState> VulkanDevice::create_sampler(rhi::Filter f, r
     check(native->vk.vkCreateSampler(native->device, &create, nullptr, &s->sampler), "create sampler");
     return s;
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

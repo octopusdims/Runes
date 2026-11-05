@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 std::unexpected<Error> invalid(std::string message) {
     return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = std::move(message)});
@@ -89,4 +89,4 @@ make_swapchain(const std::shared_ptr<rhi::DeviceImpl> &owner, NativeSurface surf
     return chain;
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

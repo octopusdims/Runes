@@ -8,7 +8,7 @@
 #include <span>
 #include <thread>
 
-namespace runes::window_detail {
+namespace runes::detail {
 void resize_rgba8(std::span<const std::uint8_t>, WindowSize source, std::size_t stride, WindowSize destination,
                   std::vector<std::uint8_t> &output);
 class NativePresenter {
@@ -57,4 +57,4 @@ class Presenter final : public rhi::PresentationTarget {
     void invalidate() noexcept { _dirty = true; }
     void close();
 };
-} // namespace runes::window_detail
+} // namespace runes::detail

@@ -5,11 +5,10 @@
 #include "vulkan_command_encoder.hpp"
 #include <sstream>
 
-namespace runes::graphics {
+namespace runes::vulkan::detail {
 namespace {
-namespace vk = runes::vulkan;
 struct VulkanRenderPipeline final : graphics::RenderPipelineImpl {
-    std::shared_ptr<vk::NativeRasterPipeline> native;
+    std::shared_ptr<NativeRasterPipeline> native;
 };
 class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
     graphics::DrawCommand _draw;
@@ -21,26 +20,23 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
     }
     std::expected<void, Error> validate(DeviceId device) const override {
         if (!_draw.pipeline || _draw.pipeline->device_id != device)
-            return std::unexpected(vk::error("foreign raster pipeline", ErrorCode::invalid_binding));
+            return std::unexpected(error("foreign raster pipeline", ErrorCode::invalid_binding));
         return {};
     }
     std::expected<void, Error> encode(const runes::rhi::NativeCommandContext &context) const override {
         if (context.backend != runes::rhi::BackendKind::vulkan || !context.backend_context)
-            return std::unexpected(
-                vk::error("Vulkan raster requires a Vulkan stream", ErrorCode::unsupported));
+            return std::unexpected(error("Vulkan raster requires a Vulkan stream", ErrorCode::unsupported));
         try {
-            auto &e = *static_cast<vk::VulkanCommandEncoder *>(context.backend_context);
+            auto &e = *static_cast<VulkanCommandEncoder *>(context.backend_context);
             auto &n = e.native();
             auto &d = _draw;
             auto p = std::dynamic_pointer_cast<VulkanRenderPipeline>(d.pipeline);
-            if (!p)
-                return std::unexpected(
-                    vk::error("foreign native raster pipeline", ErrorCode::invalid_binding));
+            if (!p) return std::unexpected(error("foreign native raster pipeline", ErrorCode::invalid_binding));
             VkDescriptorSet sets[]{e.bind(*p->native->vertex, d.vertex_resources, {}, d.vertices->storage),
                                    e.bind(*p->native->fragment, d.fragment_resources)};
-            auto &indices = dynamic_cast<vk::VulkanBuffer &>(*d.indices->storage);
+            auto &indices = dynamic_cast<VulkanBuffer &>(*d.indices->storage);
             e.buffer(indices, VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
-            auto &color = dynamic_cast<vk::VulkanTexture &>(*d.color);
+            auto &color = dynamic_cast<VulkanTexture &>(*d.color);
             e.texture(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -54,7 +50,7 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
                 attachment.clearValue.color.float32[k] = d.pass.clear_color[k];
             VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             if (d.depth) {
-                auto &t = dynamic_cast<vk::VulkanTexture &>(*d.depth->storage);
+                auto &t = dynamic_cast<VulkanTexture &>(*d.depth->storage);
                 e.texture(t, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                           VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                               VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -96,18 +92,18 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
             n.vk.vkCmdDrawIndexed(e.cb(), d.index_count, d.instance_count, d.first_index, 0, 0);
             n.vk.vkCmdEndRendering(e.cb());
             return {};
-        } catch (const vk::Failure &f) {
+        } catch (const Failure &f) {
             return std::unexpected(f.error);
         }
     }
 };
 class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
-    std::shared_ptr<vk::VulkanDevice> _device;
+    std::shared_ptr<VulkanDevice> _device;
     std::mutex _mutex;
     std::map<std::string, std::weak_ptr<VulkanRenderPipeline>> _cache;
 
   public:
-    explicit VulkanGraphicsDevice(std::shared_ptr<vk::VulkanDevice> d) : _device{std::move(d)} {}
+    explicit VulkanGraphicsDevice(std::shared_ptr<VulkanDevice> d) : _device{std::move(d)} {}
     std::string name() const override { return _device->name(); }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
     std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand d) override {
@@ -115,7 +111,7 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
     }
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            VertexLayout layout, PipelineDesc descriptor) override {
+            graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
         if (auto valid = graphics::validate_graphics_pipeline(*vertex, *fragment, layout); !valid)
             return std::unexpected(valid.error());
         std::ostringstream key;
@@ -160,24 +156,24 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             p->layout = std::move(layout);
             p->descriptor = descriptor;
             p->generated_source = diagnostic_source;
-            vk::RasterOptions state;
-            state.cull = descriptor.cull == CullMode::none    ? VK_CULL_MODE_NONE
-                         : descriptor.cull == CullMode::front ? VK_CULL_MODE_FRONT_BIT
-                                                              : VK_CULL_MODE_BACK_BIT;
-            state.front = descriptor.front_face == FrontFace::counter_clockwise
+            RasterOptions state;
+            state.cull = descriptor.cull == graphics::CullMode::none    ? VK_CULL_MODE_NONE
+                         : descriptor.cull == graphics::CullMode::front ? VK_CULL_MODE_FRONT_BIT
+                                                                        : VK_CULL_MODE_BACK_BIT;
+            state.front = descriptor.front_face == graphics::FrontFace::counter_clockwise
                               ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                               : VK_FRONT_FACE_CLOCKWISE;
             state.blend = descriptor.blend.enabled;
             state.depth = descriptor.depth.enabled;
             state.depth_write = descriptor.depth.write_enabled;
             state.allow_depth_attachment = true;
-            state.compare = descriptor.depth.compare == CompareFunction::always ? VK_COMPARE_OP_ALWAYS
-                            : descriptor.depth.compare == CompareFunction::less ? VK_COMPARE_OP_LESS
-                                                                                : VK_COMPARE_OP_LESS_OR_EQUAL;
-            p->native = vk::create_raster_pipeline(_device->native, std::move(*va), std::move(*fa), state);
+            state.compare = descriptor.depth.compare == graphics::CompareFunction::always ? VK_COMPARE_OP_ALWAYS
+                            : descriptor.depth.compare == graphics::CompareFunction::less ? VK_COMPARE_OP_LESS
+                                                                                          : VK_COMPARE_OP_LESS_OR_EQUAL;
+            p->native = create_raster_pipeline(_device->native, std::move(*va), std::move(*fa), state);
             _cache[key.str()] = p;
             return p;
-        } catch (const vk::Failure &e) {
+        } catch (const Failure &e) {
             auto diagnostic = e.error;
             diagnostic.generated_source = std::move(diagnostic_source);
             return std::unexpected(diagnostic);
@@ -187,9 +183,8 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
 } // namespace
 std::expected<std::shared_ptr<runes::rhi::DeviceExtension>, Error>
 create_vulkan_raster_extension(const std::shared_ptr<runes::rhi::DeviceImpl> &device) {
-    auto implementation = std::dynamic_pointer_cast<vk::VulkanDevice>(device);
-    if (!implementation)
-        return std::unexpected(vk::error("device has no Vulkan raster extension", ErrorCode::unsupported));
+    auto implementation = std::dynamic_pointer_cast<VulkanDevice>(device);
+    if (!implementation) return std::unexpected(error("device has no Vulkan raster extension", ErrorCode::unsupported));
     return std::make_shared<VulkanGraphicsDevice>(std::move(implementation));
 }
-} // namespace runes::graphics
+} // namespace runes::vulkan::detail

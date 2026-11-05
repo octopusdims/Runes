@@ -5,7 +5,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <sstream>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 namespace {
 std::string matrix_source(CooperativeMatmulDesc d, CooperativeMatmulSelection tile) {
     std::ostringstream s;
@@ -240,4 +240,4 @@ std::expected<std::shared_ptr<rhi::DeviceExtension>, Error>
 create_cooperative_matmul_extension(const std::shared_ptr<VulkanDevice> &owner) {
     return std::make_shared<MatrixDevice>(owner);
 }
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

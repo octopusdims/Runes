@@ -56,7 +56,7 @@ void contracts() {
         out.write(2u, cast<float>(occluded(accel, ray(), 0xffu)));
     };
     check(!kernel.build_error(), "ray trace recording failed");
-    const auto &f = runes::test::executable(kernel);
+    const auto &f = runes::tests::executable(kernel);
     const auto trace = std::find_if(f.nodes.begin(), f.nodes.end(), [](const auto &node) {
                            return node.kind == ir::NodeKind::trace_closest;
                        })->id;
@@ -219,7 +219,7 @@ void contracts() {
           "unreferenced SPIR-V trace accepted a missing acceleration structure resource");
 #endif
     Kernel1D empty = [] {};
-    auto unreachable = runes::test::executable(empty);
+    auto unreachable = runes::tests::executable(empty);
     unreachable.blocks.push_back(ir::Block{
         .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
         .statements = {ir::Statement{.kind = ir::StatementKind::expression,
@@ -260,15 +260,15 @@ void callables_and_scopes() {
     if (kernel.build_error()) {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
-    require(ir::validate(runes::test::executable(kernel)));
-    const auto msl = require(codegen::compile_msl(runes::test::executable(kernel)));
+    require(ir::validate(runes::tests::executable(kernel)));
+    const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 2u,
           "MSL Callable expansion repeated a closest query for a result projection");
     const auto loop = msl.source.find("    for (");
     check(loop != std::string::npos && msl.source.rfind("    RunesTraceResult runes_trace") < loop,
           "MSL loop query result declaration was not hoisted");
 #ifdef RUNES_TEST_SPIRV
-    (void)require(codegen::compile_spirv(runes::test::executable(kernel)));
+    (void)require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     std::optional<Value<float>> escaped_hit;
     Kernel1D escaped = [&](AccelRef accel, BufferWrite<float> out) {
@@ -290,29 +290,31 @@ void capture_contracts() {
     state->device_id = device.id();
     const rhi::ResourceBinding binding{.kind = runes::ParameterKind::acceleration_structure,
                                        .acceleration_structure = state};
-    const detail::CapturedAccel accel{binding};
+    const raytracing::detail::CapturedAccel accel{binding};
     Callable<Hit(Ray)> closest = [accel](Ray value) { return accel->trace_closest(value); };
     check(!closest.build_error(), "acceleration capture in Callable failed");
     Kernel1D kernel = [accel, closest](BufferWrite<float> out) {
         out.write(0u, closest(ray()).t);
         out.write(1u, cast<float>(accel->occluded(ray())));
     };
-    check(!kernel.build_error() && runes::test::bindings(kernel).size() == 1u,
+    check(!kernel.build_error() && runes::tests::bindings(kernel).size() == 1u,
           "acceleration capture did not deduplicate");
-    check(runes::test::bindings(kernel)[0].parameter_index == 1u &&
-              runes::test::executable(kernel).parameters[1].kind == runes::ParameterKind::acceleration_structure,
+    check(runes::tests::bindings(kernel)[0].parameter_index == 1u &&
+              runes::tests::executable(kernel).parameters[1].kind == runes::ParameterKind::acceleration_structure,
           "captured acceleration parameter remapping failed");
-    const auto msl = require(codegen::compile_msl(runes::test::executable(kernel)));
+    const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
     check(msl.source.find("instance_acceleration_structure arg1 [[buffer(1)]]") != std::string::npos,
           "MSL captured acceleration structure binding is incorrect");
-    require(detail::validate_captures(runes::test::bindings(kernel), runes::test::executable(kernel), 1u, device.id()));
+    require(
+        detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel), 1u, device.id()));
     auto other = interpreter::create_device();
-    check(!detail::validate_captures(runes::test::bindings(kernel), runes::test::executable(kernel), 1u, other.id()),
+    check(!detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel), 1u, other.id()),
           "cross-device acceleration capture accepted");
 #ifdef RUNES_TEST_SPIRV
-    (void)require(codegen::compile_spirv(runes::test::executable(kernel)));
+    (void)require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
-    const detail::CapturedAccel empty{rhi::ResourceBinding{.kind = runes::ParameterKind::acceleration_structure}};
+    const raytracing::detail::CapturedAccel empty{
+        rhi::ResourceBinding{.kind = runes::ParameterKind::acceleration_structure}};
     Kernel1D invalid = [empty] { (void)empty->occluded(ray()); };
     check(invalid.build_error().has_value(), "empty acceleration capture accepted");
     state->kind = rhi::AccelerationStructureState::Kind::triangles;
@@ -325,7 +327,7 @@ void argument_buffer_acceleration() {
         out.write(0u, accel.trace_closest(ray()).t);
         out.write(1u, cast<float>(accel.occluded(ray())));
     };
-    auto function = runes::test::executable(kernel);
+    auto function = runes::tests::executable(kernel);
     for (unsigned i = 2u; i < 32u; ++i) {
         function.parameters.push_back({.name = "arg" + std::to_string(i),
                                        .kind = runes::ParameterKind::uniform,

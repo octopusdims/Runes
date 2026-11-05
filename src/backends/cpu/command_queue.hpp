@@ -4,7 +4,7 @@
 #include <condition_variable>
 #include <deque>
 #include <thread>
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 class CommandQueue {
     struct Work {
         rhi::CommandList commands;
@@ -26,4 +26,4 @@ class CommandQueue {
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue(rhi::CommandList);
 };
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

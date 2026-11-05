@@ -2,7 +2,7 @@
 #include <bit>
 #include <functional>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 template <typename Predicate>
 [[nodiscard]] bool compare_typed(runes::ScalarKind kind, std::uint32_t lhs, std::uint32_t rhs, Predicate predicate) {
@@ -146,4 +146,4 @@ apply_binary(const ir::Node &node, const Value &lhs, const Value &rhs) {
     return result;
 }
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

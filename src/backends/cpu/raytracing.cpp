@@ -5,7 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 namespace {
 using AS = rhi::AccelerationStructureState;
 struct Mesh final : AS {
@@ -113,4 +113,4 @@ void trace_simd(Invocation *call, unsigned binding, const float *rays, const std
     static_cast<const Acceleration *>(call->buffers[binding])->scene->trace_simd(
         rays, masks, active, any_hit != 0, width, result);
 }
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail

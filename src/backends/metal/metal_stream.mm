@@ -6,7 +6,7 @@
 #include <cstring>
 #include <limits>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 namespace {
 class HostCompletion final : public MetalCompletion {
     std::atomic_bool _signaled{false};
@@ -139,4 +139,4 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
     }
 }
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

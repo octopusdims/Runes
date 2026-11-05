@@ -1,7 +1,7 @@
 #include "validation_stages.hpp"
 #include "core/program_validation.hpp"
 
-namespace runes::ir::validation {
+namespace runes::ir::detail {
 using Rules = runes::detail::ProgramRules<Function, Node, Statement>;
 
 bool valid_layout(const DataLayout &layout, unsigned depth) noexcept { return Rules::valid_layout(layout, depth); }
@@ -14,4 +14,4 @@ std::expected<void, Error> validate_statement_types(const Function &f, const Sta
     return Rules::validate_statement_types(f, statement);
 }
 
-} // namespace runes::ir::validation
+} // namespace runes::ir::detail

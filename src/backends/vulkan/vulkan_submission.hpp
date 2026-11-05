@@ -5,7 +5,7 @@
 #include <runes/runtime/rhi/completion.hpp>
 #include <functional>
 
-namespace runes::vulkan {
+namespace runes::vulkan::detail {
 
 struct Timeline {
     std::shared_ptr<NativeDevice> native;
@@ -82,4 +82,4 @@ struct NativeSubmission {
     ~NativeSubmission();
 };
 
-} // namespace runes::vulkan
+} // namespace runes::vulkan::detail

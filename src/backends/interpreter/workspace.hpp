@@ -3,7 +3,7 @@
 #include "program.hpp"
 #include <algorithm>
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 // Owned by one dispatch, never by a shared pipeline or stream.
 struct DispatchWorkspace {
@@ -50,4 +50,4 @@ struct DispatchWorkspace {
     }
 };
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

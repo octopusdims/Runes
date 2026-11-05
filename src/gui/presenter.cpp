@@ -4,7 +4,7 @@
 #include <optional>
 #include <stdexcept>
 
-namespace runes::window_detail {
+namespace runes::detail {
 namespace {
 std::unexpected<Error> invalid(std::string message) {
     return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = std::move(message)});
@@ -158,4 +158,4 @@ void Presenter::close() {
     _drawable = {};
     _surface = {};
 }
-} // namespace runes::window_detail
+} // namespace runes::detail

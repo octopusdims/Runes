@@ -3,7 +3,7 @@
 #include <runes/runtime/rhi/pipeline.hpp>
 #include "program.hpp"
 
-namespace runes::interpreter::internal {
+namespace runes::interpreter::detail {
 
 class InterpreterPipeline final : public rhi::PipelineImpl {
   public:
@@ -12,4 +12,4 @@ class InterpreterPipeline final : public rhi::PipelineImpl {
     bool resumable{false};
 };
 
-} // namespace runes::interpreter::internal
+} // namespace runes::interpreter::detail

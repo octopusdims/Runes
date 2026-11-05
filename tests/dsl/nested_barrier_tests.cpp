@@ -57,7 +57,7 @@ void boolean_shared_snapshots(Device &device) {
                                  extract<0>(q) + 2u * extract<1>(q) + 4u * extract<2>(q) + 8u * extract<3>(q)));
         });
     };
-    const auto msl = take(codegen::compile_msl(runes::test::executable(kernel))).source;
+    const auto msl = take(codegen::compile_msl(runes::tests::executable(kernel))).source;
     check(msl.find("threadgroup bool") == std::string::npos, "MSL emitted native shared boolean storage");
     for (const auto storage : {"uint ", "uint2 ", "uint3 ", "uint4 "})
         check(msl.find(std::string{"threadgroup "} + storage) != std::string::npos,

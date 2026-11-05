@@ -3,7 +3,7 @@
 #include "metal_compiler.hpp"
 #include <runes/runtime/rhi/device_interface.hpp>
 
-namespace runes::metal {
+namespace runes::metal::detail {
 
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
 struct MetalInteropRegistry;
@@ -51,4 +51,4 @@ class MetalDevice final : public rhi::DeviceImpl {
     }
 };
 
-} // namespace runes::metal
+} // namespace runes::metal::detail

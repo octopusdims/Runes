@@ -8,7 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-namespace runes::cpu::internal {
+namespace runes::cpu::detail {
 std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadPool &pool) {
     auto *pipeline = dynamic_cast<Pipeline *>(command.pipeline.get());
     if (!pipeline)
@@ -199,7 +199,7 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<con
         pipeline->frozen_resources.push_back(std::move(resource));
         remaining -= pipeline->frozen.back().bytes.size();
     }
-    auto program = internal::compile(*function, options, cpu_options, pipeline->frozen, vector_width);
+    auto program = detail::compile(*function, options, cpu_options, pipeline->frozen, vector_width);
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();
@@ -210,4 +210,4 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<con
     return pipeline;
 }
 
-} // namespace runes::cpu::internal
+} // namespace runes::cpu::detail
