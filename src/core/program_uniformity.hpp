@@ -102,7 +102,7 @@ struct UniformityControl {
         case Kind::for_:
         case Kind::while_:
         case Kind::loop: {
-            auto body = loop(validator, statement, result.values, result.converged);
+            auto body = loop(validator, statement, std::move(result.values), result.converged);
             if (!body) return std::unexpected(body.error());
             result.values = std::move(body->values);
             result.falls_through = body->falls_through;
@@ -122,26 +122,28 @@ struct UniformityControl {
         return flow.divergent_break || flow.divergent_continue || flow.diverged_on_return();
     }
 
-    static auto loop(auto &validator, const auto &statement, const UniformityState &input, bool converged) {
+    static auto loop(auto &validator, const auto &statement, UniformityState entry, bool converged) {
         using Kind = decltype(statement.kind);
         const bool has_barrier = validator.contains_barrier(statement.body);
-        const bool uniform_bounds = statement.kind != Kind::for_ || (validator.uniform(statement.operands[1], input) &&
-                                                                     validator.uniform(statement.operands[3], input));
-        auto header = input;
+        const bool counted = statement.kind == Kind::for_;
+        const auto counter = counted ? validator.place(statement.operands[0]) : 0u;
+        if (counted)
+            entry[counter] = static_cast<std::uint8_t>(converged && validator.uniform(statement.operands[1], entry));
+        auto header = entry;
         bool divergent_iteration = false;
         for (;;) {
             auto body_input = header;
             bool body_converged = converged && !divergent_iteration;
-            if (statement.kind == Kind::for_) {
-                // The end operand can be reloaded on each iteration.
-                body_converged &= uniform_bounds && validator.uniform(statement.operands[2], header);
-                body_input[validator.place(statement.operands[0])] = static_cast<std::uint8_t>(body_converged);
+            if (counted) {
+                body_converged &= header[counter] && validator.uniform(statement.operands[2], header);
+                body_input[counter] = static_cast<std::uint8_t>(body_converged);
             } else if (statement.kind == Kind::while_) {
                 body_converged &= validator.uniform(statement.operands[0], header);
             }
             auto body = validator.block(statement.body, std::move(body_input), body_converged, has_barrier);
             if (!body) return body;
-            auto next = input;
+            // The fixed step preserves the counter's uniformity on each backedge.
+            auto next = entry;
             if (body->falls_through) intersect_uniformity(next, body->values);
             if (body->continues) intersect_uniformity(next, *body->continues);
             const bool divergent = divergent_iteration || divergent_exit(*body);

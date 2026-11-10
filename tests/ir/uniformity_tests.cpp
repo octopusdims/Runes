@@ -304,16 +304,30 @@ void raw_for_condition() {
                       Statement{.kind = StatementKind::assign_local, .operands = {3, 1, invalid_node, invalid_node}},
                   }},
     };
-    const auto valid = validate(function);
-    check(valid.has_value(), "uniform mutable raw for-loop bound was rejected");
-    function.block(1).statements[1].operands[1] = 5;
-    for (const auto end : {3u, 6u}) {
-        function.block(0).statements[1].operands[2] = end;
+    auto &loop = function.block(0).statements[1];
+    auto &body = function.block(1).statements;
+    auto check_divergent = [&](const char *message) {
         const auto invalid = validate(function);
         check(!invalid && invalid.error().code == ErrorCode::divergent_barrier &&
                   invalid.error().location.line == where.line,
-              "raw for-loop bound was not revisited after loop-carried divergence");
+              message);
+    };
+
+    check(validate(function).has_value(), "uniform mutable raw for-loop bound was rejected");
+    body[1].operands[1] = 5;
+    for (const auto end : {3u, 6u}) {
+        loop.operands[2] = end;
+        check_divergent("raw for-loop bound was not revisited after loop-carried divergence");
     }
+
+    loop.operands[2] = 1;
+    function.node(6).operands[0] = 4;
+    body[1].operands = {4, 6, invalid_node, invalid_node};
+    check(validate(function).has_value(), "uniform mutable raw for-loop counter was rejected");
+    body[1].operands[1] = 5;
+    check_divergent("raw for-loop counter was not revisited on fallthrough");
+    body.push_back(Statement{.kind = StatementKind::continue_});
+    check_divergent("raw for-loop counter was not revisited on continue");
 }
 } // namespace
 
