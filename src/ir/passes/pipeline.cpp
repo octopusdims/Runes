@@ -2,6 +2,7 @@
 #include <runes/ir/passes/pipeline.hpp>
 #include "pass.hpp"
 #include "epoch_memo.hpp"
+#include "prepare.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -33,19 +34,28 @@ StageMetrics measure(const Function &f) {
     return result;
 }
 std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> f,
-                                                        OptimizationOptions options) try {
+                                                        OptimizationOptions options) {
     if (!f)
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "IR preparation requires a function"});
+    const auto begin = Clock::now();
+    if (auto valid = validate(*f); !valid) return std::unexpected(valid.error());
+    const auto validation_ms = milliseconds(begin);
+    const auto expanded = measure(*f);
+    auto result = detail::prepare_validated_function(std::move(f), options, expanded);
+    if (result) result->diagnostics.expanded_validation_ms = validation_ms;
+    return result;
+}
+
+std::expected<PreparedFunction, Error> detail::prepare_validated_function(std::shared_ptr<const Function> f,
+                                                                          OptimizationOptions options,
+                                                                          StageMetrics expanded) try {
     PreparedFunction result;
     result.diagnostics.optimization_enabled = options.enabled;
-    result.diagnostics.expanded = measure(*f);
-    auto begin = Clock::now();
-    if (auto valid = validate(*f); !valid) return std::unexpected(valid.error());
-    result.diagnostics.expanded_validation_ms = milliseconds(begin);
+    result.diagnostics.expanded = expanded;
     f = lower_aggregates(f);
     if (options.enabled) {
-        begin = Clock::now();
+        auto begin = Clock::now();
         auto optimized = std::make_shared<Function>(*f);
         detail::PassContext context{*optimized, result.diagnostics.optimizations, options};
         detail::PassPipeline pipeline{context, result.diagnostics};

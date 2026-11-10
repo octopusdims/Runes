@@ -2,6 +2,7 @@
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
+#include "ir/passes/prepare.hpp"
 #include "ir/uniformity.hpp"
 #include <chrono>
 #include <vector>
@@ -96,16 +97,18 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
         function = std::move(entry->function);
         expansion = std::move(entry->diagnostics);
     }
-    auto prepared = ir::prepare_function(std::move(function),
-                                         {.enabled = options.optimize_ir,
-                                          .eliminate_dead_private_writes = options.eliminate_dead_private_writes,
-                                          .reuse_region_expressions = options.reuse_region_expressions,
-                                          .immutable_buffers = immutable_buffers,
-                                          .immutable_fact_bytes = options.immutable_fact_bytes,
-                                          .max_specializations_per_region = options.max_specializations_per_region,
-                                          .max_added_nodes = options.max_added_nodes,
-                                          .max_added_statements = options.max_added_statements,
-                                          .max_growth_percent = options.max_growth_percent});
+    const ir::OptimizationOptions optimization{.enabled = options.optimize_ir,
+                                                .eliminate_dead_private_writes = options.eliminate_dead_private_writes,
+                                                .reuse_region_expressions = options.reuse_region_expressions,
+                                                .immutable_buffers = immutable_buffers,
+                                                .immutable_fact_bytes = options.immutable_fact_bytes,
+                                                .max_specializations_per_region = options.max_specializations_per_region,
+                                                .max_added_nodes = options.max_added_nodes,
+                                                .max_added_statements = options.max_added_statements,
+                                                .max_growth_percent = options.max_growth_percent};
+    auto prepared = expansion ? ir::detail::prepare_validated_function(std::move(function), optimization,
+                                                                       expansion->expanded)
+                              : ir::prepare_function(std::move(function), optimization);
     if (!prepared) return std::unexpected(prepared.error());
     prepared->diagnostics.optimizations.budget_fallbacks += skipped_facts;
     if (skipped_facts)
