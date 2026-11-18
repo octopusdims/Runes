@@ -1385,8 +1385,14 @@ void protected_budget_runtime_reuse() {
         std::find_if(prepared.diagnostics.optimization_passes.begin(), prepared.diagnostics.optimization_passes.end(),
                      [](const auto &pass) { return pass.name == "structured-dataflow"; });
     check(first_flow != prepared.diagnostics.optimization_passes.end() && first_flow->before.private_allocations == 1 &&
-              first_flow->after.private_allocations == 0 && first_flow->after.locals > first_flow->before.locals,
+              first_flow->after.locals > first_flow->before.locals,
           "budget fixture did not exercise newly scalarized locals in a later preparation round");
+    const auto first_cleanup =
+        std::find_if(first_flow, prepared.diagnostics.optimization_passes.end(),
+                     [](const auto &pass) { return pass.name == "constant-cfg-dce"; });
+    check(first_cleanup != prepared.diagnostics.optimization_passes.end() &&
+              first_cleanup->before.private_allocations == 1 && first_cleanup->after.private_allocations == 0,
+          "cleanup did not compact scalarized private storage with its dead reads");
     check(std::none_of(prepared.function->nodes.begin(), prepared.function->nodes.end(),
                        [](const auto &node) {
                            return node.kind == ir::NodeKind::constant && node.type.scalar == runes::ScalarKind::f32 &&

@@ -492,9 +492,8 @@ std::vector<std::uint32_t> execute(const Device &d, std::shared_ptr<const ir::Fu
     get(get(rhi::submit_commands(d.implementation(), stream, std::move(commands)))->wait());
     return get(out.download());
 }
-// A standalone flow pass can leave dead private-read nodes for the following
-// production CFG/DCE pass. Remove only unreachable expression nodes here; do
-// not perform any value folding, statement deletion or branch simplification.
+// Inspect live expression nodes without folding values or changing control
+// flow. Production cleanup also compacts the unused allocations.
 void remove_dead_nodes(ir::Function &f) {
     std::vector<bool> live(f.nodes.size());
     std::vector<ir::NodeId> work;
@@ -652,8 +651,8 @@ void run(Device &d) {
         // transfer stops, while runtime CSE and exact memory effects remain.
         ir::detail::StructuredDataflow flow(x.f, stats, options, true);
         flow.run();
-        remove_dead_nodes(x.f);
         get(ir::validate(x.f));
+        remove_dead_nodes(x.f);
         for (const auto &s : x.f.block(0).statements)
             if (s.kind == ir::StatementKind::if_)
                 check(x.f.node(s.operands[0]).kind != ir::NodeKind::constant,
@@ -661,7 +660,12 @@ void run(Device &d) {
         for (const auto &n : x.f.nodes)
             check(!(mode < 8 && n.kind == ir::NodeKind::constant && n.immediate[0] == 0x00800000u),
                   "immutable floating source leaked as a new literal");
-        if (mode == 1) check(x.f.private_allocations.empty(), "static private scalarization was lost");
+        if (mode == 1)
+            check(std::none_of(x.f.nodes.begin(), x.f.nodes.end(),
+                               [](const auto &node) { return node.kind == ir::NodeKind::private_read; }) &&
+                      std::none_of(x.f.block(0).statements.begin(), x.f.block(0).statements.end(),
+                                   [](const auto &stmt) { return stmt.kind == ir::StatementKind::private_write; }),
+                  "static private scalarization left a live array access");
         if (mode == 4 || mode == 11) {
             bool loop = false;
             for (const auto &s : x.f.block(0).statements) loop |= s.kind == ir::StatementKind::for_;

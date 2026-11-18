@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/ir/passes/pipeline.hpp>
+#include "optimization_budget.hpp"
 #include "core/reachable_blocks.hpp"
 #include "core/integer_folding.hpp"
 #include "snapshot_map.hpp"
@@ -27,11 +27,6 @@ namespace runes::ir::detail {
 
 // This pass keeps structured IR and its statement-time snapshot semantics.
 // Facts describe values, never permission to reevaluate a memory expression.
-struct SpecializationWorkBudget {
-    static constexpr std::size_t default_limit = 1048576;
-    std::size_t remaining{default_limit};
-    bool exhausted{};
-};
 struct SpecializationWorkLimit {};
 struct SpecializationDepthLimit {};
 
@@ -244,11 +239,9 @@ class StructuredDataflow {
     bool specialization_analysis{};
     void charge_specialization_work() const {
         if (!specialization_analysis) return;
-        if (specialization_work->exhausted || !specialization_work->remaining) {
-            specialization_work->exhausted = true;
+        if (specialization_work->exhausted || !specialization_work->charge()) {
             throw SpecializationWorkLimit{};
         }
-        --specialization_work->remaining;
     }
     std::size_t inspection_remaining{};
     mutable bool inspection_exhausted{};
@@ -287,20 +280,14 @@ class StructuredDataflow {
     void uncertain(NodeId id, const Environment &env) const { uncertain_origins.insert(origin(id, env)); }
 
     void fallback(const char *reason, bool budget = true) {
-        if (budget) ++stats.budget_fallbacks;
-        const auto found = std::find_if(stats.fallbacks.begin(), stats.fallbacks.end(),
-                                        [&](const auto &entry) { return entry.reason == reason; });
-        if (found != stats.fallbacks.end())
-            ++found->count;
-        else
-            stats.fallbacks.push_back({reason, 1});
+        record_fallback(stats, reason, budget);
     }
     bool growth_allowed(std::size_t nodes, std::size_t statements) {
-        if (nodes > options.max_added_nodes - added_nodes) {
+        if (nodes > remaining_growth(options.max_added_nodes, added_nodes)) {
             fallback("node-growth-budget");
             return false;
         }
-        if (statements > options.max_added_statements - added_statements) {
+        if (statements > remaining_growth(options.max_added_statements, added_statements)) {
             fallback("statement-growth-budget");
             return false;
         }

@@ -54,7 +54,7 @@ class PrivateStoreDCE {
     }
 
     void charge(std::size_t amount = 1) {
-        if (!context.charge_work(amount)) throw WorkLimit{};
+        if (!context.work.charge(amount)) throw WorkLimit{};
     }
     Cell cell(std::uint32_t allocation, NodeId index) const { return {allocation, function.node(index).immediate[0]}; }
     void access(std::uint32_t allocation, NodeId index, Type type, std::uint32_t offset = 0) {

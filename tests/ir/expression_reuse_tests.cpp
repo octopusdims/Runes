@@ -319,7 +319,7 @@ void budgets() {
         f, diagnostics.optimizations, {.max_added_nodes = 1, .max_added_statements = 1, .max_growth_percent = 100}};
     ir::detail::PassPipeline pipeline{context, diagnostics};
     const ir::detail::Pass passes[] = {{"reuse", ir::detail::reuse_expressions}};
-    pipeline.fixed_point(passes, 4);
+    require(pipeline.fixed_point(passes, 4));
     check(diagnostics.iterations == 2 && diagnostics.exit_reason == ir::PipelineExitReason::converged &&
               diagnostics.optimizations.expression_nodes_added == 1 &&
               context.remaining_options().max_added_nodes == 0 && context.remaining_options().max_added_statements == 0,

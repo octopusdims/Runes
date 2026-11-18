@@ -10,8 +10,15 @@ void check(bool value, const char *message) {
 void fixed_point_budget() {
     ir::Function function;
     function.blocks.push_back({.id = 0});
-    function.nodes.resize(20);
-    function.blocks[0].statements.resize(20);
+    function.parameters.push_back({.name = "output",
+                                   .kind = ParameterKind::buffer,
+                                   .element_type = type_of<std::uint32_t>(),
+                                   .access = ResourceAccess::write});
+    for (ir::NodeId id = 0; id < 20; ++id) {
+        function.nodes.push_back({.id = id, .kind = ir::NodeKind::constant, .type = type_of<std::uint32_t>()});
+        function.blocks[0].statements.push_back({.kind = ir::StatementKind::buffer_write,
+                                                 .operands = {id, id, ir::invalid_node, ir::invalid_node}});
+    }
     ir::OptimizationDiagnostics diagnostics;
     ir::detail::PassContext context{function, diagnostics.optimizations, {.max_growth_percent = 50}};
     ir::detail::PassPipeline pipeline{context, diagnostics};
@@ -32,7 +39,7 @@ void fixed_point_budget() {
                    "fixed-point iteration replenished the shared work budget");
              return {};
          }}};
-    pipeline.fixed_point(passes, 4);
+    check(pipeline.fixed_point(passes, 4).has_value(), "valid fixed-point pipeline was rejected");
     check(diagnostics.iterations == 4 && diagnostics.exit_reason == ir::PipelineExitReason::iteration_limit,
           "changing pipeline did not stop at four iterations");
     check(diagnostics.optimization_passes.size() == 8, "pipeline omitted a pass after an earlier change");
@@ -44,7 +51,7 @@ void fixed_point_budget() {
     }
     context.statistics.specialization_nodes_added = 10;
     context.work.remaining = ir::detail::SpecializationWorkBudget::default_limit - 10;
-    pipeline.fixed_point(passes, 4);
+    check(pipeline.fixed_point(passes, 4).has_value(), "budget fallback invalidated the pipeline");
     const auto &exhausted = diagnostics.optimization_passes[8];
     check(exhausted.budget_exhausted && exhausted.exit_reason == ir::PassExitReason::budget_exhausted &&
               diagnostics.exit_reason == ir::PipelineExitReason::converged && diagnostics.iterations == 1,
@@ -52,26 +59,55 @@ void fixed_point_budget() {
 }
 void analysis_invalidation() {
     ir::Function function;
-    function.blocks = {{.id = 0, .statements = {{.body = 1}}}, {.id = 1}};
+    function.nodes.push_back({.id = 0, .kind = ir::NodeKind::constant, .type = type_of<bool>(), .immediate = {1u}});
+    function.blocks = {{.id = 0, .statements = {{.kind = ir::StatementKind::if_,
+                                               .operands = {0, ir::invalid_node, ir::invalid_node, ir::invalid_node},
+                                               .body = 1}}},
+                       {.id = 1}};
     ir::OptimizationDiagnostics diagnostics;
     ir::detail::PassContext context{function, diagnostics.optimizations, {}};
     ir::detail::PassPipeline pipeline{context, diagnostics};
     check(context.analyses.reachable_blocks(function)[1], "initial analysis missed a child block");
-    pipeline.run({"detach",
-                  [](ir::detail::PassContext &ctx) -> ir::detail::PassResult {
-                      ctx.function.blocks[0].statements.clear();
-                      return {.changed = true};
-                  }},
-                 0);
+    const auto detached = pipeline.run({"detach",
+                                        [](ir::detail::PassContext &ctx) -> ir::detail::PassResult {
+                                            ctx.function.blocks[0].statements.clear();
+                                            return {.changed = true};
+                                        }},
+                                       0);
+    check(detached && *detached, "detach pass did not complete");
     check(!context.analyses.reachable_blocks(function)[1], "changed pass retained a stale reachability cache");
     ir::detail::PassContext independent{function, diagnostics.optimizations, {}};
     check(!independent.analyses.reachable_blocks(function)[1], "analysis leaked across preparation contexts");
 }
+
+#ifndef NDEBUG
+void invalid_stage_diagnostics() {
+    ir::Function function;
+    function.name = "pass_diagnostic_probe";
+    function.blocks.push_back({.id = 0});
+    ir::OptimizationDiagnostics diagnostics;
+    ir::detail::PassContext context{function, diagnostics.optimizations, {}};
+    ir::detail::PassPipeline pipeline{context, diagnostics};
+    const auto rejected = pipeline.run({"invalidate-entry",
+                                        [](ir::detail::PassContext &ctx) -> ir::detail::PassResult {
+                                            ctx.function.entry_block = ir::invalid_block;
+                                            return {.changed = true};
+                                        }},
+                                       2);
+    check(!rejected && rejected.error().code == ErrorCode::invalid_program &&
+              rejected.error().message.find("invalidate-entry (iteration 2)") != std::string::npos &&
+              rejected.error().generated_source.find("pass_diagnostic_probe") != std::string::npos,
+          "debug pass validation omitted the failing stage, iteration or IR dump");
+}
+#endif
 } // namespace
 int main() {
     try {
         fixed_point_budget();
         analysis_invalidation();
+#ifndef NDEBUG
+        invalid_stage_diagnostics();
+#endif
         std::cout << "pass sequencing, budgets and analysis invalidation passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

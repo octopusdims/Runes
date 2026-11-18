@@ -1,4 +1,5 @@
 #include "pass.hpp"
+#include "semantic_word_hash.hpp"
 #include <unordered_map>
 
 namespace runes::ir::detail {
@@ -31,7 +32,7 @@ class ExpressionReuse {
     bool growth_exhausted{};
 
     void charge(std::size_t amount = 1) {
-        if (!context.charge_work(amount)) throw WorkLimit{};
+        if (!context.work.charge(amount)) throw WorkLimit{};
     }
     static bool operation(NodeKind kind) {
         return kind == NodeKind::unary || kind == NodeKind::binary || kind == NodeKind::cast ||

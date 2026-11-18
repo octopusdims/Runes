@@ -1,4 +1,5 @@
 #include "pass.hpp"
+#include "dataflow.hpp"
 #include <chrono>
 
 namespace runes::ir {
@@ -52,31 +53,16 @@ PassContext::PassContext(Function &ir, OptimizationStatistics &stats, Optimizati
 }
 OptimizationOptions PassContext::remaining_options() const {
     auto remaining = options;
-    remaining.max_added_nodes = node_budget - std::min(node_budget, statistics.specialization_nodes_added);
+    remaining.max_added_nodes = remaining_growth(node_budget, statistics.specialization_nodes_added);
+    remaining.max_added_statements = remaining_growth(statement_budget, statistics.specialization_statements_added);
+    remaining.max_added_nodes = remaining_growth(remaining.max_added_nodes, statistics.expression_nodes_added);
     remaining.max_added_statements =
-        statement_budget - std::min(statement_budget, statistics.specialization_statements_added);
-    remaining.max_added_nodes -= std::min(remaining.max_added_nodes, statistics.expression_nodes_added);
-    remaining.max_added_statements -= std::min(remaining.max_added_statements, statistics.expression_statements_added);
+        remaining_growth(remaining.max_added_statements, statistics.expression_statements_added);
     remaining.max_growth_percent = 100;
     return remaining;
 }
-bool PassContext::charge_work(std::size_t amount) {
-    if (amount > work.remaining) {
-        work.remaining = 0;
-        work.exhausted = true;
-        return false;
-    }
-    work.remaining -= amount;
-    return true;
-}
 void PassContext::fallback(const char *reason, bool budget) {
-    if (budget) ++statistics.budget_fallbacks;
-    const auto found = std::find_if(statistics.fallbacks.begin(), statistics.fallbacks.end(),
-                                    [&](const auto &entry) { return entry.reason == reason; });
-    if (found != statistics.fallbacks.end())
-        ++found->count;
-    else
-        statistics.fallbacks.push_back({reason, 1});
+    record_fallback(statistics, reason, budget);
 }
 
 PassResult structured_dataflow(PassContext &context) {
@@ -88,12 +74,28 @@ PassResult structured_dataflow(PassContext &context) {
     return {changed, context.statistics.budget_fallbacks != before || context.work.exhausted};
 }
 
-bool PassPipeline::run(Pass pass, unsigned iteration) {
+#ifndef NDEBUG
+std::expected<void, Error> validate_stage(const Function &function, const char *stage, unsigned iteration) {
+    auto valid = validate(function);
+    if (valid) return {};
+    auto error = std::move(valid.error());
+    error.message = "IR validation failed after " + std::string{stage} + " (iteration " +
+                    std::to_string(iteration) + "). " + error.message;
+    error.generated_source = dump(function);
+    return std::unexpected(std::move(error));
+}
+#endif
+
+std::expected<bool, Error> PassPipeline::run(Pass pass, unsigned iteration) {
     const auto prior = _context.statistics;
     OptimizationPassDiagnostics report{.name = pass.name, .iteration = iteration, .before = measure(_context.function)};
     const auto started = std::chrono::steady_clock::now();
     const auto result = pass.run(_context);
     report.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+#ifndef NDEBUG
+    if (auto valid = validate_stage(_context.function, pass.name, iteration); !valid)
+        return std::unexpected(std::move(valid.error()));
+#endif
     report.after = measure(_context.function);
     report.changed = result.changed;
     report.budget_exhausted = result.budget_exhausted;
@@ -114,16 +116,21 @@ bool PassPipeline::run(Pass pass, unsigned iteration) {
     if (result.changed) _context.analyses.invalidate(pass.preserved);
     return result.changed;
 }
-void PassPipeline::fixed_point(std::span<const Pass> passes, unsigned max_iterations) {
+std::expected<void, Error> PassPipeline::fixed_point(std::span<const Pass> passes, unsigned max_iterations) {
     _diagnostics.exit_reason = PipelineExitReason::iteration_limit;
     for (unsigned iteration = 0; iteration < max_iterations; ++iteration) {
         bool changed = false;
-        for (const auto pass : passes) changed |= run(pass, iteration);
+        for (const auto pass : passes) {
+            auto result = run(pass, iteration);
+            if (!result) return std::unexpected(std::move(result.error()));
+            changed |= *result;
+        }
         _diagnostics.iterations = iteration + 1;
         if (!changed) {
             _diagnostics.exit_reason = PipelineExitReason::converged;
             break;
         }
     }
+    return {};
 }
 } // namespace runes::ir::detail

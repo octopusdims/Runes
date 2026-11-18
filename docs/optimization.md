@@ -4,6 +4,9 @@
 and validates the result before any backend lowers it. `optimize_ir = false`
 retains the generic program and is the reference mode for parity tests.
 This preparation runs for the interpreter, CPU, Vulkan, and Metal backends.
+Debug builds also validate the result of aggregate lowering and each pass.
+Validation errors name the stage and iteration and store the IR dump in
+`Error::generated_source`.
 
 A cheap constant/control-flow and dead-value pass first removes unreachable
 work before dataflow analysis. The following passes then repeat until neither
@@ -12,7 +15,7 @@ reports a change, with a limit of four iterations:
 1. Statement-time value propagation, immutable-table analysis, pure-expression
    CSE, read reuse, bounded specialization, and private-storage simplification.
 2. Exact constant folding, constant control-flow pruning, dead-value removal,
-   and node/block compaction.
+   and compaction of nodes, blocks and unused private allocations.
 
 Preparation's expression keys contain all 16 semantic words. With MSVC STL,
 their transient hash-table index uses a fixed-size XXH64 calculation over

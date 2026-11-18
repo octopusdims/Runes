@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dataflow.hpp"
+#include "optimization_budget.hpp"
 #include <optional>
 
 namespace runes::ir::detail {
@@ -33,7 +33,6 @@ struct PassContext {
 
     PassContext(Function &, OptimizationStatistics &, OptimizationOptions);
     [[nodiscard]] OptimizationOptions remaining_options() const;
-    bool charge_work(std::size_t amount = 1);
     void fallback(const char *reason, bool budget = true);
 };
 
@@ -50,9 +49,13 @@ class PassPipeline {
   public:
     PassPipeline(PassContext &context, OptimizationDiagnostics &diagnostics)
         : _context{context}, _diagnostics{diagnostics} {}
-    bool run(Pass, unsigned iteration);
-    void fixed_point(std::span<const Pass>, unsigned max_iterations);
+    [[nodiscard]] std::expected<bool, Error> run(Pass, unsigned iteration);
+    [[nodiscard]] std::expected<void, Error> fixed_point(std::span<const Pass>, unsigned max_iterations);
 };
+
+#ifndef NDEBUG
+[[nodiscard]] std::expected<void, Error> validate_stage(const Function &, const char *stage, unsigned iteration);
+#endif
 
 PassResult cleanup(PassContext &);
 PassResult structured_dataflow(PassContext &);

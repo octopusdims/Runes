@@ -503,28 +503,18 @@ auto StructuredDataflow::scalarize_private() -> void {
                         s.operands = {s.operands[1], invalid_node, invalid_node, invalid_node};
                     }
                     s.index = 0;
+                    changed_ = true;
                 }
                 for (auto &operand : s.operands)
                     if (const auto alias = aliases.find(operand); alias != aliases.end()) operand = alias->second;
             }
-    auto &entry = f.block(f.entry_block).statements;
-    entry.insert(entry.begin(), prologue.begin(), prologue.end());
-    std::vector<std::uint32_t> remap(count);
-    std::vector<SharedAllocation> allocations;
-    for (std::uint32_t i = 0; i < count; ++i)
-        if (!eligible[i]) {
-            remap[i] = static_cast<std::uint32_t>(allocations.size());
-            allocations.push_back(std::move(f.private_allocations[i]));
-        }
-    for (auto &n : f.nodes)
-        if (n.kind == NodeKind::private_read) n.index = remap[n.index];
-    for (auto &b : f.blocks)
-        if (reachable[b.id])
-            for (auto &s : b.statements)
-                if (s.kind == StatementKind::private_write) s.index = remap[s.index];
-    for (auto &dot : f.tile_dots) dot.private_output = remap[dot.private_output];
-    f.private_allocations = std::move(allocations);
-    changed_ = true;
+    if (!prologue.empty()) {
+        auto &entry = f.block(f.entry_block).statements;
+        entry.insert(entry.begin(), prologue.begin(), prologue.end());
+        changed_ = true;
+    }
+    // Cleanup compacts allocations and dead nodes together. Until then,
+    // unused private reads still need their original allocation IDs.
 }
 
 auto StructuredDataflow::run() -> bool {

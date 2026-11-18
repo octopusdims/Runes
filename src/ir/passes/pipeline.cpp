@@ -54,13 +54,18 @@ std::expected<PreparedFunction, Error> detail::prepare_validated_function(std::s
     result.diagnostics.optimization_enabled = options.enabled;
     result.diagnostics.expanded = expanded;
     f = lower_aggregates(f);
+#ifndef NDEBUG
+    if (auto valid = detail::validate_stage(*f, "aggregate-lowering", 0); !valid)
+        return std::unexpected(std::move(valid.error()));
+#endif
     if (options.enabled) {
         auto begin = Clock::now();
         auto optimized = std::make_shared<Function>(*f);
         detail::PassContext context{*optimized, result.diagnostics.optimizations, options};
         detail::PassPipeline pipeline{context, result.diagnostics};
         // Literal-only pruning precedes flow environments and FP preflight.
-        pipeline.run({"initial-constant-cfg-dce", detail::cleanup}, 0);
+        if (auto initial = pipeline.run({"initial-constant-cfg-dce", detail::cleanup}, 0); !initial)
+            return std::unexpected(std::move(initial.error()));
         std::array<detail::Pass, 4> iteration{};
         std::size_t pass_count{};
         iteration[pass_count++] = {"structured-dataflow", detail::structured_dataflow};
@@ -71,7 +76,8 @@ std::expected<PreparedFunction, Error> detail::prepare_validated_function(std::s
             iteration[pass_count++] = {"region-expression-reuse", detail::reuse_expressions,
                                       detail::PreservedAnalyses::reachability};
         iteration[pass_count++] = {"constant-cfg-dce", detail::cleanup};
-        pipeline.fixed_point(std::span{iteration.data(), pass_count}, 4);
+        if (auto optimized_stages = pipeline.fixed_point(std::span{iteration.data(), pass_count}, 4); !optimized_stages)
+            return std::unexpected(std::move(optimized_stages.error()));
         result.diagnostics.optimization_ms = milliseconds(begin);
         begin = Clock::now();
         if (auto valid = validate(*optimized); !valid) {
