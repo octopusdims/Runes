@@ -12,6 +12,8 @@ runes_add_dsl_suite(private_array private_array_tests.cpp)
 runes_add_dsl_suite(tile tile_tests.cpp)
 runes_add_dsl_suite(math math_tests.cpp)
 runes_add_dsl_suite(bit bit_tests.cpp)
+# The two Interpreter FP32 boundary and random sweeps run slower in Debug.
+set_tests_properties(runes.bit PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,180,60>")
 runes_add_dsl_suite(precision precision_tests.cpp)
 runes_add_dsl_suite(subgroup subgroup_tests.cpp)
 runes_add_dsl_suite(compute_features compute_features_tests.cpp)
