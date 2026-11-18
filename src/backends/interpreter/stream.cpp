@@ -18,13 +18,12 @@ class InterpreterStream final : public rhi::StreamImpl {
         std::deque<Work> work;
         bool stopping{false};
     };
-    DeviceId _device;
     std::shared_ptr<Queue> _queue{std::make_shared<Queue>()};
     std::thread _worker;
 
   public:
     explicit InterpreterStream(DeviceId device)
-        : _device{device}, _worker{[queue = _queue] {
+        : rhi::StreamImpl{device}, _worker{[queue = _queue] {
               for (;;) {
                   Work work;
                   {
@@ -74,9 +73,10 @@ class InterpreterStream final : public rhi::StreamImpl {
         }
     }
 
+  private:
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
         auto completion = std::make_shared<rhi::Completion>();
-        completion->device_id = _device;
+        completion->device_id = device_id();
         completion->dependencies = list.waits;
         {
             std::scoped_lock lock{_queue->mutex};

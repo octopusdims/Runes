@@ -5,8 +5,9 @@ namespace runes::cpu::detail {
 class Stream final : public rhi::StreamImpl {
     CommandQueue _queue;
 
+    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList) override;
+
   public:
     Stream(DeviceId, std::shared_ptr<ThreadPool>);
-    std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList) override;
 };
 } // namespace runes::cpu::detail

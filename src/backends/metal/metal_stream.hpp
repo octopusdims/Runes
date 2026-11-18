@@ -6,7 +6,6 @@
 namespace runes::metal::detail {
 
 class MetalStream final : public rhi::StreamImpl {
-    DeviceId _device_id;
     __strong id<MTLDevice> _device;
     __strong id<MTLCommandQueue> _queue;
     __strong id<MTLSharedEvent> _timeline;
@@ -16,7 +15,9 @@ class MetalStream final : public rhi::StreamImpl {
   public:
     MetalStream(DeviceId device_id, id<MTLDevice> device, id<MTLCommandQueue> queue,
                 id<MTLSharedEvent> timeline)
-        : _device_id{device_id}, _device{device}, _queue{queue}, _timeline{timeline} {}
+        : rhi::StreamImpl{device_id}, _device{device}, _queue{queue}, _timeline{timeline} {}
+
+  private:
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override;
     std::expected<void, Error> validate_submission() const override;
 };

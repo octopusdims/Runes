@@ -60,9 +60,22 @@ void resource_derivation(const Device &device) {
     direct.commands.emplace_back(marker);
     // Caller-provided metadata is deliberately ignored by the RHI entry point.
     direct.usages.push_back({});
-    const auto direct_work = require(require(device.implementation()->default_stream())->enqueue(std::move(direct)));
+    const auto stream = require(device.implementation()->default_stream());
+    const auto direct_work = require(rhi::submit_commands(device.implementation(), stream, std::move(direct)));
     finish([&] { return direct_work->wait(); });
     check(marker->enumerations == 2, "direct RHI submission did not derive resources exactly once");
+
+    auto foreign = interpreter::create_device();
+    const auto foreign_stream = require(foreign.implementation()->default_stream());
+    auto readback = std::make_shared<rhi::ReadbackState>();
+    rhi::CommandList wrong_stream;
+    wrong_stream.commands.emplace_back(marker);
+    wrong_stream.commands.emplace_back(rhi::BufferDownloadCommand{marker->buffer, 0, readback});
+    const auto rejected = rhi::submit_commands(device.implementation(), foreign_stream, std::move(wrong_stream));
+    check(!rejected && rejected.error().code == ErrorCode::invalid_binding && marker->enumerations == 2,
+          "submission to another device's stream reached resource derivation");
+    check(readback->completion && readback->completion->ready() && !readback->completion->wait(),
+          "wrong-stream rejection stranded its readback");
 }
 
 void host_producer_contract(const Device &device) {

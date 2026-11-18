@@ -67,20 +67,21 @@ class MockSwapchain final : public rhi::SwapchainImpl, public std::enable_shared
     }
 };
 class MockStream final : public rhi::StreamImpl {
-    DeviceId _device;
     std::shared_ptr<Probe> _probe;
 
   public:
-    MockStream(DeviceId id, std::shared_ptr<Probe> probe) : _device{id}, _probe{probe} {}
+    MockStream(DeviceId id, std::shared_ptr<Probe> probe) : rhi::StreamImpl{id}, _probe{probe} {}
+
+  private:
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
         _probe->dependencies = list.dependencies;
         for (const auto &command : list.commands) {
             if (auto extension = std::get_if<std::shared_ptr<rhi::ExtensionCommand>>(&command)) {
-                require((*extension)->encode({.device_id = _device}));
+                require((*extension)->encode({.device_id = device_id()}));
             }
         }
         auto completion = std::make_shared<rhi::Completion>();
-        completion->device_id = _device;
+        completion->device_id = device_id();
         completion->dependencies = list.waits;
         completion->finish();
         return completion;

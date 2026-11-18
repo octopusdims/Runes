@@ -26,12 +26,13 @@ class VulkanStream final : public rhi::StreamImpl {
     std::shared_ptr<Timeline> _timeline;
     std::shared_ptr<Queue> _queue{std::make_shared<Queue>()};
     std::thread _worker;
-    DeviceId _device;
     std::uint64_t _value{0};
 
   public:
     VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device);
     ~VulkanStream() override;
+
+  private:
     std::expected<void, Error> validate_submission() const override;
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList commands) override;
 };

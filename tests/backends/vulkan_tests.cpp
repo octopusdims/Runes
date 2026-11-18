@@ -463,13 +463,13 @@ void submission_context_reuse(Device device) {
           "draining a stream did not release every cached native pool");
     {
         auto stream = require(device.implementation()->create_stream());
-        require(require(stream->enqueue({}))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, {}))->wait());
         probe.fail_next_reset = true;
-        auto failed = require(stream->enqueue({}));
+        auto failed = require(rhi::submit_commands(device.implementation(), stream, {}));
         check(failed->wait_for(std::chrono::seconds{5}), "reset failure did not publish completion");
         check(!failed->wait(), "native pool reset failure was reported as successful completion");
         const auto creates_after_failure = probe.command_creates.load();
-        require(require(stream->enqueue({}))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, {}))->wait());
         check(probe.command_creates == creates_after_failure + 1, "a context with a failed reset was reused");
     }
     check(probe.command_destroys == probe.command_creates && probe.descriptor_destroys == probe.descriptor_creates &&
@@ -603,13 +603,13 @@ void bounded_submission_cache(Device device) {
         rhi::CommandList first;
         first.commands.push_back(std::make_shared<RetirementMarker>(gate));
         std::vector<std::shared_ptr<rhi::Completion>> submissions;
-        submissions.push_back(require(stream->enqueue(std::move(first))));
+        submissions.push_back(require(rhi::submit_commands(device.implementation(), stream, std::move(first))));
         check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
               "burst retirement gate was not reached");
         // Prevent the worker from returning any context while the burst is
         // submitted, so this exercises cache overflow deterministically.
         constexpr unsigned burst_size = 33;
-        for (unsigned i = 1; i < burst_size; ++i) submissions.push_back(require(stream->enqueue({})));
+        for (unsigned i = 1; i < burst_size; ++i) submissions.push_back(require(rhi::submit_commands(device.implementation(), stream, {})));
         check(probe.command_creates == burst_size && probe.command_destroys == 0,
               "an in-flight submission context was shared or prematurely destroyed");
         gate->open();
@@ -621,7 +621,7 @@ void bounded_submission_cache(Device device) {
         check(probe.command_destroys > 0 && probe.command_destroys < probe.command_creates,
               "stream did not bound retained contexts while keeping reusable capacity");
         const auto creates_before = probe.command_creates.load();
-        require(require(stream->enqueue({}))->wait());
+        require(require(rhi::submit_commands(device.implementation(), stream, {}))->wait());
         check(probe.command_creates == creates_before, "cache overflow discarded all reusable capacity");
     }
     check(probe.command_buffer_allocations == probe.command_creates,
@@ -638,7 +638,7 @@ void retirement_before_completion(Device device) {
     auto reached = gate->reached.get_future();
     rhi::CommandList commands;
     commands.commands.push_back(std::make_shared<RetirementMarker>(gate));
-    auto completion = require(stream->enqueue(std::move(commands)));
+    auto completion = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)));
     check(reached.wait_for(std::chrono::seconds{5}) == std::future_status::ready,
           "submission did not release command ownership during retirement");
     check(!completion->ready(), "completion was published before submission resources were retired");
@@ -669,10 +669,10 @@ void rollback_and_reentrancy(Device device) {
     std::get<rhi::TextureDownloadCommand>(failed.commands[0]).result->bytes.resize(64);
     failed.commands.push_back(std::make_shared<EncodingFailure>());
     auto native_stream = require(device.implementation()->create_stream());
-    check(!native_stream->enqueue(std::move(failed)), "encoding failure was lost");
+    check(!rhi::submit_commands(device.implementation(), native_stream, std::move(failed)), "encoding failure was lost");
     check(native_texture->layout == layout, "failed encoding committed image layout");
     check(same_history(native_texture->history, history), "failed encoding committed resource history");
-    require(require(native_stream->enqueue({}))->wait());
+    require(require(rhi::submit_commands(device.implementation(), native_stream, {}))->wait());
     check(require(texture.download()).size() == 4, "stream did not recover after failed encoding");
 
     std::promise<bool> finished;

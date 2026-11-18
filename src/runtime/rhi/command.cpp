@@ -1,10 +1,94 @@
 #include <runes/runtime/rhi/device_interface.hpp>
+#include "dispatch_validation.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <limits>
 #include <optional>
 #include <unordered_map>
+
+namespace runes::detail {
+std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command) {
+    const auto size = command.dispatch;
+    const auto group = command.threadgroup;
+    if (!command.pipeline || !command.pipeline->function) {
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_binding, .message = "cannot dispatch an empty pipeline"});
+    }
+    if (size.x == 0u || size.y == 0u || size.z == 0u || group.x == 0u || group.y == 0u || group.z == 0u) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                     .message = "dispatch and threadgroup dimensions must be positive"});
+    }
+    if (command.pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
+        (size.x % group.x || size.y % group.y || size.z % group.z)) {
+        return std::unexpected(Error{
+            .code = ErrorCode::invalid_binding,
+            .message =
+                "kernels with nested barriers or subgroup collectives require full threadgroups; pad the dispatch and mask data accesses"});
+    }
+    const auto &function = *command.pipeline->function;
+    const auto dimensions = function.dimensions;
+    for (const auto &dot : function.tile_dots) {
+        if (group.x != dot.group_size || group.y != 1 || group.z != 1)
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding,
+                      .message = "tile dot dispatch requires its recorded one-dimensional threadgroup size"});
+    }
+    if ((dimensions < 2u && (size.y != 1u || group.y != 1u)) || (dimensions < 3u && (size.z != 1u || group.z != 1u))) {
+        return std::unexpected(Error{
+            .code = ErrorCode::invalid_binding,
+            .message = "dispatch dimensionality does not match the kernel entry",
+        });
+    }
+    if (command.bindings.size() != function.parameters.size()) {
+        return std::unexpected(
+            Error{.code = ErrorCode::invalid_binding, .message = "bound resource count does not match the kernel"});
+    }
+    for (std::size_t i = 0; i < command.bindings.size(); ++i) {
+        const auto &binding = command.bindings[i];
+        const auto &parameter = function.parameters[i];
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != runes::ResourceAccess::read)
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding, .message = "immutable buffers cannot be bound for writing"});
+        if (binding.kind != parameter.kind) {
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding,
+                      .message = "resource kind does not match kernel parameter " + std::to_string(i)});
+        }
+        if ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
+            (!binding.buffer || binding.buffer->type != parameter.element_type)) {
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding,
+                      .message = "buffer/uniform type does not match kernel parameter " + std::to_string(i)});
+        }
+        if (parameter.kind == runes::ParameterKind::texture &&
+            (!binding.texture || binding.texture->type != parameter.element_type)) {
+            return std::unexpected(
+                Error{.code = ErrorCode::invalid_binding,
+                      .message = "texture type does not match kernel parameter " + std::to_string(i)});
+        }
+        if (parameter.kind == runes::ParameterKind::texture &&
+            (binding.texture->width == 0u || binding.texture->height == 0u)) {
+            return std::unexpected(Error{
+                .code = ErrorCode::invalid_binding,
+                .message = "texture parameter " + std::to_string(i) + " has a zero-sized extent",
+            });
+        }
+        if (parameter.kind == runes::ParameterKind::sampler && !binding.sampler) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "empty sampler bound to kernel parameter " + std::to_string(i)});
+        }
+        if (parameter.kind == runes::ParameterKind::acceleration_structure &&
+            (!binding.acceleration_structure ||
+             binding.acceleration_structure->kind != rhi::AccelerationStructureState::Kind::instances)) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "kernel parameter " + std::to_string(i) +
+                                                    " requires a nonempty instance acceleration structure"});
+        }
+    }
+    return {};
+}
+} // namespace runes::detail
 
 namespace runes::rhi {
 namespace {
@@ -92,58 +176,28 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
     return result;
 }
 
-std::expected<void, Error> validate_immutable_writes(const CommandList &list) {
-    const auto writable = [](const std::shared_ptr<BufferState> &buffer) { return buffer && buffer->is_immutable(); };
-    for (std::size_t command_index = 0; command_index < list.commands.size(); ++command_index) {
-        const auto &recorded = list.commands[command_index];
-        if (const auto *dispatch = std::get_if<DispatchCommand>(&recorded); dispatch && dispatch->pipeline) {
-            if (const auto requirements =
-                    std::atomic_load_explicit(&dispatch->pipeline->immutable_bindings, std::memory_order_acquire)) {
-                for (const auto &required : *requirements) {
-                    if (required.parameter_index >= dispatch->bindings.size())
-                        return std::unexpected(invalid("immutable specialization binding is missing"));
-                    const auto &binding = dispatch->bindings[required.parameter_index];
-                    const auto &buffer = binding.buffer;
-                    if (binding.kind != runes::ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
-                        buffer->type != required.type || buffer->count != required.count ||
-                        buffer->element_size != required.element_size)
-                        return std::unexpected(invalid("dispatch binding does not satisfy immutable specialization"));
-                    if (buffer != required.buffer &&
-                        !std::equal(buffer->immutable_words().begin(), buffer->immutable_words().end(),
-                                    required.buffer->immutable_words().begin(),
-                                    required.buffer->immutable_words().end()))
-                        return std::unexpected(
-                            invalid("dispatch binding contents differ from immutable specialization"));
-                }
-            }
-        }
-        const bool forbidden = std::visit(
-            [&](const auto &command) {
-                using T = std::decay_t<decltype(command)>;
-                if constexpr (std::same_as<T, BufferUploadCommand> || std::same_as<T, BufferCopyCommand>) {
-                    return writable(command.target);
-                } else if constexpr (std::same_as<T, DispatchCommand>) {
-                    for (std::size_t i = 0; i < command.bindings.size(); ++i) {
-                        if (writable(command.bindings[i].buffer) &&
-                            (!command.pipeline || !command.pipeline->function ||
-                             i >= command.pipeline->function->parameters.size() ||
-                             command.pipeline->function->parameters[i].access != runes::ResourceAccess::read))
-                            return true;
-                    }
-                } else if constexpr (std::same_as<T, std::shared_ptr<ExtensionCommand>>) {
-                    if (command)
-                        for (const auto &use : list.usages.at(command_index))
-                            if (use.access != runes::ResourceAccess::read &&
-                                writable(std::dynamic_pointer_cast<BufferState>(use.resource)))
-                                return true;
-                }
-                return false;
-            },
-            recorded);
-        if (forbidden) return std::unexpected(invalid("immutable buffer storage cannot be written"));
+namespace {
+std::expected<void, Error> validate_immutable_bindings(const DispatchCommand &dispatch) {
+    const auto requirements =
+        std::atomic_load_explicit(&dispatch.pipeline->immutable_bindings, std::memory_order_acquire);
+    if (!requirements) return {};
+    for (const auto &required : *requirements) {
+        if (required.parameter_index >= dispatch.bindings.size())
+            return std::unexpected(invalid("immutable specialization binding is missing"));
+        const auto &binding = dispatch.bindings[required.parameter_index];
+        const auto &buffer = binding.buffer;
+        if (binding.kind != runes::ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
+            buffer->type != required.type || buffer->count != required.count ||
+            buffer->element_size != required.element_size)
+            return std::unexpected(invalid("dispatch binding does not satisfy immutable specialization"));
+        if (buffer != required.buffer &&
+            !std::equal(buffer->immutable_words().begin(), buffer->immutable_words().end(),
+                        required.buffer->immutable_words().begin(), required.buffer->immutable_words().end()))
+            return std::unexpected(invalid("dispatch binding contents differ from immutable specialization"));
     }
     return {};
 }
+} // namespace
 
 void build_dependencies(CommandList &list) {
     struct Use {
@@ -181,7 +235,6 @@ void build_dependencies(CommandList &list) {
 }
 
 std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device, const DeviceCapabilities &caps) {
-    if (auto valid = validate_immutable_writes(list); !valid) return valid;
     for (const auto &wait : list.waits) {
         if (!wait || wait->device_id != device) {
             return std::unexpected(invalid("event belongs to a different device"));
@@ -189,7 +242,8 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
     }
     for (const auto &usages : list.usages) {
         for (const auto &usage : usages) {
-            if (!usage.resource || !usage.resource->owner || usage.resource->device_id != device) {
+            if (!usage.resource || !usage.resource->owner || usage.resource->device_id != device ||
+                usage.resource->owner->device_id() != device) {
                 return std::unexpected(invalid("resource belongs to a different device"));
             }
             if (const auto buffer = std::dynamic_pointer_cast<BufferState>(usage.resource);
@@ -202,27 +256,19 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
             [&](const auto &command) -> std::expected<void, Error> {
                 using T = std::decay_t<decltype(command)>;
                 if constexpr (std::same_as<T, DispatchCommand>) {
-                    if (!command.pipeline || command.pipeline->device_id != device || !command.pipeline->function) {
+                    if (!command.pipeline || command.pipeline->device_id != device) {
                         return std::unexpected(invalid("pipeline belongs to a different device"));
                     }
+                    if (auto valid = runes::detail::validate_dispatch(command); !valid) return valid;
                     const auto &g = command.threadgroup;
-                    for (const auto &dot : command.pipeline->function->tile_dots) {
-                        if (g.x != dot.group_size || g.y != 1 || g.z != 1)
-                            return std::unexpected(invalid("tile dot dispatch requires its recorded threadgroup size"));
-                    }
-                    if (g.x == 0 || g.y == 0 || g.z == 0 || g.x > caps.max_threadgroup_size_x ||
-                        g.y > caps.max_threadgroup_size_y || g.z > caps.max_threadgroup_size_z ||
+                    if (g.x > caps.max_threadgroup_size_x || g.y > caps.max_threadgroup_size_y ||
+                        g.z > caps.max_threadgroup_size_z ||
                         static_cast<std::uint64_t>(g.x) * g.y > caps.max_threads_per_threadgroup / g.z) {
                         return std::unexpected(invalid("threadgroup exceeds device limits"));
                     }
                     if (!caps.non_uniform_threadgroups &&
                         (command.dispatch.x % g.x || command.dispatch.y % g.y || command.dispatch.z % g.z)) {
                         return std::unexpected(invalid("device requires full threadgroups"));
-                    }
-                    if (command.pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
-                        (command.dispatch.x % g.x || command.dispatch.y % g.y || command.dispatch.z % g.z)) {
-                        return std::unexpected(
-                            invalid("kernels with nested barriers or subgroup collectives require full threadgroups"));
                     }
                     std::size_t shared = 0;
                     for (const auto &a : command.pipeline->function->shared_allocations) {
@@ -237,6 +283,7 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                             return std::unexpected(invalid("buffer count exceeds the 32-bit DSL address space"));
                         }
                     }
+                    return validate_immutable_bindings(command);
                 } else if constexpr (std::same_as<T, BufferCopyCommand>) {
                     if (!command.source || !command.target ||
                         command.source->element_size != command.target->element_size ||

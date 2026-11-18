@@ -526,11 +526,13 @@ exception or expected-result channel.
 
 ### Commands and extensions
 
-`StreamImpl::enqueue(CommandList)` returns
-`expected<shared_ptr<Completion>, Error>`. The common `submit_commands` path
-rebuilds resource usages, validates ownership/capabilities, builds dependencies,
-and attaches returned completion points to readbacks. A rejection attaches a
-failed completion to associated readbacks.
+Initialize the `StreamImpl(DeviceId)` base with the owning device's ID. Submit
+raw RHI lists through `rhi::submit_commands(device, stream, list)`, which
+returns `expected<shared_ptr<Completion>, Error>`. This replaces the old
+`StreamImpl::enqueue(list)` call. Submission checks stream ownership, rebuilds
+resource usages, validates bindings, capabilities and waits, and builds
+dependencies before calling the backend's `enqueue_prepared` override. A
+rejection attaches a failed completion to associated readbacks.
 
 `CommandList` carries commands, per-command usages, dependencies and event waits.
 Retain its resources until work and transfers finish. Honor enqueue order,

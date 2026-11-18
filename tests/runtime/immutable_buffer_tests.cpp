@@ -291,14 +291,12 @@ void specialization_bindings(const Device &device) {
         require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(same_kernel)),
                                                  {}, runes::tests::bindings(same_kernel)));
     const auto stream = require(device.implementation()->default_stream());
-    auto dispatch = [&](const std::shared_ptr<rhi::PipelineImpl> &selected, rhi::ResourceBinding input,
-                        bool direct = false) {
+    auto dispatch = [&](const std::shared_ptr<rhi::PipelineImpl> &selected, rhi::ResourceBinding input) {
         rhi::CommandList commands;
         std::vector bindings{output.binding(), std::move(input)};
         commands.commands.push_back(
             rhi::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
-        return direct ? stream->enqueue(std::move(commands))
-                      : rhi::submit_commands(device.implementation(), stream, std::move(commands));
+        return rhi::submit_commands(device.implementation(), stream, std::move(commands));
     };
     for (const auto &selected : {pipeline, same_pipeline}) {
         for (const auto &input : {original, equivalent}) {
@@ -307,8 +305,6 @@ void specialization_bindings(const Device &device) {
         }
         rejected(dispatch(selected, changed.binding()));
         rejected(dispatch(selected, mutable_copy.binding()));
-        rejected(dispatch(selected, changed.binding(), true));
-        rejected(dispatch(selected, mutable_copy.binding(), true));
     }
     // Without shared facts, ordinary low-level rebinding remains supported.
     auto generic =
@@ -349,9 +345,6 @@ void write_guards(const Device &device) {
     };
     rejected(raw_submit(rhi::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1}));
     rejected(raw_submit(rhi::BufferCopyCommand{fixed.state(), fixed.state(), 0, 0, 1}));
-    rhi::CommandList direct;
-    direct.commands.push_back(rhi::BufferCopyCommand{ordinary.state(), fixed.state(), 0, 0, 1});
-    rejected(require(device.implementation()->default_stream())->enqueue(std::move(direct)));
     Kernel1D writer = [](BufferWrite<float> target) { target.write(0u, 99.f); };
     auto native_pipeline =
         require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(writer)), {}));

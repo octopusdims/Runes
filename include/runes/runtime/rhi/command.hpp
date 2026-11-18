@@ -98,9 +98,6 @@ struct CommandList {
 };
 
 [[nodiscard]] std::vector<ResourceUsage> command_usages(const RecordedCommand &command);
-// Consumes authoritative usages prepared by StreamImpl::enqueue, including
-// direct RHI submissions that bypass Runtime's device/capability validation.
-[[nodiscard]] std::expected<void, Error> validate_immutable_writes(const CommandList &list);
 void build_dependencies(CommandList &list);
 [[nodiscard]] std::expected<void, Error> validate_commands(const CommandList &list, DeviceId device,
                                                            const DeviceCapabilities &capabilities);

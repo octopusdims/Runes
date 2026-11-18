@@ -175,6 +175,26 @@ void resource_descriptors(Device &device) {
           "backend lost its sampler descriptor");
 }
 
+void raw_dispatch_contract(Device &device) {
+    Kernel1D write = [](BufferWrite<std::uint32_t> output) { output.write(0u, 7u); };
+    const auto &owner = device.implementation();
+    const auto pipeline = require(owner->compile(runes::tests::executable_ptr(write), {}));
+    const auto stream = require(owner->default_stream());
+    auto output = device.create_buffer<std::uint32_t>(1);
+    auto wrong_type = device.create_buffer<float>(1);
+    const auto reject = [&](DispatchSize size, std::vector<rhi::ResourceBinding> bindings) {
+        rhi::CommandList list;
+        list.commands.emplace_back(rhi::DispatchCommand{pipeline, std::move(bindings), size, ThreadgroupSize::one(1)});
+        auto status = rhi::submit_commands(owner, stream, std::move(list));
+        check(!status && status.error().code == ErrorCode::invalid_binding,
+              "invalid raw dispatch was accepted for enqueue");
+    };
+    reject(DispatchSize::one(0), {output.binding()});
+    reject(DispatchSize::two(1, 2), {output.binding()});
+    reject(DispatchSize::one(1), {});
+    reject(DispatchSize::one(1), {wrong_type.binding()});
+}
+
 void initialized_resources(Device &device) {
     auto zero = device.create_buffer<std::uint32_t>(5);
     check(require(zero.download()) == std::vector<std::uint32_t>(5, 0u),
@@ -531,6 +551,7 @@ int main(int argc, char **argv) {
         auto b = require(factory());
         ownership(a, b);
         compilation_contract(a);
+        raw_dispatch_contract(a);
         initialized_resources(a);
         initialization_failure();
         transfers_and_streams(a);

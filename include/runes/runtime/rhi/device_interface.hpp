@@ -71,8 +71,4 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     }
 };
 
-[[nodiscard]] std::expected<std::shared_ptr<Completion>, Error>
-submit_commands(const std::shared_ptr<DeviceImpl> &device, const std::shared_ptr<StreamImpl> &stream,
-                CommandList commands);
-
 } // namespace runes::rhi

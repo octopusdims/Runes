@@ -1,10 +1,6 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 
 #include <algorithm>
-#include <atomic>
-#include <limits>
-#include <optional>
-#include <unordered_map>
 
 namespace runes::rhi {
 namespace {
@@ -22,17 +18,6 @@ std::vector<std::shared_ptr<ReadbackState>> readbacks(const CommandList &list) {
     return result;
 }
 } // namespace
-std::expected<std::shared_ptr<Completion>, Error> StreamImpl::enqueue(CommandList commands, const DeviceImpl *owner) {
-    commands.usages.clear();
-    commands.usages.reserve(commands.commands.size());
-    for (const auto &command : commands.commands) commands.usages.push_back(command_usages(command));
-    const auto valid = owner ? validate_commands(commands, owner->device_id(), owner->capabilities())
-                             : validate_immutable_writes(commands);
-    if (!valid) return std::unexpected(valid.error());
-    build_dependencies(commands);
-    return enqueue_prepared(std::move(commands));
-}
-
 std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::shared_ptr<DeviceImpl> &device,
                                                                   const std::shared_ptr<StreamImpl> &stream,
                                                                   CommandList commands) {
@@ -54,22 +39,32 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
     if (!device || !stream) {
         return fail(invalid("cannot submit to an invalid stream"));
     }
+    const auto device_id = device->device_id();
+    if (stream->device_id() != device_id) {
+        return fail(invalid("stream belongs to a different device"));
+    }
     try {
         if (auto valid = stream->validate_submission(); !valid) return fail(valid.error());
-        std::lock_guard ordering_lock{stream->ordering_mutex};
+        std::lock_guard ordering_lock{stream->_ordering_mutex};
         const bool explicit_wait = commands.commands.empty() && !commands.waits.empty();
-        for (const auto &wait : stream->pending_waits)
+        for (const auto &wait : stream->_pending_waits)
             if (std::find(commands.waits.begin(), commands.waits.end(), wait) == commands.waits.end())
                 commands.waits.push_back(wait);
-        const auto waits = commands.waits;
-        auto completion = stream->enqueue(std::move(commands), device.get());
+
+        commands.usages.clear();
+        commands.usages.reserve(commands.commands.size());
+        for (const auto &command : commands.commands) commands.usages.push_back(command_usages(command));
+        if (auto valid = validate_commands(commands, device_id, device->capabilities()); !valid)
+            return fail(valid.error());
+        build_dependencies(commands);
+
+        std::vector<std::shared_ptr<Completion>> next_waits;
+        if (explicit_wait) next_waits = commands.waits;
+        auto completion = stream->enqueue_prepared(std::move(commands));
         if (!completion) {
             return fail(completion.error());
         }
-        if (explicit_wait)
-            stream->pending_waits = waits;
-        else
-            stream->pending_waits.clear();
+        stream->_pending_waits = std::move(next_waits);
         attach(*completion);
         return completion;
     } catch (const std::exception &error) {

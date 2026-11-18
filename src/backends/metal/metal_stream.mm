@@ -44,10 +44,9 @@ std::expected<void, Error> MetalStream::validate_submission() const {
 }
 
 std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prepared(rhi::CommandList list) {
-    if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
     @autoreleasepool {
         auto completion = std::make_shared<MetalCompletion>();
-        completion->device_id = _device_id;
+        completion->device_id = device_id();
         completion->dependencies = list.waits;
         std::scoped_lock lock{_mutex};
         if (_value == std::numeric_limits<std::uint64_t>::max()) {
@@ -90,7 +89,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
                     }
                 }
             }
-            rhi::NativeCommandContext context{rhi::BackendKind::metal, _device_id, (__bridge void *)cb, waits,
+            rhi::NativeCommandContext context{rhi::BackendKind::metal, device_id(), (__bridge void *)cb, waits,
                                               (__bridge void *)fences[i]};
             auto result = encoder.encode(list.commands[i], context, readbacks);
             if (!result) {

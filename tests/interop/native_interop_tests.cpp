@@ -54,12 +54,15 @@ struct Capture {
 };
 struct CaptureStream final : rhi::StreamImpl {
     std::shared_ptr<Capture> capture;
-    DeviceId device{};
+    CaptureStream(DeviceId id, std::shared_ptr<Capture> captured)
+        : rhi::StreamImpl{id}, capture{std::move(captured)} {}
+
+  private:
     std::expected<std::shared_ptr<rhi::Completion>, Error> enqueue_prepared(rhi::CommandList list) override {
         capture->list = std::move(list);
         ++capture->enqueues;
         auto completion = std::make_shared<rhi::Completion>();
-        completion->device_id = device;
+        completion->device_id = device_id();
         completion->dependencies = capture->list.waits;
         completion->finish();
         return completion;
@@ -76,10 +79,7 @@ struct CaptureDevice final : rhi::DeviceImpl {
         return {};
     }
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
-        auto stream = std::make_shared<CaptureStream>();
-        stream->capture = capture;
-        stream->device = device_id();
-        return stream;
+        return std::make_shared<CaptureStream>(device_id(), capture);
     }
     std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
                                                                           CompileOptions) override {

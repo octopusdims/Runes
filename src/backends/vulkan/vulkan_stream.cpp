@@ -76,7 +76,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanDevice::create_comp
 }
 
 VulkanStream::VulkanStream(std::shared_ptr<NativeDevice> native, DeviceId device)
-    : _native{std::move(native)}, _device{device} {
+    : rhi::StreamImpl{device}, _native{std::move(native)} {
     _timeline = std::make_shared<Timeline>();
     _timeline->native = _native;
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
@@ -154,13 +154,12 @@ std::expected<void, Error> VulkanStream::validate_submission() const {
 
 std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_prepared(rhi::CommandList commands) {
     try {
-        if (auto valid = validate_submission(); !valid) return std::unexpected(valid.error());
         auto work = std::make_shared<NativeSubmission>();
         work->native = _native;
         work->commands = std::move(commands);
         work->completion = std::make_shared<VulkanCompletion>();
         auto &c = *work->completion;
-        c.device_id = _device;
+        c.device_id = device_id();
         c.dependencies = work->commands.waits;
         c.timeline = _timeline;
         std::scoped_lock lock{_native->submit_mutex};
@@ -200,7 +199,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
                                              context.queries, 0);
         }
         VulkanCommandEncoder encoder{*work};
-        for (auto &command : work->commands.commands) encoder.encode(command, _device);
+        for (auto &command : work->commands.commands) encoder.encode(command, device_id());
         context.flush_parameters();
         if (context.queries)
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
