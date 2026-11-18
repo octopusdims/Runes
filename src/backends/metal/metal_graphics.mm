@@ -1,3 +1,4 @@
+#include <runes/ir/passes/pipeline.hpp>
 #include <runes/codegen/msl_graphics.hpp>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

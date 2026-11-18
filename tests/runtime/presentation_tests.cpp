@@ -111,12 +111,10 @@ class MockDevice final : public rhi::DeviceImpl {
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::make_shared<MockStream>(device_id(), _probe);
     }
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
-                                                                          CompileOptions) override {
-        auto pipeline = std::make_shared<rhi::PipelineImpl>();
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
+        auto pipeline = std::make_shared<rhi::PipelineImpl>(request);
         pipeline->owner = shared_from_this();
         pipeline->device_id = device_id();
-        pipeline->function = std::move(function);
         pipeline->backend = kind();
         return pipeline;
     }

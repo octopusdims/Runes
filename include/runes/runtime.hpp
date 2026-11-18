@@ -11,6 +11,7 @@
 #include <runes/runtime/uniform.hpp>
 #include <runes/runtime/command_encoder.hpp>
 #include <runes/runtime/device.hpp>
+#include <runes/runtime/diagnostics.hpp>
 #include <runes/runtime/texture.hpp>
 #include <runes/runtime/sampler.hpp>
 #include <runes/runtime/pipeline.hpp>

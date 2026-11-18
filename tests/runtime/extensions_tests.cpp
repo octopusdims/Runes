@@ -28,8 +28,7 @@ struct CustomDevice final : rhi::DeviceImpl {
         return {};
     }
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override { return nullptr; }
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
-                                                                          CompileOptions) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &) override {
         return nullptr;
     }
     std::expected<std::shared_ptr<rhi::DeviceExtension>, Error> extension(std::string_view name) override {

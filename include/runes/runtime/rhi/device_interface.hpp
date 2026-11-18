@@ -63,12 +63,7 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
   protected:
     // Receives a non-null, validated compute entry before any backend cache lookup.
     [[nodiscard]] virtual std::expected<std::shared_ptr<PipelineImpl>, Error>
-    compile_impl(std::shared_ptr<const ir::Function> function, CompileOptions options) = 0;
-    [[nodiscard]] virtual std::expected<std::shared_ptr<PipelineImpl>, Error>
-    compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                          std::span<const CaptureBinding>) {
-        return compile_impl(std::move(function), options);
-    }
+    compile_impl(const ComputeCompileRequest &request) = 0;
 };
 
 } // namespace runes::rhi

@@ -1,17 +1,15 @@
 #pragma once
 
+#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/compile_options.hpp>
-#include <runes/runtime/dispatch_size.hpp>
-#include <runes/runtime/diagnostics.hpp>
 
-#include <compare>
-#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 #include <runes/ir.hpp>
-#include <runes/ir/passes/pipeline.hpp>
 #include <runes/runtime/rhi/device_info.hpp>
 
 namespace runes {
@@ -26,19 +24,29 @@ struct ImmutableSpecializationBinding {
     std::shared_ptr<const BufferState> buffer;
 };
 
+// Runtime has validated and prepared the IR. The captures and diagnostics
+// sink are borrowed for the duration of the backend compilation.
+struct ComputeCompileRequest {
+    std::shared_ptr<const ir::Function> function;
+    CompileOptions options;
+    std::span<const CaptureBinding> captures;
+    bool requires_full_threadgroups{};
+    std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
+};
+
 struct PipelineImpl {
+    explicit PipelineImpl(const ComputeCompileRequest &request)
+        : function{request.function}, requires_full_threadgroups{request.requires_full_threadgroups},
+          immutable_bindings{request.immutable_bindings} {}
+
     std::shared_ptr<DeviceImpl> owner;
     DeviceId device_id{0};
     BackendKind backend{BackendKind::interpreter};
-    std::shared_ptr<const ir::Function> function;
-    // Set by the shared compiler before publishing a pipeline. Atomic because
-    // backend caches may return the same pipeline to concurrent compile calls.
-    std::atomic<bool> requires_full_threadgroups{false};
-    // Published once before a compile request returns. Equivalent immutable
-    // contents may share a cache entry without sharing host object identity.
-    // Use shared_ptr's atomic free functions for libc++ implementations without
-    // the C++20 atomic<shared_ptr> specialization.
-    std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
+    const std::shared_ptr<const ir::Function> function;
+    const bool requires_full_threadgroups;
+    // Equivalent immutable contents can reuse a cached pipeline with different
+    // resource identities. These requirements are installed at construction.
+    const std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
     std::string generated_source;
     // Optional matrix instructions actually emitted by the selected backend.
     bool native_tile_matmul{false};

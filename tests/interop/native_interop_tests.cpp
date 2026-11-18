@@ -81,8 +81,7 @@ struct CaptureDevice final : rhi::DeviceImpl {
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::make_shared<CaptureStream>(device_id(), capture);
     }
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
-                                                                          CompileOptions) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &) override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "capture only"});
     }
 };

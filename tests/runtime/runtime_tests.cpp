@@ -230,8 +230,7 @@ class FailedUploadDevice final : public rhi::DeviceImpl {
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "injected upload failure"});
     }
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function>,
-                                                                          CompileOptions) override {
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &) override {
         return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "unused"});
     }
 };

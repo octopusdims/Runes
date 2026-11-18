@@ -1,3 +1,4 @@
+#include <runes/runtime/cooperative_matmul.hpp>
 #include <runes/runtime/rhi/cooperative_matmul.hpp>
 #include <runes/runtime/device.hpp>
 #include <limits>

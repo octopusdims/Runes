@@ -72,8 +72,7 @@ class VulkanDevice final : public rhi::DeviceImpl {
                                                                                SwapchainOptions options) override;
 
   protected:
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> f,
-                                                                          CompileOptions options) override;
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override;
 };
 
 } // namespace runes::vulkan::detail

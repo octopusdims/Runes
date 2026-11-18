@@ -2,7 +2,6 @@
 #include "dispatch_validation.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <limits>
 #include <optional>
 #include <unordered_map>
@@ -19,7 +18,7 @@ std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "dispatch and threadgroup dimensions must be positive"});
     }
-    if (command.pipeline->requires_full_threadgroups.load(std::memory_order_relaxed) &&
+    if (command.pipeline->requires_full_threadgroups &&
         (size.x % group.x || size.y % group.y || size.z % group.z)) {
         return std::unexpected(Error{
             .code = ErrorCode::invalid_binding,
@@ -178,8 +177,7 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
 
 namespace {
 std::expected<void, Error> validate_immutable_bindings(const DispatchCommand &dispatch) {
-    const auto requirements =
-        std::atomic_load_explicit(&dispatch.pipeline->immutable_bindings, std::memory_order_acquire);
+    const auto &requirements = dispatch.pipeline->immutable_bindings;
     if (!requirements) return {};
     for (const auto &required : *requirements) {
         if (required.parameter_index >= dispatch.bindings.size())

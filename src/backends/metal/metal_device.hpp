@@ -26,10 +26,8 @@ class MetalDevice final : public rhi::DeviceImpl {
     DeviceCapabilities capabilities() const noexcept override;
     [[nodiscard]] bool supports_ray_queries() const noexcept;
     [[nodiscard]] std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-    compile_alias_variant(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                          bool force_argument_buffer) {
-        return _compiler.compile(shared_from_this(), _device, std::move(function), options,
-                                 force_argument_buffer);
+    compile_alias_variant(const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
+        return _compiler.compile(shared_from_this(), _device, request, force_argument_buffer);
     }
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     [[nodiscard]] std::shared_ptr<MetalInteropRegistry> interop_registry();
@@ -45,9 +43,8 @@ class MetalDevice final : public rhi::DeviceImpl {
                                                                                SwapchainOptions options) override;
 
   protected:
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
-                                                                          CompileOptions options) override {
-        return _compiler.compile(shared_from_this(), _device, std::move(function), options);
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
+        return _compiler.compile(shared_from_this(), _device, request);
     }
 };
 

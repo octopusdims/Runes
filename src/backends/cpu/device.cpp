@@ -69,15 +69,8 @@ class Device final : public rhi::DeviceImpl {
     }
 
   protected:
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
-                                                                          CompileOptions options) override {
-        return compile_captured_impl(std::move(function), options, {});
-    }
-    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-    compile_captured_impl(std::shared_ptr<const ir::Function> function, CompileOptions options,
-                          std::span<const CaptureBinding> captures) override {
-        std::scoped_lock lock{_compile_mutex};
-        return make_pipeline(shared_from_this(), std::move(function), options, _options, captures, _vector_width);
+    std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
+        return make_pipeline(shared_from_this(), request, _options, _vector_width);
     }
 };
 } // namespace

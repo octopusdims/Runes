@@ -2,6 +2,8 @@
 #include "metal_compile_options.hpp"
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
+#include <runes/ir/passes/pipeline.hpp>
+#include <runes/runtime/diagnostics.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <algorithm>
@@ -10,8 +12,9 @@ namespace runes::metal::detail {
 
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
-                       std::shared_ptr<const ir::Function> function, CompileOptions options,
-                       bool force_argument_buffer) {
+                       const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
+    const auto &function = request.function;
+    const auto &options = request.options;
     @autoreleasepool {
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
             if (options.initial_threadgroup.volume() > state.maxTotalThreadsPerThreadgroup) {
@@ -157,12 +160,11 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             source = &artifact->source;
         }
 
-        auto pipeline = std::make_shared<MetalPipeline>();
+        auto pipeline = std::make_shared<MetalPipeline>(request);
         pipeline->owner = owner;
         pipeline->device_id = owner->device_id();
         pipeline->backend = rhi::BackendKind::metal;
         pipeline->binding_layout = std::move(artifact->bindings);
-        pipeline->function = std::move(function);
         pipeline->generated_source = std::move(*source);
         pipeline->native_tile_matmul = artifact->uses_tile_matmul;
         pipeline->library = library;
@@ -236,12 +238,14 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
     if (!device)
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "Metal alias specialization requires the owning Metal device"});
-    auto compiled = device->compile_alias_variant(std::move(function), pipeline->compile_options,
-                                                  pipeline->binding_layout.uses_argument_buffer || buffer_alias);
+    const rhi::ComputeCompileRequest request{
+        .function = std::move(function),
+        .options = pipeline->compile_options,
+        .requires_full_threadgroups = pipeline->requires_full_threadgroups,
+        .immutable_bindings = pipeline->immutable_bindings};
+    auto compiled = device->compile_alias_variant(request, pipeline->binding_layout.uses_argument_buffer || buffer_alias);
     if (!compiled) return std::unexpected(compiled.error());
     auto variant = std::static_pointer_cast<MetalPipeline>(*compiled);
-    variant->requires_full_threadgroups.store(pipeline->requires_full_threadgroups.load(std::memory_order_relaxed),
-                                              std::memory_order_relaxed);
     pipeline->alias_variants.emplace(std::move(groups), variant);
     return variant;
 }

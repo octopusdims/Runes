@@ -1,6 +1,7 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture_binding.hpp>
+#include <runes/runtime/diagnostics.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
 #include "ir/passes/prepare.hpp"
 #include "ir/uniformity.hpp"
@@ -153,17 +154,16 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::prepare(std::sha
     }
     const auto begin = std::chrono::steady_clock::now();
     const bool full_groups = ir::detail::requires_full_threadgroups(*prepared->function);
-    auto result = compile_captured_impl(std::move(prepared->function), options, captures);
-    if (result) {
-        if (!immutable_bindings.empty()) {
-            auto bindings =
-                std::make_shared<const std::vector<ImmutableSpecializationBinding>>(std::move(immutable_bindings));
-            std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> empty;
-            std::atomic_compare_exchange_strong_explicit(&(*result)->immutable_bindings, &empty, std::move(bindings),
-                                                         std::memory_order_acq_rel, std::memory_order_acquire);
-        }
-        (*result)->requires_full_threadgroups.store(full_groups, std::memory_order_relaxed);
-    }
+    const ComputeCompileRequest request{
+        .function = std::move(prepared->function),
+        .options = options,
+        .captures = captures,
+        .requires_full_threadgroups = full_groups,
+        .immutable_bindings = immutable_bindings.empty()
+                                  ? nullptr
+                                  : std::make_shared<const std::vector<ImmutableSpecializationBinding>>(
+                                        std::move(immutable_bindings))};
+    auto result = compile_impl(request);
     if (options.diagnostics)
         options.diagnostics->backend_lowering_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();

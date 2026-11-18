@@ -2,10 +2,11 @@
 #include "compiler.hpp"
 #include "resource.hpp"
 #include "thread_pool.hpp"
-#include <runes/runtime/capture_binding.hpp>
 #include <runes/runtime/rhi/command.hpp>
 namespace runes::cpu::detail {
 struct Pipeline final : rhi::PipelineImpl {
+    using rhi::PipelineImpl::PipelineImpl;
+
     NativeProgram program;
     std::vector<FrozenBuffer> frozen;
     std::vector<std::shared_ptr<Buffer>> frozen_resources;
@@ -29,8 +30,7 @@ struct Pipeline final : rhi::PipelineImpl {
 
 std::expected<void, Error> dispatch(const rhi::DispatchCommand &, ThreadPool &);
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
-              unsigned vector_width);
+make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
+              const CpuOptions &cpu_options, unsigned vector_width);
 
 } // namespace runes::cpu::detail

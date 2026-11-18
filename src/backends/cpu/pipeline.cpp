@@ -165,11 +165,12 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
 }
 
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<const ir::Function> function,
-              CompileOptions options, const CpuOptions &cpu_options, std::span<const CaptureBinding> captures,
-              unsigned vector_width) {
+make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
+              const CpuOptions &cpu_options, unsigned vector_width) {
 
-    auto pipeline = std::make_shared<Pipeline>();
+    const auto &function = request.function;
+    const auto captures = request.captures;
+    auto pipeline = std::make_shared<Pipeline>(request);
     std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
     for (const auto &node : function->nodes) {
         if (node.kind == ir::NodeKind::buffer_read || node.kind == ir::NodeKind::buffer_size)
@@ -199,12 +200,11 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, std::shared_ptr<con
         pipeline->frozen_resources.push_back(std::move(resource));
         remaining -= pipeline->frozen.back().bytes.size();
     }
-    auto program = detail::compile(*function, options, cpu_options, pipeline->frozen, vector_width);
+    auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen, vector_width);
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();
     pipeline->backend = owner->kind();
-    pipeline->function = std::move(function);
     pipeline->generated_source = std::move(program->generated_source);
     pipeline->program = std::move(*program);
     return pipeline;

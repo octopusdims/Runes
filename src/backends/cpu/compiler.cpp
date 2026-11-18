@@ -5,6 +5,7 @@
 #include <runes/ir/collective.hpp>
 #include "object_cache.hpp"
 #include <runes/backends/cpu_options.hpp>
+#include <runes/runtime/diagnostics.hpp>
 
 #include <llvm/Config/llvm-config.h>
 #include <llvm/ExecutionEngine/Orc/CompileUtils.h>

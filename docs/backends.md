@@ -475,22 +475,25 @@ Implement `DeviceImpl` with these obligations:
 | `create_texture(TextureDesc)` | Honor extent and format, including formats needed by any supported raster extension |
 | `create_sampler(filter, u, v)` | Preserve filter/addressing semantics |
 | `create_stream()` | Return `expected<shared_ptr<StreamImpl>, Error>` with independent ordered execution |
-| `compile_impl(function, options)` | Implement the protected compile hook and return an owned `PipelineImpl` retaining the function and all executable state |
+| `compile_impl(const ComputeCompileRequest &)` | Construct an owned `PipelineImpl` from the prepared request and retain all native executable state |
 | `extension(name)` | Return an optional `DeviceExtension`; the base implementation returns `unsupported` |
 | `create_swapchain(surface, options)` | Implement supported presentation; the base implementation returns `unsupported` |
 
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
 Its non-virtual `compile` entry rejects null functions, non-compute entries and
 invalid IR before calling `compile_impl`, including before backend cache lookup.
-After preparation, it records whether the pipeline contains nested barriers;
-command recording and submission enforce full groups for those pipelines.
-This metadata is atomic because concurrent compilations may receive the same
-backend-cached pipeline. Backend authors must preserve the validated control
-flow and execute group-wide barrier rendezvous, including repeated occurrences
-inside uniform loops.
-Custom compute backends override `compile_impl` rather than `compile`. Capability
-limits, cache policy and native compilation remain backend responsibilities;
-standalone Codegen APIs continue to validate their own inputs.
+After preparation it supplies the function, options, captures and launch
+constraints in a `ComputeCompileRequest`. The protected request-based
+`compile_impl` replaces both former compile hooks. Pass the request to the
+`PipelineImpl` base constructor so full-threadgroup and immutable binding
+requirements are available before publishing a cache entry. Borrow captures
+and the diagnostics sink only during the request. Include
+`runes/runtime/diagnostics.hpp` when accessing or creating a diagnostics sink.
+
+Backend authors preserve the validated control flow, including repeated
+group-wide barrier rendezvous inside uniform loops. Capability limits, cache
+policy and native compilation remain backend responsibilities. Standalone
+Codegen APIs continue to validate their own inputs.
 Standalone Codegen users must also honor the full-group dispatch contract for
 nested-barrier kernels when integrating the emitted MSL or SPIR-V themselves.
 Every allocated `ResourceState` must set `owner` and `device_id` consistently.
@@ -502,9 +505,10 @@ format and semantic type. Host-only implementations keep byte storage private;
 GPU implementations keep native storage in subclasses. `PipelineImpl` must
 retain its owner, device ID, backend kind, function and generated representation;
 backends using physical reflection must store their compile result's layout in
-their own pipeline subclass (for example, `MetalPipeline::binding_layout`). RHI
-headers do not include DSL recording or target Codegen headers. Host-access
-recording guards belong to the Runtime–DSL capture bridge.
+their own pipeline subclass (for example, `MetalPipeline::binding_layout`).
+RHI header dependencies are checked transitively against the recording,
+translation and codegen boundaries. Host-access recording guards belong to
+the Runtime–DSL capture bridge.
 
 ### Recorded entries and storage layout
 

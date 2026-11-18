@@ -15,11 +15,13 @@
 #endif
 
 #include <array>
+#include <barrier>
 #include <bit>
 #include <cstring>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -285,11 +287,26 @@ void specialization_bindings(const Device &device) {
     };
     auto kernel = record(original);
     auto function = std::make_shared<ir::Function>(runes::tests::executable(kernel));
-    auto pipeline = require(device.implementation()->compile(function, {}, runes::tests::bindings(kernel)));
+    const auto &owner = device.implementation();
+    const auto captures = runes::tests::bindings(kernel);
+    auto pipeline = require(owner->compile(function, {}, captures));
     auto same_kernel = record(equivalent);
-    auto same_pipeline =
-        require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(same_kernel)),
-                                                 {}, runes::tests::bindings(same_kernel)));
+    const auto same_function = runes::tests::executable_ptr(same_kernel);
+    const auto same_captures = runes::tests::bindings(same_kernel);
+    CompilationDiagnostics original_diagnostics, equivalent_diagnostics;
+    std::barrier concurrent{2};
+    auto concurrent_compile = std::async(std::launch::async, [&] {
+        concurrent.arrive_and_wait();
+        return require(owner->compile(function, {.diagnostics = &original_diagnostics}, captures));
+    });
+    concurrent.arrive_and_wait();
+    auto same_pipeline = require(owner->compile(same_function, {.diagnostics = &equivalent_diagnostics}, same_captures));
+    auto concurrent_pipeline = concurrent_compile.get();
+    if (owner->kind() == rhi::BackendKind::vulkan || owner->kind() == rhi::BackendKind::metal) {
+        check(same_pipeline == pipeline && concurrent_pipeline == pipeline &&
+                  original_diagnostics.backend_cache_hit && equivalent_diagnostics.backend_cache_hit,
+              "concurrent equal-content requests missed the published backend pipeline");
+    }
     const auto stream = require(device.implementation()->default_stream());
     auto dispatch = [&](const std::shared_ptr<rhi::PipelineImpl> &selected, rhi::ResourceBinding input) {
         rhi::CommandList commands;
@@ -298,7 +315,7 @@ void specialization_bindings(const Device &device) {
             rhi::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
         return rhi::submit_commands(device.implementation(), stream, std::move(commands));
     };
-    for (const auto &selected : {pipeline, same_pipeline}) {
+    for (const auto &selected : {pipeline, same_pipeline, concurrent_pipeline}) {
         for (const auto &input : {original, equivalent}) {
             require(require(dispatch(selected, input.binding()))->wait());
             check(require(output.download_at(0)) == 9.f, "equal immutable content failed specialization binding");

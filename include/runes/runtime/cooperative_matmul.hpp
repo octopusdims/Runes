@@ -1,12 +1,11 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <string>
 
 #include <runes/runtime/buffer.hpp>
+#include <runes/runtime/cooperative_matmul_types.hpp>
 #include <runes/error.hpp>
 
 namespace runes {
@@ -15,16 +14,6 @@ class CommandEncoder;
 namespace rhi {
 class CooperativeMatmulImpl;
 }
-
-struct CooperativeMatmulDesc {
-    std::uint32_t m{}, n{}, k{};
-};
-enum class CooperativeMatmulBackend : std::uint8_t { metal_simdgroup, vulkan_cooperative, metal_tensor };
-struct CooperativeMatmulSelection {
-    CooperativeMatmulBackend backend{};
-    std::uint32_t tile_m{}, tile_n{}, tile_k{}, subgroup_size{};
-    std::size_t dispatch_count{1}, staging_allocations{}, staging_bytes{};
-};
 
 // Prepared native FP16 x FP16 -> FP32 row-major multiplication. FP32 describes
 // accumulator/result types, not a strict IEEE scalar evaluation sequence.

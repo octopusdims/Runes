@@ -1,6 +1,6 @@
 #pragma once
 
-#include <runes/runtime/cooperative_matmul.hpp>
+#include <runes/runtime/cooperative_matmul_types.hpp>
 #include <runes/runtime/rhi/command.hpp>
 #include <runes/runtime/rhi/device_extension.hpp>
 

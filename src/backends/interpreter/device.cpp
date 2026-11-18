@@ -43,9 +43,8 @@ class InterpreterDevice final : public rhi::DeviceImpl {
     }
 
 protected:
-  std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(std::shared_ptr<const ir::Function> function,
-                                                                        CompileOptions options) override {
-      (void)options;
+  std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
+      const auto &function = request.function;
       for (const auto &node : function->nodes) {
           if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
               return std::unexpected(
@@ -58,11 +57,10 @@ protected:
                                            .message = "acceleration structures are not supported by the interpreter"});
           }
       }
-      auto pipeline = std::make_shared<InterpreterPipeline>();
+      auto pipeline = std::make_shared<InterpreterPipeline>(request);
       pipeline->owner = shared_from_this();
       pipeline->device_id = device_id();
       pipeline->backend = kind();
-      pipeline->function = std::move(function);
       pipeline->generated_source = ir::dump(*pipeline->function);
       pipeline->segments = execution_segments(*pipeline->function);
       pipeline->lane_state = LaneStateLayout{*pipeline->function};

@@ -13,8 +13,8 @@ class MetalCompiler {
 
   public:
     [[nodiscard]] std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-    compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device, std::shared_ptr<const ir::Function> function,
-            CompileOptions options, bool force_argument_buffer = false);
+    compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device, const rhi::ComputeCompileRequest &request,
+            bool force_argument_buffer = false);
 };
 
 [[nodiscard]] std::expected<std::shared_ptr<MetalPipeline>, Error>

@@ -235,7 +235,9 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnost
     return entry->second;
 }
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions options) {
+VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
+    const auto &f = request.function;
+    const auto &options = request.options;
     const auto key =
         std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, options.preparation_identity),
                   options.spirv_immutable_locals};
@@ -308,11 +310,10 @@ VulkanDevice::compile_impl(std::shared_ptr<const ir::Function> f, CompileOptions
         if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
         diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});
-        auto p = std::make_shared<VulkanPipeline>();
+        auto p = std::make_shared<VulkanPipeline>(request);
         p->owner = shared_from_this();
         p->device_id = device_id();
         p->backend = kind();
-        p->function = std::move(f);
         p->generated_source = a->assembly;
         p->native_tile_matmul = a->uses_tile_matmul;
         if (a->uses_tile_matmul) p->matrix_subgroup_size = codegen_options.native_tile_matmul->subgroup_size;

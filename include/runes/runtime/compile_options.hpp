@@ -1,8 +1,10 @@
 #pragma once
 #include <runes/runtime/dispatch_size.hpp>
-#include <runes/runtime/diagnostics.hpp>
+#include <cstddef>
 
 namespace runes {
+struct CompilationDiagnostics;
+
 struct CompileOptions {
     bool fast_math{false};
     // Prepare this workgroup variant during compilation. Dispatch may still use

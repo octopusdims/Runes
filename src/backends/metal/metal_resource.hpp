@@ -18,6 +18,8 @@ namespace runes::metal::detail {
 
 class MetalPipeline final : public rhi::PipelineImpl {
   public:
+    using rhi::PipelineImpl::PipelineImpl;
+
     codegen::BindingLayout binding_layout;
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLFunction> argument_function{nil};
