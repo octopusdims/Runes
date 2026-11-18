@@ -73,8 +73,13 @@ constexpr float3 cross(float3 a, float3 b) { return detail::cross<detail::HostGe
 template <std::size_t N> constexpr float length_squared(FloatVec<N> v) { return dot(v, v); }
 template <std::size_t N> float length(FloatVec<N> v) { return std::sqrt(length_squared(v)); }
 template <std::size_t N> auto normalize(FloatVec<N> v) { return v / length(v); }
-constexpr float min(float a, float b) { return b < a ? b : a; }
-constexpr float max(float a, float b) { return b > a ? b : a; }
+// Select the bits of the original operand to preserve signed zero and NaN payloads.
+constexpr float min(float a, float b) {
+    return std::bit_cast<float>(b < a ? std::bit_cast<std::uint32_t>(b) : std::bit_cast<std::uint32_t>(a));
+}
+constexpr float max(float a, float b) {
+    return std::bit_cast<float>(b > a ? std::bit_cast<std::uint32_t>(b) : std::bit_cast<std::uint32_t>(a));
+}
 constexpr float abs(float a) { return std::bit_cast<float>(std::bit_cast<std::uint32_t>(a) & 0x7fffffffu); }
 template <std::size_t N> constexpr auto min(FloatVec<N> a, FloatVec<N> b) {
     return zip_components(a, b, [](float x, float y) { return runes::min(x, y); });

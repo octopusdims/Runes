@@ -22,7 +22,12 @@ int main() {
     const float nan = std::bit_cast<float>(0x7fc00042u);
     check(std::bit_cast<unsigned>(min(nan, 1.f)) == 0x7fc00042u);
     check(min(1.f, nan) == 1.f);
+    check(std::bit_cast<unsigned>(max(nan, 1.f)) == 0x7fc00042u);
+    check(max(1.f, nan) == 1.f);
     check(std::bit_cast<unsigned>(min(-0.f, 0.f)) == 0x80000000u);
+    check(std::bit_cast<unsigned>(min(0.f, -0.f)) == 0u);
+    check(std::bit_cast<unsigned>(max(-0.f, 0.f)) == 0x80000000u);
+    check(std::bit_cast<unsigned>(max(0.f, -0.f)) == 0u);
     check(std::bit_cast<unsigned>(runes::abs(-0.f)) == 0);
     check(isfinite(float3{1, nan, std::numeric_limits<float>::infinity()}) == bool3{true, false, false});
 }

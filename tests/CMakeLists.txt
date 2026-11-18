@@ -464,6 +464,7 @@ if(TARGET Runes::CodegenSPIRV)
     endif()
 endif()
 function(runes_add_compile_fail_test name source expected)
+    cmake_parse_arguments(PARSE_ARGV 3 diagnostic "" "MSVC_PATTERN" "")
     runes_add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
             -DCXX=${CMAKE_CXX_COMPILER}
@@ -471,6 +472,7 @@ function(runes_add_compile_fail_test name source expected)
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
             -DINCLUDE_DIR=${PROJECT_SOURCE_DIR}/include
             -DEXPECTED=${expected}
+            "-DMSVC_PATTERN=${diagnostic_MSVC_PATTERN}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_compile_fail.cmake)
 endfunction()
 
@@ -493,7 +495,8 @@ runes_add_compile_fail_test(runes.compile_fail.struct_pointer
 runes_add_compile_fail_test(runes.compile_fail.struct_resource
     compile_fail/struct_resource.cpp "RUNES_STRUCT requires")
 runes_add_compile_fail_test(runes.compile_fail.struct_cast
-    compile_fail/struct_cast.cpp "no matching function")
+    compile_fail/struct_cast.cpp "no matching function"
+    MSVC_PATTERN "struct_cast[.]cpp[(][0-9]+[)]: error C2672:[^\n]*bitcast")
 runes_add_compile_fail_test(
     runes.compile_fail.write_only_read
     compile_fail/write_only_read.cpp
