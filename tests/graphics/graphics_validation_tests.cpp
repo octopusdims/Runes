@@ -1,8 +1,12 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
 #include <runes/graphics.hpp>
 #include <runes/backends/interpreter.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -58,6 +62,27 @@ void require_error(std::expected<void, Error> result, ErrorCode code, const char
     if (result || result.error().code != code) { throw std::runtime_error{message}; }
 }
 
+void unreachable_block() {
+    // Collect only emitted declarations: unreachable statements may contain
+    // operands that validation deliberately does not inspect.
+    Kernel1D empty = [] {};
+    auto unreachable = runes::tests::executable(empty);
+    unreachable.blocks.push_back(ir::Block{
+        .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
+        .statements = {
+            ir::Statement{.kind = ir::StatementKind::expression,
+                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
+            ir::Statement{.kind = ir::StatementKind::declare_local,
+                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
+            ir::Statement{.kind = ir::StatementKind::for_,
+                .operands = {0u, 0u, 0u, 0u}}}});
+    require(ir::validate(unreachable));
+#ifdef RUNES_TEST_MSL
+    (void)require(codegen::compile_msl(unreachable));
+#endif
+}
+
+#ifdef RUNES_TEST_MSL_GRAPHICS
 void branch_condition_codegen() {
     const auto record = [](auto buffer) {
         Var<std::uint32_t> value = 1u, result = 0u;
@@ -149,22 +174,6 @@ void branch_condition_codegen() {
     check_source(runes::tests::executable(compute),
                  require(codegen::compile_msl(runes::tests::executable(compute))).source);
 
-    // Collect only emitted declarations: unreachable statements may contain
-    // operands that validation deliberately does not inspect.
-    Kernel1D empty = [] {};
-    auto unreachable = runes::tests::executable(empty);
-    unreachable.blocks.push_back(ir::Block{
-        .id = static_cast<ir::BlockId>(unreachable.blocks.size()),
-        .statements = {
-            ir::Statement{.kind = ir::StatementKind::expression,
-                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
-            ir::Statement{.kind = ir::StatementKind::declare_local,
-                .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}},
-            ir::Statement{.kind = ir::StatementKind::for_,
-                .operands = {0u, 0u, 0u, 0u}}}});
-    require(ir::validate(unreachable));
-    (void)require(codegen::compile_msl(unreachable));
-
     using Positions = StageIO<Position>;
     using Colors = StageIO<Color<0, float4>>;
     using LocalResources = ResourceContract<Resource<"data", BufferReadWrite<std::uint32_t>>>;
@@ -237,13 +246,17 @@ void texture_access_codegen() {
         }
     }
 }
+#endif
 
 } // namespace
 
 int main(int argc, char **argv) {
     try {
+#ifdef RUNES_TEST_MSL_GRAPHICS
         branch_condition_codegen();
         texture_access_codegen();
+#endif
+        unreachable_block();
         auto compute = interpreter::create_device();
         graphics::Device device{std::make_shared<RecordingDevice>(compute)};
         using Inputs = StageIO<Attribute<"position", float4, 0>>;

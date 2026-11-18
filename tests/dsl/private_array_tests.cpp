@@ -1,6 +1,8 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <array>
 #include <bit>
 #include <limits>
@@ -55,6 +57,7 @@ void contracts() {
     check(!fixed.build_error() && !selected.build_error(), "private array recording failed");
     check(ir::stable_hash(runes::tests::executable(fixed)) == ir::stable_hash(runes::tests::executable(selected)),
           "host extent changed static array IR");
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(runes::tests::executable(selected)));
     check(msl.source.find("thread float private0[7];") != std::string::npos &&
               msl.source.find("#pragma clang loop unroll(disable)") != std::string::npos &&
@@ -80,6 +83,7 @@ void contracts() {
     check(require(codegen::compile_msl(runes::tests::executable(other_types))).source.find("volatile ") ==
               std::string::npos,
           "private float workaround changed integer or aggregate reads");
+#endif
 }
 
 void floating_snapshots(Device &device) {
@@ -208,9 +212,11 @@ void loop_carried_storage(Device &device) {
     check(function.private_allocations.size() == 3u, "loop boundary changed logical allocations");
     for (const auto &allocation : function.private_allocations)
         check(allocation.count == 64u, "loop boundary changed logical capacity");
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(function));
     check(msl.source.find("__attribute__((noinline)) void runes_loop_") != std::string::npos,
           "MSL lost the private loop entry boundary");
+#endif
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<std::uint32_t>(51u);
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));

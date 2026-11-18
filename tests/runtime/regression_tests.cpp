@@ -1,12 +1,16 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include "../common/backend_device.hpp"
 
 #ifdef RUNES_TEST_METAL
 #include <runes/backends/metal.hpp>
 #endif
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/graphics.hpp>
 #endif
 
@@ -65,8 +69,10 @@ void structural_hashing() {
     }
     require(ir::validate(width));
     require(ir::validate(height));
+#ifdef RUNES_TEST_MSL
     check(require(codegen::generate_msl(width)) != require(codegen::generate_msl(height)),
           "texture extent variants have different generated programs");
+#endif
     check(ir::stable_hash(width) != ir::stable_hash(height),
           "texture extent axis participates in the pipeline hash");
 
@@ -345,7 +351,7 @@ void arithmetic_domains(Device &device) {
           "the minimum signed integer remains a valid float-to-integer conversion");
 }
 
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 void graphics_matrix_columns() {
     using namespace runes::graphics;
     using Outputs = StageIO<Position>;
@@ -389,7 +395,7 @@ int main(int argc, char **argv) {
         if (backend == rhi::BackendKind::interpreter) {
             dispatch_extent_overflow(device);
         }
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
         graphics_matrix_columns();
 #endif
         return failures == 0 ? 0 : 1;

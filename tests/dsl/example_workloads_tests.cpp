@@ -1,8 +1,12 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include "../../examples/common/reduction.hpp"
@@ -33,9 +37,12 @@ void require(std::expected<void, Error> result) {
 }
 
 void compile_compute(const ir::Function &function) {
+    require(ir::validate(function));
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(function));
     check(!msl.source.empty(), "example compute MSL generation returned empty code");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     const auto spirv = require(codegen::compile_spirv(function));
     check(!spirv.words.empty(), "example compute SPIR-V generation returned empty code");
 #endif
@@ -160,10 +167,14 @@ void texture_semantics(const Device &compute, bool native) {
     require(ir::validate(runes::tests::executable(vertex)));
     require(ir::validate(runes::tests::executable(fragment)));
     const auto layout = textured_vertex_layout();
+    require(graphics::validate_graphics_pipeline(
+        runes::tests::executable(vertex), runes::tests::executable(fragment), layout));
+#ifdef RUNES_TEST_MSL_GRAPHICS
     const auto msl = require(
         codegen::compile_graphics_msl(runes::tests::executable(vertex), runes::tests::executable(fragment), layout));
     check(!msl.source.empty(), "textured example graphics MSL generation returned empty code");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     codegen::SpirvOptions vertex_options;
     vertex_options.vertex_stride = layout.stride();
     for (const auto &attribute : layout.attributes()) {

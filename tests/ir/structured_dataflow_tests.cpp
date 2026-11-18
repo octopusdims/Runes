@@ -2,7 +2,9 @@
 #include "ir/passes/dataflow.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/dsl.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -236,7 +238,9 @@ void same_flow_case(Device &device, bool selected_true, bool has_else) {
     const auto after_fault = execute(interpreter_device, prepared.function, true, true);
     check(after_fault == std::vector<std::uint32_t>{99, 99, 99, 99},
           "a later effect preceded the establishing read fault");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
+#endif
 }
 void same_flow(Device &device) {
     same_flow_case(device, true, true);
@@ -270,7 +274,9 @@ void exits(Device &device) {
         auto oracle = exit == ir::StatementKind::break_ ? 1u : exit == ir::StatementKind::continue_ ? 3u : 17u;
         check(expected == actual && actual[0] == oracle,
               "selected break/continue/return changed exit or trailing effects");
+#ifdef RUNES_TEST_MSL
         require(codegen::compile_msl(*prepared.function));
+#endif
     }
 }
 void guard_sink(Device &device) {
@@ -292,7 +298,9 @@ void guard_sink(Device &device) {
     check(prepared.diagnostics.optimizations.value_classes_specialized > 0,
           "guard-sinking fixture did not create a mixed-value guard");
     require(ir::validate(*prepared.function));
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
+#endif
     const std::array words{1u};
     const std::array values{0.f, .2f};
     auto tag = require(device.create_buffer<std::uint32_t>(words));

@@ -3,8 +3,10 @@
 #include <runes/ir/passes/aggregate.hpp>
 #include "ast/aggregate.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <algorithm>
@@ -84,8 +86,10 @@ template <typename K, typename... A> void dispatch(Device &device, const K &kern
     CommandEncoder commands;
     require(commands.dispatch(pipeline(std::forward<A>(arguments)...), 1u));
     require(require(device.submit(std::move(commands))).wait());
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
 }
@@ -748,7 +752,11 @@ void lazy_compilation(Device &device) {
     require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download_at(0)) == 19u, "lazy compilation lost a captured resource");
-    require(codegen::compile_msl(inspected.ir_function()));
+    const auto &executable = inspected.ir_function();
+    require(ir::validate(executable));
+#ifdef RUNES_TEST_MSL
+    require(codegen::compile_msl(executable));
+#endif
     check(inspected.preparation_diagnostics().expanded.nodes > 0, "inspection did not finalize executable IR");
 }
 

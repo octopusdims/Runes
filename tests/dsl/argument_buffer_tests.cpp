@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 
@@ -44,6 +46,7 @@ ir::Function resources(runes::ParameterKind kind, U32 count) {
     return function;
 }
 
+#ifdef RUNES_TEST_MSL
 void codegen_boundaries() {
     const std::array cases{std::pair{runes::ParameterKind::buffer, 29u}, std::pair{runes::ParameterKind::uniform, 29u},
                            std::pair{runes::ParameterKind::texture, 31u},
@@ -78,7 +81,9 @@ void codegen_boundaries() {
     check(!codegen::msl_binding_layout(graphics, true),
           "compute alias specialization changed the graphics binding ABI");
 }
+#endif
 
+#if defined(RUNES_TEST_MSL) || defined(RUNES_TEST_SPIRV)
 void texture_access_codegen() {
     Kernel1D kernel = [](TextureRead<float4> sampled, TextureRead<float4> read, TextureWrite<float4> write,
                          TextureReadWrite<float4> read_write, TextureRead<float4>, TextureRead<float4> size_only,
@@ -86,6 +91,7 @@ void texture_access_codegen() {
         write.write(uint2{0, 0}, sampled.sample_level(sampler, float2{.5f, .5f}, 0.f) + read.read(uint2{0, 0}));
         if_(size_only.size().x != 0u, [&] { read_write.write(uint2{0, 0}, read_write.read(uint2{0, 0})); });
     };
+#ifdef RUNES_TEST_MSL
     const std::array modes{"sample", "read", "write", "read_write", "read", "read"};
     for (const bool indirect : {false, true}) {
         const auto artifact =
@@ -94,13 +100,16 @@ void texture_access_codegen() {
             check(artifact.source.contains("texture2d<float, access::" + std::string{modes[i]} + "> arg" + std::to_string(i)),
                   "MSL texture access mode changed in direct or argument-buffer declarations");
     }
+#endif
 
     auto writable_sample = runes::tests::executable(kernel);
     writable_sample.parameters[0].access = runes::ResourceAccess::read_write;
-    auto result = codegen::compile_msl(writable_sample);
+#ifdef RUNES_TEST_MSL
+    const auto result = codegen::compile_msl(writable_sample);
     check(!result && result.error().code == ErrorCode::unsupported &&
               result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
           "MSL accepted sampling from a writable texture");
+#endif
 
     auto mixed_sample = runes::tests::executable(kernel);
     // Even an unused read contributes to the parameter's MSL access contract.
@@ -110,12 +119,14 @@ void texture_access_codegen() {
     unused_read.id = static_cast<ir::NodeId>(mixed_sample.nodes.size());
     unused_read.index = 0;
     mixed_sample.nodes.push_back(std::move(unused_read));
-    result = codegen::compile_msl(mixed_sample);
-    check(!result && result.error().code == ErrorCode::unsupported &&
-              result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
+#ifdef RUNES_TEST_MSL
+    const auto mixed_result = codegen::compile_msl(mixed_sample);
+    check(!mixed_result && mixed_result.error().code == ErrorCode::unsupported &&
+              mixed_result.error().message == "a v0.1 texture parameter cannot mix sampling with read/write access",
           "MSL accepted mixed sampling and direct reads from one texture");
+#endif
 
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
     const auto spirv = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     const std::array kinds{codegen::SpirvResourceKind::sampled_image, codegen::SpirvResourceKind::storage_image,
                            codegen::SpirvResourceKind::storage_image, codegen::SpirvResourceKind::storage_image,
@@ -134,8 +145,9 @@ void texture_access_codegen() {
     }
 #endif
 }
+#endif
 
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
 bool resource_decoration(const std::string &assembly, U32 binding, const char *decoration) {
     std::istringstream lines{assembly};
     for (std::string line; std::getline(lines, line);) {
@@ -247,9 +259,11 @@ void texture_alias_snapshots(Device &device) {
         output.write(0u, before);
         output.write(1u, memory.read(uint2{0, 0}));
     };
+#ifdef RUNES_TEST_MSL
     check(require(codegen::compile_msl(runes::tests::executable(inplace))).source.find(".fence();") !=
               std::string::npos,
           "read/write texture lowering omitted same-thread synchronization");
+#endif
     auto input = device.create_texture2d<float4>(1u, 1u);
     require(input.upload(std::span{initial}));
     auto output = device.create_buffer<float4>(2u);
@@ -401,7 +415,9 @@ void buffers_and_uniforms(Device &device) {
     };
     check(!kernel.build_error() && runes::tests::executable(kernel).parameters.size() == 38u,
           "high-resource buffer/uniform kernel did not capture every resource");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
+#endif
     auto pipeline = require(device.compile(kernel));
     const std::array initial_a{7u};
     const std::array initial_b{19u, 0u, 0u};
@@ -459,7 +475,9 @@ void textures_and_samplers(Device &device) {
     };
     check(!read_write.build_error() && runes::tests::executable(read_write).parameters.size() == 33u,
           "texture overflow test did not bind 33 distinct textures");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(read_write)));
+#endif
     auto target = device.create_texture2d<float4>(1, 1);
     auto pipeline = require(device.compile(read_write));
     CommandEncoder commands;
@@ -479,7 +497,9 @@ void textures_and_samplers(Device &device) {
     };
     check(!sample.build_error() && runes::tests::executable(sample).parameters.size() == 19u,
           "sampler overflow test did not bind 17 distinct samplers");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(sample)));
+#endif
     auto sampled = device.create_buffer<float4>(1);
     auto sample_pipeline = require(device.compile(sample));
     CommandEncoder sample_commands;
@@ -492,9 +512,13 @@ void textures_and_samplers(Device &device) {
 
 int main(int argc, char **argv) {
     try {
+#ifdef RUNES_TEST_MSL
         codegen_boundaries();
+#endif
+#if defined(RUNES_TEST_MSL) || defined(RUNES_TEST_SPIRV)
         texture_access_codegen();
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
         alias_decorations();
 #endif
         auto selected = tests::create_device(argc > 1 ? argv[1] : "");

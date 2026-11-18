@@ -54,7 +54,7 @@ target_compile_definitions(runes-dsl-benchmark PRIVATE
     RUNES_BENCH_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
     RUNES_BENCH_BUILD_TYPE="$<CONFIG>")
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.dsl_benchmark.smoke COMMAND ${CMAKE_COMMAND}
+    runes_add_test(NAME runes.dsl_benchmark.smoke LABEL host COMMAND ${CMAKE_COMMAND}
         "-DRUNES_BENCHMARK=$<TARGET_FILE:runes-dsl-benchmark>"
         "-DRUNES_BENCHMARK_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/dsl-cost-smoke"
         -P "${PROJECT_SOURCE_DIR}/tests/cmake/run_dsl_benchmark_smoke.cmake")
@@ -72,7 +72,7 @@ target_compile_definitions(runes-interpreter-benchmark PRIVATE
     RUNES_BENCH_BUILD_TYPE="$<CONFIG>")
 set_target_properties(runes-interpreter-benchmark PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.interpreter_benchmark.smoke COMMAND ${CMAKE_COMMAND}
+    runes_add_test(NAME runes.interpreter_benchmark.smoke LABEL host COMMAND ${CMAKE_COMMAND}
         "-DRUNES_BENCHMARK=$<TARGET_FILE:runes-interpreter-benchmark>"
         -P "${PROJECT_SOURCE_DIR}/tests/cmake/run_interpreter_benchmark_smoke.cmake")
     set_tests_properties(runes.interpreter_benchmark.smoke PROPERTIES TIMEOUT 60)

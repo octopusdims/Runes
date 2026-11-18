@@ -3,11 +3,13 @@
 #include "../common/artifact_snapshot.hpp"
 #include <runes/ir/passes/pipeline.hpp>
 #include <runes/ir/translators/ast2ir.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <runes/dsl.hpp>
 #include <runes/backends/interpreter.hpp>
 #include <runes/math.hpp>
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #include <runes/backends/vulkan.hpp>
 #endif
@@ -119,8 +121,10 @@ void folding_and_modes() {
           "optimization mode absent from cache identity");
     check(ir::preparation_cache_hash(*on.function, true, false) != ir::preparation_cache_hash(*on.function, true, true),
           "fast-math mode absent from cache identity");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*on.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*on.function));
 #endif
 }
@@ -249,8 +253,10 @@ void exact_integer_conversions() {
         check(value.kind == ir::NodeKind::constant && value.immediate[0] == expected[field],
               "bool normalization or signed div/rem fold changed exact word semantics");
     }
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*prepared.function));
 #endif
 }
@@ -320,8 +326,10 @@ void ordered_operations() {
                             return n.kind == ir::NodeKind::binary && n.type.scalar == runes::ScalarKind::f32;
                         }) == 1,
           "FP expression changed");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*on.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*on.function));
 #endif
 }
@@ -488,13 +496,15 @@ void unreferenced_block_operands_stay_unscanned() {
         const auto enabled = require(ir::prepare_function(source, {.enabled = true}));
         check(enabled.function->blocks.size() == 1u && enabled.diagnostics.optimizations.dead_blocks_removed == 1u,
               "optimization kept an unreferenced block");
+#ifdef RUNES_TEST_MSL
         // compile_msl is the compute text generator. Vertex and fragment use
         // the same IR preparation path, which is what drops the unreferenced block.
         if (entry == runes::EntryKind::compute) {
             require(codegen::compile_msl(*source));
             require(codegen::compile_msl(*enabled.function));
         }
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
         require(codegen::compile_spirv(*source, {.immutable_locals = false}));
         require(codegen::compile_spirv(*source, {.immutable_locals = true}));
         require(codegen::compile_spirv(*enabled.function, {.immutable_locals = true}));
@@ -662,8 +672,10 @@ void immutable_value_classes() {
             check(std::bit_cast<std::uint32_t>(actual[row][lane]) == std::bit_cast<std::uint32_t>(expected[row][lane]),
                   "guarded value class changed strict output words");
     (void)run(folded, zero, 4);
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*specialized.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*specialized.function));
 #endif
 }
@@ -749,8 +761,10 @@ void immutable_integer_domains() {
           "bounded induction changed the dynamic loop's execution count");
     check(count_statement(*prepared.function, ir::StatementKind::buffer_write) == 1,
           "unreachable instruction tag retained its branch");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*prepared.function));
 #endif
 
@@ -816,8 +830,10 @@ void bounded_private_partial_evaluation() {
     check(retained.function->private_allocations.size() == 1 &&
               count_statement(*retained.function, ir::StatementKind::private_write) == 1,
           "private scalar replacement suppressed an invalid-index write");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*prepared.function));
 #endif
 }
@@ -1031,7 +1047,9 @@ void loop_backedge_fixed_points() {
         check(require(output.download()) == std::vector<std::uint32_t>{7, count & 1u, count, count >= 2u ? 17u : 0u},
               "fixed-point propagation changed a zero-trip or mutated loop result");
     }
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
+#endif
 
     Kernel1D exits = [](BufferRead<std::uint32_t> limit, BufferWrite<std::uint32_t> output) {
         Var<std::uint32_t> counter = 0u, result = 5u;
@@ -1115,7 +1133,9 @@ void demanded_vector_components() {
     const auto retained = require(ir::prepare_function(runes::tests::executable_ptr(invalid)));
     check(count_kind(*retained.function, ir::NodeKind::buffer_read) == 2,
           "unused component projection removed a potentially failing input snapshot");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
+#endif
 }
 
 void subnormal_fact_contracts() {
@@ -1288,8 +1308,10 @@ void subnormal_fact_contracts() {
         require(ir::prepare_function(runes::tests::executable_ptr(guarded), {.immutable_buffers = guarded_facts}));
     check(guard.diagnostics.optimizations.value_classes_specialized == 0,
           "value-class guard assumed a subnormal cannot compare equal to zero");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(*prepared.function));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(*prepared.function));
 #endif
 }

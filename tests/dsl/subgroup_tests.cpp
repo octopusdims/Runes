@@ -1,11 +1,13 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <runes/compute.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/dsl/subgroup.hpp>
 #include <runes/ir/collective.hpp>
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <algorithm>
@@ -132,8 +134,10 @@ void validation() {
     if (accepted.build_error()) throw std::runtime_error(accepted.build_error()->describe());
     auto prepared = take(ir::prepare_function(runes::tests::executable_ptr(accepted)));
     check(ir::has_collectives(*prepared.function), "optimization removed collective effect");
+#ifdef RUNES_TEST_MSL
     auto msl = take(codegen::generate_msl(*prepared.function));
     check(msl.find("simd_sum(") != std::string::npos, "MSL collective lowering missing");
+#endif
     Kernel1D unused = [] { (void)subgroup_sum(def(1.f)); };
     auto optimized = take(ir::prepare_function(runes::tests::executable_ptr(unused)));
     check(ir::has_collectives(*optimized.function), "unused collective was treated as pure math");
@@ -158,16 +162,18 @@ void validation() {
          .operands = {sum, ir::invalid_node, ir::invalid_node, ir::invalid_node}});
     raw.nodes[sum].type = runes::type_of<std::uint32_t>();
     check(!ir::validate(raw), "malformed collective type accepted");
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
     auto spirv = take(codegen::compile_spirv(*prepared.function));
     check(spirv.assembly.find("OpGroupNonUniformFAdd") != std::string::npos &&
               spirv.assembly.find("OpCapability GroupNonUniformArithmetic") != std::string::npos,
           "SPIR-V collective lowering missing");
 #endif
+#ifdef RUNES_TEST_MSL
     Kernel1D ordinary = [](BufferWrite<float> out) { out.write(dispatch_id().x, 1.f); };
     check(take(codegen::generate_msl(runes::tests::executable(ordinary))).find("threads_per_simdgroup") ==
               std::string::npos,
           "ordinary kernel acquired subgroup ABI parameters");
+#endif
 }
 
 bool available(const ComputeFeature &f) { return f.known && f.supported && f.enabled && f.lowered; }

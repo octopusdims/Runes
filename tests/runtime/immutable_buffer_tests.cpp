@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #ifdef RUNES_TEST_NATIVE_INTEROP
 #include <runes/interop/access.hpp>
 #endif
@@ -21,7 +23,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 
@@ -417,7 +419,7 @@ void floating_specialization(const Device &device) {
                   "exponential infinity special values changed");
         }
     }
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
     const auto strict = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     check(strict.uses_strict_float32 && strict.assembly.find("SignedZeroInfNanPreserve 32") != std::string::npos &&
               strict.assembly.find("RoundingModeRTE") == std::string::npos,
@@ -611,21 +613,25 @@ void constant_bound_comparisons(const Device &device) {
                               "literal-bound comparison changed IEEE ordering");
                     }
     }
+#if defined(RUNES_TEST_MSL) || defined(RUNES_TEST_SPIRV)
     for (const auto word : bounds) {
         Kernel1D predicate = [word](BufferRead<float> values, BufferWrite<std::uint32_t> output) {
             output.write(0u, cast<std::uint32_t>(values.read(0u) < Float{std::bit_cast<float>(word)}));
         };
         const auto magnitude = word & 0x7fffffffu;
         const bool eligible = magnitude >= 0x00800000u && magnitude <= 0x7f800000u;
+#ifdef RUNES_TEST_MSL
         const auto msl = require(codegen::compile_msl(runes::tests::executable(predicate))).source;
         check((msl.find("0x7fffffffu") == std::string::npos) == eligible,
               "MSL literal-bound shortcut eligibility is incorrect");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
         const auto spirv = require(codegen::compile_spirv(runes::tests::executable(predicate))).assembly;
         check((spirv.find("OpFOrdLessThan ") != std::string::npos) == eligible,
               "SPIR-V literal-bound shortcut eligibility is incorrect");
 #endif
     }
+#endif
 }
 
 } // namespace

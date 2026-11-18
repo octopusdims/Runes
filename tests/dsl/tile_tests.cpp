@@ -2,8 +2,10 @@
 #include "../common/backend_device.hpp"
 #include <runes/runtime/kernel.hpp>
 #include <runes/dsl/tile.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <runes/runtime/rhi/completion_source.hpp>
@@ -97,21 +99,27 @@ void tile_dot(const Device &device) {
     modified = t.function();
     modified.nodes.front().block = 99;
     check(!tile::recognize_native_matmul(modified, *function), "conditional dot bypasses uniformity validation");
+#ifdef RUNES_TEST_MSL
     const codegen::MslOptions native_options{.native_tile_matmul = true, .threadgroup_size = 32};
     const auto native_msl = require(codegen::compile_msl(*executable, native_options));
     check(native_msl.uses_tile_matmul && native_msl.source.find("simdgroup_multiply_accumulate") != std::string::npos,
           "MSL did not retain the native dot and its tail padding");
+#endif
     auto portable_function = *executable;
     portable_function.tile_dots.front().fp16_inputs = false;
+#ifdef RUNES_TEST_MSL
     check(!require(codegen::compile_msl(portable_function, native_options)).uses_tile_matmul,
           "native dot quantized FP32 operands without FP16 provenance");
+#endif
     check(ir::stable_hash(portable_function) != ir::stable_hash(*executable),
           "dot provenance was omitted from cache identity");
+#ifdef RUNES_TEST_MSL
     check(!require(codegen::compile_msl(*executable,
                                         {.native_tile_matmul = true, .threadgroup_size = 32, .max_shared_bytes = 128}))
                .uses_tile_matmul,
           "native dot exceeded its shared-memory budget");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     codegen::SpirvOptions spirv_options;
     spirv_options.native_tile_matmul = codegen::SpirvOptions::TileMatmulMode{16, 16, 16, 32, 32, 32768};
     const auto native_spirv = require(codegen::compile_spirv(*executable, spirv_options));

@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <algorithm>
@@ -83,6 +85,7 @@ void contracts() {
         }
     }
     check(!ir::validate(invalid), "f32 shift accepted");
+#ifdef RUNES_TEST_MSL
     Kernel1D shift_only = [](BufferWrite<std::uint32_t> out) { out.write(0u, def(1u) >> 32u); };
     const auto msl_shift = require(codegen::compile_msl(runes::tests::executable(shift_only)));
     check(msl_shift.source.find(">> (32u & 31u)") != std::string::npos,
@@ -91,7 +94,8 @@ void contracts() {
     const auto msl_bits = require(codegen::compile_msl(runes::tests::executable(bit_only)));
     check(msl_bits.source.find("as_type<float>") != std::string::npos,
           "MSL bitcast lowering missing");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     const auto spv = require(codegen::compile_spirv(f));
     check(spv.assembly.find("OpShiftRightLogical") != std::string::npos &&
           spv.assembly.find("OpBitwiseAnd") != std::string::npos &&

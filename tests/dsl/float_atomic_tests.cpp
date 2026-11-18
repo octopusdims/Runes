@@ -1,9 +1,11 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <runes/runtime/compute_features.hpp>
 #include <runes/ir/passes/pipeline.hpp>
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 
@@ -65,15 +67,21 @@ void contracts() {
               !raster.error().location.file.empty(),
           "float atomic raster scope was not diagnosed at its source");
 
+#ifdef RUNES_TEST_MSL
     const auto msl = take(codegen::compile_msl(source));
     check(msl.uses_float_atomic_add && msl.source.find("atomic_float") != std::string::npos,
           "float atomic MSL capability marker or type missing");
+#endif
+#if defined(RUNES_TEST_MSL) || defined(RUNES_TEST_SPIRV)
     Kernel1D ordinary = [](BufferRead<float> input, BufferWrite<float> output) {
         output.write(dispatch_id().x, input.read(dispatch_id().x) + 1.f);
     };
+#endif
+#ifdef RUNES_TEST_MSL
     check(!take(codegen::compile_msl(runes::tests::executable(ordinary))).uses_float_atomic_add,
           "ordinary MSL kernel gained an optional atomic feature requirement");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     const auto spirv = take(codegen::compile_spirv(source));
     check(spirv.uses_float_atomic_add && spirv.assembly.find("OpAtomicFAddEXT") != std::string::npos,
           "float atomic SPIR-V capability marker or instruction missing");

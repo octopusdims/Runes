@@ -2,7 +2,9 @@
 #include <runes/dsl.hpp>
 #include <runes/raytracing/capture.hpp>
 #include <runes/backends/interpreter.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
@@ -30,6 +32,7 @@ void require(std::expected<void, Error> value) {
         throw std::runtime_error{value.error().describe()};
     }
 }
+#ifdef RUNES_TEST_MSL
 std::size_t count_occurrences(std::string_view source, std::string_view needle) {
     std::size_t count = 0, position = 0;
     while ((position = source.find(needle, position)) != std::string_view::npos) {
@@ -38,6 +41,7 @@ std::size_t count_occurrences(std::string_view source, std::string_view needle) 
     }
     return count;
 }
+#endif
 template <typename M>
 concept TraceMask = requires(AccelRef accel, Ray ray, M mask) {
     accel.trace_closest(ray, mask);
@@ -145,6 +149,7 @@ void contracts() {
         });
     recorded_statements.erase(recorded_anchor);
     check(!ast::validate(recorded), "recorded graph accepted an unanchored trace");
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(f));
     check(msl.bindings.parameters[0].kind == runes::ParameterKind::acceleration_structure &&
               msl.bindings.parameters[0].slot == 0u && msl.bindings.parameters[1].slot == 1u &&
@@ -168,6 +173,7 @@ void contracts() {
     check(result_declaration != std::string::npos && result_declaration < result_assignment &&
               msl.source.find("void runes_expr") == std::string::npos,
           "MSL ray results are not valid hoisted numeric snapshots");
+#endif
     auto cpu = interpreter::create_device();
     const auto compiled = cpu.compile(kernel);
     // Preparation compacts nodes independently of the generic inspection IR.
@@ -200,10 +206,12 @@ void contracts() {
         block.statements.clear();
     }
     require(ir::validate(unreferenced));
+#ifdef RUNES_TEST_MSL
     const auto unused_msl = require(codegen::compile_msl(unreferenced));
     check(unused_msl.source.find("intersection_query") == std::string::npos &&
               unused_msl.source.find("RunesTraceResult") == std::string::npos,
           "unreferenced trace introduced MSL traversal or result storage");
+#endif
 #ifdef RUNES_TEST_SPIRV
     const auto unused_spv = require(codegen::compile_spirv(unreferenced));
     check(unused_spv.assembly.find("OpRayQueryInitializeKHR") == std::string::npos,
@@ -212,8 +220,11 @@ void contracts() {
     unreferenced.parameters[0] = runes::Parameter{.kind = runes::ParameterKind::buffer,
                                                   .element_type = runes::type_of<float>(),
                                                   .access = runes::ResourceAccess::read};
-    check(!ir::validate(unreferenced) && !codegen::compile_msl(unreferenced),
+    check(!ir::validate(unreferenced),
           "unreferenced trace accepted a missing acceleration structure resource");
+#ifdef RUNES_TEST_MSL
+    check(!codegen::compile_msl(unreferenced), "MSL accepted a missing acceleration structure");
+#endif
 #ifdef RUNES_TEST_SPIRV
     check(!codegen::compile_spirv(unreferenced),
           "unreferenced SPIR-V trace accepted a missing acceleration structure resource");
@@ -225,10 +236,12 @@ void contracts() {
         .statements = {ir::Statement{.kind = ir::StatementKind::expression,
                                      .operands = {0u, ir::invalid_node, ir::invalid_node, ir::invalid_node}}}});
     require(ir::validate(unreachable));
+#ifdef RUNES_TEST_MSL
     const auto unreachable_msl = require(codegen::compile_msl(unreachable));
     check(unreachable_msl.source.find("metal_raytracing") == std::string::npos &&
               unreachable_msl.source.find("RunesTraceResult") == std::string::npos,
           "unreachable statement introduced MSL ray query storage or capabilities");
+#endif
 #ifdef RUNES_TEST_SPIRV
     const auto unreachable_spv = require(codegen::compile_spirv(unreachable));
     check(unreachable_spv.assembly.find("RayQuery") == std::string::npos,
@@ -261,12 +274,14 @@ void callables_and_scopes() {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
     require(ir::validate(runes::tests::executable(kernel)));
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 2u,
           "MSL Callable expansion repeated a closest query for a result projection");
     const auto loop = msl.source.find("    for (");
     check(loop != std::string::npos && msl.source.rfind("    RunesTraceResult runes_trace") < loop,
           "MSL loop query result declaration was not hoisted");
+#endif
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
@@ -302,9 +317,11 @@ void capture_contracts() {
     check(runes::tests::bindings(kernel)[0].parameter_index == 1u &&
               runes::tests::executable(kernel).parameters[1].kind == runes::ParameterKind::acceleration_structure,
           "captured acceleration parameter remapping failed");
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
     check(msl.source.find("instance_acceleration_structure arg1 [[buffer(1)]]") != std::string::npos,
           "MSL captured acceleration structure binding is incorrect");
+#endif
     require(
         detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel), 1u, device.id()));
     auto other = interpreter::create_device();
@@ -333,6 +350,8 @@ void argument_buffer_acceleration() {
                                        .kind = runes::ParameterKind::uniform,
                                        .element_type = runes::type_of<float>()});
     }
+    require(ir::validate(function));
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(function));
     check(msl.bindings.uses_argument_buffer && msl.bindings.metadata_buffer_slot == 1u &&
               msl.source.find("instance_acceleration_structure arg0 [[id(0)]]") != std::string::npos,
@@ -340,6 +359,7 @@ void argument_buffer_acceleration() {
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&
               count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,
           "argument-buffer lowering duplicated or omitted a ray query");
+#endif
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(function));
 #endif

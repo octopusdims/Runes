@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <runes/ir/passes/aggregate.hpp>
@@ -70,8 +72,10 @@ void default_members(Device &device) {
         out.write(id * 9u + 8u, value.indices[1]);
     };
     if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto output = device.create_buffer<std::uint32_t>(18);
@@ -141,8 +145,10 @@ void values_and_calls(Device &device) {
         check(!node.type.is_aggregate() && node.kind != ir::NodeKind::aggregate_extract &&
                   node.kind != ir::NodeKind::aggregate_insert,
               "shared lowering left aggregate operations");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto tags = device.create_buffer<std::uint32_t>(1);
@@ -226,8 +232,10 @@ void lifetime_and_validation() {
         Value<fixture::Pair> value;
         out.write(0u, value.first);
     };
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::ir_fixture(source.ast_function())));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::ir_fixture(source.ast_function())));
 #endif
     auto bad = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));

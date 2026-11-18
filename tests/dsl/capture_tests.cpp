@@ -1,5 +1,7 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
 #include "../common/backend_device.hpp"
 #ifdef RUNES_TEST_GRAPHICS
 #include <runes/graphics.hpp>
@@ -301,10 +303,12 @@ void graphics_captures(const runes::Device &compute) {
               runes::tests::bindings(fa)[0].parameter_index == 1u,
           "graphics Callable capture did not follow its explicit ResourceContract");
     VertexLayout layout{sizeof(float4)}; layout.attribute<float4>(0, 0);
+#ifdef RUNES_TEST_MSL_GRAPHICS
     const auto msl =
         require(codegen::compile_graphics_msl(runes::tests::executable(vertex), runes::tests::executable(fa), layout));
     check(!msl.source.empty() && msl.fragment_bindings.parameters.size() == 2,
           "graphics MSL lost an explicit or captured resource binding");
+#endif
     auto pa = require(device.compile<float4>(vertex, fa, layout));
     auto pb = require(device.compile<float4>(vertex, fb, layout));
     check(backend->cache_hits == 1, "graphics capture cache test did not reuse its native pipeline");
@@ -389,11 +393,13 @@ void native_graphics_captures(const runes::Device &compute) {
             });
         check(!fragment.build_error() && runes::tests::bindings(fragment).size() == 3,
               "native fragment nested Callable captures failed to record");
+#ifdef RUNES_TEST_MSL_GRAPHICS
         const auto msl = require(codegen::compile_graphics_msl(runes::tests::executable(vertex),
                                                                runes::tests::executable(fragment), layout));
         check(!msl.source.empty() && msl.vertex_bindings.parameters.size() == 1 &&
               msl.fragment_bindings.parameters.size() == 4,
               "graphics MSL lost transitive captures or the explicit ResourceContract");
+#endif
         return require(device.compile<float4>(vertex, fragment, layout));
     };
     const float4 color_a{0.2f,0.4f,0.6f,1.f}, color_b{0.8f,0.1f,0.3f,1.f};

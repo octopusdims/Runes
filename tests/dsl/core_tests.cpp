@@ -1,5 +1,7 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <runes/backends/interpreter.hpp>
 
 #include <array>
@@ -67,11 +69,14 @@ void expression_and_control_flow() {
     check(dump.find("binary") != std::string::npos, "recorded arithmetic in IR");
     check(dump.find("if") != std::string::npos, "recorded if in IR");
     check(dump.find("for") != std::string::npos, "recorded for in IR");
+#ifdef RUNES_TEST_MSL
     auto msl = codegen::generate_msl(runes::tests::executable(kernel));
     check(msl.has_value() && msl->find("kernel void") != std::string::npos,
           "generated compute MSL");
+#endif
 }
 
+#ifdef RUNES_TEST_MSL
 void msl_expression_evaluation_scope() {
     using namespace ir;
     const auto type = type_of<std::uint32_t>();
@@ -105,6 +110,7 @@ void msl_expression_evaluation_scope() {
               second != std::string::npos && source.find(" = arg0[v2]", second + 1) == std::string::npos,
           "MSL emits a shared DAG read once per expression evaluation");
 }
+#endif
 
 void stable_hashing() {
     Kernel1D first = [](BufferRead<float> input, BufferWrite<float> output) {
@@ -586,7 +592,9 @@ void diagnostics() {
 
 int main() {
     expression_and_control_flow();
+#ifdef RUNES_TEST_MSL
     msl_expression_evaluation_scope();
+#endif
     stable_hashing();
     full_control_flow();
     standard_builder_control_flow();

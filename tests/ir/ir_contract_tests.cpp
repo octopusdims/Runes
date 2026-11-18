@@ -1,12 +1,16 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
 #include "../common/backend_device.hpp"
 #include "ir/evaluation_cache.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/graphics.hpp>
 #endif
 #include <algorithm>
@@ -36,8 +40,10 @@ void invalid_scopes() {
     check(branch.build_error().has_value(), "branch-local expression escaped validation");
     check(!ir::lower_entry(branch.ast_ptr()), "AST lowering accepted a branch-local escape");
     const auto escaped_ir = runes::tests::ir_fixture(branch.ast_function());
+#ifdef RUNES_TEST_MSL
     check(!codegen::compile_msl(escaped_ir), "MSL accepted a branch-local escape");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     check(!codegen::compile_spirv(escaped_ir), "SPIR-V accepted a branch-local escape");
 #endif
     Kernel1D loop = [](BufferWrite<std::uint32_t> output) {
@@ -87,8 +93,10 @@ void invalid_scopes() {
         check(!invalid && invalid.error().code == ErrorCode::invalid_program &&
                   invalid.error().node_id == value_id,
               "use before declaration did not reject the expected local");
+#ifdef RUNES_TEST_MSL
         check(!codegen::compile_msl(early), "MSL accepted a use before declaration");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
         check(!codegen::compile_spirv(early), "SPIR-V accepted a use before declaration");
 #endif
         auto cycle = runes::tests::executable(valid);
@@ -101,8 +109,10 @@ void entry_returns() {
     Kernel1D valued_return = [] { return_(def(7u)); };
     check(valued_return.build_error().has_value(), "entry accepted a return value");
     check(!ir::lower_entry(valued_return.ast_ptr()), "AST lowering accepted an entry return value");
+#ifdef RUNES_TEST_MSL
     check(!codegen::compile_msl(runes::tests::ir_fixture(valued_return.ast_function())),
           "MSL accepted a return value from a void entry");
+#endif
     for (const auto entry : {runes::EntryKind::compute, runes::EntryKind::vertex, runes::EntryKind::fragment}) {
         auto function = runes::tests::ir_fixture(valued_return.ast_function());
         function.entry = entry;
@@ -110,7 +120,7 @@ void entry_returns() {
         const auto invalid = ir::validate(function);
         check(!invalid && invalid.error().code == ErrorCode::type_mismatch,
               "entry return value escaped IR validation");
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
         check(!codegen::compile_spirv(function), "SPIR-V accepted an entry return value");
 #endif
         auto &statements = function.blocks[function.entry_block].statements;
@@ -120,13 +130,15 @@ void entry_returns() {
         check(returned != statements.end(), "valued return was not recorded");
         returned->operands[0] = ir::invalid_node;
         require(ir::validate(function));
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
         require(codegen::compile_spirv(function));
 #endif
     }
     Kernel1D void_return = [] { return_(); };
     check(!void_return.build_error(), "void entry return was rejected");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(void_return)));
+#endif
 }
 
 void expression_cache_reuse() {
@@ -163,10 +175,13 @@ void shared_expressions(Device &device) {
             output.write(def(0u), value.load());
         };
         const auto nodes = runes::tests::executable(kernel).nodes.size();
+        std::cout << "DAG depth=" << depth << " nodes=" << nodes;
+#ifdef RUNES_TEST_MSL
         auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
         check(msl.source.size() < nodes * 512 + 2048, "MSL expanded a shared DAG exponentially");
-        std::cout << "DAG depth=" << depth << " nodes=" << nodes << " MSL_bytes=" << msl.source.size();
-#ifdef RUNES_TEST_VULKAN
+        std::cout << " MSL_bytes=" << msl.source.size();
+#endif
+#ifdef RUNES_TEST_SPIRV
         auto spirv = require(codegen::compile_spirv(runes::tests::executable(kernel)));
         check(spirv.words.size() < nodes * 128 + 1024, "SPIR-V expanded a shared DAG exponentially");
         std::cout << " SPIRV_words=" << spirv.words.size();
@@ -211,7 +226,7 @@ void snapshot_evaluation(Device &device) {
           "saved reads changed after writes, or loop predicates stopped refreshing");
 }
 
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 void raster_expressions() {
     using namespace runes::graphics;
     using Empty = StageIO<>;
@@ -243,7 +258,7 @@ int main(int argc, char **argv) {
         expression_cache_reuse();
         shared_expressions(*selected);
         snapshot_evaluation(*selected);
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
         raster_expressions();
 #endif
         return 0;

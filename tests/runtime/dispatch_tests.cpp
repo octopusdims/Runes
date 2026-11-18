@@ -1,6 +1,8 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -66,7 +68,9 @@ void contracts() {
                           })));
     };
     check(!each_once.build_error() && recorded == 3u, "dispatch did not record each body once");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(each_once)));
+#endif
 
     const auto registry = [] {
         const std::array tags{7u, 7u};
@@ -96,7 +100,9 @@ void contracts() {
     auto malformed = selected.ast_function();
     candidates(malformed).front()->dispatch_tag = 9u;
     check(!ast::validate(malformed), "candidate metadata disagreed with its recorded test");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(selected)));
+#endif
 }
 void execution(Device &device) {
     const std::array tags{0u, 3u, 9u, 17u, 0xffffffffu, 3u, 9u};
@@ -224,7 +230,9 @@ void tagged_execution(Device &device) {
           "compile-time dispatch did not record the admitted body and fallback exactly once");
     check(candidates(kernel.ast_function()).size() == 3,
           "compile-time dispatch lost candidate metadata or recorded an excluded tag");
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
+#endif
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(tags.size());
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize, .immutable_fact_bytes = 0}));

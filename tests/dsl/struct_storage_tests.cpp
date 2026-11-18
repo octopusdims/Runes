@@ -1,9 +1,13 @@
 #include "../common/recording.hpp"
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/codegen/msl_graphics.hpp>
+#endif
 #include <runes/runtime/diagnostics.hpp>
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <runes/core/data_io.hpp>
@@ -15,7 +19,7 @@
 #include <optional>
 #include <chrono>
 #include <filesystem>
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 #include <runes/graphics.hpp>
 #endif
 
@@ -177,12 +181,14 @@ void device_storage(Device &device) {
         output.write(i, scratch.read(i % 2u));
     };
     if (kernel.build_error()) throw std::runtime_error{kernel.build_error()->describe()};
+#ifdef RUNES_TEST_MSL
     for (bool indirect : {false, true}) {
         auto msl = require(codegen::compile_msl(runes::tests::executable(kernel), {.force_argument_buffer = indirect}));
         check(msl.source.find("void *arg") == std::string::npos && msl.source.find("uchar *arg") != std::string::npos,
               "MSL record storage declaration is invalid");
     }
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto source = initial();
@@ -210,8 +216,10 @@ void device_storage(Device &device) {
         auto snapshot = source.read(i);
         target.write(i, snapshot);
     };
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::ir_fixture(copy.ast_function())));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::ir_fixture(copy.ast_function())));
 #endif
     auto copied = require(device.compile(copy));
@@ -519,7 +527,9 @@ void indirect_records(Device &device) {
     auto indices = require(device.create_immutable_buffer<Indirect>(rows));
     auto values = require(device.create_immutable_buffer<Entry>(entries));
     auto kernel = record(indices, values);
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::ir_fixture(kernel.ast_function())));
+#endif
     for (bool optimize : {false, true}) {
         for (bool facts : {false, true}) {
             CompilationDiagnostics diagnostics;
@@ -596,7 +606,7 @@ void variable_writes(Device &device) {
     }
 }
 
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
 void raster_codegen() {
     using namespace runes::graphics;
     using In = StageIO<>;
@@ -641,7 +651,7 @@ int main(int argc, char **argv) {
         padding_and_policy(*device);
         indirect_records(*device);
         variable_writes(*device);
-#ifdef RUNES_TEST_GRAPHICS
+#ifdef RUNES_TEST_MSL_GRAPHICS
         raster_codegen();
 #endif
         if (argc == 1) interpreter_bounds(*device);

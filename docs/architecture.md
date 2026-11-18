@@ -143,10 +143,12 @@ under `include/runes` and do not introduce additional components.
   tracking. `validation.cpp` validates stage contracts; `src/codegen/msl_graphics.cpp`
   owns offline graphics MSL generation.
 
-Tests use one-level topic directories. All backend-specific cases share
-`tests/backends`; installed consumers retain separate CMake projects under
-`tests/consumer`. `cmake/RunesTests.cmake` applies labels and Vulkan validation
-failure detection when each test is registered, including examples and benchmarks.
+Test registration lives in the topic directories, and installed consumers
+retain separate CMake projects under `tests/consumer`. Registrations explicitly
+assign the `host`, `gpu`, or `extended` label. `cmake/RunesTests.cmake` also
+applies Vulkan validation failure detection to tests, examples and benchmarks.
+Host execution and IR validation run with either offline generator disabled.
+Generator-specific assertions require the corresponding codegen target.
 
 ### Interpreter implementation
 

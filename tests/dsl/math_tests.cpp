@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <algorithm>
@@ -306,8 +308,10 @@ void fused_contracts() {
     changed = function;
     changed.node(id).operands[3] = found->operands[0];
     check(!ir::validate(changed), "fma accepted an extra operand");
+#ifdef RUNES_TEST_MSL
     check(require(codegen::compile_msl(function)).source.find("fma(") != std::string::npos, "MSL fma lowering missing");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     for (bool fast_math : {false, true}) {
         const auto spirv = require(codegen::compile_spirv(function, {.fast_math = fast_math}));
         const auto fma = spirv.assembly.find(" Fma ");
@@ -412,7 +416,9 @@ template <std::size_t N> void determinant_values(Device &device) {
         matrix.store(zero);
         out.write(i, result);
     };
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
+#endif
     auto input = require(device.create_buffer<Matrix>(std::span{inputs}));
     auto output = device.create_buffer<float>(inputs.size());
     auto pipeline = require(device.compile(kernel));
@@ -461,8 +467,10 @@ void contracts() {
         candidate.node(id).intrinsic = operation;
         if (operation == runes::IntrinsicOp::pow) candidate.node(id).operands[1] = found->operands[0];
         require(ir::validate(candidate));
+#ifdef RUNES_TEST_MSL
         require(codegen::compile_msl(candidate));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
         require(codegen::compile_spirv(candidate));
 #endif
         check(ir::stable_hash(candidate) != ir::stable_hash(function), "color intrinsic missing from hash");
@@ -491,9 +499,11 @@ void contracts() {
     auto &statements = invalid.block(invalid.entry_block).statements;
     std::swap(statements[0], statements[1]);
     check(!ir::validate(invalid), "math accepted a source local before its declaration");
+#ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(function));
     check(msl.source.find("sqrt(") != std::string::npos, "MSL math lowering missing");
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     auto spirv = require(codegen::compile_spirv(function));
     check(spirv.assembly.find("GLSL.std.450") != std::string::npos, "SPIR-V math import missing");
 #endif
@@ -571,7 +581,7 @@ template <typename V> void acos_accuracy(Device &device) {
         const auto i = dispatch_id().x;
         output.write(i, acos(input.read(i)));
     };
-#ifdef RUNES_TEST_VULKAN
+#ifdef RUNES_TEST_SPIRV
     const auto strict = require(codegen::compile_spirv(runes::tests::executable(kernel)));
     const auto fast = require(codegen::compile_spirv(runes::tests::executable(kernel), {.fast_math = true}));
     check(strict.assembly.find(" Acos ") == std::string::npos &&

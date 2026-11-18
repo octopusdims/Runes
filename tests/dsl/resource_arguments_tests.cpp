@@ -1,7 +1,9 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 
@@ -131,8 +133,10 @@ void dispatch(Device &device, const Kernel &kernel, Resources &&...resources) {
     if (kernel.build_error()) {
         throw std::runtime_error{kernel.build_error()->describe()};
     }
+#ifdef RUNES_TEST_MSL
     require(codegen::compile_msl(runes::tests::executable(kernel)));
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
     require(codegen::compile_spirv(runes::tests::executable(kernel)));
 #endif
     auto pipeline = require(device.compile(kernel));

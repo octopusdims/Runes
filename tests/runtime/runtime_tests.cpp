@@ -1,6 +1,8 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
+#endif
 #include <runes/runtime/rhi/completion_source.hpp>
 #ifdef RUNES_TEST_METAL
 #include <runes/backends/metal.hpp>
@@ -58,14 +60,22 @@ void binding_layouts() {
         output.write(dispatch_id().x, input.read(dispatch_id().x) * scale.value() +
                                           extract<0>(image.sample_level(sampler, def(float2{0.5f, 0.5f}), 0.0f)));
     };
-    auto artifact = require(codegen::compile_msl(runes::tests::executable(mixed)));
+    const auto mixed_function = runes::tests::executable(mixed);
+#ifdef RUNES_TEST_MSL
+    auto artifact = require(codegen::compile_msl(mixed_function));
     const std::array<unsigned, 5> slots{0, 1, 0, 0, 2};
-    for (std::size_t i = 0; i < slots.size(); ++i) {
-        check(runes::tests::executable(mixed).parameters[i].name == "arg" + std::to_string(i),
+#endif
+    check(mixed_function.parameters.size() == 5, "mixed parameter count is incorrect");
+    for (std::size_t i = 0; i < mixed_function.parameters.size(); ++i) {
+        check(mixed_function.parameters[i].name == "arg" + std::to_string(i),
               "parameter order is unstable");
+#ifdef RUNES_TEST_MSL
         check(artifact.bindings.parameters[i].slot == slots[i], "MSL layout has incorrect physical slots");
+#endif
     }
+#ifdef RUNES_TEST_MSL
     check(artifact.bindings.metadata_buffer_slot == 3, "metadata binding collides with user bindings");
+#endif
 
     Kernel1D empty = [] {};
     auto function = runes::tests::executable(empty);
@@ -73,8 +83,10 @@ void binding_layouts() {
         function.parameters.push_back({.name = "sampler" + std::to_string(i), .kind = runes::ParameterKind::sampler});
     }
     require(ir::validate(function));
+#ifdef RUNES_TEST_MSL
     check(require(codegen::compile_msl(function)).bindings.uses_argument_buffer,
           "MSL sampler overflow did not select argument-buffer lowering");
+#endif
     auto cpu = interpreter::create_device();
     require(cpu.implementation()->compile(std::make_shared<const ir::Function>(function), {}));
 }

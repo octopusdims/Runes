@@ -1,8 +1,10 @@
 #include "../common/recording.hpp"
 #include "../common/backend_device.hpp"
 #include <runes/compute.hpp>
+#ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
-#ifdef RUNES_TEST_VULKAN
+#endif
+#ifdef RUNES_TEST_SPIRV
 #include <runes/codegen/spirv.hpp>
 #endif
 #include <array>
@@ -57,11 +59,13 @@ void boolean_shared_snapshots(Device &device) {
                                  extract<0>(q) + 2u * extract<1>(q) + 4u * extract<2>(q) + 8u * extract<3>(q)));
         });
     };
+#ifdef RUNES_TEST_MSL
     const auto msl = take(codegen::compile_msl(runes::tests::executable(kernel))).source;
     check(msl.find("threadgroup bool") == std::string::npos, "MSL emitted native shared boolean storage");
     for (const auto storage : {"uint ", "uint2 ", "uint3 ", "uint4 "})
         check(msl.find(std::string{"threadgroup "} + storage) != std::string::npos,
               "MSL did not retain a scalar/vector shared boolean storage shape");
+#endif
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(24);
         const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
