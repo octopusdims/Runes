@@ -12,6 +12,11 @@ class RayTracingDeviceImpl : public runes::rhi::DeviceExtension {
     create_mesh(const std::shared_ptr<runes::rhi::BufferState> &vertices,
                 const std::shared_ptr<runes::rhi::BufferState> &indices) = 0;
     virtual std::expected<std::shared_ptr<runes::rhi::AccelerationStructureState>, Error>
+    create_host_mesh(std::span<const float3>, std::span<const std::array<std::uint32_t, 3>>) {
+        return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                     .message = "host triangle build is unavailable on this backend"});
+    }
+    virtual std::expected<std::shared_ptr<runes::rhi::AccelerationStructureState>, Error>
     create_bspline_curves(std::span<const float4>, std::span<const std::uint32_t>, std::span<const float3>) {
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "native B-spline curves are unavailable on this backend"});

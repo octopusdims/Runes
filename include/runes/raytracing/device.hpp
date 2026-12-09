@@ -16,6 +16,8 @@ class Device {
     // Vertices must be finite; flat indices must be in range. Contents are not read back.
     [[nodiscard]] std::expected<TriangleMesh, Error> create_mesh(
         const Buffer<float3> &vertices, const Buffer<std::uint32_t> &indices) const;
+    [[nodiscard]] std::expected<TriangleMesh, Error> create_host_mesh(
+        std::span<const float3> vertices, std::span<const std::array<std::uint32_t, 3>> indices) const;
     // Each first-control index selects four consecutive cubic B-spline controls.
     // W is radius. No normals creates round curves; per-control normals create ribbons.
     [[nodiscard]] std::expected<Geometry, Error> create_bspline_curves(

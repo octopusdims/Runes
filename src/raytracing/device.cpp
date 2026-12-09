@@ -23,6 +23,14 @@ std::expected<TriangleMesh, Error> Device::create_mesh(
     if (!result) return std::unexpected(result.error());
     return TriangleMesh{std::move(*result)};
 }
+std::expected<TriangleMesh, Error> Device::create_host_mesh(
+    std::span<const float3> vertices, std::span<const std::array<std::uint32_t, 3>> indices) const {
+    runes::detail::reject_host_access_during_recording("host triangle mesh");
+    if (!_impl) return std::unexpected(invalid_device());
+    auto result = _impl->create_host_mesh(vertices, indices);
+    if (!result) return std::unexpected(result.error());
+    return TriangleMesh{std::move(*result)};
+}
 std::expected<Geometry, Error> Device::create_bspline_curves(
     std::span<const float4> controls, std::span<const std::uint32_t> first_controls,
     std::span<const float3> normals) const {

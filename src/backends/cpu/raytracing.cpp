@@ -101,6 +101,29 @@ class RayDevice final : public raytracing::RayTracingDeviceImpl {
             return std::unexpected(invalid(e.what()));
         }
     }
+    std::expected<std::shared_ptr<AS>, Error> create_host_mesh(
+        std::span<const float3> vertices, std::span<const std::array<std::uint32_t, 3>> indices) override {
+        try {
+            if (vertices.empty() || vertices.size() > UINT32_MAX || indices.empty() ||
+                indices.size() >= RTC_INVALID_GEOMETRY_ID)
+                return std::unexpected(invalid("invalid host triangle mesh size"));
+            for (const auto &p : vertices)
+                for (float value : p.data)
+                    if (!std::isfinite(value)) return std::unexpected(invalid("non-finite host triangle vertex"));
+            for (const auto &triangle : indices)
+                for (const auto index : triangle)
+                    if (index >= vertices.size())
+                        return std::unexpected(invalid("host triangle index is outside the vertex span"));
+            auto mesh = std::make_shared<Mesh>();
+            mesh->owner = device;
+            mesh->device_id = device->device_id();
+            mesh->scene = std::make_unique<EmbreeScene>(embree);
+            mesh->scene->build_mesh(std::as_bytes(vertices), std::as_bytes(indices));
+            return mesh;
+        } catch (const std::exception &e) {
+            return std::unexpected(invalid(e.what()));
+        }
+    }
     std::expected<std::shared_ptr<AS>, Error> create_bspline_curves(
         std::span<const float4> controls, std::span<const std::uint32_t> first_controls,
         std::span<const float3> normals) override {
