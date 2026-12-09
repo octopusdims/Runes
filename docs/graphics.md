@@ -230,3 +230,12 @@ Offline graphics emission is available through `runes/codegen/msl_graphics.hpp`.
 binding layouts. Link `Runes::CodegenMSLGraphics`; a Metal device is not required.
 Portable validation remains in Graphics, and native MSL binding state belongs to
 the Metal render pipeline.
+
+Named contracts are shared with compute. Include `runes/dsl/resource_contract.hpp`
+for recording without Runtime, and `runes/runtime/resource_set.hpp` for host binding.
+`make_kernel<1, Contract>([](Resources<Contract> resources) { ... })` records a
+compute entry with the same contract used by vertex or fragment shaders.
+Bindings are ordered by the contract, checked for name/type/access agreement,
+and own resource state independently of the original handle.
+See `examples/11_shared_resources.cpp` for a compute producer, a fragment stage
+and a compute consumer in one submission, sharing a contract and a Callable.

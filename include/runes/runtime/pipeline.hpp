@@ -10,6 +10,8 @@
 #include <runes/runtime/kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/runtime/binding.hpp>
+#include <runes/runtime/resource_set.hpp>
+#include <runes/dsl/resource_kernel.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 
 namespace runes {
@@ -23,6 +25,7 @@ class BoundKernel {
         : _pipeline{std::move(pipeline)}, _bindings{std::move(bindings)} {}
 
     template <unsigned, typename> friend class ComputePipeline;
+    template <unsigned, typename> friend class ResourceComputePipeline;
     friend class CommandEncoder;
     friend class DynamicPipeline;
 };
@@ -83,4 +86,26 @@ template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dim
     }
 };
 
+template<unsigned Dimensions, typename Contract>
+class ResourceComputePipeline {
+    std::shared_ptr<rhi::PipelineImpl> _impl;
+    std::vector<CaptureBinding> _captures;
+    ResourceComputePipeline(std::shared_ptr<rhi::PipelineImpl> impl, std::vector<CaptureBinding> captures)
+        : _impl{std::move(impl)}, _captures{std::move(captures)} {}
+    friend class Device;
+  public:
+    static constexpr unsigned dimensions = Dimensions;
+    using resource_contract = Contract;
+    ResourceComputePipeline() = default;
+    [[nodiscard]] BoundKernel bind(ResourceSet<Contract> resources) const {
+        return BoundKernel{_impl, detail::merge_captured_bindings(std::move(resources).take_bindings(), _captures)};
+    }
+    [[nodiscard]] BoundKernel operator()(ResourceSet<Contract> resources) const { return bind(std::move(resources)); }
+    [[nodiscard]] std::string_view generated_source() const noexcept {
+        return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
+    }
+    [[nodiscard]] std::shared_ptr<const ir::Function> prepared_ir() const noexcept {
+        return _impl ? _impl->function : nullptr;
+    }
+};
 } // namespace runes

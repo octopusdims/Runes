@@ -65,4 +65,13 @@ endforeach()
 runes_add_compile_fail_test(
     runes.compile_fail.graphics_missing_resource
     graphics_missing_resource.cpp
-    "every graphics resource must be bound exactly once")
+    "every resource must be bound exactly once")
+
+runes_add_compile_fail_test(runes.compile_fail.named_resource_missing
+    named_resource_missing.cpp "every resource must be bound exactly once")
+runes_add_compile_fail_test(runes.compile_fail.named_resource_duplicate
+    named_resource_duplicate.cpp "resource binding names must be unique")
+foreach(kind IN ITEMS type access)
+    runes_add_compile_fail_test(runes.compile_fail.named_resource_${kind}
+        named_resource_${kind}.cpp "resource type or access mode does not match its contract")
+endforeach()

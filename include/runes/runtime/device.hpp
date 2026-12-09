@@ -159,6 +159,20 @@ class Device {
         return compile_kernel<3, typename dsl::Kernel3D<Definition>::args_tuple>(kernel, options);
     }
 
+    template<unsigned Dimensions, typename Contract, typename Definition>
+    [[nodiscard]] auto compile(const dsl::ResourceKernel<Dimensions, Contract, Definition> &kernel,
+                               CompileOptions options = {}) const
+        -> std::expected<ResourceComputePipeline<Dimensions, Contract>, Error> {
+        if (!_impl) return std::unexpected(
+            Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
+        if (kernel.build_error()) return std::unexpected(*kernel.build_error());
+        auto recorded = runes::Kernel::create(kernel.recording());
+        if (!recorded) return std::unexpected(recorded.error());
+        auto compiled = _impl->compile(*recorded, options);
+        if (!compiled) return std::unexpected(compiled.error());
+        return ResourceComputePipeline<Dimensions, Contract>{std::move(*compiled), recorded->captures()};
+    }
+
     [[nodiscard]] std::expected<Submission, Error> submit(CommandEncoder encoder) const;
 
     [[nodiscard]] std::expected<DynamicPipeline, Error> compile(const Kernel &kernel,

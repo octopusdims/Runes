@@ -51,9 +51,9 @@ public:
         ResourceSet<FragmentResources> fragment_resources) const {
         return BoundDraw{_impl, vertices._state, indices._state,
                          runes::detail::merge_captured_bindings(
-                             std::move(vertex_resources._bindings), _vertex_captures),
+                             std::move(vertex_resources).take_bindings(), _vertex_captures),
                          runes::detail::merge_captured_bindings(
-                             std::move(fragment_resources._bindings), _fragment_captures)};
+                             std::move(fragment_resources).take_bindings(), _fragment_captures)};
     }
 
     template<GraphicsIndex Index>

@@ -5,6 +5,7 @@
 #include <runes/dsl/builtin.hpp>
 #include <runes/dsl/value.hpp>
 #include <runes/dsl/kernel.hpp>
+#include <runes/dsl/resource_kernel.hpp>
 #include <runes/dsl/callable.hpp>
 #include <runes/dsl/local.hpp>
 #include <runes/dsl/dispatch.hpp>

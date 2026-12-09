@@ -14,19 +14,11 @@
 #include <utility>
 
 #include <runes/dsl/syntax.hpp>
+#include <runes/core/fixed_string.hpp>
 
 namespace runes::graphics {
 
-template<std::size_t N>
-struct FixedString {
-    char value[N]{};
-
-    consteval FixedString(const char (&text)[N]) { std::copy_n(text, N, value); }
-    [[nodiscard]] constexpr std::string_view view() const noexcept {
-        return {value, N - 1u};
-    }
-    [[nodiscard]] constexpr auto operator<=>(const FixedString &) const = default;
-};
+using runes::FixedString;
 
 enum class IOSemantic : std::uint8_t { attribute, varying, position, color };
 

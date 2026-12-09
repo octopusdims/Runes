@@ -23,6 +23,11 @@ int main() {
         const auto indices = tiles.arange(0, 1);
         tiles.store(indices, tiles.splat(value.node(), {1}), tiles.splat(mask.node(), {1}), output.parameter());
     };
+    using Contract = runes::ResourceContract<runes::Resource<"output", runes::BufferWrite<float>>>;
+    auto named = runes::make_kernel<1, Contract>([](runes::Resources<Contract> resources) {
+        resources.get<"output">().write(0u, 1.f);
+    });
+    if (named.build_error() || !runes::ast::validate(named.ast_function())) return 1;
     return identity.build_error() || update.build_error() || kernel.build_error() ||
            !runes::ast::validate(kernel.ast_function());
 }
