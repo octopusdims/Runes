@@ -67,15 +67,18 @@ struct DrawCommand {
     std::shared_ptr<IndexBufferState> indices;
     std::vector<runes::rhi::ResourceBinding> vertex_resources;
     std::vector<runes::rhi::ResourceBinding> fragment_resources;
-    std::shared_ptr<runes::rhi::TextureState> color;
-    std::shared_ptr<DepthTargetState> depth;
-    RenderPassDesc pass{};
     Viewport viewport{};
     ScissorRect scissor{};
     std::uint32_t index_count{0};
     std::uint32_t first_index{0};
     std::uint32_t instance_count{1};
-    bool first_in_pass{true};
+};
+
+struct RenderPassCommand {
+    std::shared_ptr<rhi::TextureState> color;
+    std::shared_ptr<DepthTargetState> depth;
+    RenderPassDesc descriptor{};
+    std::vector<DrawCommand> draws;
 };
 
 class GraphicsDeviceImpl : public runes::rhi::DeviceExtension {
@@ -87,12 +90,14 @@ class GraphicsDeviceImpl : public runes::rhi::DeviceExtension {
     [[nodiscard]] virtual std::expected<std::shared_ptr<RenderPipelineImpl>, Error>
     compile(const RasterCompileRequest &request) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error>
-    encode(DrawCommand command) = 0;
+    encode(RenderPassCommand command) = 0;
 };
 
 [[nodiscard]] std::uint64_t pipeline_cache_key(const RasterCompileRequest &request);
 
 [[nodiscard]] std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &command);
+[[nodiscard]] std::vector<rhi::ResourceUsage> render_pass_resource_usages(const RenderPassCommand &command);
+[[nodiscard]] std::expected<void, Error> validate_render_pass(const RenderPassCommand &command, DeviceId device);
 
 [[nodiscard]] std::expected<void, Error>
 validate_graphics_pipeline(const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);

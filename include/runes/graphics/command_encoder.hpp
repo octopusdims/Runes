@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -15,21 +16,28 @@ namespace runes::graphics {
 
 class RenderEncoder {
 private:
-  std::vector<DrawCommand> _commands;
-  RenderTarget *_target{nullptr};
-  DepthTarget *_depth{nullptr};
-  RenderPassDesc _pass{};
+  std::vector<RenderPassCommand> _passes;
+  std::optional<RenderPassCommand> _active;
+  std::vector<rhi::ResourceUsage> _active_usages;
   Viewport _viewport{};
   ScissorRect _scissor{};
-  bool _first_in_pass{true};
   friend class Device;
 
 public:
     RenderEncoder() = default;
     RenderEncoder(const RenderEncoder &) = delete;
     RenderEncoder &operator=(const RenderEncoder &) = delete;
-    RenderEncoder(RenderEncoder &&) noexcept = default;
-    RenderEncoder &operator=(RenderEncoder &&) noexcept = default;
+    RenderEncoder(RenderEncoder &&other) noexcept { *this = std::move(other); }
+    RenderEncoder &operator=(RenderEncoder &&other) noexcept {
+        if (this != &other) {
+            _passes = std::move(other._passes);
+            _active = std::exchange(other._active, std::nullopt);
+            _active_usages = std::move(other._active_usages);
+            _viewport = other._viewport;
+            _scissor = other._scissor;
+        }
+        return *this;
+    }
 
     [[nodiscard]] std::expected<void, Error>
     begin_pass(RenderTarget &target, RenderPassDesc descriptor = {},
@@ -43,7 +51,8 @@ public:
     [[nodiscard]] std::expected<void, Error> end_pass();
     [[nodiscard]] std::size_t dependency_count() const {
         runes::rhi::CommandList list;
-        for (const auto &command : _commands) list.usages.push_back(draw_resource_usages(command));
+        for (const auto &pass : _passes) list.usages.push_back(render_pass_resource_usages(pass));
+        if (_active) list.usages.push_back(render_pass_resource_usages(*_active));
         runes::rhi::build_dependencies(list);
         return list.dependencies.size();
     }

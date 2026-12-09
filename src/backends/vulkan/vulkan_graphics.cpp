@@ -11,18 +11,16 @@ namespace {
 struct VulkanRenderPipeline final : graphics::RenderPipelineImpl {
     std::shared_ptr<NativeRasterPipeline> native;
 };
-class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
-    graphics::DrawCommand _draw;
+class VulkanRenderPassCommand final : public runes::rhi::ExtensionCommand {
+    graphics::RenderPassCommand _pass;
 
   public:
-    explicit VulkanDrawCommand(graphics::DrawCommand d) : _draw{std::move(d)} {}
+    explicit VulkanRenderPassCommand(graphics::RenderPassCommand pass) : _pass{std::move(pass)} {}
     std::vector<runes::rhi::ResourceUsage> resource_usages() const override {
-        return graphics::draw_resource_usages(_draw);
+        return graphics::render_pass_resource_usages(_pass);
     }
     std::expected<void, Error> validate(DeviceId device) const override {
-        if (!_draw.pipeline || _draw.pipeline->device_id != device)
-            return std::unexpected(error("foreign raster pipeline", ErrorCode::invalid_binding));
-        return {};
+        return graphics::validate_render_pass(_pass, device);
     }
     std::expected<void, Error> encode(const runes::rhi::NativeCommandContext &context) const override {
         if (context.backend != runes::rhi::BackendKind::vulkan || !context.backend_context)
@@ -30,14 +28,23 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
         try {
             auto &e = *static_cast<VulkanCommandEncoder *>(context.backend_context);
             auto &n = e.native();
-            auto &d = _draw;
-            auto p = std::dynamic_pointer_cast<VulkanRenderPipeline>(d.pipeline);
-            if (!p) return std::unexpected(error("foreign native raster pipeline", ErrorCode::invalid_binding));
-            VkDescriptorSet sets[]{e.bind(*p->native->vertex, d.vertex_resources, {}, d.vertices->storage),
-                                   e.bind(*p->native->fragment, d.fragment_resources)};
-            auto &indices = dynamic_cast<VulkanBuffer &>(*d.indices->storage);
-            e.buffer(indices, VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
-            auto &color = dynamic_cast<VulkanTexture &>(*d.color);
+            struct PreparedDraw {
+                std::shared_ptr<VulkanRenderPipeline> pipeline;
+                std::array<VkDescriptorSet, 2> sets;
+            };
+            std::vector<PreparedDraw> prepared;
+            prepared.reserve(_pass.draws.size());
+            // All transitions and descriptor preparation precede the render scope.
+            for (const auto &draw : _pass.draws) {
+                auto pipeline = std::dynamic_pointer_cast<VulkanRenderPipeline>(draw.pipeline);
+                if (!pipeline) return std::unexpected(error("foreign native raster pipeline", ErrorCode::invalid_binding));
+                prepared.push_back({pipeline, {
+                    e.bind(*pipeline->native->vertex, draw.vertex_resources, {}, draw.vertices->storage),
+                    e.bind(*pipeline->native->fragment, draw.fragment_resources)}});
+                e.buffer(dynamic_cast<VulkanBuffer &>(*draw.indices->storage),
+                         VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+            }
+            auto &color = dynamic_cast<VulkanTexture &>(*_pass.color);
             e.texture(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -46,12 +53,12 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
             attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             attachment.loadOp =
-                d.first_in_pass && d.pass.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                _pass.descriptor.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
             for (int k = 0; k < 4; ++k)
-                attachment.clearValue.color.float32[k] = d.pass.clear_color[k];
+                attachment.clearValue.color.float32[k] = _pass.descriptor.clear_color[k];
             VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            if (d.depth) {
-                auto &t = dynamic_cast<VulkanTexture &>(*d.depth->storage);
+            if (_pass.depth) {
+                auto &t = dynamic_cast<VulkanTexture &>(*_pass.depth->storage);
                 e.texture(t, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                           VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                               VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -61,36 +68,42 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
                 depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
                 depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 depth.loadOp = attachment.loadOp;
-                depth.clearValue.depthStencil.depth = d.pass.clear_depth;
+                depth.clearValue.depthStencil.depth = _pass.descriptor.clear_depth;
             }
             VkRenderingInfo render{VK_STRUCTURE_TYPE_RENDERING_INFO};
             render.renderArea.extent = {color.width, color.height};
             render.layerCount = 1;
             render.colorAttachmentCount = 1;
             render.pColorAttachments = &attachment;
-            if (d.depth)
+            if (_pass.depth)
                 render.pDepthAttachment = &depth;
             e.flush();
             n.vk.vkCmdBeginRendering(e.cb(), &render);
-            const auto pipeline = d.depth && p->native->pipeline_with_depth ? p->native->pipeline_with_depth
-                                                                            : p->native->pipeline;
-            n.vk.vkCmdBindPipeline(e.cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-            n.vk.vkCmdBindDescriptorSets(e.cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, p->native->layout, 0, 2,
-                                         sets, 0, nullptr);
-            VkViewport viewport{static_cast<float>(d.viewport.x),
-                                static_cast<float>(d.viewport.y + d.viewport.height),
-                                static_cast<float>(d.viewport.width),
-                                -static_cast<float>(d.viewport.height),
-                                static_cast<float>(d.viewport.near_depth),
-                                static_cast<float>(d.viewport.far_depth)};
-            VkRect2D scissor{{static_cast<std::int32_t>(d.scissor.x), static_cast<std::int32_t>(d.scissor.y)},
-                             {d.scissor.width, d.scissor.height}};
-            n.vk.vkCmdSetViewport(e.cb(), 0, 1, &viewport);
-            n.vk.vkCmdSetScissor(e.cb(), 0, 1, &scissor);
-            n.vk.vkCmdBindIndexBuffer(e.cb(), indices.buffer, 0,
-                                      d.indices->type == graphics::IndexType::u16 ? VK_INDEX_TYPE_UINT16
-                                                                                  : VK_INDEX_TYPE_UINT32);
-            n.vk.vkCmdDrawIndexed(e.cb(), d.index_count, d.instance_count, d.first_index, 0, 0);
+            for (std::size_t i = 0; i < _pass.draws.size(); ++i) {
+                const auto &d = _pass.draws[i];
+                const auto &p = prepared[i].pipeline;
+                const auto &sets = prepared[i].sets;
+                const auto &indices = dynamic_cast<VulkanBuffer &>(*d.indices->storage);
+                const auto pipeline = _pass.depth && p->native->pipeline_with_depth ? p->native->pipeline_with_depth
+                                                                                : p->native->pipeline;
+                n.vk.vkCmdBindPipeline(e.cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                n.vk.vkCmdBindDescriptorSets(e.cb(), VK_PIPELINE_BIND_POINT_GRAPHICS, p->native->layout, 0, 2,
+                                             sets.data(), 0, nullptr);
+                VkViewport viewport{static_cast<float>(d.viewport.x),
+                                    static_cast<float>(d.viewport.y + d.viewport.height),
+                                    static_cast<float>(d.viewport.width),
+                                    -static_cast<float>(d.viewport.height),
+                                    static_cast<float>(d.viewport.near_depth),
+                                    static_cast<float>(d.viewport.far_depth)};
+                VkRect2D scissor{{static_cast<std::int32_t>(d.scissor.x), static_cast<std::int32_t>(d.scissor.y)},
+                                 {d.scissor.width, d.scissor.height}};
+                n.vk.vkCmdSetViewport(e.cb(), 0, 1, &viewport);
+                n.vk.vkCmdSetScissor(e.cb(), 0, 1, &scissor);
+                n.vk.vkCmdBindIndexBuffer(e.cb(), indices.buffer, 0,
+                                          d.indices->type == graphics::IndexType::u16 ? VK_INDEX_TYPE_UINT16
+                                                                                      : VK_INDEX_TYPE_UINT32);
+                n.vk.vkCmdDrawIndexed(e.cb(), d.index_count, d.instance_count, d.first_index, 0, 0);
+            }
             n.vk.vkCmdEndRendering(e.cb());
             return {};
         } catch (const Failure &f) {
@@ -107,8 +120,8 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
     explicit VulkanGraphicsDevice(std::shared_ptr<VulkanDevice> d) : _device{std::move(d)} {}
     std::string name() const override { return _device->name(); }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
-    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand d) override {
-        return std::make_shared<VulkanDrawCommand>(std::move(d));
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::RenderPassCommand d) override {
+        return std::make_shared<VulkanRenderPassCommand>(std::move(d));
     }
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(const graphics::RasterCompileRequest &request) override {

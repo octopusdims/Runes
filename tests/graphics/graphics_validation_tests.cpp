@@ -22,12 +22,21 @@ using namespace runes::graphics;
 
 namespace {
 
+class RecordedPass final : public rhi::ExtensionCommand {
+    RenderPassCommand _pass;
+  public:
+    explicit RecordedPass(RenderPassCommand pass) : _pass{std::move(pass)} {}
+    std::vector<rhi::ResourceUsage> resource_usages() const override { return render_pass_resource_usages(_pass); }
+    std::expected<void, Error> validate(DeviceId device) const override { return validate_render_pass(_pass, device); }
+    std::expected<void, Error> encode(const rhi::NativeCommandContext &) const override { return {}; }
+};
 // Exercise portable recording with real host resource storage, without a GPU.
 class RecordingDevice final : public graphics::GraphicsDeviceImpl {
     std::shared_ptr<runes::rhi::DeviceImpl> _device;
 
   public:
     std::shared_ptr<const compiler::PreparedEntry> last_vertex, last_fragment;
+    std::vector<RenderPassCommand> passes;
     explicit RecordingDevice(const runes::Device &device) : _device{device.implementation()} {}
     std::string name() const override { return "recording validation device"; }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
@@ -47,9 +56,9 @@ class RecordingDevice final : public graphics::GraphicsDeviceImpl {
         pipeline->descriptor = descriptor;
         return pipeline;
     }
-    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand) override {
-        return std::unexpected(Error{.code = ErrorCode::unsupported,
-                                     .message = "recording validation does not execute draws"});
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::RenderPassCommand pass) override {
+        passes.push_back(pass);
+        return std::make_shared<RecordedPass>(std::move(pass));
     }
 };
 
@@ -299,6 +308,71 @@ int main(int argc, char **argv) {
         const std::array<float4, 3> vertices{{{-1, -1, 0, 1}, {1, -1, 0, 1}, {0, 1, 0, 1}}};
         auto vertex_buffer = device.create_vertex_buffer<float4>(vertices);
         auto target = device.create_render_target(8, 8);
+        {
+            auto owned_target = device.create_render_target(8, 8);
+            auto owned_depth = device.create_depth_target(8, 8);
+            auto original = owned_target.texture().binding().texture;
+            RenderEncoder clear;
+            require(clear.begin_pass(owned_target, {}, &owned_depth));
+            owned_target = {};
+            owned_depth = {};
+            auto moved = std::move(clear);
+            require_error(clear.set_scissor({.width = 8, .height = 8}), ErrorCode::invalid_control_flow,
+                          "moved encoder retained an active pass");
+            require(moved.set_scissor({.width = 8, .height = 8}));
+            require(moved.end_pass());
+            CommandEncoder commands;
+            require(device.append(commands, std::move(moved)));
+            if (commands.empty() || recorder->passes.size() != 1 || !recorder->passes.back().draws.empty() ||
+                recorder->passes.back().color != original || !recorder->passes.back().depth)
+                throw std::runtime_error{"clear-only pass lost owned attachments"};
+            RenderEncoder noop;
+            require(noop.begin_pass(target, {.clear = false}));
+            require(noop.end_pass());
+            CommandEncoder empty;
+            require(device.append(empty, std::move(noop)));
+            if (!empty.empty() || recorder->passes.size() != 1)
+                throw std::runtime_error{"load-only empty pass emitted a command"};
+            RenderEncoder active;
+            require(active.begin_pass(target));
+            require_error(device.append(empty, std::move(active)), ErrorCode::invalid_control_flow,
+                          "unfinished render pass was accepted");
+            const std::array<std::uint16_t, 3> indices{0, 1, 2};
+            auto index_buffer = device.create_index_buffer<std::uint16_t>(indices);
+            RenderEncoder multiple;
+            require(multiple.begin_pass(target));
+            require(multiple.draw_indexed(pipeline.bind(vertex_buffer, index_buffer), 3));
+            require(multiple.set_scissor({.x = 1, .y = 2, .width = 4, .height = 3}));
+            require(multiple.draw_indexed(pipeline.bind(vertex_buffer, index_buffer), 3));
+            require(multiple.end_pass());
+            require(multiple.begin_pass(target, {.clear = false}));
+            require(multiple.draw_indexed(pipeline.bind(vertex_buffer, index_buffer), 3));
+            require(multiple.end_pass());
+            if (multiple.dependency_count() != 1)
+                throw std::runtime_error{"pass resource usage created missing or self dependencies"};
+            require(device.append(commands, std::move(multiple)));
+            if (recorder->passes.size() != 3 || recorder->passes[1].draws.size() != 2 ||
+                recorder->passes[1].draws[0].scissor.x != 0 || recorder->passes[1].draws[1].scissor.x != 1)
+                throw std::runtime_error{"draws did not preserve order inside one pass"};
+            using WriteResources = ResourceContract<Resource<"buffer", BufferWrite<float>>>;
+            auto writable = make_fragment_shader<EmptyIO, Colors, WriteResources>([](auto, auto output, auto resources) {
+                resources.template get<"buffer">().write(0u, 1.f);
+                output.color(float4{1, 0, 0, 1});
+            });
+            auto write_pipeline = require(device.compile<float4>(vertex, writable, layout));
+            auto writes = compute.create_buffer<float>(1);
+            auto bind_write = [&] { return write_pipeline.bind(vertex_buffer, index_buffer, ResourceSet<EmptyResources>{},
+                bind_resources<WriteResources>(bind<"buffer">(writes))); };
+            RenderEncoder conflict;
+            require(conflict.begin_pass(target));
+            require(conflict.draw_indexed(bind_write(), 3));
+            require_error(conflict.draw_indexed(bind_write(), 3), ErrorCode::invalid_control_flow,
+                          "in-pass shader dependency was accepted");
+            require(conflict.end_pass());
+            require(conflict.begin_pass(target, {.clear = false}));
+            require(conflict.draw_indexed(bind_write(), 3));
+            require(conflict.end_pass());
+        }
 
         if (argc == 2 && std::string_view{argv[1]} == "--benchmark") {
             constexpr std::uint32_t index_count = 1'000'000;

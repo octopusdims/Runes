@@ -165,6 +165,22 @@ int main(int argc, char **argv) {
     auto target = device.create_render_target(64u, 64u);
     auto depth = device.create_depth_target(64u, 64u);
 
+    RenderEncoder clear_only;
+    require(clear_only.begin_pass(target, {.clear_color = {0.25f, 0.5f, 0.75f, 1.f}}, &depth), "begin clear-only pass");
+    require(clear_only.end_pass(), "end clear-only pass");
+    require(require(device.submit(std::move(clear_only)), "submit clear-only pass").wait(), "wait clear-only pass");
+    for (const auto &pixel : require(target.download(), "read clear-only pass"))
+        if (pixel != float4{0.25f, 0.5f, 0.75f, 1.f}) {
+            std::cerr << "clear-only pass did not clear the entire attachment\n";
+            return 1;
+        }
+    RenderEncoder noop;
+    require(noop.begin_pass(target, {.clear = false}), "begin empty load pass");
+    require(noop.end_pass(), "end empty load pass");
+    CommandEncoder no_commands;
+    require(device.append(no_commands, std::move(noop)), "append empty load pass");
+    if (!no_commands.empty()) return 1;
+
     RenderEncoder encoder;
     require(encoder.begin_pass(target,
                                RenderPassDesc{.clear_color = {0.0f, 0.0f, 0.0f, 1.0f}},
@@ -178,8 +194,8 @@ int main(int argc, char **argv) {
     require(encoder.draw_indexed(pipeline.bind(vertex_buffer, index_buffer), 3u,
                                  0u, 1u),
             "draw second indexed instance batch");
-    if (encoder.dependency_count() < 2u) {
-        std::cerr << "draw resource dependencies were not tracked\n";
+    if (encoder.dependency_count() != 0u) {
+        std::cerr << "draws within one pass created a command dependency\n";
         return 1;
     }
     require(encoder.end_pass(), "end render pass");

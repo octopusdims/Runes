@@ -16,10 +16,6 @@ std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &c
     };
     add(command.vertices->storage, runes::ResourceAccess::read);
     add(command.indices->storage, runes::ResourceAccess::read);
-    add(command.color, runes::ResourceAccess::write);
-    if (command.depth) {
-        add(command.depth->storage, runes::ResourceAccess::write);
-    }
     auto stage = [&](const ir::Function &function, const auto &bindings) {
         for (std::size_t i = 0; i < bindings.size(); ++i) {
             const auto &b = bindings[i];
@@ -38,6 +34,38 @@ std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &c
     stage(*command.pipeline->vertex, command.vertex_resources);
     stage(*command.pipeline->fragment, command.fragment_resources);
     return usages;
+}
+
+std::vector<rhi::ResourceUsage> render_pass_resource_usages(const RenderPassCommand &command) {
+    std::vector<rhi::ResourceUsage> usages;
+    auto add = [&](rhi::ResourceUsage usage) {
+        auto found = std::find_if(usages.begin(), usages.end(),
+            [&](const auto &other) { return other.resource == usage.resource; });
+        if (found == usages.end()) usages.push_back(std::move(usage));
+        else if (found->access != usage.access) found->access = ResourceAccess::read_write;
+    };
+    add({command.color, ResourceAccess::write, rhi::PipelineStage::graphics});
+    if (command.depth) add({command.depth->storage, ResourceAccess::write, rhi::PipelineStage::graphics});
+    for (const auto &draw : command.draws)
+        for (auto usage : draw_resource_usages(draw)) add(std::move(usage));
+    return usages;
+}
+
+std::expected<void, Error> validate_render_pass(const RenderPassCommand &command, DeviceId device) {
+    if (!command.color || !command.color->width || !command.color->height ||
+        command.color->format != rhi::TextureFormat::rgba32float ||
+        (command.depth && (!command.depth->storage ||
+            command.depth->storage->format != rhi::TextureFormat::depth32float ||
+            command.depth->width != command.color->width || command.depth->height != command.color->height)))
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass attachments"});
+    for (const auto &draw : command.draws)
+        if (!draw.pipeline || draw.pipeline->device_id != device || !draw.vertices || !draw.indices)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass draw"});
+    for (const auto &usage : render_pass_resource_usages(command))
+        if (!usage.resource || usage.resource->device_id != device)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "render pass resource belongs to a different device"});
+    return {};
 }
 
 namespace {
@@ -82,7 +110,7 @@ namespace {
 
 std::expected<void, Error> RenderEncoder::begin_pass(RenderTarget &target, RenderPassDesc descriptor,
                                                      DepthTarget *depth) {
-    if (_target != nullptr) {
+    if (_active.has_value()) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_control_flow, .message = "a render pass is already active"});
     }
@@ -94,17 +122,17 @@ std::expected<void, Error> RenderEncoder::begin_pass(RenderTarget &target, Rende
         return std::unexpected(
             Error{.code = ErrorCode::invalid_binding, .message = "depth and color target extents differ"});
     }
-    _target = &target;
-    _depth = depth;
-    _pass = descriptor;
+    if (!std::isfinite(descriptor.clear_depth) || descriptor.clear_depth < 0.f || descriptor.clear_depth > 1.f)
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "clear depth must be in [0, 1]"});
+    _active = RenderPassCommand{target._texture.binding().texture, depth ? depth->_state : nullptr, descriptor, {}};
+    _active_usages.clear();
     _viewport = Viewport{.width = static_cast<double>(target.width()), .height = static_cast<double>(target.height())};
     _scissor = ScissorRect{.width = target.width(), .height = target.height()};
-    _first_in_pass = true;
     return {};
 }
 
 std::expected<void, Error> RenderEncoder::set_viewport(Viewport viewport) {
-    if (_target == nullptr) {
+    if (!_active) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_control_flow, .message = "set_viewport requires an active render pass"});
     }
@@ -119,13 +147,13 @@ std::expected<void, Error> RenderEncoder::set_viewport(Viewport viewport) {
 }
 
 std::expected<void, Error> RenderEncoder::set_scissor(ScissorRect scissor) {
-    if (_target == nullptr) {
+    if (!_active) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_control_flow, .message = "set_scissor requires an active render pass"});
     }
     if (scissor.width == 0u || scissor.height == 0u ||
-        static_cast<std::uint64_t>(scissor.x) + scissor.width > _target->width() ||
-        static_cast<std::uint64_t>(scissor.y) + scissor.height > _target->height()) {
+        static_cast<std::uint64_t>(scissor.x) + scissor.width > _active->color->width ||
+        static_cast<std::uint64_t>(scissor.y) + scissor.height > _active->color->height) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_binding, .message = "scissor rectangle exceeds the render target"});
     }
@@ -135,7 +163,7 @@ std::expected<void, Error> RenderEncoder::set_scissor(ScissorRect scissor) {
 
 std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint32_t index_count,
                                                        std::uint32_t first_index, std::uint32_t instance_count) {
-    if (_target == nullptr) {
+    if (!_active) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_control_flow, .message = "draw requires an active render pass"});
     }
@@ -169,7 +197,7 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
             }
         }
     }
-    if (draw._pipeline->descriptor.depth.enabled && _depth == nullptr) {
+    if (draw._pipeline->descriptor.depth.enabled && !_active->depth) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
                                      .message = "depth-enabled pipeline requires a depth target"});
     }
@@ -179,44 +207,54 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
     if (auto valid = validate_resources(*draw._pipeline->fragment, draw._fragment_resources, "fragment"); !valid) {
         return valid;
     }
-    auto color_binding = _target->_texture.binding();
     const auto aliases_color_target = [&](const auto &bindings) {
         return std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
-            return binding.texture != nullptr && binding.texture == color_binding.texture;
+            return binding.texture != nullptr && (binding.texture == _active->color ||
+                (_active->depth && binding.texture == _active->depth->storage));
         });
     };
     if (aliases_color_target(draw._vertex_resources) || aliases_color_target(draw._fragment_resources)) {
         return std::unexpected(Error{
             .code = ErrorCode::invalid_control_flow,
-            .message = "an active color attachment cannot also be a shader texture resource",
+            .message = "an active attachment cannot also be a shader texture resource",
         });
     }
-    _commands.emplace_back(DrawCommand{
+    DrawCommand command{
         .pipeline = std::move(draw._pipeline),
         .vertices = std::move(draw._vertices),
         .indices = std::move(draw._indices),
         .vertex_resources = std::move(draw._vertex_resources),
         .fragment_resources = std::move(draw._fragment_resources),
-        .color = std::move(color_binding.texture),
-        .depth = _depth == nullptr ? nullptr : _depth->_state,
-        .pass = _pass,
         .viewport = _viewport,
         .scissor = _scissor,
         .index_count = index_count,
         .first_index = first_index,
         .instance_count = instance_count,
-        .first_in_pass = _first_in_pass,
-    });
-    _first_in_pass = false;
+    };
+    auto usages = draw_resource_usages(command);
+    for (const auto &usage : usages) {
+        auto prior = std::find_if(_active_usages.begin(), _active_usages.end(),
+            [&](const auto &other) { return other.resource == usage.resource; });
+        if (prior != _active_usages.end() &&
+            (prior->access != ResourceAccess::read || usage.access != ResourceAccess::read))
+            return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
+                .message = "shader resource dependencies between draws require separate render passes"});
+    }
+    for (auto &usage : usages)
+        if (std::none_of(_active_usages.begin(), _active_usages.end(),
+            [&](const auto &other) { return other.resource == usage.resource; }))
+            _active_usages.push_back(std::move(usage));
+    _active->draws.push_back(std::move(command));
     return {};
 }
 
 std::expected<void, Error> RenderEncoder::end_pass() {
-    if (_target == nullptr) {
+    if (!_active) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow, .message = "no render pass is active"});
     }
-    _target = nullptr;
-    _depth = nullptr;
+    if (_active->descriptor.clear || !_active->draws.empty()) _passes.push_back(std::move(*_active));
+    _active.reset();
+    _active_usages.clear();
     return {};
 }
 
@@ -224,14 +262,15 @@ std::expected<void, Error> Device::append(CommandEncoder &commands, RenderEncode
     if (!_impl) {
         return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid graphics device"});
     }
-    if (encoder._target != nullptr || encoder._commands.empty()) {
+    if (encoder._active.has_value()) {
         return std::unexpected(Error{.code = ErrorCode::invalid_control_flow,
-                                     .message = "render encoder must contain commands and have no active pass"});
+                                     .message = "render encoder must have no active pass"});
     }
     std::vector<std::shared_ptr<runes::rhi::ExtensionCommand>> encoded;
-    encoded.reserve(encoder._commands.size());
-    for (auto &draw : encoder._commands) {
-        auto command = _impl->encode(std::move(draw));
+    encoded.reserve(encoder._passes.size());
+    for (auto &pass : encoder._passes) {
+        if (auto valid = validate_render_pass(pass, compute_device().id()); !valid) return valid;
+        auto command = _impl->encode(std::move(pass));
         if (!command) {
             return std::unexpected(command.error());
         }

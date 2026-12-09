@@ -11,7 +11,7 @@ struct RasterExtension final : graphics::GraphicsDeviceImpl {
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error> compile(const graphics::RasterCompileRequest &) override {
         return nullptr;
     }
-    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand) override {
+    std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error> encode(graphics::RenderPassCommand) override {
         return nullptr;
     }
 };

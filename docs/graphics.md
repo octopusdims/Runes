@@ -175,17 +175,20 @@ Viewport width/height must be positive, with an ordered depth range inside
 `draw_indexed(bound_draw, index_count, first_index = 0, instance_count = 1)`
 records indexed triangles. Both counts must be positive, the selected indices
 must be in the index buffer, and each referenced vertex must exist. A
-depth-enabled pipeline requires a depth target. An active color attachment
-cannot simultaneously be a shader texture resource in the same draw.
+depth-enabled pipeline requires a depth target. An active color or depth
+attachment cannot simultaneously be a shader texture resource. Shader resource
+dependencies between draws require separate passes; attachment ordering is
+provided by the render scope.
 
 `end_pass()` closes the pass. All these operations return
-`expected<void, Error>`. Keep the target/depth handle objects alive and unmoved
-while the pass is active: the encoder holds pointers to them during recording.
-Each recorded draw then retains the underlying resource states.
+`expected<void, Error>`. The encoder owns attachment states from `begin_pass`,
+so the original target and depth handles may be moved or destroyed.
 
-Clearing is attached to the first recorded draw in a pass. A pass with no draw
-does not issue a standalone clear command. Before append/submit, close the pass
-and ensure the encoder contains draws.
+A `RenderPassCommand` contains attachments, load/clear policy and ordered draws.
+Backends open one native render scope per command. A pass with no draws still
+clears when `clear` is true; a pass with no draws and `clear = false` emits no
+command. Close every active pass before append/submit. Dependencies are tracked
+between passes, with each resource represented once per pass.
 
 ## Shared command submission
 
@@ -195,7 +198,7 @@ Both return `expected<Submission, Error>` with the common runtime wait and
 profiling behavior.
 
 `graphics_device.append(command_encoder, render_encoder)` returns
-`expected<void, Error>` and inserts draws into an existing compute/transfer
+`expected<void, Error>` and inserts render passes into an existing compute/transfer
 sequence. It consumes the render encoder and validates its commands against
 the graphics device. The enclosing sequence can then be submitted to that
 device or one of its streams.

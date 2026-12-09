@@ -265,8 +265,8 @@ class RecordingGraphics final : public graphics::GraphicsDeviceImpl {
         _cached->layout = std::move(layout); _cached->descriptor = descriptor;
         return _cached;
     }
-    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand command) override {
-        draws.push_back(std::move(command));
+    std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error> encode(graphics::RenderPassCommand command) override {
+        for (auto &draw : command.draws) draws.push_back(std::move(draw));
         return std::unexpected(Error{.code = ErrorCode::unsupported,
                                      .message = "recording-only graphics device"});
     }
