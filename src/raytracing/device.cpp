@@ -23,6 +23,15 @@ std::expected<TriangleMesh, Error> Device::create_mesh(
     if (!result) return std::unexpected(result.error());
     return TriangleMesh{std::move(*result)};
 }
+std::expected<Geometry, Error> Device::create_bspline_curves(
+    std::span<const float4> controls, std::span<const std::uint32_t> first_controls,
+    std::span<const float3> normals) const {
+    runes::detail::reject_host_access_during_recording("B-spline curves");
+    if (!_impl) return std::unexpected(invalid_device());
+    auto result = _impl->create_bspline_curves(controls, first_controls, normals);
+    if (!result) return std::unexpected(result.error());
+    return Geometry{std::move(*result)};
+}
 std::expected<Accel, Error> Device::create_accel(std::span<const Instance> instances) const {
     runes::detail::reject_host_access_during_recording("acceleration structure");
     if (!_impl) return std::unexpected(invalid_device());

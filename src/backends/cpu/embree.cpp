@@ -1,9 +1,11 @@
 #include "embree.hpp"
+#include <runes/raytracing/accel.hpp>
 #include <bit>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace runes::cpu::detail {
 namespace {
@@ -53,6 +55,34 @@ void EmbreeScene::build_mesh(std::span<const std::byte> vertices, std::span<cons
     commit();
 }
 
+void EmbreeScene::build_bspline_curves(std::span<const float4> controls,
+                                      std::span<const std::uint32_t> first_controls,
+                                      std::span<const float3> normals) {
+    const auto type = normals.empty() ? RTC_GEOMETRY_TYPE_ROUND_BSPLINE_CURVE
+                                      : RTC_GEOMETRY_TYPE_NORMAL_ORIENTED_BSPLINE_CURVE;
+    Geometry geometry{rtcNewGeometry(_device->_handle.get(), type), rtcReleaseGeometry};
+    _device->check();
+    auto *vertices = rtcSetNewGeometryBuffer(geometry.get(), RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4,
+                                              sizeof(float4), controls.size());
+    auto *indices = rtcSetNewGeometryBuffer(geometry.get(), RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT,
+                                             sizeof(std::uint32_t), first_controls.size());
+    _device->check();
+    std::memcpy(vertices, controls.data(), controls.size_bytes());
+    std::memcpy(indices, first_controls.data(), first_controls.size_bytes());
+    if (!normals.empty()) {
+        auto *buffer = rtcSetNewGeometryBuffer(geometry.get(), RTC_BUFFER_TYPE_NORMAL, 0, RTC_FORMAT_FLOAT3,
+                                               sizeof(float3), normals.size());
+        _device->check();
+        std::memcpy(buffer, normals.data(), normals.size_bytes());
+    }
+    rtcSetGeometryMask(geometry.get(), 255u);
+    rtcSetGeometryBuildQuality(geometry.get(), RTC_BUILD_QUALITY_HIGH);
+    rtcCommitGeometry(geometry.get());
+    rtcAttachGeometryByID(_handle.get(), geometry.get(), 0);
+    _device->check();
+    commit();
+}
+
 void EmbreeScene::add_instance(std::uint32_t id, const EmbreeScene &mesh, const float4x4 &transform,
                                std::uint32_t mask) {
     Geometry geometry{rtcNewGeometry(_device->_handle.get(), RTC_GEOMETRY_TYPE_INSTANCE), rtcReleaseGeometry};
@@ -64,6 +94,38 @@ void EmbreeScene::add_instance(std::uint32_t id, const EmbreeScene &mesh, const 
     rtcAttachGeometryByID(_handle.get(), geometry.get(), id);
     _device->check();
 }
+
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+void EmbreeScene::add_instances(std::uint32_t base_id, std::span<const raytracing::Instance> input,
+                                std::span<EmbreeScene *const> prototypes, std::span<const std::uint32_t> indices) {
+    Geometry geometry{rtcNewGeometry(_device->_handle.get(), RTC_GEOMETRY_TYPE_INSTANCE_ARRAY), rtcReleaseGeometry};
+    _device->check();
+    if (prototypes.size() == 1) {
+        rtcSetGeometryInstancedScene(geometry.get(), prototypes.front()->_handle.get());
+    } else {
+        std::vector<RTCScene> scenes;
+        scenes.reserve(prototypes.size());
+        for (const auto *prototype : prototypes) scenes.push_back(prototype->_handle.get());
+        rtcSetGeometryInstancedScenes(geometry.get(), scenes.data(), scenes.size());
+        auto *buffer = rtcSetNewGeometryBuffer(geometry.get(), RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT,
+                                               sizeof(std::uint32_t), input.size());
+        _device->check();
+        std::memcpy(buffer, indices.data(), indices.size_bytes());
+    }
+    constexpr auto stride = 12 * sizeof(float);
+    auto *transforms = static_cast<float *>(rtcSetNewGeometryBuffer(
+        geometry.get(), RTC_BUFFER_TYPE_TRANSFORM, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, stride, input.size()));
+    _device->check();
+    for (const auto &instance : input)
+        for (unsigned row = 0; row < 3; ++row)
+            for (unsigned column = 0; column < 4; ++column)
+                *transforms++ = instance.object_to_world.columns[column][row];
+    rtcSetGeometryMask(geometry.get(), input.front().mask);
+    rtcCommitGeometry(geometry.get());
+    rtcAttachGeometryByID(_handle.get(), geometry.get(), base_id);
+    _device->check();
+}
+#endif
 
 void EmbreeScene::commit() {
     rtcCommitScene(_handle.get());
@@ -87,6 +149,9 @@ void EmbreeScene::trace(const float *ray, std::uint32_t mask, bool any_hit, std:
     query.ray.mask = mask & 255u;
     query.hit.geomID = RTC_INVALID_GEOMETRY_ID;
     for (auto &id : query.hit.instID) id = RTC_INVALID_GEOMETRY_ID;
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+    for (auto &id : query.hit.instPrimID) id = RTC_INVALID_GEOMETRY_ID;
+#endif
     if (any_hit) {
         rtcOccluded1(_handle.get(), &query.ray);
         result[0] = query.ray.tfar < 0.f;
@@ -96,6 +161,9 @@ void EmbreeScene::trace(const float *ray, std::uint32_t mask, bool any_hit, std:
         result[0] = 1;
         result[1] = std::bit_cast<std::uint32_t>(query.ray.tfar);
         result[2] = query.hit.instID[0];
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+        if (query.hit.instPrimID[0] != RTC_INVALID_GEOMETRY_ID) result[2] += query.hit.instPrimID[0];
+#endif
         result[3] = query.hit.primID;
         result[4] = std::bit_cast<std::uint32_t>(query.hit.u);
         result[5] = std::bit_cast<std::uint32_t>(query.hit.v);
@@ -121,6 +189,9 @@ void trace_packet(RTCScene scene, const float *rays, const std::uint32_t *masks,
         packet.ray.mask[lane] = masks[lane] & 255u;
         packet.hit.geomID[lane] = RTC_INVALID_GEOMETRY_ID;
         for (auto &ids : packet.hit.instID) ids[lane] = RTC_INVALID_GEOMETRY_ID;
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+        for (auto &ids : packet.hit.instPrimID) ids[lane] = RTC_INVALID_GEOMETRY_ID;
+#endif
     }
     if (any_hit)
         occluded(valid, scene, &packet.ray, nullptr);
@@ -136,6 +207,10 @@ void trace_packet(RTCScene scene, const float *rays, const std::uint32_t *masks,
             result[lane] = 1;
             result[1 * stride + lane] = std::bit_cast<std::uint32_t>(packet.ray.tfar[lane]);
             result[2 * stride + lane] = packet.hit.instID[0][lane];
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+            if (packet.hit.instPrimID[0][lane] != RTC_INVALID_GEOMETRY_ID)
+                result[2 * stride + lane] += packet.hit.instPrimID[0][lane];
+#endif
             result[3 * stride + lane] = packet.hit.primID[lane];
             result[4 * stride + lane] = std::bit_cast<std::uint32_t>(packet.hit.u[lane]);
             result[5 * stride + lane] = std::bit_cast<std::uint32_t>(packet.hit.v[lane]);

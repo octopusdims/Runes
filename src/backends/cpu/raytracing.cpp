@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace runes::cpu::detail {
 namespace {
@@ -26,6 +27,41 @@ bool valid_transform(const float4x4 &transform) {
                                double(c[1][0]) * (double(c[0][1]) * c[2][2] - double(c[2][1]) * c[0][2]) +
                                double(c[2][0]) * (double(c[0][1]) * c[1][2] - double(c[1][1]) * c[0][2]);
     return determinant != 0.;
+}
+
+void add_cpu_instances(Acceleration &accel, std::span<const raytracing::Instance> input) {
+    for (std::size_t first = 0; first < input.size();) {
+        std::size_t end = first + 1;
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+        while (end < input.size() && input[end].mask == input[first].mask) ++end;
+        if (end - first >= 64) {
+            std::unordered_map<const Mesh *, std::uint32_t> slots;
+            std::vector<EmbreeScene *> prototypes;
+            std::vector<std::uint32_t> indices;
+            indices.reserve(end - first);
+            for (const auto &source : input.subspan(first, end - first)) {
+                auto mesh = std::static_pointer_cast<Mesh>(source.mesh.state());
+                const auto [slot, inserted] = slots.try_emplace(mesh.get(), static_cast<std::uint32_t>(slots.size()));
+                if (inserted) {
+                    prototypes.push_back(mesh->scene.get());
+                    accel.children.push_back(std::move(mesh));
+                }
+                indices.push_back(slot->second);
+            }
+            accel.scene->add_instances(static_cast<std::uint32_t>(first), input.subspan(first, end - first),
+                                       prototypes, indices);
+            first = end;
+            continue;
+        }
+#endif
+        for (auto id = first; id < end; ++id) {
+            const auto &source = input[id];
+            auto mesh = std::static_pointer_cast<Mesh>(source.mesh.state());
+            accel.scene->add_instance(static_cast<std::uint32_t>(id), *mesh->scene, source.object_to_world, source.mask);
+            accel.children.push_back(std::move(mesh));
+        }
+        first = end;
+    }
 }
 
 class RayDevice final : public raytracing::RayTracingDeviceImpl {
@@ -65,6 +101,38 @@ class RayDevice final : public raytracing::RayTracingDeviceImpl {
             return std::unexpected(invalid(e.what()));
         }
     }
+    std::expected<std::shared_ptr<AS>, Error> create_bspline_curves(
+        std::span<const float4> controls, std::span<const std::uint32_t> first_controls,
+        std::span<const float3> normals) override {
+        try {
+            if (controls.size() < 4 || controls.size() > UINT32_MAX || first_controls.empty() ||
+                first_controls.size() >= RTC_INVALID_GEOMETRY_ID ||
+                (!normals.empty() && normals.size() != controls.size()))
+                return std::unexpected(invalid("invalid cubic B-spline control, segment or normal count"));
+            for (const auto &control : controls) {
+                for (float value : control.data)
+                    if (!std::isfinite(value)) return std::unexpected(invalid("non-finite B-spline control"));
+                if (control[3] < 0.f) return std::unexpected(invalid("negative B-spline radius"));
+            }
+            for (const auto first : first_controls)
+                if (first > controls.size() - 4)
+                    return std::unexpected(invalid("B-spline segment index is outside the control buffer"));
+            for (const auto &normal : normals) {
+                for (float value : normal.data)
+                    if (!std::isfinite(value)) return std::unexpected(invalid("non-finite B-spline normal"));
+                if (normal[0] == 0.f && normal[1] == 0.f && normal[2] == 0.f)
+                    return std::unexpected(invalid("zero B-spline normal"));
+            }
+            auto mesh = std::make_shared<Mesh>();
+            mesh->owner = device;
+            mesh->device_id = device->device_id();
+            mesh->scene = std::make_unique<EmbreeScene>(embree);
+            mesh->scene->build_bspline_curves(controls, first_controls, normals);
+            return mesh;
+        } catch (const std::exception &e) {
+            return std::unexpected(invalid(e.what()));
+        }
+    }
     std::expected<std::shared_ptr<AS>, Error> create_accel(std::span<const raytracing::Instance> input) override {
         try {
             if (input.empty() || input.size() >= RTC_INVALID_GEOMETRY_ID)
@@ -82,10 +150,8 @@ class RayDevice final : public raytracing::RayTracingDeviceImpl {
                 if (source.mask > 255u) return std::unexpected(invalid("instance mask must fit eight bits"));
                 if (!valid_transform(source.object_to_world))
                     return std::unexpected(invalid("instance transform must be finite, affine and invertible"));
-                accel->scene->add_instance(static_cast<std::uint32_t>(id), *mesh->scene, source.object_to_world,
-                                           source.mask);
-                accel->children.push_back(std::move(mesh));
             }
+            add_cpu_instances(*accel, input);
             accel->scene->commit();
             return accel;
         } catch (const std::exception &e) {

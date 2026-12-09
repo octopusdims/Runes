@@ -23,7 +23,7 @@ class Accel {
 };
 
 struct Instance {
-    TriangleMesh mesh;
+    Geometry mesh;
     // Column-major, matching runes::float4x4; affine and invertible.
     float4x4 object_to_world{{float4{1, 0, 0, 0}, float4{0, 1, 0, 0},
                               float4{0, 0, 1, 0}, float4{0, 0, 0, 1}}};
