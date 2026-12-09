@@ -1,7 +1,7 @@
 if(RUNES_ENABLE_GRAPHICS)
     add_library(runes_graphics raster.cpp validation.cpp)
     add_library(Runes::Graphics ALIAS runes_graphics)
-    target_link_libraries(runes_graphics PUBLIC Runes::Runtime)
+    target_link_libraries(runes_graphics PUBLIC Runes::Runtime Runes::Compiler)
     set_target_properties(runes_graphics PROPERTIES OUTPUT_NAME runes-graphics EXPORT_NAME Graphics)
     runes_register_component(runes_graphics)
 endif()

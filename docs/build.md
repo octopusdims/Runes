@@ -193,11 +193,12 @@ with `find_package`. The matching build option controls optional components.
 | `AST` | `runes/ast/function.hpp` | Core; independent source functions and validation |
 | `ASTToIR` | `runes/ir/translators/ast2ir.hpp` | AST and IR; symbolic entry layouts and executable lowering |
 | `DSL` | `runes/dsl.hpp` | AST; C++ recording and resource lease sidecars |
+| `Compiler` | `runes/compiler.hpp` | ASTToIR and IR; resource-free preparation and stage linking |
 | `Runtime` | `runes/runtime.hpp` | DSL, ASTToIR, IR and Threads; resources, compilation and submission |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | IR; offline MSL generation |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | IR and SPIRV-Tools; offline SPIR-V generation |
 | `Graphics` | `runes/graphics.hpp` | Runtime; portable raster recording, validation and extension discovery |
-| `CodegenMSLGraphics` | `runes/codegen/msl_graphics.hpp` | Graphics and CodegenMSL; offline graphics MSL |
+| `CodegenMSLGraphics` | `runes/codegen/msl_graphics.hpp` | Compiler and CodegenMSL; offline graphics MSL |
 | `Interpreter` | `runes/backends/interpreter.hpp` | Runtime; deterministic execution |
 | `CPU` | `runes/backends/cpu.hpp` | Runtime and LLVM 22; optional Embree ray tracing |
 | `Metal` | `runes/backends/metal.hpp` | Runtime, CodegenMSL, Apple frameworks; optional Graphics/CodegenMSLGraphics and RayTracing |

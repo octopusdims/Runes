@@ -21,11 +21,9 @@ foreach(generator MSL SPIRV)
     endif()
 endforeach()
 
-# The graphics generator may depend on portable recording/runtime contracts,
-# but it must never import a native backend or its SDK.
-set(CMAKE_DISABLE_FIND_PACKAGE_Threads FALSE)
+# Graphics generation also works without Runtime or a thread dependency.
 find_package(Runes 0.2 REQUIRED COMPONENTS IR OPTIONAL_COMPONENTS CodegenMSLGraphics)
-foreach(component Interpreter CPU Metal Vulkan GUI)
+foreach(component DSL Runtime Graphics Interpreter CPU Metal Vulkan GUI)
     if(TARGET Runes::${component})
         message(FATAL_ERROR "Graphics MSL generation imported ${component}")
     endif()

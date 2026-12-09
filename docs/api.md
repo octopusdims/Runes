@@ -130,6 +130,7 @@ are optional and link `Runes::RayTracing`.
 | `runes/ir.hpp` | `runes::Type`, `Parameter`, `Node`, `Statement`, `Block`, `SharedAllocation`, `Function`, node/block IDs and enums | [IR structure](architecture.md#ir-structure) |
 | `runes/ir.hpp` | `ir::validate`, `ir::dump`, `ir::stable_hash`, `runes::type_of<T>` | [Validation](architecture.md#validation-and-diagnostics), [hashing](architecture.md#structural-hashing) |
 | `runes/ast/expression.hpp`, `runes/ast/statement.hpp`, `runes/ast/function.hpp`, `runes/ast/function_builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
+| `runes/compiler.hpp` | `compiler::EntrySource`, `EntrySignature`, `PreparedEntry`, `describe_entry`, `prepare_entry` | [Compilation](architecture.md#recording-and-execution-flow) |
 | `runes/ir/translators/ast2ir.hpp` | `ir::EntryLayout`, `ASTToIROptions`, `ASTToIRResult`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
 | `runes/ir/translators/diagnostics.hpp` | `ir::TranslationDiagnostics`, source expansion contributions | [Translation](architecture.md#recording-and-execution-flow) |
 | `runes/ir/passes/pipeline.hpp` | `ir::prepare_function`, `OptimizationOptions`, `OptimizationDiagnostics`, pass and fixed-point exit reasons | [Optimization](optimization.md) |

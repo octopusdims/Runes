@@ -21,6 +21,7 @@ component list, including optional extensions, is in [the build manual](build.md
 | AST | Independent source functions, calls, returns, validation and Tile graphs | `include/runes/ast`, `src/ast` |
 | ASTToIR | Entry description, symbolic layout and call expansion | `include/runes/ir/translators`, `src/ir/translators` |
 | IR | Executable representation, validation, optimization and hashing | `include/runes/ir.hpp`, `include/runes/ir`, `src/ir` |
+| Compiler | Resource-free entry description, shared preparation and stage linking | `include/runes/compiler.hpp`, `src/compiler` |
 | DSL | C++ recording, scopes and resource lease sidecars | `include/runes/dsl`, `src/dsl` |
 | Runtime | Resources, compilation, diagnostics, commands, streams and completion | `include/runes/runtime`, `src/runtime` |
 | CodegenMSL / CodegenSPIRV | Offline generation, validation and reflection | `include/runes/codegen`, `src/codegen` |
@@ -76,6 +77,8 @@ graph TD
     DSL --> AST
     ASTToIR --> AST
     ASTToIR --> IR
+    Compiler --> ASTToIR
+    Compiler --> IR
     Runtime --> ASTToIR
     Runtime --> DSL
     Runtime --> Threads
@@ -83,7 +86,7 @@ graph TD
     CodegenSPIRV --> IR
     CodegenSPIRV --> SPIRVTools[SPIRV-Tools]
     Graphics --> Runtime
-    CodegenMSLGraphics --> Graphics
+    CodegenMSLGraphics --> Compiler
     CodegenMSLGraphics --> CodegenMSL
     Interpreter --> Runtime
     CPU --> Runtime
