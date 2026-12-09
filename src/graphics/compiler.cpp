@@ -8,11 +8,7 @@ std::expected<std::shared_ptr<RenderPipelineImpl>, Error> Device::compile_entrie
     PipelineDesc descriptor, CompileOptions options) const {
     if (options.diagnostics) *options.diagnostics = {};
     // Check source contracts before specialization can remove any stage operation.
-    auto vs = compiler::describe_entry(vertex.source(), &vertex.entry_layout());
-    if (!vs) return std::unexpected(vs.error());
-    auto fs = compiler::describe_entry(fragment.source(), &fragment.entry_layout());
-    if (!fs) return std::unexpected(fs.error());
-    if (auto valid = compiler::validate_graphics_pipeline(vs->signature, fs->signature, layout); !valid)
+    if (auto valid = compiler::validate_graphics_pipeline(vertex.signature(), fragment.signature(), layout); !valid)
         return std::unexpected(valid.error());
     CompilationDiagnostics vd, fd;
     auto stage_options = options;

@@ -633,3 +633,29 @@ not resolve that failure. The initial implementation retains ordinary emission
 for shared/tile storage, texture/acceleration resources, anchored or subgroup
 operations, and loops containing a kernel return or barrier. These are backend
 eligibility limits; they do not change the supported DSL or add renderer flags.
+
+Compiler owns stage signatures and vertex-layout metadata. It imports no DSL,
+Runtime, Graphics or backend code; the boundary test enforces this directly.
+Compute and raster cache keys include preparation policy and immutable semantic
+facts. Runtime validates source contracts and device requirements before native
+cache lookup, and each invocation reports its own preparation diagnostics.
+Cached specialization constraints retain semantic words rather than captured
+resource objects.
+
+## Design references for the 0.2 entry architecture
+
+[LuisaCompute](https://github.com/LuisaGroup/LuisaCompute) demonstrates C++
+Kernel/Callable recording and typed resource wrappers. Runes keeps that useful
+separation between host resource ownership and device expressions, and applies
+one named resource contract to compute, vertex and fragment entries.
+
+[Dr.Jit evaluation](https://drjit.readthedocs.io/en/latest/eval.html) separates
+tracing from evaluation and describes reuse of compiled kernels for different
+data. Runes makes preparation an explicit API boundary, with per-invocation
+resource bindings and semantic cache keys; this change adds no global or disk cache.
+
+[Slang compilation](https://shader-slang.org/slang/user-guide/compiling) models
+modules and entry points as composable code with queryable parameter layouts.
+Runes uses resource-free EntrySignature and PreparedEntry artifacts for stage
+linking and backend preparation. It keeps Callable expansion and the existing
+strict floating-point defaults instead of introducing a device function ABI.

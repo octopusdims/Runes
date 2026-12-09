@@ -61,6 +61,8 @@ Result run(const Workload &workload, const Options &options, const Device &devic
         if (i >= options.warmups) row.timings["construction"].us.push_back(recorded.construction_us);
     }
     row.timings["finalize_inclusive"] = measure(options, [&] { return finalize(program); });
+    row.timings["compiler_prepare_api"] = measure(options, [&] { return prepare(program); });
+    for (const auto &entry : prepare(program)) count_function(*entry.function, row.prepared);
     row.msl_bytes = msl(program).size();
     row.timings["msl_api"] = measure(options, [&] { return msl(program); });
 #ifdef RUNES_BENCH_SPIRV
@@ -178,8 +180,8 @@ void metadata(std::ostream &out, const Options &options, const Device &device, s
         << ",\"warmups\":" << options.warmups << ",\"samples\":" << options.samples
         << ",\"miss_samples\":" << options.misses << ",\"smoke\":" << (options.smoke ? "true" : "false")
         << ",\"time_unit\":\"microseconds\",\"driver_cache\":\"uncontrolled\","
-           "\"construction_scope\":\"complete factory including local Callable definitions; compute records and validates its graph, graphics also finalizes; prebuilt synthetic Callable setup reported separately\","
-           "\"finalize_scope\":\"source validation gate plus expansion plus flat validation; published immutable graphs reuse source validation; repeats graphics finalization; compute inspection expansion is outside construction\","
+           "\"construction_scope\":\"complete factory including local Callable definitions; compute and graphics record and validate their source graphs; prebuilt synthetic Callable setup reported separately\","
+           "\"finalize_scope\":\"source validation gate plus expansion plus flat validation; published immutable graphs reuse source validation; generic inspection expansion is outside construction for all stages\","
            "\"codegen_scope\":\"complete APIs including validation, bindings, assembly/disassembly as applicable\","
            "\"native_scope\":\"Device compile API, not pure driver compile; no dispatch in timing\"}\n";
 }

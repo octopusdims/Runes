@@ -99,7 +99,6 @@ class GraphicsDeviceImpl : public runes::rhi::DeviceExtension {
 [[nodiscard]] std::vector<rhi::ResourceUsage> render_pass_resource_usages(const RenderPassCommand &command);
 [[nodiscard]] std::expected<void, Error> validate_render_pass(const RenderPassCommand &command, DeviceId device);
 
-[[nodiscard]] std::expected<void, Error>
-validate_graphics_pipeline(const ir::Function &vertex, const ir::Function &fragment, const VertexLayout &layout);
+using compiler::validate_graphics_pipeline;
 
 } // namespace runes::graphics

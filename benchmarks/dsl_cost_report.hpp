@@ -79,7 +79,7 @@ struct Verification {
 struct Result {
     std::string name, variant, pair, device, backend, cache_status;
     unsigned size{}, depth{};
-    Counts source, flat;
+    Counts source, flat, prepared;
     Verification verification;
     std::optional<bool> equivalent_pair;
     std::map<std::string, Samples> timings;
@@ -128,6 +128,8 @@ inline void write_result(std::ostream &out, const Result &r) {
     write_counts(out, r.source);
     out << ",\"flat_ir\":";
     write_counts(out, r.flat);
+    out << ",\"prepared_ir\":";
+    write_counts(out, r.prepared);
     out << ",\"msl_bytes\":" << r.msl_bytes << ",\"spirv_bytes\":";
     if (r.spirv_available)
         out << r.spirv_bytes;
@@ -162,11 +164,11 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
         << (smoke ? "Smoke run: validates the harness; timings are not performance evidence.\n\n"
                   : "Measured costs only; this run does not change or optimize the implementation.\n\n")
         << metadata << "\n\n"
-        << "Factory construction includes recording and source-graph validation; graphics shader factories also finalize. Compute inspection expansion is outside the construction timer. Repeated finalization checks source validity, expands, and validates flat IR; immutable published graphs reuse source validation. It repeats graphics finalization where applicable, so these columns must not be added. Codegen timings cover the complete MSL/SPIR-V APIs. Device compile timings include validation, lookup, codegen and native work as applicable. They are not pure driver compilation times.\n\n"
+        << "Factory construction includes recording and source-graph validation for compute and graphics. Generic inspection expansion is outside construction. Finalization measures source validation, expansion and flat validation. Compiler preparation measures the resource-free API with default optimization and no Runtime immutable facts; it includes finalization. These overlapping columns must not be added. Codegen timings cover the complete MSL/SPIR-V APIs. Device compile timings include validation, lookup, codegen and native work as applicable. They are not pure driver compilation times.\n\n"
         << "Runes-cache misses use an unexecuted fixture on a separate device, releasing every pipeline between samples. Hits keep the first pipeline alive. Driver caches remain uncontrolled. Interpreter compilation has no Runes cache. No dispatch or GPU execution is timed.\n\n"
         << "Timing cells below show median / P95 in microseconds. Native Runes-cache misses instead show median [min, max].\n\n"
-        << "| Workload / variant | Size / depth | Source / flat nodes | Copy-init / copy-store candidates | MSL bytes | SPIR-V bytes | Construct us | Finalize us | MSL us | SPIR-V us |\n"
-        << "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+        << "| Workload / variant | Size / depth | Source / flat / prepared nodes | Copy-init / copy-store candidates | MSL bytes | SPIR-V bytes | Construct us | Finalize us | Prepare us | MSL us | SPIR-V us |\n"
+        << "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
     const auto timing = [](const Result &r, const std::string &key) {
         auto i = r.timings.find(key);
         return i == r.timings.end() ? std::string{"N/A"} : [&] {
@@ -182,10 +184,10 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
     };
     for (const auto &r : results) {
         out << "| " << r.name << " / " << r.variant << " | " << r.size << " / " << r.depth << " | " << r.source.nodes
-            << " / " << r.flat.nodes << " | " << r.flat.local_copy_initializers << " / "
+            << " / " << r.flat.nodes << " / " << r.prepared.nodes << " | " << r.flat.local_copy_initializers << " / "
             << r.flat.local_copy_assignments << " | " << r.msl_bytes << " | "
             << (r.spirv_available ? std::to_string(r.spirv_bytes) : "N/A") << " | " << timing(r, "construction")
-            << " | " << timing(r, "finalize_inclusive") << " | " << timing(r, "msl_api") << " | "
+            << " | " << timing(r, "finalize_inclusive") << " | " << timing(r, "compiler_prepare_api") << " | " << timing(r, "msl_api") << " | "
             << timing(r, "spirv_api") << " |\n";
     }
     out << "\n| Workload / variant | Size / depth | Device compile us | Runes miss us | Runes hit us | Semantic execution |\n"

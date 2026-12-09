@@ -1,6 +1,6 @@
 #pragma once
 #include <runes/ir/translators/ast2ir.hpp>
-#include <runes/graphics/vertex_attribute.hpp>
+#include <runes/compiler/vertex_layout.hpp>
 #include <variant>
 
 namespace runes::compiler {
@@ -45,7 +45,7 @@ struct PreparedEntry {
                                                                   const ir::EntryLayout *layout = nullptr);
 [[nodiscard]] std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request);
 [[nodiscard]] std::expected<void, Error> validate_graphics_pipeline(const EntrySignature &vertex,
-    const EntrySignature &fragment, const graphics::VertexLayout &layout);
+    const EntrySignature &fragment, const VertexLayout &layout);
 [[nodiscard]] std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex,
-    const ir::Function &fragment, const graphics::VertexLayout &layout);
+    const ir::Function &fragment, const VertexLayout &layout);
 } // namespace runes::compiler

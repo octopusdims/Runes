@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dsl_cost_report.hpp"
+#include <runes/compiler.hpp>
 #include <runes/backends/interpreter.hpp>
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_BENCH_SPIRV
@@ -147,6 +148,12 @@ inline Counts count_flat(const Program &program) {
     Counts result;
     for (const auto &f : program.flat) count_function(*f, result);
     result.captures = program.capture_count;
+    return result;
+}
+
+inline std::vector<compiler::PreparedEntry> prepare(const Program &program) {
+    std::vector<compiler::PreparedEntry> result;
+    for (const auto &source : program.recorded) result.push_back(require(compiler::prepare_entry({source})));
     return result;
 }
 

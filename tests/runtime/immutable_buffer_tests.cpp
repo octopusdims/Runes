@@ -124,6 +124,24 @@ void storage(const Device &device) {
     check(host_read.build_error().has_value(), "host read allowed during recording");
 }
 
+void cache_resource_ownership(const Device &device) {
+    auto build = [&](ImmutableBuffer<float> buffer) {
+        Kernel1D kernel = [buffer](BufferWrite<float> output) { output.write(0u, buffer->read(0u)); };
+        return require(device.compile(kernel));
+    };
+    auto a = require(device.create_immutable_buffer<float>(std::array{31.f}));
+    auto b = require(device.create_immutable_buffer<float>(std::array{31.f}));
+    std::weak_ptr<rhi::BufferState> original = a.state();
+    auto first = build(a);
+    auto second = build(b);
+    first = {};
+    a = {};
+    check(original.expired(), "cached code retained a different invocation's immutable resource");
+    auto output = device.create_buffer<float>(1);
+    run(device, second(output));
+    check(require(output.download_at(0)) == 31.f, "cached code lost the current invocation's capture");
+}
+
 void captures_and_cache(const Device &device) {
     auto make = [&](float value) {
         const std::array initial{value};
@@ -674,6 +692,7 @@ int main(int argc, char **argv) {
         storage_policy(device);
         std::cout << "immutable captures and cache\n" << std::flush;
         captures_and_cache(device);
+        cache_resource_ownership(device);
         std::cout << "immutable specialization bindings\n" << std::flush;
         specialization_bindings(device);
         std::cout << "immutable write guards\n" << std::flush;

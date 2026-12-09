@@ -44,10 +44,10 @@ int main() try {
     if (auto ok = fragment.finish(); !ok) throw std::runtime_error(ok.error().describe());
     auto vs = require(compiler::describe_entry(vertex.recording().ast));
     auto fs = require(compiler::describe_entry(fragment.recording().ast));
-    check(bool(compiler::validate_graphics_pipeline(vs.signature, fs.signature, graphics::VertexLayout{16})),
+    check(bool(compiler::validate_graphics_pipeline(vs.signature, fs.signature, compiler::VertexLayout{16})),
           "valid stage link rejected");
     fs.signature.inputs.push_back({0, type_of<float4>()});
-    check(!compiler::validate_graphics_pipeline(vs.signature, fs.signature, graphics::VertexLayout{16}),
+    check(!compiler::validate_graphics_pipeline(vs.signature, fs.signature, compiler::VertexLayout{16}),
           "missing varying accepted");
     return 0;
 } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

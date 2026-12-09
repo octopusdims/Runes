@@ -110,7 +110,7 @@ foreach(record_index RANGE 1 ${last_record})
         endif()
     endif()
 
-    foreach(graph source_graph flat_ir)
+    foreach(graph source_graph flat_ir prepared_ir)
         foreach(field functions nodes statements blocks locals declarations assignments
                       local_copy_initializers local_copy_assignments calls returns captures
                       parameters private_allocations shared_allocations)
@@ -118,7 +118,7 @@ foreach(record_index RANGE 1 ${last_record})
         endforeach()
     endforeach()
     # Every reported phase has two raw smoke samples. No machine-speed threshold applies.
-    foreach(phase construction finalize_inclusive msl_api)
+    foreach(phase construction finalize_inclusive compiler_prepare_api msl_api)
         string(JSON required_phase TYPE "${record}" timings_us ${phase})
     endforeach()
     string(JSON phase_count LENGTH "${record}" timings_us)

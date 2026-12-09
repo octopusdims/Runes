@@ -154,6 +154,30 @@ int main(int argc, char **argv) {
                                          .compare = CompareFunction::less}}),
         "compile graphics pipeline");
 
+    CompilationDiagnostics cache_hit, changed_policy, invalid_source;
+    const PipelineDesc same_state{.depth = {.enabled = true}};
+    auto again = require(device.compile<Vertex>(vertex_shader, fragment_shader, layout, same_state,
+        {.diagnostics = &cache_hit}), "compile cached graphics pipeline");
+    if (!cache_hit.backend_cache_hit || !cache_hit.vertex_preparation || !cache_hit.fragment_preparation ||
+        cache_hit.graphics_codegen_ms.has_value()) {
+        std::cerr << "cached raster compilation lost current preparation diagnostics\n";
+        return 1;
+    }
+    auto policy_pipeline = require(device.compile<Vertex>(vertex_shader, fragment_shader, layout, same_state,
+        {.max_specializations_per_region = 0, .diagnostics = &changed_policy}), "compile changed raster policy");
+    if (changed_policy.backend_cache_hit) {
+        std::cerr << "raster cache ignored preparation policy\n";
+        return 1;
+    }
+    VertexLayout invalid_layout{sizeof(Vertex)};
+    invalid_layout.attribute<float4>(0u, offsetof(Vertex, position));
+    auto invalid_compile = device.compile<Vertex>(vertex_shader, fragment_shader, invalid_layout, same_state,
+        {.diagnostics = &invalid_source});
+    if (invalid_compile || invalid_source.backend_cache_lookup) {
+        std::cerr << "raster cache bypassed source contract validation\n";
+        return 1;
+    }
+
     const std::array<Vertex, 3> vertices{
         Vertex{.position = {-0.8f, -0.8f}, .color = {1.0f, 0.0f, 0.0f, 1.0f}},
         Vertex{.position = { 0.8f, -0.8f}, .color = {0.0f, 1.0f, 0.0f, 1.0f}},

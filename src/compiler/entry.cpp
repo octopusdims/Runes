@@ -96,7 +96,7 @@ std::expected<EntryDescription, Error> describe_entry(const EntrySource &source,
         result.signature.entry = function->entry;
         result.signature.dimensions = function->dimensions;
         result.signature.parameters = result.layout.parameters;
-        collect_interface(*function, result.signature);
+        if (function->entry != EntryKind::compute) collect_interface(*function, result.signature);
         return {};
     }, source);
     if (!status) return std::unexpected(status.error());
@@ -133,7 +133,7 @@ std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request)
     return result;
 }
 std::expected<void, Error> validate_graphics_pipeline(const EntrySignature &vertex,
-    const EntrySignature &fragment, const graphics::VertexLayout &layout) {
+    const EntrySignature &fragment, const VertexLayout &layout) {
     if (vertex.entry != EntryKind::vertex || fragment.entry != EntryKind::fragment)
         return std::unexpected(Error{.code = ErrorCode::invalid_program,
             .message = "graphics pipeline requires vertex and fragment entries"});
@@ -142,7 +142,7 @@ std::expected<void, Error> validate_graphics_pipeline(const EntrySignature &vert
             .message = "graphics stages must write Position and color attachment 0"});
     if (!layout.stride())
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "vertex layout stride must be positive"});
-    std::map<unsigned, graphics::VertexAttributeDesc> attributes;
+    std::map<unsigned, VertexAttributeDesc> attributes;
     for (const auto &a : layout.attributes())
         if (!attributes.emplace(a.location, a).second)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
@@ -167,7 +167,7 @@ std::expected<void, Error> validate_graphics_pipeline(const EntrySignature &vert
     return {};
 }
 std::expected<void, Error> validate_graphics_pipeline(const ir::Function &vertex,
-    const ir::Function &fragment, const graphics::VertexLayout &layout) {
+    const ir::Function &fragment, const VertexLayout &layout) {
     if (auto valid = ir::validate(vertex); !valid) return valid;
     if (auto valid = ir::validate(fragment); !valid) return valid;
     EntrySignature vs{.entry = vertex.entry}, fs{.entry = fragment.entry};
