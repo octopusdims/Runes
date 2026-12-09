@@ -27,12 +27,17 @@ class RecordingDevice final : public graphics::GraphicsDeviceImpl {
     std::shared_ptr<runes::rhi::DeviceImpl> _device;
 
   public:
+    std::shared_ptr<const compiler::PreparedEntry> last_vertex, last_fragment;
     explicit RecordingDevice(const runes::Device &device) : _device{device.implementation()} {}
     std::string name() const override { return "recording validation device"; }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            VertexLayout layout, PipelineDesc descriptor) override {
+    compile(const graphics::RasterCompileRequest &request) override {
+        last_vertex = request.vertex;
+        last_fragment = request.fragment;
+        auto vertex = request.vertex->function, fragment = request.fragment->function;
+        auto layout = request.layout;
+        auto descriptor = request.descriptor;
         auto pipeline = std::make_shared<graphics::RenderPipelineImpl>();
         pipeline->owner = _device;
         pipeline->device_id = _device->device_id();
@@ -258,7 +263,8 @@ int main(int argc, char **argv) {
 #endif
         unreachable_block();
         auto compute = interpreter::create_device();
-        graphics::Device device{std::make_shared<RecordingDevice>(compute)};
+        auto recorder = std::make_shared<RecordingDevice>(compute);
+        graphics::Device device{recorder};
         using Inputs = StageIO<Attribute<"position", float4, 0>>;
         using Outputs = StageIO<Position>;
         using Colors = StageIO<Color<0, float4>>;
@@ -272,7 +278,24 @@ int main(int argc, char **argv) {
             });
         VertexLayout layout{sizeof(float4)};
         layout.attribute<float4>(0, 0);
-        auto pipeline = require(device.compile<float4>(vertex, fragment, layout));
+        if (vertex.entry().preparation_diagnostics().expanded.nodes || fragment.entry().preparation_diagnostics().expanded.nodes)
+            throw std::runtime_error{"shader construction eagerly expanded executable IR"};
+        CompilationDiagnostics compilation;
+        auto pipeline = require(device.compile<float4>(vertex, fragment, layout, {}, {.diagnostics = &compilation}));
+        if (!compilation.vertex_preparation || !compilation.fragment_preparation ||
+            !compilation.vertex_preparation->expanded.nodes || !compilation.fragment_preparation->expanded.nodes)
+            throw std::runtime_error{"raster preparation diagnostics are missing"};
+        auto original_identity = recorder->last_fragment->preparation_identity;
+        (void)require(device.compile<float4>(vertex, fragment, layout, {}, {.max_specializations_per_region = 0}));
+        if (recorder->last_fragment->preparation_identity == original_identity)
+            throw std::runtime_error{"raster preparation ignores common compile options"};
+        auto constants = require(compute.create_immutable_buffer<float>(std::array{0.75f}));
+        auto captured = make_fragment_shader<EmptyIO, Colors>([&](auto, auto output) {
+            output.color(make_float4(constants->read(0u), 0.f, 0.f, 1.f));
+        });
+        (void)require(device.compile<float4>(vertex, captured, layout));
+        if (recorder->last_fragment->diagnostics.optimizations.table_components_folded == 0)
+            throw std::runtime_error{"raster immutable facts did not reach shared preparation"};
         const std::array<float4, 3> vertices{{{-1, -1, 0, 1}, {1, -1, 0, 1}, {0, 1, 0, 1}}};
         auto vertex_buffer = device.create_vertex_buffer<float4>(vertices);
         auto target = device.create_render_target(8, 8);

@@ -323,9 +323,9 @@ void capture_contracts() {
           "MSL captured acceleration structure binding is incorrect");
 #endif
     require(
-        detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel), 1u, device.id()));
+        detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel).parameters, 1u, device.id()));
     auto other = interpreter::create_device();
-    check(!detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel), 1u, other.id()),
+    check(!detail::validate_captures(runes::tests::bindings(kernel), runes::tests::executable(kernel).parameters, 1u, other.id()),
           "cross-device acceleration capture accepted");
 #ifdef RUNES_TEST_SPIRV
     (void)require(codegen::compile_spirv(runes::tests::executable(kernel)));

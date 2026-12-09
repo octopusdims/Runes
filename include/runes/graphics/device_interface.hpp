@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <runes/error.hpp>
+#include <runes/compiler.hpp>
 #include <runes/graphics/raster_state.hpp>
 #include <runes/graphics/render_pass.hpp>
 #include <runes/graphics/vertex_attribute.hpp>
@@ -43,6 +44,12 @@ struct DepthTargetState {
     std::shared_ptr<runes::rhi::TextureState> storage;
 };
 
+struct RasterCompileRequest {
+    std::shared_ptr<const compiler::PreparedEntry> vertex, fragment;
+    VertexLayout layout{0u};
+    PipelineDesc descriptor{};
+    CompileOptions options{};
+};
 struct RenderPipelineImpl {
     std::shared_ptr<runes::rhi::DeviceImpl> owner;
     DeviceId device_id{0};
@@ -78,11 +85,12 @@ class GraphicsDeviceImpl : public runes::rhi::DeviceExtension {
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual std::shared_ptr<runes::rhi::DeviceImpl> device() const = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            VertexLayout layout, PipelineDesc descriptor) = 0;
+    compile(const RasterCompileRequest &request) = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<runes::rhi::ExtensionCommand>, Error>
     encode(DrawCommand command) = 0;
 };
+
+[[nodiscard]] std::uint64_t pipeline_cache_key(const RasterCompileRequest &request);
 
 [[nodiscard]] std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &command);
 

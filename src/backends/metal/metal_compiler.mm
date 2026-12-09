@@ -1,3 +1,4 @@
+#include <runes/compiler.hpp>
 #include "metal_compiler.hpp"
 #include "metal_compile_options.hpp"
 #include "metal_device.hpp"
@@ -13,7 +14,7 @@ namespace runes::metal::detail {
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
                        const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
-    const auto &function = request.function;
+    const auto &function = request.prepared->function;
     const auto &options = request.options;
     @autoreleasepool {
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
@@ -33,7 +34,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
                       .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
         const auto key = std::pair{
-            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math, options.preparation_identity),
+            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math, request.prepared->preparation_identity),
             force_argument_buffer};
         if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
@@ -238,10 +239,11 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
     if (!device)
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "Metal alias specialization requires the owning Metal device"});
+    auto prepared = std::make_shared<compiler::PreparedEntry>(*pipeline->prepared);
+    prepared->function = std::move(function);
     const rhi::ComputeCompileRequest request{
-        .function = std::move(function),
+        .prepared = std::move(prepared),
         .options = pipeline->compile_options,
-        .requires_full_threadgroups = pipeline->requires_full_threadgroups,
         .immutable_bindings = pipeline->immutable_bindings};
     auto compiled = device->compile_alias_variant(request, pipeline->binding_layout.uses_argument_buffer || buffer_alias);
     if (!compiled) return std::unexpected(compiled.error());

@@ -194,7 +194,7 @@ with `find_package`. The matching build option controls optional components.
 | `ASTToIR` | `runes/ir/translators/ast2ir.hpp` | AST and IR; symbolic entry layouts and executable lowering |
 | `DSL` | `runes/dsl.hpp` | AST; C++ recording and resource lease sidecars |
 | `Compiler` | `runes/compiler.hpp` | ASTToIR and IR; resource-free preparation and stage linking |
-| `Runtime` | `runes/runtime.hpp` | DSL, ASTToIR, IR and Threads; resources, compilation and submission |
+| `Runtime` | `runes/runtime.hpp` | DSL, Compiler and Threads; resources, compilation and submission |
 | `CodegenMSL` | `runes/codegen/msl.hpp` | IR; offline MSL generation |
 | `CodegenSPIRV` | `runes/codegen/spirv.hpp` | IR and SPIRV-Tools; offline SPIR-V generation |
 | `Graphics` | `runes/graphics.hpp` | Runtime; portable raster recording, validation and extension discovery |

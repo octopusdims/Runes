@@ -88,7 +88,7 @@ struct CaptureCollector {
 };
 } // namespace
 
-std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
+std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recording) {
     if (!recording.ast || recording.ast->callable)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "recorded kernel is not an entry"});
     const auto validation_begin = std::chrono::steady_clock::now();
@@ -96,7 +96,7 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
     const auto validation_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
     try {
-        Kernel kernel;
+        RecordedEntry kernel;
         const auto &source = *recording.ast;
         kernel._explicit_count = source.parameters.size() - source.captures.size();
         CaptureCollector collector;
@@ -109,10 +109,10 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
                 collector.layout.parameters.push_back(source.parameters[i]);
             }
         collector.visit(source, recording.bindings.get(), true);
-        auto description = ir::detail::describe_validated_entry(source, &collector.layout);
+        auto description = compiler::describe_entry(recording.ast, &collector.layout);
         if (!description) return std::unexpected(description.error());
         description->diagnostics.record_validation_ms = validation_ms;
-        kernel._function = std::move(description->function);
+        kernel._signature = std::move(description->signature);
         kernel._layout = std::move(description->layout);
         kernel._diagnostics.merge(std::move(description->diagnostics));
         kernel._diagnostics.recording_ms = recording.diagnostics.recording_ms;
@@ -125,23 +125,40 @@ std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = error.what()});
     }
 }
-std::expected<Kernel, Error> Kernel::create(ir::Function function) {
-    if (auto valid = ir::validate(function); !valid) return std::unexpected(valid.error());
-    Kernel kernel;
+std::expected<RecordedEntry, Error> RecordedEntry::create(ir::Function function) {
+    RecordedEntry kernel;
     kernel._explicit_count = function.parameters.size();
     kernel._function = std::make_shared<const ir::Function>(std::move(function));
+    auto description = compiler::describe_entry(kernel._function);
+    if (!description) return std::unexpected(description.error());
+    kernel._signature = std::move(description->signature);
+    kernel._layout = std::move(description->layout);
     return kernel;
 }
-std::shared_ptr<const ir::Function> Kernel::ir_ptr() const {
+std::shared_ptr<const ir::Function> RecordedEntry::ir_ptr() const {
     if (!_recording.ast) return _function;
     std::call_once(_expansion->once, [&] {
-        auto lowered = ir::lower_entry(_recording.ast, {.layout = &_layout});
+        auto lowered = compiler::prepare_entry({source(), &_layout, {.enabled = false}});
         if (!lowered) throw ast::BuildFailure{lowered.error()};
         _expansion->function = std::move(lowered->function);
-        _expansion->diagnostics.merge(std::move(lowered->diagnostics));
+        if (lowered->translation) _expansion->diagnostics.merge(std::move(*lowered->translation));
         _expansion->diagnostics.recording_ms = _diagnostics.recording_ms;
         _expansion->ready.store(true, std::memory_order_release);
     });
     return _expansion->function;
+}
+std::expected<Kernel, Error> Kernel::create(dsl::Function recording) {
+    auto entry = RecordedEntry::create(std::move(recording));
+    if (!entry) return std::unexpected(entry.error());
+    if (entry->signature().entry != EntryKind::compute)
+        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "Kernel requires a compute entry"});
+    return Kernel{std::move(*entry)};
+}
+std::expected<Kernel, Error> Kernel::create(ir::Function function) {
+    auto entry = RecordedEntry::create(std::move(function));
+    if (!entry) return std::unexpected(entry.error());
+    if (entry->signature().entry != EntryKind::compute)
+        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "Kernel requires a compute entry"});
+    return Kernel{std::move(*entry)};
 }
 } // namespace runes

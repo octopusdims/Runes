@@ -21,6 +21,9 @@ namespace runes::graphics {
 class Device {
   private:
     std::shared_ptr<GraphicsDeviceImpl> _impl;
+    [[nodiscard]] std::expected<std::shared_ptr<RenderPipelineImpl>, Error> compile_entries(
+        const RecordedEntry &vertex, const RecordedEntry &fragment, VertexLayout layout,
+        PipelineDesc descriptor, CompileOptions options) const;
 
   public:
     Device() = default;
@@ -119,7 +122,7 @@ class Device {
               typename FR, typename FD>
     [[nodiscard]] auto compile(const VertexShader<VI, VO, VR, VD> &vertex,
                                const FragmentShader<FI, FO, FR, FD> &fragment, VertexLayout layout,
-                               PipelineDesc descriptor = {}) const
+                               PipelineDesc descriptor = {}, CompileOptions options = {}) const
         -> std::expected<RenderPipeline<Vertex, VR, FR>, Error> {
         static_assert(detail::stage_link_compatible<VO, FI>::value, "vertex outputs do not satisfy fragment inputs");
         if (!_impl) {
@@ -135,28 +138,7 @@ class Device {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "vertex layout stride does not match Vertex"});
         }
-        const auto device_id = compute_device().id();
-        if (auto validation =
-                runes::detail::validate_captures(vertex.captures(), vertex.ir_function(), VR::size, device_id);
-            !validation) {
-            return std::unexpected(validation.error());
-        }
-        if (auto validation =
-                runes::detail::validate_captures(fragment.captures(), fragment.ir_function(), FR::size, device_id);
-            !validation) {
-            return std::unexpected(validation.error());
-        }
-        // Validate the original stage link/layout before removing unreachable
-        // code; optimization must not hide an invalid public graphics contract.
-        if (auto validation = validate_graphics_pipeline(vertex.ir_function(), fragment.ir_function(), layout);
-            !validation)
-            return std::unexpected(validation.error());
-        auto prepared_vertex = ir::prepare_function(vertex.ir_ptr(), {.enabled = descriptor.optimize_ir});
-        if (!prepared_vertex) return std::unexpected(prepared_vertex.error());
-        auto prepared_fragment = ir::prepare_function(fragment.ir_ptr(), {.enabled = descriptor.optimize_ir});
-        if (!prepared_fragment) return std::unexpected(prepared_fragment.error());
-        auto compiled = _impl->compile(std::move(prepared_vertex->function), std::move(prepared_fragment->function),
-                                       std::move(layout), descriptor);
+        auto compiled = compile_entries(vertex.entry(), fragment.entry(), std::move(layout), descriptor, options);
         if (!compiled) {
             return std::unexpected(compiled.error());
         }

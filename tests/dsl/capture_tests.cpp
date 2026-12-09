@@ -251,8 +251,10 @@ class RecordingGraphics final : public graphics::GraphicsDeviceImpl {
     std::string name() const override { return "capture recording device"; }
     std::shared_ptr<runes::rhi::DeviceImpl> device() const override { return _device; }
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
+    compile(const graphics::RasterCompileRequest &request) override {
+        auto vertex = request.vertex->function, fragment = request.fragment->function;
+        auto layout = request.layout;
+        auto descriptor = request.descriptor;
         if (_cached && ir::stable_hash(*_cached->vertex) == ir::stable_hash(*vertex) &&
             ir::stable_hash(*_cached->fragment) == ir::stable_hash(*fragment)) {
             ++cache_hits; return _cached;

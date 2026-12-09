@@ -12,7 +12,7 @@
 
 #include <runes/graphics/resource.hpp>
 #include <runes/graphics/stage_io.hpp>
-#include <runes/runtime/kernel.hpp>
+#include <runes/runtime/entry.hpp>
 #include <runes/runtime/capture_binding.hpp>
 #include <runes/ir/passes/pipeline.hpp>
 
@@ -21,7 +21,7 @@ namespace runes::graphics {
 template<typename Inputs, typename Outputs, typename Resources, typename Definition>
 class VertexShader {
 private:
-    std::shared_ptr<const ir::Function> _function;
+    std::optional<RecordedEntry> _entry;
     dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
@@ -34,7 +34,6 @@ public:
     using definition_type = Definition;
 
     explicit VertexShader(Definition definition) {
-        _function = std::make_shared<ir::Function>();
         static_assert(detail::has_position_v<Outputs>,
                       "vertex output contract must contain Position");
         try {
@@ -68,11 +67,11 @@ public:
             _recording.diagnostics.validation_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
-            auto prepared = Kernel::create(_recording);
+            auto prepared = RecordedEntry::create(_recording);
             if (!prepared) {
                 _error = prepared.error();
             } else {
-                _function = prepared->ir_ptr();
+                _entry = *prepared;
                 _captures = prepared->captures();
                 _preparation_diagnostics = prepared->preparation_diagnostics();
                 _preparation_diagnostics.recording_ms = recording_ms;
@@ -89,11 +88,12 @@ public:
         }
     }
 
-    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
+    [[nodiscard]] const RecordedEntry &entry() const { return *_entry; }
+    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _entry ? _entry->preparation_diagnostics() : _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
-    [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
-    [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
+    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return _entry->ir_ptr(); }
+    [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
+    [[nodiscard]] std::string dump_ir() const { return ir::dump(ir_function()); }
     [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
     [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.ast; }
     [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
@@ -111,7 +111,7 @@ template<typename Inputs, typename Outputs, typename Resources = EmptyResources,
 template<typename Inputs, typename Outputs, typename Resources, typename Definition>
 class FragmentShader {
 private:
-    std::shared_ptr<const ir::Function> _function;
+    std::optional<RecordedEntry> _entry;
     dsl::Function _recording;
     std::vector<CaptureBinding> _captures;
     std::optional<Error> _error;
@@ -124,7 +124,6 @@ public:
     using definition_type = Definition;
 
     explicit FragmentShader(Definition definition) {
-        _function = std::make_shared<ir::Function>();
         static_assert(detail::has_color0_v<Outputs>,
                       "v0.1 fragment output must contain Color<0, float4>");
         try {
@@ -158,11 +157,11 @@ public:
             _recording.diagnostics.validation_ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_start).count();
             _preparation_diagnostics.recording_ms = recording_ms;
-            auto prepared = Kernel::create(_recording);
+            auto prepared = RecordedEntry::create(_recording);
             if (!prepared) {
                 _error = prepared.error();
             } else {
-                _function = prepared->ir_ptr();
+                _entry = *prepared;
                 _captures = prepared->captures();
                 _preparation_diagnostics = prepared->preparation_diagnostics();
                 _preparation_diagnostics.recording_ms = recording_ms;
@@ -179,11 +178,12 @@ public:
         }
     }
 
-    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _preparation_diagnostics; }
+    [[nodiscard]] const RecordedEntry &entry() const { return *_entry; }
+    [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _entry ? _entry->preparation_diagnostics() : _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const noexcept { return _function; }
-    [[nodiscard]] const ir::Function &ir_function() const noexcept { return *_function; }
-    [[nodiscard]] std::string dump_ir() const { return ir::dump(*_function); }
+    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return _entry->ir_ptr(); }
+    [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
+    [[nodiscard]] std::string dump_ir() const { return ir::dump(ir_function()); }
     [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
     [[nodiscard]] const ast::Function &ast_function() const noexcept { return *_recording.ast; }
     [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }

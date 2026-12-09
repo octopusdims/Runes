@@ -1,3 +1,4 @@
+#include <runes/compiler.hpp>
 #include "pipeline.hpp"
 #include <runes/backends/cpu_options.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
@@ -168,7 +169,7 @@ std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
               const CpuOptions &cpu_options, unsigned vector_width) {
 
-    const auto &function = request.function;
+    const auto &function = request.prepared->function;
     const auto captures = request.captures;
     auto pipeline = std::make_shared<Pipeline>(request);
     std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
@@ -200,7 +201,7 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         pipeline->frozen_resources.push_back(std::move(resource));
         remaining -= pipeline->frozen.back().bytes.size();
     }
-    auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen, vector_width);
+    auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen, vector_width, request.prepared->preparation_identity);
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();

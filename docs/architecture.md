@@ -79,7 +79,7 @@ graph TD
     ASTToIR --> IR
     Compiler --> ASTToIR
     Compiler --> IR
-    Runtime --> ASTToIR
+    Runtime --> Compiler
     Runtime --> DSL
     Runtime --> Threads
     CodegenMSL --> IR
@@ -252,10 +252,13 @@ addresses never enter a program hash.
 `Device::compile` supplies immutable resource facts and propagates known actual
 arguments before expanding reachable calls. `ir::lower_entry` remaps locals and
 resources, lowers callable returns, and validates the resulting `ir::Function`.
-`Kernel::create(recording)` exposes the Runtime capture layout and a
+`RecordedEntry::create(recording)` exposes the Runtime capture layout and a
 concurrent-safe lazy `ir_function()`/`ir_ptr()` inspection path. It also accepts
-an independently constructed `ir::Function`. Its signature contains parameters
-only and is not executable IR. Raster construction uses the same translator.
+an independently constructed `ir::Function`. `signature()` returns a typed
+`compiler::EntrySignature`, never a partially constructed executable function.
+`Kernel` restricts this shared entry wrapper to compute. Raster construction
+retains the source entry; compute and raster lower through `compiler::prepare_entry`
+only during compilation or explicit IR inspection.
 All backends consume call-free prepared entries.
 There is no native device call ABI for `Callable`. Registered records use the
 canonical storage layout described in [structure contracts](structs.md).

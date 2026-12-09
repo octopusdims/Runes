@@ -22,9 +22,6 @@ struct CompileOptions {
     std::size_t max_added_nodes{32 * 1024};
     std::size_t max_added_statements{32 * 1024};
     unsigned max_growth_percent{50};
-    // Replaced by shared compilation with a hash of immutable facts and policy.
-    // Backends include it even when two preparations happen to yield equal IR.
-    std::uint64_t preparation_identity{};
     // Optional per-invocation sink; it is neither retained by a pipeline nor
     // part of cache identity. Kernel preparation diagnostics are separate.
     CompilationDiagnostics *diagnostics{};

@@ -54,6 +54,7 @@ struct FrozenBuffer {
 };
 
 [[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,
-                                                          std::span<const FrozenBuffer> = {}, unsigned vector_width = 0);
+                                                          std::span<const FrozenBuffer> = {}, unsigned vector_width = 0,
+                                                          std::uint64_t preparation_identity = 0);
 
 } // namespace runes::cpu::detail

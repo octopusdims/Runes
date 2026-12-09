@@ -415,7 +415,7 @@ this storage fallback even though full groups allow unwrapped control flow. Use
 `CompileOptions::spirv_immutable_locals = false` (or
 `SpirvOptions::immutable_locals = false` for direct code generation) to compare
 the original lowering. Vulkan graphics has the corresponding
-`PipelineDesc::spirv_immutable_locals` switch. Both modes have distinct backend
+`CompileOptions::spirv_immutable_locals` switch supplied separately from raster state. Both modes have distinct backend
 cache identities. `CompileOptions::diagnostics.local_storage` reports eligible,
 selected bindings, retained/mutable locals and emitted `OpVariable Function`
 counts; these counts describe generated declarations, not physical GPU memory.
@@ -482,8 +482,11 @@ Implement `DeviceImpl` with these obligations:
 `DeviceImpl` supplies unique device identity and lazy default-stream creation.
 Its non-virtual `compile` entry rejects null functions, non-compute entries and
 invalid IR before calling `compile_impl`, including before backend cache lookup.
-After preparation it supplies the function, options, captures and launch
-constraints in a `ComputeCompileRequest`. The protected request-based
+After preparation it supplies an immutable `compiler::PreparedEntry`, options,
+captures and immutable-content constraints in a `ComputeCompileRequest`.
+Backend implementation files include `runes/compiler.hpp` to access
+`request.prepared->function`, requirements and preparation identity; RHI headers
+only forward-declare the prepared entry. The protected request-based
 `compile_impl` replaces both former compile hooks. Pass the request to the
 `PipelineImpl` base constructor so full-threadgroup and immutable binding
 requirements are available before publishing a cache entry. Borrow captures

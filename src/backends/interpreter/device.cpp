@@ -1,3 +1,4 @@
+#include <runes/compiler.hpp>
 #include <runes/backends/interpreter.hpp>
 #include "pipeline.hpp"
 #include "resource.hpp"
@@ -44,7 +45,7 @@ class InterpreterDevice final : public rhi::DeviceImpl {
 
 protected:
   std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
-      const auto &function = request.function;
+      const auto &function = request.prepared->function;
       for (const auto &node : function->nodes) {
           if (node.kind == ir::NodeKind::trace_closest || node.kind == ir::NodeKind::trace_occluded) {
               return std::unexpected(

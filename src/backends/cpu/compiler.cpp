@@ -34,7 +34,7 @@ namespace {
 std::string llvm_message(llvm::Error error) { return llvm::toString(std::move(error)); }
 
 std::string cache_identity(const ir::Function &source, CompileOptions options, std::span<const FrozenBuffer> frozen,
-                           unsigned width, std::string_view target, const llvm::orc::LLJIT &jit) {
+                           unsigned width, std::string_view target, const llvm::orc::LLJIT &jit, std::uint64_t preparation_identity) {
     std::string bytes;
     const auto integer = [&](std::uint64_t value) {
         for (unsigned i = 0; i < 8; ++i) {
@@ -58,7 +58,7 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
 #endif
     integer(width);
     integer(options.optimize_ir);
-    integer(options.preparation_identity);
+    integer(preparation_identity);
     integer(options.fast_math);
     integer(options.initial_threadgroup.x);
     integer(options.initial_threadgroup.y);
@@ -88,7 +88,7 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
 
 std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileOptions options,
                                             const CpuOptions &cpu_options, std::span<const FrozenBuffer> frozen,
-                                            unsigned vector_width) {
+                                            unsigned vector_width, std::uint64_t preparation_identity) {
     try {
         using Clock = std::chrono::steady_clock;
         const auto milliseconds = [](Clock::time_point start) {
@@ -197,7 +197,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         else
             llvm::consumeError(generator.takeError());
         const auto cache_start = Clock::now();
-        const auto identity = cache_identity(source, options, frozen, vector_width, target_identity, *jit);
+        const auto identity = cache_identity(source, options, frozen, vector_width, target_identity, *jit, preparation_identity);
         auto cached = cache->lookup(identity);
         if (options.diagnostics) {
             options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <runes/graphics.hpp>
 #include "vulkan_device.hpp"
 #include "vulkan_resource.hpp"
@@ -100,7 +101,7 @@ class VulkanDrawCommand final : public runes::rhi::ExtensionCommand {
 class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
     std::shared_ptr<VulkanDevice> _device;
     std::mutex _mutex;
-    std::map<std::string, std::weak_ptr<VulkanRenderPipeline>> _cache;
+    std::map<std::uint64_t, std::weak_ptr<VulkanRenderPipeline>> _cache;
 
   public:
     explicit VulkanGraphicsDevice(std::shared_ptr<VulkanDevice> d) : _device{std::move(d)} {}
@@ -110,24 +111,24 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
         return std::make_shared<VulkanDrawCommand>(std::move(d));
     }
     std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
+    compile(const graphics::RasterCompileRequest &request) override {
+        auto vertex = request.vertex->function, fragment = request.fragment->function;
+        auto layout = request.layout;
+        auto descriptor = request.descriptor;
+        auto *diagnostics = request.options.diagnostics;
+        if (diagnostics) diagnostics->backend_cache_lookup = true;
         if (auto valid = graphics::validate_graphics_pipeline(*vertex, *fragment, layout); !valid)
             return std::unexpected(valid.error());
-        std::ostringstream key;
-        key << ir::preparation_cache_hash(*vertex, descriptor.optimize_ir, false) << ':'
-            << ir::preparation_cache_hash(*fragment, descriptor.optimize_ir, false) << ':' << layout.stride() << ':'
-            << int(descriptor.cull) << ':' << int(descriptor.front_face) << ':' << descriptor.blend.enabled
-            << ':' << descriptor.depth.enabled << ':' << descriptor.depth.write_enabled << ':'
-            << int(descriptor.depth.compare) << ':' << descriptor.spirv_immutable_locals;
-        for (auto &a : layout.attributes())
-            key << ':' << a.location << ':' << a.type.to_string() << ':' << a.offset;
+        const auto key = graphics::pipeline_cache_key(request);
         std::scoped_lock lock{_mutex};
-        if (auto it = _cache.find(key.str()); it != _cache.end())
-            if (auto p = it->second.lock())
+        if (auto it = _cache.find(key); it != _cache.end())
+            if (auto p = it->second.lock()) {
+                if (diagnostics) diagnostics->backend_cache_hit = true;
                 return p;
+            }
         codegen::SpirvOptions options;
-        options.immutable_locals = descriptor.spirv_immutable_locals;
+        options.immutable_locals = request.options.spirv_immutable_locals;
+        options.fast_math = request.options.fast_math;
         options.vertex_stride = layout.stride();
         for (auto &a : layout.attributes())
             options.attributes.push_back({a.location, a.type, a.offset});
@@ -141,7 +142,10 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             options.varyings.push_back({logical, location, type});
             location += type.columns;
         }
+        const auto codegen_begin = std::chrono::steady_clock::now();
         auto va = codegen::compile_spirv(*vertex, options), fa = codegen::compile_spirv(*fragment, options);
+        if (diagnostics) diagnostics->graphics_codegen_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - codegen_begin).count();
         if (!va)
             return std::unexpected(va.error());
         if (!fa)
@@ -170,8 +174,11 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             state.compare = descriptor.depth.compare == graphics::CompareFunction::always ? VK_COMPARE_OP_ALWAYS
                             : descriptor.depth.compare == graphics::CompareFunction::less ? VK_COMPARE_OP_LESS
                                                                                           : VK_COMPARE_OP_LESS_OR_EQUAL;
+            const auto native_begin = std::chrono::steady_clock::now();
             p->native = create_raster_pipeline(_device->native, std::move(*va), std::move(*fa), state);
-            _cache[key.str()] = p;
+            if (diagnostics) diagnostics->native_pipeline_creation_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - native_begin).count();
+            _cache[key] = p;
             return p;
         } catch (const Failure &e) {
             auto diagnostic = e.error;

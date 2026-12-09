@@ -8,10 +8,7 @@ struct RasterExtension final : graphics::GraphicsDeviceImpl {
     explicit RasterExtension(std::shared_ptr<rhi::DeviceImpl> device) : owner{std::move(device)} {}
     std::string name() const override { return "custom raster extension"; }
     std::shared_ptr<rhi::DeviceImpl> device() const override { return owner; }
-    std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error> compile(std::shared_ptr<const ir::Function>,
-                                                                                std::shared_ptr<const ir::Function>,
-                                                                                graphics::VertexLayout,
-                                                                                graphics::PipelineDesc) override {
+    std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error> compile(const graphics::RasterCompileRequest &) override {
         return nullptr;
     }
     std::expected<std::shared_ptr<rhi::ExtensionCommand>, Error> encode(graphics::DrawCommand) override {

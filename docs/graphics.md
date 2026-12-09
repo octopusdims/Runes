@@ -135,10 +135,14 @@ vector alignment, and supply a mapping for each required attribute. The layout
 stride must equal `sizeof(Vertex)`; matching locations, types and in-stride
 attribute extents are checked by graphics code generation.
 
-`graphics_device.compile<Vertex>(vertex_shader, fragment_shader, layout, desc)`
+`graphics_device.compile<Vertex>(vertex_shader, fragment_shader, layout, desc, options)`
 returns `expected<RenderPipeline<Vertex, VertexResources, FragmentResources>, Error>`.
-It checks stage linkage, recording errors and layout before native pipeline
-creation. `pipeline.generated_source()` exposes the generated MSL as a view
+It checks source stage linkage, recording errors and layout before native pipeline
+creation. Shader construction retains validated AST without expanding Callable
+bodies. `CompileOptions` controls shared preparation, immutable captured facts,
+fast math and target options; `PipelineDesc` contains only fixed raster state.
+An optional `CompilationDiagnostics` sink reports vertex and fragment preparation
+separately, plus backend cache, codegen and native creation when available. `pipeline.generated_source()` exposes the generated MSL as a view
 owned by the pipeline.
 
 `PipelineDesc` has these settings:

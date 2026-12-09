@@ -188,9 +188,9 @@ std::expected<void, Error> validate_immutable_bindings(const DispatchCommand &di
             buffer->type != required.type || buffer->count != required.count ||
             buffer->element_size != required.element_size)
             return std::unexpected(invalid("dispatch binding does not satisfy immutable specialization"));
-        if (buffer != required.buffer &&
+        if (!buffer->has_immutable_contents() ||
             !std::equal(buffer->immutable_words().begin(), buffer->immutable_words().end(),
-                        required.buffer->immutable_words().begin(), required.buffer->immutable_words().end()))
+                        required.words.begin(), required.words.end()))
             return std::unexpected(invalid("dispatch binding contents differ from immutable specialization"));
     }
     return {};

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <runes/ir/passes/pipeline.hpp>
 #include <runes/codegen/msl_graphics.hpp>
 #import <Foundation/Foundation.h>
@@ -56,29 +57,6 @@ class MetalRenderPipeline final : public graphics::RenderPipelineImpl {
     __strong id<MTLRenderPipelineState> state{nil};
     __strong id<MTLDepthStencilState> depth_state{nil};
 };
-
-[[nodiscard]] std::uint64_t pipeline_key(const ir::Function &vertex, const ir::Function &fragment,
-                                         const graphics::VertexLayout &layout,
-                                         const graphics::PipelineDesc &descriptor) {
-    auto hash = ir::preparation_cache_hash(vertex, descriptor.optimize_ir, false);
-    auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u); };
-    mix(ir::preparation_cache_hash(fragment, descriptor.optimize_ir, false));
-    mix(layout.stride());
-    for (const auto &attribute : layout.attributes()) {
-        mix(attribute.location);
-        mix(attribute.offset);
-        mix(static_cast<std::uint8_t>(attribute.type.scalar));
-        mix(attribute.type.lanes);
-        mix(attribute.type.columns);
-    }
-    mix(static_cast<std::uint8_t>(descriptor.cull));
-    mix(static_cast<std::uint8_t>(descriptor.front_face));
-    mix(descriptor.blend.enabled);
-    mix(descriptor.depth.enabled);
-    mix(descriptor.depth.write_enabled);
-    mix(static_cast<std::uint8_t>(descriptor.depth.compare));
-    return hash;
-}
 
 class MetalDrawCommand final : public runes::rhi::ExtensionCommand {
     graphics::DrawCommand _command;
@@ -302,20 +280,28 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
         return std::make_shared<MetalDrawCommand>(std::move(command));
     }
     [[nodiscard]] std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
-    compile(std::shared_ptr<const ir::Function> vertex, std::shared_ptr<const ir::Function> fragment,
-            graphics::VertexLayout layout, graphics::PipelineDesc descriptor) override {
+    compile(const graphics::RasterCompileRequest &request) override {
+        auto vertex = request.vertex->function, fragment = request.fragment->function;
+        auto layout = request.layout;
+        auto descriptor = request.descriptor;
+        auto *diagnostics = request.options.diagnostics;
+        if (diagnostics) diagnostics->backend_cache_lookup = true;
         @autoreleasepool {
-            const auto key = pipeline_key(*vertex, *fragment, layout, descriptor);
+            const auto key = graphics::pipeline_cache_key(request);
             {
                 std::scoped_lock lock{_cache_mutex};
                 if (const auto found = _cache.find(key); found != _cache.end()) {
                     if (auto cached = found->second.lock()) {
+                        if (diagnostics) diagnostics->backend_cache_hit = true;
                         return cached;
                     }
                 }
             }
 
+            const auto codegen_begin = std::chrono::steady_clock::now();
             auto artifact = codegen::compile_graphics_msl(*vertex, *fragment, layout);
+            if (diagnostics) diagnostics->graphics_codegen_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - codegen_begin).count();
             if (!artifact) {
                 return std::unexpected(artifact.error());
             }
@@ -323,9 +309,10 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             NSString *source_string = [[NSString alloc] initWithBytes:source->data()
                                                                length:source->size()
                                                              encoding:NSUTF8StringEncoding];
+            const auto native_begin = std::chrono::steady_clock::now();
             NSError *library_error = nil;
             auto compile_options = [[MTLCompileOptions alloc] init];
-            configure_math_options(compile_options);
+            configure_math_options(compile_options, request.options.fast_math);
             id<MTLLibrary> library = [_device newLibraryWithSource:source_string
                                                            options:compile_options
                                                              error:&library_error];
@@ -392,6 +379,8 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
                 }
             }
 
+            if (diagnostics) diagnostics->native_pipeline_creation_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - native_begin).count();
             auto pipeline = std::make_shared<MetalRenderPipeline>();
             pipeline->owner = _owner;
             pipeline->device_id = _owner->device_id();

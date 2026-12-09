@@ -1,3 +1,4 @@
+#include <runes/compiler.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <runes/runtime/diagnostics.hpp>
 #include "vulkan_device.hpp"
@@ -236,10 +237,10 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnost
 }
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
-    const auto &f = request.function;
+    const auto &f = request.prepared->function;
     const auto &options = request.options;
     const auto key =
-        std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, options.preparation_identity),
+        std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, request.prepared->preparation_identity),
                   options.spirv_immutable_locals};
     if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     std::scoped_lock lock{_cache_mutex};

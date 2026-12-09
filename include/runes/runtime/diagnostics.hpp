@@ -24,6 +24,9 @@ struct PreparationDiagnostics {
 
 struct CompilationDiagnostics {
     PreparationDiagnostics preparation;
+    // Raster requests report each stage independently; absent on compute requests.
+    std::optional<PreparationDiagnostics> vertex_preparation, fragment_preparation;
+    std::optional<double> graphics_codegen_ms;
     // Inclusive compile_impl wall time: backend codegen, driver compilation,
     // pipeline specialization and cache lookup. It is not shader-only timing.
     double backend_lowering_ms{};

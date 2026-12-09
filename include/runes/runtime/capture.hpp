@@ -88,13 +88,13 @@ inline void reject_host_access_during_recording(std::string_view resource,
 }
 
 [[nodiscard]] inline std::expected<void, Error> validate_captures(std::span<const CaptureBinding> captures,
-                                                                  const ir::Function &function,
+                                                                  std::span<const Parameter> parameters,
                                                                   std::size_t explicit_count, DeviceId device_id) {
-    if (function.parameters.size() != explicit_count + captures.size()) {
+    if (parameters.size() != explicit_count + captures.size()) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_binding, .message = "captured resource layout does not match the entry"});
     }
-    std::vector<bool> occupied(function.parameters.size(), false);
+    std::vector<bool> occupied(parameters.size(), false);
     for (const auto &capture : captures) {
         if (capture.parameter_index < explicit_count || capture.parameter_index >= occupied.size() ||
             occupied[capture.parameter_index]) {
@@ -107,7 +107,7 @@ inline void reject_host_access_during_recording(std::string_view resource,
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "captured resource belongs to a different device"});
         }
-        const auto &parameter = function.parameters[capture.parameter_index];
+        const auto &parameter = parameters[capture.parameter_index];
         const auto binding = captured_binding(capture);
         if (binding.buffer && binding.buffer->is_immutable() && parameter.access != runes::ResourceAccess::read)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,

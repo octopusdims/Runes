@@ -166,7 +166,7 @@ class Device {
         if (!_impl)
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
-        if (auto validation = detail::validate_captures(kernel.captures(), *kernel.compilation_signature(),
+        if (auto validation = detail::validate_captures(kernel.captures(), kernel.signature().parameters,
                                                         kernel.parameter_count(), id());
             !validation)
             return std::unexpected(validation.error());
@@ -188,7 +188,7 @@ class Device {
         }
         auto recorded = runes::Kernel::create(kernel.recording());
         if (!recorded) return std::unexpected(recorded.error());
-        if (auto validation = detail::validate_captures(recorded->captures(), *recorded->compilation_signature(),
+        if (auto validation = detail::validate_captures(recorded->captures(), recorded->signature().parameters,
                                                         std::tuple_size_v<Tuple>, id());
             !validation) {
             return std::unexpected(validation.error());
