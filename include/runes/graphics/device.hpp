@@ -124,6 +124,7 @@ class Device {
                                const FragmentShader<FI, FO, FR, FD> &fragment, VertexLayout layout,
                                PipelineDesc descriptor = {}, CompileOptions options = {}) const
         -> std::expected<RenderPipeline<Vertex, VR, FR>, Error> {
+        if (options.diagnostics) *options.diagnostics = {};
         static_assert(detail::stage_link_compatible<VO, FI>::value, "vertex outputs do not satisfy fragment inputs");
         if (!_impl) {
             return std::unexpected(Error{.code = ErrorCode::backend_unavailable, .message = "invalid graphics device"});

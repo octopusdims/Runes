@@ -163,6 +163,7 @@ class Device {
     [[nodiscard]] auto compile(const dsl::ResourceKernel<Dimensions, Contract, Definition> &kernel,
                                CompileOptions options = {}) const
         -> std::expected<ResourceComputePipeline<Dimensions, Contract>, Error> {
+        if (options.diagnostics) *options.diagnostics = {};
         if (!_impl) return std::unexpected(
             Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
         if (kernel.build_error()) return std::unexpected(*kernel.build_error());
@@ -177,6 +178,7 @@ class Device {
 
     [[nodiscard]] std::expected<DynamicPipeline, Error> compile(const Kernel &kernel,
                                                                 CompileOptions options = {}) const {
+        if (options.diagnostics) *options.diagnostics = {};
         if (!_impl)
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
@@ -193,6 +195,7 @@ class Device {
     template <unsigned Dimensions, typename Tuple, typename Kernel>
     [[nodiscard]] std::expected<ComputePipeline<Dimensions, Tuple>, Error>
     compile_kernel(const Kernel &kernel, CompileOptions options) const {
+        if (options.diagnostics) *options.diagnostics = {};
         if (!_impl) {
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});

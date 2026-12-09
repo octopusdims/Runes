@@ -76,6 +76,47 @@ void require_error(std::expected<void, Error> result, ErrorCode code, const char
     if (result || result.error().code != code) { throw std::runtime_error{message}; }
 }
 
+void inspection_and_diagnostics() {
+    const auto check_failure = [](const auto &shader) {
+        if (!shader.build_error()) throw std::runtime_error{"missing shader build error"};
+        const auto inspect = [&](auto operation) {
+            try { operation(); }
+            catch (const ast::BuildFailure &failure) {
+                if (failure.error().message == shader.build_error()->message) return;
+                throw std::runtime_error{"inspection replaced the shader error"};
+            }
+            throw std::runtime_error{"failed shader inspection did not report its error"};
+        };
+        inspect([&] { (void)shader.entry(); });
+        inspect([&] { (void)shader.ir_ptr(); });
+        inspect([&] { (void)shader.dump_ir(); });
+    };
+    check_failure(make_vertex_shader<EmptyIO, StageIO<Position>>([](auto, auto) {
+        throw std::runtime_error{"vertex failure"};
+    }));
+    check_failure(make_fragment_shader<EmptyIO, StageIO<Color<>>>([](auto, auto) {
+        throw std::runtime_error{"fragment failure"};
+    }));
+    // Supply known recorded phase costs: this checks accounting without a clock threshold.
+    Kernel1D kernel = [] {};
+    auto recording = kernel.recording();
+    recording.diagnostics = {.recording_ms = 3., .validation_ms = 7.};
+    auto entry = require(RecordedEntry::create(recording));
+    const auto validation = entry.preparation_diagnostics().record_validation_ms;
+    if (validation < 7.) throw std::runtime_error{"recorded validation cost was lost"};
+    (void)entry.ir_ptr();
+    const auto expanded = entry.preparation_diagnostics().record_validation_ms;
+    (void)entry.ir_ptr();
+    if (entry.preparation_diagnostics().recording_ms != 3. || expanded < validation ||
+        entry.preparation_diagnostics().record_validation_ms != expanded)
+        throw std::runtime_error{"lazy inspection lost or recounted recorded diagnostics"};
+    const auto valid = make_vertex_shader<EmptyIO, StageIO<Position>>([](auto, auto out) {
+        out.position(float4{0, 0, 0, 1});
+    });
+    if (valid.preparation_diagnostics().record_validation_ms < valid.recording().diagnostics.validation_ms)
+        throw std::runtime_error{"shader diagnostics omit frontend validation"};
+}
+
 void unreachable_block() {
     // Collect only emitted declarations: unreachable statements may contain
     // operands that validation deliberately does not inspect.
@@ -270,6 +311,7 @@ int main(int argc, char **argv) {
         branch_condition_codegen();
         texture_access_codegen();
 #endif
+        inspection_and_diagnostics();
         unreachable_block();
         auto compute = interpreter::create_device();
         auto recorder = std::make_shared<RecordingDevice>(compute);
@@ -294,6 +336,33 @@ int main(int argc, char **argv) {
         if (!compilation.vertex_preparation || !compilation.fragment_preparation ||
             !compilation.vertex_preparation->expanded.nodes || !compilation.fragment_preparation->expanded.nodes)
             throw std::runtime_error{"raster preparation diagnostics are missing"};
+        const auto stale_diagnostics = [&] {
+            compilation.backend_cache_hit = compilation.backend_cache_lookup = true;
+            compilation.backend_lowering_ms = 42.;
+            compilation.vertex_preparation.emplace();
+        };
+        const auto check_cleared = [&] {
+            if (compilation.backend_cache_hit || compilation.backend_cache_lookup ||
+                compilation.backend_lowering_ms || compilation.vertex_preparation)
+                throw std::runtime_error{"failed compilation retained an earlier invocation's diagnostics"};
+        };
+        stale_diagnostics();
+        if (device.compile<float4>(vertex, fragment, VertexLayout{1}, {}, {.diagnostics = &compilation}))
+            throw std::runtime_error{"invalid stride accepted"};
+        check_cleared();
+        stale_diagnostics();
+        auto failed = make_fragment_shader<EmptyIO, Colors>([](auto, auto) { throw std::runtime_error{"fail"}; });
+        if (device.compile<float4>(vertex, failed, layout, {}, {.diagnostics = &compilation}))
+            throw std::runtime_error{"failed shader accepted"};
+        check_cleared();
+        stale_diagnostics();
+        if (compute.implementation()->compile(std::shared_ptr<const ir::Function>{}, {.diagnostics = &compilation}))
+            throw std::runtime_error{"null entry accepted"};
+        check_cleared();
+        stale_diagnostics();
+        Kernel1D broken = [] { throw std::runtime_error{"fail"}; };
+        if (compute.compile(broken, {.diagnostics = &compilation})) throw std::runtime_error{"failed kernel accepted"};
+        check_cleared();
         auto original_identity = recorder->last_fragment->preparation_identity;
         (void)require(device.compile<float4>(vertex, fragment, layout, {}, {.max_specializations_per_region = 0}));
         if (recorder->last_fragment->preparation_identity == original_identity)

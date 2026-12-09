@@ -109,6 +109,7 @@ PipelineImpl::PipelineImpl(const ComputeCompileRequest &request)
       requires_full_threadgroups{prepared->requirements.full_threadgroups}, immutable_bindings{request.immutable_bindings} {}
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(
     std::shared_ptr<const ir::Function> function, CompileOptions options, std::span<const CaptureBinding> captures) {
+    if (options.diagnostics) *options.diagnostics = {};
     if (!function || function->entry != EntryKind::compute)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "compute compilation requires a compute entry"});
     if (captures.size() > function->parameters.size())

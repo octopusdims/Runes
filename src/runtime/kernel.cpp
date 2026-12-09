@@ -111,7 +111,7 @@ std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recordin
         collector.visit(source, recording.bindings.get(), true);
         auto description = compiler::describe_entry(recording.ast, &collector.layout);
         if (!description) return std::unexpected(description.error());
-        description->diagnostics.record_validation_ms = validation_ms;
+        description->diagnostics.record_validation_ms += validation_ms + recording.diagnostics.validation_ms;
         kernel._signature = std::move(description->signature);
         kernel._layout = std::move(description->layout);
         kernel._diagnostics.merge(std::move(description->diagnostics));
@@ -143,6 +143,7 @@ std::shared_ptr<const ir::Function> RecordedEntry::ir_ptr() const {
         _expansion->function = std::move(lowered->function);
         if (lowered->translation) _expansion->diagnostics.merge(std::move(*lowered->translation));
         _expansion->diagnostics.recording_ms = _diagnostics.recording_ms;
+        _expansion->diagnostics.record_validation_ms += _diagnostics.record_validation_ms;
         _expansion->ready.store(true, std::memory_order_release);
     });
     return _expansion->function;

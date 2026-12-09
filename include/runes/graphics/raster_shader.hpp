@@ -73,9 +73,6 @@ public:
             } else {
                 _entry = *prepared;
                 _captures = prepared->captures();
-                _preparation_diagnostics = prepared->preparation_diagnostics();
-                _preparation_diagnostics.recording_ms = recording_ms;
-                _preparation_diagnostics.record_validation_ms += _recording.diagnostics.validation_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -88,10 +85,13 @@ public:
         }
     }
 
-    [[nodiscard]] const RecordedEntry &entry() const { return *_entry; }
+    [[nodiscard]] const RecordedEntry &entry() const {
+        if (!_entry) throw ast::BuildFailure{*_error};
+        return *_entry;
+    }
     [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _entry ? _entry->preparation_diagnostics() : _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return _entry->ir_ptr(); }
+    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return entry().ir_ptr(); }
     [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(ir_function()); }
     [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
@@ -163,9 +163,6 @@ public:
             } else {
                 _entry = *prepared;
                 _captures = prepared->captures();
-                _preparation_diagnostics = prepared->preparation_diagnostics();
-                _preparation_diagnostics.recording_ms = recording_ms;
-                _preparation_diagnostics.record_validation_ms += _recording.diagnostics.validation_ms;
             }
         } catch (const dsl::detail::BuildFailure &failure) {
             _error = failure.error();
@@ -178,10 +175,13 @@ public:
         }
     }
 
-    [[nodiscard]] const RecordedEntry &entry() const { return *_entry; }
+    [[nodiscard]] const RecordedEntry &entry() const {
+        if (!_entry) throw ast::BuildFailure{*_error};
+        return *_entry;
+    }
     [[nodiscard]] const PreparationDiagnostics &preparation_diagnostics() const noexcept { return _entry ? _entry->preparation_diagnostics() : _preparation_diagnostics; }
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }
-    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return _entry->ir_ptr(); }
+    [[nodiscard]] std::shared_ptr<const ir::Function> ir_ptr() const { return entry().ir_ptr(); }
     [[nodiscard]] const ir::Function &ir_function() const { return *ir_ptr(); }
     [[nodiscard]] std::string dump_ir() const { return ir::dump(ir_function()); }
     [[nodiscard]] std::string dump_ast() const { return ast::dump(*_recording.ast); }
