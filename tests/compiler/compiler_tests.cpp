@@ -27,6 +27,19 @@ int main() try {
     auto invalid = std::make_shared<ir::Function>(*prepared.function);
     invalid->entry_block = 900;
     check(!compiler::prepare_entry({std::shared_ptr<const ir::Function>{invalid}}), "invalid direct IR accepted");
+    Kernel1D reads = [](BufferRead<float> input, BufferWrite<float> output) { output.write(0u, input.read(0u)); };
+    std::vector facts{ir::ImmutableBufferFacts{0, type_of<float>(), 1, {0x3f800000u}}};
+    auto specialized = require(compiler::prepare_entry({reads.ast_ptr(), nullptr, {.immutable_buffers = facts}}));
+    facts[0].words[0] = 0;
+    check(specialized.immutable_buffers.size() == 1 && specialized.immutable_buffers[0].words[0] == 0x3f800000u,
+          "prepared entry did not own its immutable facts");
+    auto generic = require(compiler::prepare_entry({reads.ast_ptr(), nullptr, {.enabled = false, .immutable_buffers = facts}}));
+    check(generic.immutable_buffers.empty(), "disabled specialization retained binding restrictions");
+    facts[0].parameter_index = 1;
+    check(!compiler::prepare_entry({reads.ast_ptr(), nullptr, {.immutable_buffers = facts}}), "writable immutable facts accepted");
+    facts[0].parameter_index = 0;
+    facts[0].words.clear();
+    check(!compiler::prepare_entry({reads.ast_ptr(), nullptr, {.immutable_buffers = facts}}), "malformed immutable facts accepted");
     // Source stage contracts remain visible before constant-control-flow cleanup.
     dsl::detail::Recorder vertex{EntryKind::vertex, 0};
     {

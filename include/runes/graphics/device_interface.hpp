@@ -51,10 +51,14 @@ struct RasterCompileRequest {
     CompileOptions options{};
 };
 struct RenderPipelineImpl {
+    explicit RenderPipelineImpl(const RasterCompileRequest &request)
+        : prepared_vertex{request.vertex}, prepared_fragment{request.fragment},
+          vertex{request.vertex->function}, fragment{request.fragment->function},
+          layout{request.layout}, descriptor{request.descriptor} {}
     std::shared_ptr<runes::rhi::DeviceImpl> owner;
     DeviceId device_id{0};
-    std::shared_ptr<const ir::Function> vertex;
-    std::shared_ptr<const ir::Function> fragment;
+    const std::shared_ptr<const compiler::PreparedEntry> prepared_vertex, prepared_fragment;
+    const std::shared_ptr<const ir::Function> vertex, fragment;
     VertexLayout layout{0u};
     PipelineDesc descriptor{};
     std::string generated_source;

@@ -14,12 +14,14 @@ std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &c
             found->access = runes::ResourceAccess::read_write;
         }
     };
+    if (!command.pipeline || !command.pipeline->vertex || !command.pipeline->fragment ||
+        !command.vertices || !command.indices) return usages;
     add(command.vertices->storage, runes::ResourceAccess::read);
     add(command.indices->storage, runes::ResourceAccess::read);
     auto stage = [&](const ir::Function &function, const auto &bindings) {
         for (std::size_t i = 0; i < bindings.size(); ++i) {
             const auto &b = bindings[i];
-            auto access = function.parameters[i].access;
+            auto access = i < function.parameters.size() ? function.parameters[i].access : ResourceAccess::read_write;
             if (b.buffer) {
                 add(b.buffer, access);
             }
@@ -51,23 +53,6 @@ std::vector<rhi::ResourceUsage> render_pass_resource_usages(const RenderPassComm
     return usages;
 }
 
-std::expected<void, Error> validate_render_pass(const RenderPassCommand &command, DeviceId device) {
-    if (!command.color || !command.color->width || !command.color->height ||
-        command.color->format != rhi::TextureFormat::rgba32float ||
-        (command.depth && (!command.depth->storage ||
-            command.depth->storage->format != rhi::TextureFormat::depth32float ||
-            command.depth->width != command.color->width || command.depth->height != command.color->height)))
-        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass attachments"});
-    for (const auto &draw : command.draws)
-        if (!draw.pipeline || draw.pipeline->device_id != device || !draw.vertices || !draw.indices)
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass draw"});
-    for (const auto &usage : render_pass_resource_usages(command))
-        if (!usage.resource || usage.resource->device_id != device)
-            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                .message = "render pass resource belongs to a different device"});
-    return {};
-}
-
 namespace {
 
 [[nodiscard]] std::expected<void, Error> validate_resources(const ir::Function &function,
@@ -82,6 +67,8 @@ namespace {
     for (std::size_t i = 0; i < bindings.size(); ++i) {
         const auto &parameter = function.parameters[i];
         const auto &binding = bindings[i];
+        if (binding.buffer && binding.buffer->is_immutable() && parameter.access != ResourceAccess::read)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "immutable buffers cannot be bound for writing"});
         if (parameter.kind != binding.kind) {
             return std::unexpected(Error{
                 .code = ErrorCode::invalid_binding,
@@ -106,7 +93,45 @@ namespace {
     return {};
 }
 
+std::expected<void, Error> validate_immutable_resources(const compiler::PreparedEntry &entry,
+    std::span<const rhi::ResourceBinding> bindings) {
+    for (const auto &fact : entry.immutable_buffers) {
+        if (fact.parameter_index >= bindings.size())
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "immutable specialization binding is missing"});
+        const auto &binding = bindings[fact.parameter_index];
+        const auto &buffer = binding.buffer;
+        if (binding.kind != ParameterKind::buffer || !buffer || !buffer->is_immutable() ||
+            !buffer->has_immutable_contents() || buffer->type != fact.type || buffer->count != fact.count ||
+            !std::equal(buffer->immutable_words().begin(), buffer->immutable_words().end(), fact.words.begin(), fact.words.end()))
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "render binding does not satisfy immutable specialization"});
+    }
+    return {};
+}
 } // namespace
+
+std::expected<void, Error> validate_render_pass(const RenderPassCommand &command, DeviceId device) {
+    if (!command.color || !command.color->width || !command.color->height ||
+        command.color->format != rhi::TextureFormat::rgba32float ||
+        (command.depth && (!command.depth->storage ||
+            command.depth->storage->format != rhi::TextureFormat::depth32float ||
+            command.depth->width != command.color->width || command.depth->height != command.color->height)))
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass attachments"});
+    for (const auto &draw : command.draws) {
+        if (!draw.pipeline || draw.pipeline->device_id != device || !draw.pipeline->vertex ||
+            !draw.pipeline->fragment || !draw.vertices || !draw.indices)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid render pass draw"});
+        if (auto valid = validate_resources(*draw.pipeline->vertex, draw.vertex_resources, "vertex"); !valid) return valid;
+        if (auto valid = validate_resources(*draw.pipeline->fragment, draw.fragment_resources, "fragment"); !valid) return valid;
+        if (auto valid = validate_immutable_resources(*draw.pipeline->prepared_vertex, draw.vertex_resources); !valid) return valid;
+        if (auto valid = validate_immutable_resources(*draw.pipeline->prepared_fragment, draw.fragment_resources); !valid) return valid;
+    }
+    for (const auto &usage : render_pass_resource_usages(command))
+        if (!usage.resource || usage.resource->device_id != device)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                .message = "render pass resource belongs to a different device"});
+    return {};
+}
 
 std::expected<void, Error> RenderEncoder::begin_pass(RenderTarget &target, RenderPassDesc descriptor,
                                                      DepthTarget *depth) {

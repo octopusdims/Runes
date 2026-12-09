@@ -9,6 +9,7 @@
 namespace runes::vulkan::detail {
 namespace {
 struct VulkanRenderPipeline final : graphics::RenderPipelineImpl {
+    using graphics::RenderPipelineImpl::RenderPipelineImpl;
     std::shared_ptr<NativeRasterPipeline> native;
 };
 class VulkanRenderPassCommand final : public runes::rhi::ExtensionCommand {
@@ -165,11 +166,9 @@ class VulkanGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             return std::unexpected(fa.error());
         auto diagnostic_source = va->assembly + "\n; Fragment stage\n" + fa->assembly;
         try {
-            auto p = std::make_shared<VulkanRenderPipeline>();
+            auto p = std::make_shared<VulkanRenderPipeline>(request);
             p->owner = _device;
             p->device_id = _device->device_id();
-            p->vertex = std::move(vertex);
-            p->fragment = std::move(fragment);
             p->layout = std::move(layout);
             p->descriptor = descriptor;
             p->generated_source = diagnostic_source;

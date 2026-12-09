@@ -3,6 +3,7 @@
 #include <runes/codegen/msl_graphics.hpp>
 #endif
 #include <runes/graphics.hpp>
+#include "immutable_bindings.hpp"
 #include <runes/backends/interpreter.hpp>
 #ifdef RUNES_TEST_MSL
 #include <runes/codegen/msl.hpp>
@@ -47,11 +48,9 @@ class RecordingDevice final : public graphics::GraphicsDeviceImpl {
         auto vertex = request.vertex->function, fragment = request.fragment->function;
         auto layout = request.layout;
         auto descriptor = request.descriptor;
-        auto pipeline = std::make_shared<graphics::RenderPipelineImpl>();
+        auto pipeline = std::make_shared<graphics::RenderPipelineImpl>(request);
         pipeline->owner = _device;
         pipeline->device_id = _device->device_id();
-        pipeline->vertex = std::move(vertex);
-        pipeline->fragment = std::move(fragment);
         pipeline->layout = std::move(layout);
         pipeline->descriptor = descriptor;
         return pipeline;
@@ -314,6 +313,7 @@ int main(int argc, char **argv) {
         inspection_and_diagnostics();
         unreachable_block();
         auto compute = interpreter::create_device();
+        tests::check_immutable_raster_bindings(compute, std::make_shared<RecordingDevice>(compute));
         auto recorder = std::make_shared<RecordingDevice>(compute);
         graphics::Device device{recorder};
         using Inputs = StageIO<Attribute<"position", float4, 0>>;

@@ -259,9 +259,8 @@ class RecordingGraphics final : public graphics::GraphicsDeviceImpl {
             ir::stable_hash(*_cached->fragment) == ir::stable_hash(*fragment)) {
             ++cache_hits; return _cached;
         }
-        _cached = std::make_shared<graphics::RenderPipelineImpl>();
+        _cached = std::make_shared<graphics::RenderPipelineImpl>(request);
         _cached->owner = _device; _cached->device_id = _device->device_id();
-        _cached->vertex = std::move(vertex); _cached->fragment = std::move(fragment);
         _cached->layout = std::move(layout); _cached->descriptor = descriptor;
         return _cached;
     }

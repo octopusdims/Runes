@@ -47,7 +47,7 @@ std::uint64_t identity(const PrepareRequest &request, const ir::EntryLayout &lay
             hash *= 0x100000001b3ull;
         }
     };
-    mix(11); // Shared compute/raster preparation policy.
+    mix(12); // Shared preparation with retained immutable binding preconditions.
     const auto &o = request.options;
     mix(o.enabled);
     mix(o.eliminate_dead_private_writes);
@@ -107,6 +107,22 @@ std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request)
     if (!description) return std::unexpected(description.error());
     PreparedEntry result;
     result.signature = std::move(description->signature);
+    if (request.options.enabled) {
+        std::unordered_set<std::uint32_t> slots;
+        for (const auto &fact : request.options.immutable_buffers) {
+            if (fact.parameter_index >= result.signature.parameters.size())
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                    .message = "immutable facts refer to a missing parameter"});
+            const auto &parameter = result.signature.parameters[fact.parameter_index];
+            const auto lanes = fact.type.scalar_count();
+            if (parameter.kind != ParameterKind::buffer || parameter.access != ResourceAccess::read ||
+                parameter.element_type != fact.type || !lanes || fact.words.size() % lanes ||
+                fact.words.size() / lanes != fact.count || !slots.insert(fact.parameter_index).second)
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                    .message = "invalid immutable buffer facts"});
+            result.immutable_buffers.push_back(fact);
+        }
+    }
     if (const auto *ast = std::get_if<std::shared_ptr<const ast::Function>>(&request.source)) {
         auto lowered = ir::lower_entry(*ast, {.specialize_calls = request.options.enabled,
             .layout = &description->layout, .immutable_buffers = request.options.immutable_buffers});

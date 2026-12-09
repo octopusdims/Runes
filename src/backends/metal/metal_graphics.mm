@@ -51,6 +51,7 @@ namespace {
 
 class MetalRenderPipeline final : public graphics::RenderPipelineImpl {
   public:
+    using graphics::RenderPipelineImpl::RenderPipelineImpl;
     codegen::BindingLayout vertex_bindings;
     codegen::BindingLayout fragment_bindings;
     __strong id<MTLLibrary> library{nil};
@@ -388,13 +389,11 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
 
             if (diagnostics) diagnostics->native_pipeline_creation_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - native_begin).count();
-            auto pipeline = std::make_shared<MetalRenderPipeline>();
+            auto pipeline = std::make_shared<MetalRenderPipeline>(request);
             pipeline->owner = _owner;
             pipeline->device_id = _owner->device_id();
             pipeline->vertex_bindings = std::move(artifact->vertex_bindings);
             pipeline->fragment_bindings = std::move(artifact->fragment_bindings);
-            pipeline->vertex = std::move(vertex);
-            pipeline->fragment = std::move(fragment);
             pipeline->layout = std::move(layout);
             pipeline->descriptor = descriptor;
             pipeline->generated_source = std::move(*source);

@@ -35,6 +35,8 @@ struct PrepareRequest {
 };
 struct PreparedEntry {
     std::shared_ptr<const ir::Function> function;
+    // Owned semantic preconditions for this specialization, never resource handles.
+    std::vector<ir::ImmutableBufferFacts> immutable_buffers;
     EntrySignature signature;
     FeatureRequirements requirements;
     std::optional<ir::TranslationDiagnostics> translation;

@@ -1,5 +1,6 @@
 #include "../common/artifact_snapshot.hpp"
 #include <runes/graphics.hpp>
+#include "immutable_bindings.hpp"
 #include "../common/backend_device.hpp"
 #include "../common/msl_local_cases.hpp"
 
@@ -125,6 +126,12 @@ int main(int argc, char **argv) {
         return maybe_device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
     }
     auto device = std::move(*maybe_device);
+    try {
+        const auto compute = device.compute_device();
+        auto extension = compute.implementation()->extension(GraphicsDeviceImpl::extension_name);
+        if (!extension) throw std::runtime_error{extension.error().describe()};
+        tests::check_immutable_raster_bindings(compute, std::dynamic_pointer_cast<GraphicsDeviceImpl>(*extension));
+    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 
     auto vertex_shader = make_vertex_shader<VertexInputs, VertexOutputs>(
         [](VertexInput<VertexInputs> input, VertexOutput<VertexOutputs> output) {
