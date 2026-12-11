@@ -344,11 +344,14 @@ build/tests/runes-curve-program-tests --write-embree-reference tests/common/curv
 Review reference changes against the Embree version and source inputs before
 accepting them. The GPU tests do not require Embree installed on the test machine.
 
-`runes.curves.vulkan.partitioned` runs the same suite with backend-private caps
+`runes.curves.vulkan.partitioned` and `runes.curves.metal.partitioned` run the same suite with backend-private caps
 of one primitive and two instances per native structure. An additional 35 rays
 check seven triangle primitives across five instances, preserving global IDs
 and barycentrics. These caps only lower the real device limits; ordinary device
 creation always uses the hardware limits.
+The tests also inspect the actual native part counts. Metal uses Tier 2 argument
+buffers for these groups; the Metal API and shader validation layers check the
+indirect acceleration and primitive-offset resources.
 
 For Metal API and GPU Validation on a system with a usable device:
 

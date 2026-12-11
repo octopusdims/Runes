@@ -101,19 +101,38 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             } else if (binding.acceleration_structure) {
 #ifdef RUNES_BACKEND_RAYTRACING
                 auto accel = std::dynamic_pointer_cast<MetalAccelerationStructure>(binding.acceleration_structure);
-                if (!accel || !accel->handle) {
+                if (!accel || (pipeline->grouped_ray_queries ? !accel->scene_arguments : !accel->handle)) {
                     [encoder endEncoding];
                     return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                         .message = "invalid Metal acceleration structure binding"});
                 }
-                if (arguments != nil) {
+                if (pipeline->grouped_ray_queries) {
+                    auto storage = accel->scene_arguments->handle;
+                    if (arguments != nil) {
+                        [arguments setBuffer:storage offset:0 atIndex:slot];
+                        use_resource(storage, MTLResourceUsageRead);
+                    } else
+                        [encoder setBuffer:storage offset:0 atIndex:slot];
+                } else if (arguments != nil) {
                     [arguments setAccelerationStructure:accel->handle atIndex:slot];
                     use_resource(accel->handle, MTLResourceUsageRead);
-                } else { [encoder setAccelerationStructure:accel->handle atBufferIndex:slot]; }
-                for (const auto &child : accel->children) {
-                    use_resource((__bridge id<MTLAccelerationStructure>)child->native_handle(),
-                                 MTLResourceUsageRead);
+                } else {
+                    [encoder setAccelerationStructure:accel->handle atBufferIndex:slot];
                 }
+                const auto use_part = [&](const MetalAccelerationStructure &part) {
+                    use_resource(part.handle, MTLResourceUsageRead);
+                    if (part.primitive_bases)
+                        use_resource(part.primitive_bases->handle, MTLResourceUsageRead);
+                    for (const auto &child : part.children) {
+                        use_resource((__bridge id<MTLAccelerationStructure>)child->native_handle(),
+                                     MTLResourceUsageRead);
+                    }
+                };
+                if (accel->groups.empty())
+                    use_part(*accel);
+                else
+                    for (const auto &part : accel->groups)
+                        use_part(*part);
 #else
                 [encoder endEncoding];
                 return std::unexpected(Error{.code = ErrorCode::unsupported,
@@ -135,6 +154,13 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             if (command->bindings[i].buffer) {
                 params[4 + i] = static_cast<std::uint32_t>(command->bindings[i].buffer->count);
             }
+#ifdef RUNES_BACKEND_RAYTRACING
+            else if (command->bindings[i].acceleration_structure) {
+                const auto &accel =
+                    static_cast<const MetalAccelerationStructure &>(*command->bindings[i].acceleration_structure);
+                params[4 + i] = static_cast<std::uint32_t>(accel.groups.empty() ? 1 : accel.groups.size());
+            }
+#endif
         }
         const auto metadata_bytes = params.size() * sizeof(std::uint32_t);
         if (metadata_bytes <= 4096u) {

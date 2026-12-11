@@ -21,6 +21,7 @@ class MetalPipeline final : public rhi::PipelineImpl {
     using rhi::PipelineImpl::PipelineImpl;
 
     codegen::BindingLayout binding_layout;
+    bool grouped_ray_queries{};
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLFunction> argument_function{nil};
     __strong id<MTLComputePipelineState> state{nil};

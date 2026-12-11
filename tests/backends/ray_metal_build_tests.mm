@@ -179,8 +179,9 @@ void invalid_resources(Device &device, const raytracing::Accel &accel) {
     metal::detail::RayTracingDevice native_rt{
         std::dynamic_pointer_cast<metal::detail::MetalDevice>(device.implementation())};
     invalid(native_rt.create_mesh(vertices.state(), oversized_indices),
-            "Metal standard primitive limit was not checked before native allocation");
-    // A fake oversized span would itself be invalid; test the factory's guard directly instead.
+            "Metal index metadata exceeded its actual buffer before partition sizing");
+    // Check the per-part cap without allocating a huge instance list. Native
+    // partitioning with lowered caps is covered by runes.curves.metal.partitioned.
     check(metal::detail::valid_instance_count(metal::detail::max_instance_count), "valid instance limit rejected");
     check(!metal::detail::valid_instance_count(metal::detail::max_instance_count + 1),
           "Metal standard instance limit accepted");

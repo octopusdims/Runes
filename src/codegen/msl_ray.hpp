@@ -7,6 +7,19 @@ namespace runes::codegen::detail {
 
 std::string msl_curve_intersection_helper();
 
+inline constexpr std::string_view msl_accel_argument_type = R"msl(
+#if defined(RUNES_GROUPED_RAY_QUERIES)
+struct RunesAccelerationPart {
+    instance_acceleration_structure scene [[id(0)]];
+    const device uint *primitive_bases [[id(1)]];
+};
+using RunesAccelArgument = const device RunesAccelerationPart *;
+#else
+using RunesAccelArgument = instance_acceleration_structure;
+#endif
+
+)msl";
+
 inline constexpr std::string_view msl_curve_candidate_helper = R"msl(
 #if __METAL_VERSION__ >= 310
 inline float4 runes_intersect_curve_data(const device float4 *data, float4 origin_tmin, float4 direction_tmax) {
@@ -37,8 +50,9 @@ inline constexpr std::string_view msl_ray_result_type = R"msl(struct RunesTraceR
 
 )msl";
 
-inline constexpr std::string_view msl_trace_closest_helper = R"msl(inline RunesTraceResult runes_trace_closest(
-    instance_acceleration_structure scene, float4 origin_tmin, float4 direction_tmax, uint mask) {
+inline constexpr std::string_view msl_trace_closest_helper = R"msl(inline RunesTraceResult runes_trace_closest_part(
+    instance_acceleration_structure scene, float4 origin_tmin, float4 direction_tmax, uint mask,
+    const device uint *primitive_bases = nullptr) {
     RunesTraceResult result{false, direction_tmax.w, 0xffffffffu, 0xffffffffu, float2(0.f)};
     ray value(origin_tmin.xyz, direction_tmax.xyz, origin_tmin.w, direction_tmax.w);
     intersection_params params;
@@ -77,6 +91,7 @@ inline constexpr std::string_view msl_trace_closest_helper = R"msl(inline RunesT
         result.t = query.get_committed_distance();
         result.instance_index = query.get_committed_user_instance_id();
         result.primitive_index = query.get_committed_primitive_id();
+        if (primitive_bases) result.primitive_index += primitive_bases[query.get_committed_instance_id()];
 #if __METAL_VERSION__ >= 310
         result.barycentrics = kind == intersection_type::curve
             ? float2(query.get_committed_curve_parameter(), 0.f)
@@ -89,9 +104,24 @@ inline constexpr std::string_view msl_trace_closest_helper = R"msl(inline RunesT
     return result;
 }
 
+inline RunesTraceResult runes_trace_closest(
+    RunesAccelArgument scene, uint group_count, float4 origin_tmin, float4 direction_tmax, uint mask) {
+#if defined(RUNES_GROUPED_RAY_QUERIES)
+    RunesTraceResult best{false, direction_tmax.w, 0xffffffffu, 0xffffffffu, float2(0.f)};
+    for (uint group = 0; group < group_count; ++group) {
+        const auto candidate = runes_trace_closest_part(scene[group].scene, origin_tmin,
+            float4(direction_tmax.xyz, best.t), mask, scene[group].primitive_bases);
+        if (candidate.hit) best = candidate;
+    }
+    return best;
+#else
+    return runes_trace_closest_part(scene, origin_tmin, direction_tmax, mask);
+#endif
+}
+
 )msl";
 
-inline constexpr std::string_view msl_trace_occluded_helper = R"msl(inline bool runes_trace_occluded(
+inline constexpr std::string_view msl_trace_occluded_helper = R"msl(inline bool runes_trace_occluded_part(
     instance_acceleration_structure scene, float4 origin_tmin, float4 direction_tmax, uint mask) {
     ray value(origin_tmin.xyz, direction_tmax.xyz, origin_tmin.w, direction_tmax.w);
     intersection_params params;
@@ -120,6 +150,17 @@ inline constexpr std::string_view msl_trace_occluded_helper = R"msl(inline bool 
     return kind == intersection_type::triangle || kind == intersection_type::curve || kind == intersection_type::bounding_box;
 #else
     return kind == intersection_type::triangle;
+#endif
+}
+
+inline bool runes_trace_occluded(
+    RunesAccelArgument scene, uint group_count, float4 origin_tmin, float4 direction_tmax, uint mask) {
+#if defined(RUNES_GROUPED_RAY_QUERIES)
+    for (uint group = 0; group < group_count; ++group)
+        if (runes_trace_occluded_part(scene[group].scene, origin_tmin, direction_tmax, mask)) return true;
+    return false;
+#else
+    return runes_trace_occluded_part(scene, origin_tmin, direction_tmax, mask);
 #endif
 }
 

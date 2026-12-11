@@ -5,6 +5,11 @@
 #include <cstdlib>
 #if defined(RUNES_CURVE_METAL)
 #include <runes/backends/metal.hpp>
+namespace runes::tests {
+raytracing::Device partitioned_metal_device(Device &);
+void verify_legacy_metal_ray_shader(Device &);
+void check_metal_partitions(const raytracing::Geometry &, const raytracing::Accel &);
+} // namespace runes::tests
 #elif defined(RUNES_CURVE_VULKAN)
 #include <runes/backends/vulkan.hpp>
 #include "backends/vulkan/vulkan_ray_device.hpp"
@@ -240,21 +245,24 @@ int main(int argc, char **argv) {
     try {
 #if defined(RUNES_CURVE_METAL)
         auto device = require(metal::create_device());
+        tests::verify_legacy_metal_ray_shader(device);
 #elif defined(RUNES_CURVE_VULKAN)
         auto device = require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
 #else
         auto device = require(cpu::create_device());
 #endif
         auto rt = require(raytracing::create_device(device));
-#if defined(RUNES_CURVE_VULKAN)
         const bool partitioned = argc == 2 && std::string_view{argv[1]} == "--partitioned";
+#if defined(RUNES_CURVE_VULKAN)
         if (partitioned)
             rt = raytracing::Device{std::make_shared<vulkan::detail::RayTracingDevice>(
                 std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation()),
                 raytracing::detail::BuildLimits{1, 2})};
+#elif defined(RUNES_CURVE_METAL)
+        if (partitioned)
+            rt = tests::partitioned_metal_device(device);
 #else
-        (void)argc;
-        (void)argv;
+        (void)partitioned;
 #endif
         const std::array controls{float4{0, -2, 0, .25f}, float4{0, -1, 0, .25f}, float4{0, 0, 0, .25f},
                                   float4{0, 1, 0, .25f}, float4{0, 2, 0, .25f}};
@@ -292,6 +300,9 @@ int main(int argc, char **argv) {
         if (partitioned)
             check(std::static_pointer_cast<vulkan::detail::VulkanAccelerationStructure>(accel.state())->groups.size() == 3,
                   "lowered instance limit did not create three native scene parts");
+#elif defined(RUNES_CURVE_METAL)
+        if (partitioned)
+            tests::check_metal_partitions(curve, accel);
 #endif
         const std::array origins{float4{0, -.5f, 3, 0}, float4{0, .5f, 3, 0},   float4{0, -.5f, 3, 0},
                                  float4{0, -.5f, 3, 0}, float4{1, -.5f, 3, 0},  float4{4, -.5f, 3, 0},

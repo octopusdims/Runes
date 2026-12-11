@@ -91,6 +91,9 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
                                                          encoding:NSUTF8StringEncoding];
         NSError *library_error = nil;
         auto compile_options = [[MTLCompileOptions alloc] init];
+        const bool grouped_ray_queries = uses_ray_queries && device.argumentBuffersSupport == MTLArgumentBuffersTier2;
+        if (grouped_ray_queries)
+            compile_options.preprocessorMacros = @{@"RUNES_GROUPED_RAY_QUERIES" : @1};
         if (artifact->uses_tile_matmul) {
             if (@available(macOS 11.0, *)) compile_options.languageVersion = MTLLanguageVersion2_3;
         }
@@ -174,6 +177,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
         pipeline->device_id = owner->device_id();
         pipeline->backend = rhi::BackendKind::metal;
         pipeline->binding_layout = std::move(artifact->bindings);
+        pipeline->grouped_ray_queries = grouped_ray_queries;
         pipeline->generated_source = std::move(*source);
         pipeline->native_tile_matmul = artifact->uses_tile_matmul;
         pipeline->library = library;

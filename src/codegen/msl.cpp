@@ -132,8 +132,8 @@ class Generator {
         indent(depth);
         _out << (closest ? "runes_trace" : "v") << node.id << " = "
              << (closest ? "runes_trace_closest" : "runes_trace_occluded") << "(arg" << node.index << ", "
-             << expression(node.operands[0]) << ", " << expression(node.operands[1]) << ", "
-             << expression(node.operands[2]) << ");\n";
+             << "runes_params.buffer_sizes[" << node.index << "], " << expression(node.operands[0]) << ", "
+             << expression(node.operands[1]) << ", " << expression(node.operands[2]) << ");\n";
     }
 
     [[nodiscard]] std::string trace_declarations() const {
@@ -412,7 +412,7 @@ class Generator {
                 attribute(i, "sampler");
                 break;
             case runes::ParameterKind::acceleration_structure:
-                _out << "    instance_acceleration_structure arg" << i;
+                _out << "    RunesAccelArgument arg" << i;
                 attribute(i, "buffer");
                 break;
             }
@@ -483,6 +483,7 @@ class Generator {
             });
         if (uses_acceleration_structure) {
             prelude += "#include <metal_raytracing>\nusing namespace metal::raytracing;\n";
+            prelude += detail::msl_accel_argument_type;
         }
         prelude += '\n';
         if (!_closest_traces.empty() || _uses_occluded) {

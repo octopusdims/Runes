@@ -155,7 +155,7 @@ void contracts() {
               msl.bindings.parameters[0].slot == 0u && msl.bindings.parameters[1].slot == 1u &&
               msl.bindings.metadata_buffer_slot == 2u,
           "MSL acceleration structure buffer binding is incorrect");
-    check(msl.source.find("instance_acceleration_structure arg0 [[buffer(0)]]") != std::string::npos &&
+    check(msl.source.find("RunesAccelArgument arg0 [[buffer(0)]]") != std::string::npos &&
               msl.source.find("intersection_query<instancing, triangle_data>") != std::string::npos &&
               msl.source.find("get_committed_user_instance_id()") != std::string::npos &&
               msl.source.find("get_committed_triangle_barycentric_coord()") != std::string::npos,
@@ -278,8 +278,10 @@ void callables_and_scopes() {
     const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 2u,
           "MSL Callable expansion repeated a closest query for a result projection");
-    const auto loop = msl.source.find("    for (");
-    check(loop != std::string::npos && msl.source.rfind("    RunesTraceResult runes_trace") < loop,
+    const auto kernel_entry = msl.source.find("kernel void ");
+    const auto loop = msl.source.find("    for (", kernel_entry);
+    check(kernel_entry != std::string::npos && loop != std::string::npos &&
+              msl.source.find("    RunesTraceResult runes_trace", kernel_entry) < loop,
           "MSL loop query result declaration was not hoisted");
 #endif
 #ifdef RUNES_TEST_SPIRV
@@ -319,7 +321,7 @@ void capture_contracts() {
           "captured acceleration parameter remapping failed");
 #ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
-    check(msl.source.find("instance_acceleration_structure arg1 [[buffer(1)]]") != std::string::npos,
+    check(msl.source.find("RunesAccelArgument arg1 [[buffer(1)]]") != std::string::npos,
           "MSL captured acceleration structure binding is incorrect");
 #endif
     require(
@@ -354,7 +356,7 @@ void argument_buffer_acceleration() {
 #ifdef RUNES_TEST_MSL
     const auto msl = require(codegen::compile_msl(function));
     check(msl.bindings.uses_argument_buffer && msl.bindings.metadata_buffer_slot == 1u &&
-              msl.source.find("instance_acceleration_structure arg0 [[id(0)]]") != std::string::npos,
+              msl.source.find("RunesAccelArgument arg0 [[id(0)]]") != std::string::npos,
           "high-resource ray kernel did not place its acceleration structure in the argument buffer");
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&
               count_occurrences(msl.source, " = runes_trace_occluded(") == 1u,

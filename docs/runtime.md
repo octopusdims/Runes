@@ -154,15 +154,20 @@ on macOS 14 or later to support native curves. Ordinary compute language
 requirements and project versions are unchanged. Interpreter returns
 `unsupported`. LLVM CPU implements the same extension with Embree when built
 with `RUNES_ENABLE_RAYTRACING=ON`. Metal uses standard limits
-of 2^28 triangles per mesh and 2^24 instances per acceleration structure.
+below 2^28 primitives and 2^24 instances per native acceleration structure.
 
-Vulkan splits meshes, curves and instance lists into native structures according
-to the device's primitive and instance limits. Queries traverse all scene parts,
+Vulkan and Metal split meshes, curves and instance lists into native structures
+according to primitive, instance and buffer limits. Queries traverse all scene parts,
 retain the nearest hit and restore the original instance and primitive indices.
 Parts share vertex buffers and prototype curve records; uploads are prepared
 one part at a time. Exceeding one structure's limit does not discard geometry.
 Device memory exhaustion still reports an allocation error; this is not an
 out-of-core residency mechanism.
+
+Metal uses Tier 2 argument buffers for grouped queries and preserves the direct
+binding path on Tier 1 devices. On Tier 1, an input requiring multiple native
+parts returns an explicit unsupported diagnostic. Round curve partitions share
+the uploaded control buffer; primitive offsets restore original segment IDs.
 
 `Device::create_buffer<T>` accepts an optional `BufferUsage` argument after the
 count or initial span. Mesh inputs must opt in to
