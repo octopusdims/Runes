@@ -104,6 +104,14 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             if (@available(macOS 13.0, *)) compile_options.languageVersion = MTLLanguageVersion3_0;
         }
 #endif
+        // A ray-query pipeline can receive either triangles or native curves.
+        // Keep legacy triangle queries on MSL 2.4 on older systems; curve_data
+        // requires MSL 3.1. This does not change ordinary compute requirements.
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
+        if (uses_ray_queries) {
+            if (@available(macOS 14.0, *)) compile_options.languageVersion = MTLLanguageVersion3_1;
+        }
+#endif
         configure_math_options(compile_options, options.fast_math);
         id<MTLLibrary> library = [device newLibraryWithSource:source_string
                                                       options:compile_options

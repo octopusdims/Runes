@@ -1,6 +1,8 @@
 #include "vulkan_ray_device.hpp"
 #include "vulkan_ray_build.hpp"
 #include <limits>
+#include <cstring>
+#include "raytracing/curve_data.hpp"
 namespace runes::vulkan::detail {
 std::expected<std::shared_ptr<AS>, Error>
 RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
@@ -42,5 +44,68 @@ RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
         return finish(std::move(command));
     } catch (const Failure &f) { return std::unexpected(f.error); }
       catch (const std::exception &e) { return std::unexpected(error(e.what())); }
+}
+std::expected<std::shared_ptr<AS>, Error>
+RayTracingDevice::create_bspline_curves(std::span<const float4> controls, std::span<const std::uint32_t> segments,
+                                        std::span<const float3> normals) {
+    try {
+        if (auto valid = raytracing::detail::validate_curves(controls, segments, normals); !valid)
+            return std::unexpected(valid.error());
+        if (segments.size() > _device->native->acceleration_limits.maxPrimitiveCount)
+            return std::unexpected(
+                error("curve count exceeds the Vulkan acceleration structure limit", ErrorCode::unsupported));
+        const auto stride = (normals.empty() ? 5u : 9u) * sizeof(float4);
+        auto boxes = allocate_buffer(_device->native, segments.size() * sizeof(VkAabbPositionsKHR), true,
+                                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+        auto records =
+            allocate_buffer(_device->native, segments.size() * stride, true, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+        boxes->owner = _device;
+        boxes->device_id = _device->device_id();
+        records->owner = _device;
+        records->device_id = _device->device_id();
+        auto *bounds = static_cast<VkAabbPositionsKHR *>(boxes->mapped);
+        auto *data = static_cast<std::byte *>(records->mapped);
+        for (std::size_t index = 0; index != segments.size(); ++index) {
+            const auto first = segments[index];
+            const auto prepared = raytracing::detail::prepare_curve_span(
+                std::span<const float4, 4>{controls.data() + first, 4},
+                normals.empty() ? std::span<const float3>{} : normals.subspan(first, 4));
+            if (!prepared)
+                return std::unexpected(prepared.error());
+            bounds[index] = {prepared->lower[0], prepared->lower[1], prepared->lower[2],
+                             prepared->upper[0], prepared->upper[1], prepared->upper[2]};
+            const float4 header{normals.empty() ? 0.f : 1.f, 0.f, 0.f, 0.f};
+            std::memcpy(data + index * stride, &header, sizeof(header));
+            std::memcpy(data + index * stride + sizeof(header), prepared->center.data(), sizeof(prepared->center));
+            if (!normals.empty())
+                std::memcpy(data + index * stride + 5 * sizeof(float4), prepared->width.data(),
+                            sizeof(prepared->width));
+        }
+        for (auto buffer : {boxes, records}) {
+            check(vmaFlushAllocation(_device->native->allocator, buffer->allocation, 0, VK_WHOLE_SIZE),
+                  "flush curve data");
+            buffer->history.writer = {VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT};
+        }
+        auto command = std::make_shared<BuildCommand>();
+        command->target = std::make_shared<VulkanAccelerationStructure>();
+        command->target->kind = AS::Kind::curves;
+        command->target->curve_records = records;
+        command->target->curve_stride_words = static_cast<std::uint32_t>(stride / 4);
+        command->inputs = {boxes};
+        command->geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+        command->geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+        auto &geometry = command->geometry.geometry.aabbs;
+        geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
+        geometry.data.deviceAddress = address(*boxes);
+        geometry.stride = sizeof(VkAabbPositionsKHR);
+        command->build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        command->range.primitiveCount = static_cast<std::uint32_t>(segments.size());
+        return finish(std::move(command));
+    } catch (const Failure &failure) {
+        return std::unexpected(failure.error);
+    } catch (const std::exception &exception) {
+        return std::unexpected(error(exception.what()));
+    }
 }
 } // namespace runes::vulkan::detail

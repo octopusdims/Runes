@@ -42,6 +42,7 @@ SpirvConstantMatches matching_spirv_constants(const Index &index, T type, const 
 
 // A single generator owns all IDs, caches, resource reflection and output streams.
 class SpirvGenerator {
+    friend class SpirvCurveEmitter;
     const ir::Function &f;
     const SpirvOptions &options;
     SpirvArtifact artifact;
@@ -65,6 +66,7 @@ class SpirvGenerator {
     bool terminated{false};
     bool uses_math{false};
     bool uses_ray_query{false};
+    std::string curve_function;
     ir::detail::EvaluationCache<std::string> expression_cache;
     std::vector<bool> immutable_locals;
     std::vector<std::string> immutable_values;
@@ -121,6 +123,11 @@ class SpirvGenerator {
     void tile_dot(const ir::Statement &statement);
     void statement(const ir::Statement &s);
     void trace(const ir::Node &node);
+    void emit_curve_function();
+    std::string curve_candidate(std::uint32_t parameter,const std::string &query,
+                                const std::string &minimum,const std::string &maximum);
+    std::string curve_word(const std::string &buffer,const std::string &index);
+    std::string curve_vector(const std::string &buffer,const std::string &index);
     void resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer = false);
 
   public:

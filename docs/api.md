@@ -33,7 +33,7 @@ constraints and overloads. Names are in `runes` unless qualified otherwise.
 | `runes/codegen/spirv.hpp` | `compile_spirv`, `SpirvArtifact`, descriptor/host layout and specialization reflection | `Runes::CodegenSPIRV` |
 | `runes/codegen.hpp`, `runes/codegen/msl.hpp` | Compute MSL generation and reflection | `Runes::CodegenMSL` |
 | `runes/graphics.hpp` | Raster contracts, shaders, pipelines, encoders and device extensions | `Runes::Graphics` plus an explicitly chosen backend |
-| `runes/raytracing.hpp` | Static triangle meshes, instances and ray-query resource handles | `Runes::RayTracing` plus the native backend; [contracts](runtime.md#native-ray-tracing) |
+| `runes/raytracing.hpp` | Static triangle meshes, B-spline curves, instances and ray-query resource handles | `Runes::RayTracing` plus the native backend; [contracts](runtime.md#native-ray-tracing) |
 | `runes/runes.hpp` | Broad compute umbrella including DSL, Runtime, Interpreter declarations, IR and codegen | Link each used component; commonly Interpreter and CodegenMSL |
 | `runes/dsl/sugar.hpp` | Optional `$` control-flow macros | `Runes::DollarSyntax` plus the execution backend used |
 

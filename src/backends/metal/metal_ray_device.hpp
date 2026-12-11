@@ -25,6 +25,8 @@ class RayTracingDevice final : public raytracing::RayTracingDeviceImpl {
 
     std::expected<std::shared_ptr<AS>, Error> create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
                                                           const std::shared_ptr<rhi::BufferState> &indices) override;
+    std::expected<std::shared_ptr<AS>, Error> create_bspline_curves(
+        std::span<const float4>, std::span<const std::uint32_t>, std::span<const float3>) override;
     std::expected<std::shared_ptr<AS>, Error> create_accel(
         std::span<const raytracing::Instance> instances) override;
 };

@@ -193,6 +193,7 @@ SpirvArtifact SpirvGenerator::generate() {
         matrix_output = global(array_type(f32, matrices.output), "Workgroup");
         subgroup_id = builtin(u32, "SubgroupId");
     }
+    if (uses_ray_query) emit_curve_function();
     body << "%main = OpFunction " << void_type << " None %fn_type\n";
     label(id());
     locals.resize(f.nodes.size());
@@ -274,14 +275,16 @@ SpirvArtifact SpirvGenerator::generate() {
     if (ir::has_collectives(f)) module << "OpCapability GroupNonUniformArithmetic\n";
     if (artifact.uses_float_atomic_add) module << "OpCapability AtomicFloat32AddEXT\n";
     if (uses_ray_query) {
-        module << "OpCapability RayQueryKHR\nOpExtension \"SPV_KHR_ray_query\"\n";
+        module << "OpCapability RayQueryKHR\nOpCapability PhysicalStorageBufferAddresses\n"
+                  "OpExtension \"SPV_KHR_ray_query\"\nOpExtension \"SPV_KHR_physical_storage_buffer\"\n";
     }
     if (artifact.uses_float_atomic_add) module << "OpExtension \"SPV_EXT_shader_atomic_float_add\"\n";
     if (artifact.uses_strict_float32) module << "OpExtension \"SPV_KHR_float_controls\"\n";
     if (uses_math) {
         module << "%glsl = OpExtInstImport \"GLSL.std.450\"\n";
     }
-    module << (matrices.used() ? "OpMemoryModel Logical Vulkan\n" : "OpMemoryModel Logical GLSL450\n")
+    module << "OpMemoryModel " << (uses_ray_query ? "PhysicalStorageBuffer64 " : "Logical ")
+           << (matrices.used() ? "Vulkan\n" : "GLSL450\n")
            << "OpEntryPoint "
            << (f.entry == runes::EntryKind::compute  ? "GLCompute"
                : f.entry == runes::EntryKind::vertex ? "Vertex"

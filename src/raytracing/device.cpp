@@ -1,5 +1,6 @@
 #include <runes/runtime/capture.hpp>
 #include <runes/raytracing.hpp>
+#include "curve_data.hpp"
 
 namespace runes::raytracing {
 namespace {
@@ -36,6 +37,8 @@ std::expected<Geometry, Error> Device::create_bspline_curves(
     std::span<const float3> normals) const {
     runes::detail::reject_host_access_during_recording("B-spline curves");
     if (!_impl) return std::unexpected(invalid_device());
+    if (auto valid = detail::validate_curves(controls, first_controls, normals); !valid)
+        return std::unexpected(valid.error());
     auto result = _impl->create_bspline_curves(controls, first_controls, normals);
     if (!result) return std::unexpected(result.error());
     return Geometry{std::move(*result)};

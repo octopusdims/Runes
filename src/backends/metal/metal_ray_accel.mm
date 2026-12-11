@@ -27,11 +27,12 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(
     @autoreleasepool {
         try {
             if (!valid_instance_count(instances.size()) ||
-                instances.size() > _native.maxBufferLength / sizeof(MTLAccelerationStructureInstanceDescriptor)) {
+                instances.size() > _native.maxBufferLength / sizeof(MTLAccelerationStructureUserIDInstanceDescriptor)) {
                 return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                     .message = "instance count must be nonzero and within device limits"});
             }
-            std::vector<MTLAccelerationStructureInstanceDescriptor> packed(instances.size());
+            std::vector<MTLAccelerationStructureUserIDInstanceDescriptor> packed;
+            packed.reserve(instances.size());
             auto command = std::make_shared<BuildCommand>();
             command->target = std::make_shared<MetalAccelerationStructure>();
             command->target->kind = AS::Kind::instances;
@@ -39,7 +40,8 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(
             for (std::size_t index = 0; index != instances.size(); ++index) {
                 const auto &instance = instances[index];
                 auto mesh = std::dynamic_pointer_cast<MetalAccelerationStructure>(instance.mesh.state());
-                if (!mesh || mesh->kind != AS::Kind::triangles || mesh->device_id != _device->device_id() || !mesh->handle) {
+                if (!mesh || (mesh->kind != AS::Kind::triangles && mesh->kind != AS::Kind::curves) ||
+                    mesh->device_id != _device->device_id() || (!mesh->handle && mesh->children.empty())) {
                     return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                         .message = "instance mesh must belong to the ray tracing device"});
                 }
@@ -51,25 +53,40 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(
                     return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                         .message = "instance transform must be finite, affine and invertible"});
                 }
-                auto &descriptor = packed[index];
-                for (unsigned column = 0; column != 4; ++column) {
-                    const auto &c = instance.object_to_world.columns[column];
-                    descriptor.transformationMatrix.columns[column] = MTLPackedFloat3Make(c[0], c[1], c[2]);
-                }
-                descriptor.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
-                descriptor.mask = instance.mask;
-                descriptor.intersectionFunctionTableOffset = 0;
-                descriptor.accelerationStructureIndex = static_cast<std::uint32_t>(index);
-                [native_meshes addObject:mesh->handle];
-                command->target->children.push_back(std::move(mesh));
+                const auto append = [&](const std::shared_ptr<AS> &part) {
+                    auto child = std::dynamic_pointer_cast<MetalAccelerationStructure>(part);
+                    MTLAccelerationStructureUserIDInstanceDescriptor descriptor{};
+                    for (unsigned column = 0; column != 4; ++column) {
+                        const auto &c = instance.object_to_world.columns[column];
+                        descriptor.transformationMatrix.columns[column] = MTLPackedFloat3Make(c[0], c[1], c[2]);
+                    }
+                    descriptor.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
+                    descriptor.mask = instance.mask;
+                    descriptor.intersectionFunctionTableOffset = 0;
+                    descriptor.accelerationStructureIndex = static_cast<std::uint32_t>(packed.size());
+                    descriptor.userID = static_cast<std::uint32_t>(index);
+                    packed.push_back(descriptor);
+                    [native_meshes addObject:child->handle];
+                    command->target->children.push_back(std::move(child));
+                };
+                if (mesh->handle)
+                    append(mesh);
+                else
+                    for (const auto &part : mesh->children)
+                        append(part);
+                if (!valid_instance_count(packed.size()) || packed.size() > _native.maxBufferLength / sizeof(packed[0]))
+                    return std::unexpected(
+                        Error{.code = ErrorCode::unsupported,
+                              .message = "expanded curve instance count exceeds the Metal acceleration limit"});
             }
             auto input = allocate_buffer(packed.size() * sizeof(packed[0]), MTLResourceStorageModeShared);
             if (!input) return std::unexpected(input.error());
             std::memcpy((*input)->handle.contents, packed.data(), packed.size() * sizeof(packed[0]));
             auto descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
+            descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
             descriptor.instanceDescriptorBuffer = (*input)->handle;
             descriptor.instanceDescriptorStride = sizeof(packed[0]);
-            descriptor.instanceCount = instances.size();
+            descriptor.instanceCount = packed.size();
             descriptor.instancedAccelerationStructures = native_meshes;
             command->inputs.push_back(std::move(*input));
             command->descriptor = descriptor;

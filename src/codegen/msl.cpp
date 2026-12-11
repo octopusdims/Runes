@@ -485,6 +485,10 @@ class Generator {
             prelude += "#include <metal_raytracing>\nusing namespace metal::raytracing;\n";
         }
         prelude += '\n';
+        if (!_closest_traces.empty() || _uses_occluded) {
+            prelude += detail::msl_curve_intersection_helper();
+            prelude += detail::msl_curve_candidate_helper;
+        }
         if (!_closest_traces.empty()) {
             prelude += detail::msl_ray_result_type;
             prelude += detail::msl_trace_closest_helper;

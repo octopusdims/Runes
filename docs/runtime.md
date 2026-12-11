@@ -149,7 +149,9 @@ the existing device; it does not create another GPU device or command queue.
 `compute.capabilities().ray_tracing` reports whether the extension is available.
 Vulkan and Metal provide native acceleration structures and compute ray queries.
 Metal requires `RUNES_ENABLE_RAYTRACING`, macOS 12 or later and a device reporting
-`supportsRaytracing`; ray kernels compile as MSL 2.4. Interpreter returns
+`supportsRaytracing`; ray kernels compile as MSL 2.4 on older systems and MSL 3.1
+on macOS 14 or later to support native curves. Ordinary compute language
+requirements and project versions are unchanged. Interpreter returns
 `unsupported`. LLVM CPU implements the same extension with Embree when built
 with `RUNES_ENABLE_RAYTRACING=ON`. Metal uses standard limits
 of 2^28 triangles per mesh and 2^24 instances per acceleration structure.
@@ -179,7 +181,34 @@ must be in range; these buffer-content conditions are caller preconditions.
 Runes validates buffer type, allocation usage, counts, limits and device
 ownership without adding a GPU readback. Triangle geometry is opaque and
 double-sided. Inputs describe one indexed triangle mesh, with no updates,
-compaction, procedural geometry or alpha testing in this first implementation.
+compaction or alpha testing.
+
+`create_bspline_curves(controls, first_controls, normals)` creates cubic uniform
+B-spline geometry. Each u32 segment index selects four consecutive `float4`
+controls, with radius in W. Without normals it represents an uncapped round
+tube; per-control `float3` normals select an oriented ribbon with Embree's
+normal-oriented curve semantics. Radii must be nonnegative, all controls and
+normals finite, and normals nonzero. GPU ribbon endpoint tangents and normals
+must define a nondegenerate orientation. Input spans are copied during the
+synchronous build and need not outlive it.
+
+CPU uses Embree. Vulkan builds conservative AABBs and refines procedural
+intersections using exact B-spline-to-Bezier conversion, interval subdivision
+and a shared numeric solver. Metal requires macOS 14 for curves: round tubes
+use native B-splines plus procedural companions for exit intersections, including
+rays entering an open endpoint; ribbons use the same solver as Vulkan. Curves
+are never expanded into triangle assets. Both closest and occlusion queries
+accept mixed triangle/curve instances. `Hit.primitive_index` identifies the
+input segment, and `Hit.barycentrics` contains `(u, 0)` for tubes or `(u, v)`
+for ribbons, with both parameters in [0, 1]. Instance indices retain caller
+ordering even when Metal expands a round curve into two native instances.
+
+The procedural solver bounds parameter intervals to 1/4096 before refinement;
+it accepts squared-radius and normal-plane residuals within 1e-5 relative to
+radius, using a 1e-6 radius floor for numeric scaling. Ribbon position residuals
+use the corresponding scale. Endpoint parameters have a 2e-6 rounding allowance.
+Near tangencies, distance is ill-conditioned; native comparisons check the
+surface residual as well as which root is returned.
 
 `create_accel` consumes a nonempty span of `Instance` values, each containing a
 mesh, column-major `float4x4 object_to_world` (identity by default), and an

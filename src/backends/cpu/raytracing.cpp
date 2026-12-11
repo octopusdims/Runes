@@ -150,6 +150,7 @@ class RayDevice final : public raytracing::RayTracingDeviceImpl {
             mesh->owner = device;
             mesh->device_id = device->device_id();
             mesh->scene = std::make_unique<EmbreeScene>(embree);
+            mesh->kind = AS::Kind::curves;
             mesh->scene->build_bspline_curves(controls, first_controls, normals);
             return mesh;
         } catch (const std::exception &e) {

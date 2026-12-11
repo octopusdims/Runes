@@ -157,7 +157,7 @@ void contracts() {
           "MSL acceleration structure buffer binding is incorrect");
     check(msl.source.find("instance_acceleration_structure arg0 [[buffer(0)]]") != std::string::npos &&
               msl.source.find("intersection_query<instancing, triangle_data>") != std::string::npos &&
-              msl.source.find("get_committed_instance_id()") != std::string::npos &&
+              msl.source.find("get_committed_user_instance_id()") != std::string::npos &&
               msl.source.find("get_committed_triangle_barycentric_coord()") != std::string::npos,
           "MSL trace lowering is incomplete");
     check(count_occurrences(msl.source, " = runes_trace_closest(") == 1u &&

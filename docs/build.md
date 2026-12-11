@@ -143,7 +143,7 @@ These are the project-defined build options:
 | `RUNES_ENABLE_NATIVE_INTEROP` | `OFF` | Build common native buffer contracts and adapters for enabled Metal/Vulkan backends |
 | `RUNES_ENABLE_METAL` | `ON` on Apple; `OFF` elsewhere | Build the Metal backend; enabling it on a non-Apple platform is a configuration error |
 | `RUNES_ENABLE_GRAPHICS` | `ON` | Build portable raster interfaces; native execution needs Metal or Vulkan |
-| `RUNES_ENABLE_RAYTRACING` | `ON` | Build the optional static triangle/instance resource extension; native execution needs Vulkan or supported Metal ray queries |
+| `RUNES_ENABLE_RAYTRACING` | `ON` | Build static triangle, B-spline and instance resources; execution needs CPU/Embree, Vulkan or supported Metal ray queries |
 | `RUNES_ENABLE_VULKAN` | `OFF` | Build the Windows/Linux Vulkan 1.3 backend; requires CodegenSPIRV |
 | `RUNES_ENABLE_CODEGEN_MSL` | `ON` | Build offline MSL generation and, with Graphics enabled, graphics MSL generation |
 | `RUNES_ENABLE_CODEGEN_SPIRV` | Initial Vulkan option | Build offline SPIR-V generation; requires SPIRV-Tools, independently of Vulkan SDK packages |
@@ -327,6 +327,22 @@ asymmetric barycentrics, instance and primitive ordering, query snapshots and
 cross-stream events. Interval bounds straddle exact plane-hit distances by one
 representable float without specifying behavior exactly on an endpoint. Metal
 ray queries require macOS 12 or later and `supportsRaytracing`.
+
+The `runes.curves.cpu`, `runes.curves.vulkan` and `runes.curves.metal` tests use
+the same analytic cases and 68 Embree 4.4.0 reference rays, repeated under a
+nonuniform affine transform. They cover round/ribbon curves, varying radii,
+twisting normals, open endpoints, near tangency, interval clipping, masks,
+mixed geometry and resource ownership. Metal curves require macOS 14/MSL 3.1.
+`runes.curve_program` compares the procedural math directly with the installed
+Embree library; `runes.curve_geometry` checks the basis and conservative bounds.
+To regenerate the checked-in GPU references from their explicit input data:
+
+```sh
+build/tests/runes-curve-program-tests --write-embree-reference tests/common/curve_embree_reference.inc
+```
+
+Review reference changes against the Embree version and source inputs before
+accepting them. The GPU tests do not require Embree installed on the test machine.
 
 For Metal API and GPU Validation on a system with a usable device:
 

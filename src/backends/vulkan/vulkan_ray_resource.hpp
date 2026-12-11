@@ -10,6 +10,11 @@ struct VulkanAccelerationStructure final : rhi::AccelerationStructureState {
     std::shared_ptr<VulkanBuffer> storage;
     VkAccelerationStructureKHR handle{};
     VkDeviceAddress address{};
+    // Immutable shader inputs. Instance tables contain addresses of shared
+    // prototype records, so repeated instances do not duplicate curve data.
+    std::shared_ptr<VulkanBuffer> curve_records;
+    std::shared_ptr<VulkanBuffer> curve_instances;
+    std::uint32_t curve_stride_words{};
     ~VulkanAccelerationStructure() override {
         if (handle) native->vk.vkDestroyAccelerationStructureKHR(native->device, handle, nullptr);
     }

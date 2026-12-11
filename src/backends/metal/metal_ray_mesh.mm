@@ -2,6 +2,8 @@
 #include "metal_ray_build.hpp"
 #include "metal_ray_limits.hpp"
 #include <limits>
+#include <cstring>
+#include "raytracing/curve_data.hpp"
 
 namespace runes::metal::detail {
 
@@ -48,6 +50,126 @@ RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
             return finish(std::move(command));
         } catch (const std::exception &error) {
             return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = error.what()});
+        }
+    }
+}
+
+std::expected<std::shared_ptr<AS>, Error>
+RayTracingDevice::create_bspline_curves(std::span<const float4> controls, std::span<const std::uint32_t> segments,
+                                        std::span<const float3> normals) {
+    @autoreleasepool {
+        try {
+            if (auto valid = raytracing::detail::validate_curves(controls, segments, normals); !valid)
+                return std::unexpected(valid.error());
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
+            if (@available(macOS 14.0, *)) {
+                if (segments.size() > max_triangle_count)
+                    return std::unexpected(
+                        Error{.code = ErrorCode::unsupported,
+                              .message = "curve count exceeds the Metal acceleration structure limit"});
+                const auto stride = (normals.empty() ? 5u : 9u) * sizeof(float4);
+                auto boxes =
+                    allocate_buffer(segments.size() * sizeof(MTLAxisAlignedBoundingBox), MTLResourceStorageModeShared);
+                if (!boxes)
+                    return std::unexpected(boxes.error());
+                auto data = allocate_buffer(segments.size() * stride, MTLResourceStorageModeShared);
+                if (!data)
+                    return std::unexpected(data.error());
+                auto *bounds = static_cast<MTLAxisAlignedBoundingBox *>((*boxes)->handle.contents);
+                auto *records = static_cast<std::byte *>((*data)->handle.contents);
+                for (std::size_t index = 0; index != segments.size(); ++index) {
+                    const auto first = segments[index];
+                    auto prepared = raytracing::detail::prepare_curve_span(
+                        std::span<const float4, 4>{controls.data() + first, 4},
+                        normals.empty() ? std::span<const float3>{} : normals.subspan(first, 4));
+                    if (!prepared)
+                        return std::unexpected(prepared.error());
+                    bounds[index].min = MTLPackedFloat3Make(prepared->lower[0], prepared->lower[1], prepared->lower[2]);
+                    bounds[index].max = MTLPackedFloat3Make(prepared->upper[0], prepared->upper[1], prepared->upper[2]);
+                    const float4 header{normals.empty() ? 0.f : 1.f, 0.f, 0.f, 0.f};
+                    std::memcpy(records + index * stride, &header, sizeof(header));
+                    std::memcpy(records + index * stride + sizeof(header), prepared->center.data(),
+                                sizeof(prepared->center));
+                    if (!normals.empty())
+                        std::memcpy(records + index * stride + 5 * sizeof(float4), prepared->width.data(),
+                                    sizeof(prepared->width));
+                }
+                auto procedural = [MTLAccelerationStructureBoundingBoxGeometryDescriptor descriptor];
+                procedural.boundingBoxBuffer = (*boxes)->handle;
+                procedural.boundingBoxStride = sizeof(MTLAxisAlignedBoundingBox);
+                procedural.boundingBoxCount = segments.size();
+                procedural.primitiveDataBuffer = (*data)->handle;
+                procedural.primitiveDataStride = stride;
+                procedural.primitiveDataElementSize = stride;
+                procedural.opaque = YES;
+                auto geometries = [NSMutableArray array];
+                std::shared_ptr<AS> native_curves;
+                auto command = std::make_shared<BuildCommand>();
+                command->target = std::make_shared<MetalAccelerationStructure>();
+                command->target->kind = AS::Kind::curves;
+                command->inputs = {std::move(*boxes), std::move(*data)};
+                if (normals.empty()) {
+                    auto points = allocate_buffer(controls.size_bytes(), MTLResourceStorageModeShared);
+                    if (!points)
+                        return std::unexpected(points.error());
+                    auto indices = allocate_buffer(segments.size_bytes(), MTLResourceStorageModeShared);
+                    if (!indices)
+                        return std::unexpected(indices.error());
+                    std::memcpy((*points)->handle.contents, controls.data(), controls.size_bytes());
+                    std::memcpy((*indices)->handle.contents, segments.data(), segments.size_bytes());
+                    auto geometry = [MTLAccelerationStructureCurveGeometryDescriptor descriptor];
+                    geometry.controlPointBuffer = (*points)->handle;
+                    geometry.controlPointStride = sizeof(float4);
+                    geometry.controlPointFormat = MTLAttributeFormatFloat3;
+                    geometry.controlPointCount = controls.size();
+                    geometry.radiusBuffer = (*points)->handle;
+                    geometry.radiusBufferOffset = 3 * sizeof(float);
+                    geometry.radiusStride = sizeof(float4);
+                    geometry.radiusFormat = MTLAttributeFormatFloat;
+                    geometry.indexBuffer = (*indices)->handle;
+                    geometry.indexType = MTLIndexTypeUInt32;
+                    geometry.segmentCount = segments.size();
+                    geometry.segmentControlPointCount = 4;
+                    geometry.curveBasis = MTLCurveBasisBSpline;
+                    geometry.curveType = MTLCurveTypeRound;
+                    geometry.curveEndCaps = MTLCurveEndCapsNone;
+                    geometry.opaque = YES;
+                    auto native_command = std::make_shared<BuildCommand>();
+                    native_command->target = std::make_shared<MetalAccelerationStructure>();
+                    native_command->target->kind = AS::Kind::curves;
+                    native_command->inputs = {std::move(*points), std::move(*indices)};
+                    auto native_descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+                    native_descriptor.geometryDescriptors = @[ geometry ];
+                    native_command->descriptor = native_descriptor;
+                    auto built = finish(std::move(native_command));
+                    if (!built)
+                        return std::unexpected(built.error());
+                    native_curves = std::move(*built);
+                }
+                [geometries addObject:procedural];
+                auto descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+                descriptor.geometryDescriptors = geometries;
+                command->descriptor = descriptor;
+                auto built = finish(std::move(command));
+                if (!built)
+                    return std::unexpected(built.error());
+                if (!native_curves)
+                    return built;
+                // Metal primitive structures cannot mix native curves and
+                // bounding boxes. The instance builder expands this immutable
+                // geometry group and preserves the caller's instance ID.
+                auto group = std::make_shared<MetalAccelerationStructure>();
+                group->owner = _device;
+                group->device_id = _device->device_id();
+                group->kind = AS::Kind::curves;
+                group->children = {std::move(native_curves), std::move(*built)};
+                return group;
+            }
+#endif
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "native Metal B-spline curves require macOS 14/MSL 3.1"});
+        } catch (const std::exception &e) {
+            return std::unexpected(Error{.code = ErrorCode::execution_failed, .message = e.what()});
         }
     }
 }

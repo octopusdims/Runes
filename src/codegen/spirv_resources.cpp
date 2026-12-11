@@ -119,27 +119,56 @@ void SpirvGenerator::trace(const ir::Node &node) {
     const auto accel = result("OpLoad", "%accel_type", args[node.index]);
     const auto &query = ray_queries.at(node.id);
     const auto closest = node.kind == ir::NodeKind::trace_closest;
-    // Opaque triangles; occlusion terminates on the first accepted hit.
+    if (closest)
+        store(ray_results.at(node.id)[3], zero(type({S::f32, 2})));
+    // Opaque triangles commit natively; procedural curve candidates report
+    // their refined distance. Occlusion terminates on either kind of hit.
     body << "OpRayQueryInitializeKHR " << query << ' ' << accel << ' ' << constant(closest ? 1u : 5u) << ' ' << mask
          << ' ' << origin << ' ' << tmin << ' ' << direction << ' ' << tmax << '\n';
-    const auto header = id(), cont = id(), merge = id();
+    const auto header = id(), enter = id(), cont = id(), merge = id();
     branch(header);
     label(header);
     const auto more = value("OpRayQueryProceedKHR", boolean, query);
-    body << "OpLoopMerge " << merge << ' ' << cont << " None\nOpBranchConditional " << more << ' ' << cont << ' '
+    body << "OpLoopMerge " << merge << ' ' << cont << " None\nOpBranchConditional " << more << ' ' << enter << ' '
          << merge << '\n';
+    label(enter);
+    const auto candidate_kind = value("OpRayQueryGetIntersectionTypeKHR", u32, query + ' ' + constant(0));
+    const auto procedural = value("OpIEqual", boolean, candidate_kind + ' ' + constant(1));
+    selection(procedural, [&] {
+        const auto committed_kind = value("OpRayQueryGetIntersectionTypeKHR", u32, query + ' ' + constant(1));
+        const auto no_hit = value("OpIEqual", boolean, committed_kind + ' ' + constant(0));
+        const auto empty = id(), committed = id(), joined = id();
+        body << "OpSelectionMerge " << joined << " None\nOpBranchConditional " << no_hit << ' ' << empty << ' '
+             << committed << '\n';
+        label(empty);
+        branch(joined);
+        label(committed);
+        const auto distance = value("OpRayQueryGetIntersectionTKHR", f32, query + ' ' + constant(1));
+        branch(joined);
+        label(joined);
+        const auto maximum = value("OpPhi", f32, tmax + ' ' + empty + ' ' + distance + ' ' + committed);
+        const auto candidate = curve_candidate(node.index, query, tmin, maximum);
+        const auto accepted = value("OpFOrdNotEqual", boolean, extract(f32, candidate, 3) + ' ' + zero(type(f32)));
+        selection(accepted, [&] {
+            const auto candidate_distance = extract(f32, candidate, 0);
+            body << "OpRayQueryGenerateIntersectionKHR " << query << ' ' << candidate_distance << '\n';
+            if (closest)
+                store(ray_results.at(node.id)[3],
+                      value("OpVectorShuffle", {S::f32, 2}, candidate + ' ' + candidate + " 1 2"));
+        });
+    });
+    branch(cont);
     label(cont);
     branch(header);
     label(merge);
     const auto intersection = value("OpRayQueryGetIntersectionTypeKHR", u32, query + ' ' + constant(1));
-    const auto hit = value("OpIEqual", boolean, intersection + ' ' + constant(1));
+    const auto hit = value("OpINotEqual", boolean, intersection + ' ' + constant(0));
     store(locals[node.id], hit);
     if (closest) {
         const auto &fields = ray_results.at(node.id);
         store(fields[0], tmax);
         store(fields[1], constant(0xffffffffu));
         store(fields[2], constant(0xffffffffu));
-        store(fields[3], zero(type({S::f32, 2})));
         const auto yes = id(), done = id();
         body << "OpSelectionMerge " << done << " None\nOpBranchConditional " << hit << ' ' << yes << ' ' << done
              << '\n';
@@ -148,7 +177,9 @@ void SpirvGenerator::trace(const ir::Node &node) {
         store(fields[0], value("OpRayQueryGetIntersectionTKHR", f32, committed));
         store(fields[1], value("OpRayQueryGetIntersectionInstanceIdKHR", u32, committed));
         store(fields[2], value("OpRayQueryGetIntersectionPrimitiveIndexKHR", u32, committed));
-        store(fields[3], value("OpRayQueryGetIntersectionBarycentricsKHR", {S::f32, 2}, committed));
+        const auto triangle = value("OpIEqual", boolean, intersection + ' ' + constant(1));
+        selection(triangle,
+                  [&] { store(fields[3], value("OpRayQueryGetIntersectionBarycentricsKHR", {S::f32, 2}, committed)); });
         branch(done);
         label(done);
     }

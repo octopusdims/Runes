@@ -237,9 +237,21 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
             if (a.kind != rhi::AccelerationStructureState::Kind::instances)
                 throw Failure{error("ray queries require an instance structure", ErrorCode::invalid_binding)};
             buffer(*a.storage, stage, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-            for (const auto &child : a.children)
-                buffer(*dynamic_cast<VulkanAccelerationStructure &>(*child).storage, stage,
-                       VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            for (const auto &child : a.children) {
+                auto &geometry = dynamic_cast<VulkanAccelerationStructure &>(*child);
+                buffer(*geometry.storage, stage, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+                if (geometry.curve_records)
+                    buffer(*geometry.curve_records, stage, VK_ACCESS_2_SHADER_READ_BIT);
+            }
+            if (a.curve_instances) {
+                buffer(*a.curve_instances, stage, VK_ACCESS_2_SHADER_READ_BIT);
+                VkBufferDeviceAddressInfo address_info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                address_info.buffer = a.curve_instances->buffer;
+                const auto address = native().vk.vkGetBufferDeviceAddress(native().device, &address_info);
+                metadata[4 + k] = static_cast<std::uint32_t>(metadata.size());
+                metadata.push_back(static_cast<std::uint32_t>(address));
+                metadata.push_back(static_cast<std::uint32_t>(address >> 32));
+            }
             VkWriteDescriptorSetAccelerationStructureKHR info{
                 VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
             info.accelerationStructureCount = 1; info.pAccelerationStructures = &a.handle;

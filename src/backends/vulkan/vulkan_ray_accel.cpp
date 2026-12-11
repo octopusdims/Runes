@@ -15,13 +15,16 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(std::sp
             instances.size() > std::numeric_limits<std::uint32_t>::max())
             return std::unexpected(error("instance count must be nonzero and within device limits", ErrorCode::invalid_binding));
         std::vector<VkAccelerationStructureInstanceKHR> packed(instances.size());
+        std::vector<std::array<std::uint32_t, 4>> curve_instances(instances.size());
+        bool has_curves = false;
         auto command = std::make_shared<BuildCommand>();
         command->target = std::make_shared<VulkanAccelerationStructure>();
         command->target->kind = AS::Kind::instances;
         for (std::size_t index = 0; index != instances.size(); ++index) {
             const auto &instance = instances[index];
             auto mesh = std::dynamic_pointer_cast<VulkanAccelerationStructure>(instance.mesh.state());
-            if (!mesh || mesh->kind != AS::Kind::triangles || mesh->device_id != _device->device_id())
+            if (!mesh || (mesh->kind != AS::Kind::triangles && mesh->kind != AS::Kind::curves) ||
+                mesh->device_id != _device->device_id())
                 return std::unexpected(error("instance mesh must belong to the ray tracing device", ErrorCode::invalid_binding));
             if (instance.mask > 255)
                 return std::unexpected(error("instance mask must fit eight bits", ErrorCode::invalid_binding));
@@ -38,7 +41,24 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::create_accel(std::sp
             packed[index].mask = instance.mask;
             packed[index].flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
             packed[index].accelerationStructureReference = mesh->address;
+            if (mesh->curve_records) {
+                const auto pointer = address(*mesh->curve_records);
+                curve_instances[index] = {static_cast<std::uint32_t>(pointer),
+                                          static_cast<std::uint32_t>(pointer >> 32), mesh->curve_stride_words, 0u};
+                has_curves = true;
+            }
             command->target->children.push_back(std::move(mesh));
+        }
+        if (has_curves) {
+            auto table = allocate_buffer(_device->native, curve_instances.size() * sizeof(curve_instances[0]), true,
+                                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+            table->owner = _device;
+            table->device_id = _device->device_id();
+            std::memcpy(table->mapped, curve_instances.data(), curve_instances.size() * sizeof(curve_instances[0]));
+            check(vmaFlushAllocation(_device->native->allocator, table->allocation, 0, VK_WHOLE_SIZE),
+                  "flush curve instance table");
+            table->history.writer = {VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT};
+            command->target->curve_instances = std::move(table);
         }
         auto input = allocate_buffer(_device->native, packed.size() * sizeof(packed[0]), true, build_input_usage);
         input->owner = _device; input->device_id = _device->device_id();

@@ -231,6 +231,8 @@ void lowering_contracts() {
     const auto ray_off = require(codegen::compile_spirv(runes::tests::executable(ray), {.immutable_locals = false}));
     const auto ray_on = require(codegen::compile_spirv(runes::tests::executable(ray), {.immutable_locals = true}));
     check(ray_on.local_storage.retained == 0 && ray_on.local_storage.lowered > 0 &&
+              function_variables(ray_off.assembly) == ray_off.local_storage.function_variables &&
+              function_variables(ray_on.assembly) == ray_on.local_storage.function_variables &&
               occurrences(ray_off.assembly, "OpRayQueryInitializeKHR") == 2 &&
               occurrences(ray_on.assembly, "OpRayQueryInitializeKHR") == 2 &&
               ray_off.local_storage.function_variables - ray_on.local_storage.function_variables ==

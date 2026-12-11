@@ -91,9 +91,9 @@ void initialize_resource(TextureState &, TextureDesc, std::shared_ptr<DeviceImpl
 void initialize_resource(SamplerState &, Filter, AddressMode u, AddressMode v, std::shared_ptr<DeviceImpl> owner = {});
 
 struct AccelerationStructureState : ResourceState {
-    enum class Kind : std::uint8_t { triangles, instances };
+    enum class Kind : std::uint8_t { triangles, instances, curves };
     Kind kind{Kind::triangles};
-    // Immutable instance structures retain every referenced triangle structure.
+    // Immutable instance structures retain every referenced geometry structure.
     std::vector<std::shared_ptr<AccelerationStructureState>> children;
 };
 
