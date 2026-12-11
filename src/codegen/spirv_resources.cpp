@@ -116,15 +116,45 @@ void SpirvGenerator::trace(const ir::Node &node) {
     const auto direction = value("OpVectorShuffle", {S::f32, 3}, packed_direction + ' ' + packed_direction + " 0 1 2");
     const auto tmin = extract(f32, packed_origin, 3);
     const auto tmax = extract(f32, packed_direction, 3);
-    const auto accel = result("OpLoad", "%accel_type", args[node.index]);
     const auto &query = ray_queries.at(node.id);
     const auto closest = node.kind == ir::NodeKind::trace_closest;
-    if (closest)
-        store(ray_results.at(node.id)[3], zero(type({S::f32, 2})));
-    // Opaque triangles commit natively; procedural curve candidates report
-    // their refined distance. Occlusion terminates on either kind of hit.
+    store(locals[node.id], constant(0, boolean));
+    if (closest) {
+        const auto &fields = ray_results.at(node.id);
+        store(fields[0], tmax);
+        store(fields[1], constant(0xffffffffu));
+        store(fields[2], constant(0xffffffffu));
+        store(fields[3], zero(type({S::f32, 2})));
+    }
+    const auto offset = word("%metadata", constant(4 + node.index));
+    const auto group_count = word("%metadata", offset);
+    const auto outer_entry = current_block, outer_header = id(), outer_body = id(), outer_cont = id(),
+               outer_done = id();
+    const auto group = id(), next_group = id(), uint_type = type(u32), start = constant(0), one = constant(1);
+    branch(outer_header);
+    label(outer_header);
+    body << group << " = OpPhi " << uint_type << ' ' << start << ' ' << outer_entry << ' ' << next_group << ' '
+         << outer_cont << '\n';
+    auto more_groups = value("OpULessThan", boolean, group + ' ' + group_count);
+    if (!closest) {
+        const auto searching = value("OpLogicalNot", boolean, load(boolean, locals[node.id]));
+        more_groups = value("OpLogicalAnd", boolean, more_groups + ' ' + searching);
+    }
+    body << "OpLoopMerge " << outer_done << ' ' << outer_cont << " None\nOpBranchConditional " << more_groups << ' '
+         << outer_body << ' ' << outer_done << '\n';
+    label(outer_body);
+    const auto group_offset =
+        add(value("OpIAdd", u32, offset + ' ' + value("OpIMul", u32, group + ' ' + constant(5))), 1);
+    const auto address = value("OpCompositeConstruct", {S::u32, 2},
+                               word("%metadata", group_offset) + ' ' + word("%metadata", add(group_offset, 1)));
+    const auto accel = result("OpConvertUToAccelerationStructureKHR", "%accel_type", address);
+    const auto low = word("%metadata", add(group_offset, 2)), high = word("%metadata", add(group_offset, 3));
+    const auto table_address = value("OpCompositeConstruct", {S::u32, 2}, low + ' ' + high);
+    const auto table = result("OpBitcast", pointer("%words_block", "PhysicalStorageBuffer"), table_address);
+    const auto mapped = value("OpINotEqual", boolean, value("OpBitwiseOr", u32, low + ' ' + high) + ' ' + constant(0));
+    const auto group_maximum = closest ? load(f32, ray_results.at(node.id)[0]) : tmax;
     body << "OpRayQueryInitializeKHR " << query << ' ' << accel << ' ' << constant(closest ? 1u : 5u) << ' ' << mask
-         << ' ' << origin << ' ' << tmin << ' ' << direction << ' ' << tmax << '\n';
+         << ' ' << origin << ' ' << tmin << ' ' << direction << ' ' << group_maximum << '\n';
     const auto header = id(), enter = id(), cont = id(), merge = id();
     branch(header);
     label(header);
@@ -146,12 +176,12 @@ void SpirvGenerator::trace(const ir::Node &node) {
         const auto distance = value("OpRayQueryGetIntersectionTKHR", f32, query + ' ' + constant(1));
         branch(joined);
         label(joined);
-        const auto maximum = value("OpPhi", f32, tmax + ' ' + empty + ' ' + distance + ' ' + committed);
-        const auto candidate = curve_candidate(node.index, query, tmin, maximum);
+        const auto maximum = value("OpPhi", f32, group_maximum + ' ' + empty + ' ' + distance + ' ' + committed);
+        const auto candidate = curve_candidate(table, query, tmin, maximum);
         const auto accepted = value("OpFOrdNotEqual", boolean, extract(f32, candidate, 3) + ' ' + zero(type(f32)));
         selection(accepted, [&] {
-            const auto candidate_distance = extract(f32, candidate, 0);
-            body << "OpRayQueryGenerateIntersectionKHR " << query << ' ' << candidate_distance << '\n';
+            const auto distance = extract(f32, candidate, 0);
+            body << "OpRayQueryGenerateIntersectionKHR " << query << ' ' << distance << '\n';
             if (closest)
                 store(ray_results.at(node.id)[3],
                       value("OpVectorShuffle", {S::f32, 2}, candidate + ' ' + candidate + " 1 2"));
@@ -163,26 +193,36 @@ void SpirvGenerator::trace(const ir::Node &node) {
     label(merge);
     const auto intersection = value("OpRayQueryGetIntersectionTypeKHR", u32, query + ' ' + constant(1));
     const auto hit = value("OpINotEqual", boolean, intersection + ' ' + constant(0));
-    store(locals[node.id], hit);
-    if (closest) {
-        const auto &fields = ray_results.at(node.id);
-        store(fields[0], tmax);
-        store(fields[1], constant(0xffffffffu));
-        store(fields[2], constant(0xffffffffu));
-        const auto yes = id(), done = id();
-        body << "OpSelectionMerge " << done << " None\nOpBranchConditional " << hit << ' ' << yes << ' ' << done
-             << '\n';
-        label(yes);
-        const auto committed = query + ' ' + constant(1);
-        store(fields[0], value("OpRayQueryGetIntersectionTKHR", f32, committed));
-        store(fields[1], value("OpRayQueryGetIntersectionInstanceIdKHR", u32, committed));
-        store(fields[2], value("OpRayQueryGetIntersectionPrimitiveIndexKHR", u32, committed));
-        const auto triangle = value("OpIEqual", boolean, intersection + ' ' + constant(1));
-        selection(triangle,
-                  [&] { store(fields[3], value("OpRayQueryGetIntersectionBarycentricsKHR", {S::f32, 2}, committed)); });
-        branch(done);
-        label(done);
-    }
+    selection(hit, [&] {
+        store(locals[node.id], constant(1, boolean));
+        if (closest) {
+            const auto &fields = ray_results.at(node.id);
+            const auto committed = query + ' ' + constant(1);
+            const auto instance = value("OpRayQueryGetIntersectionInstanceIdKHR", u32, committed);
+            const auto primitive = value("OpRayQueryGetIntersectionPrimitiveIndexKHR", u32, committed);
+            store(fields[0], value("OpRayQueryGetIntersectionTKHR", f32, committed));
+            selection(
+                mapped,
+                [&] {
+                    const auto entry = value("OpIMul", u32, instance + ' ' + constant(6));
+                    store(fields[1], curve_word(table, add(entry, 3)));
+                    store(fields[2], value("OpIAdd", u32, primitive + ' ' + curve_word(table, add(entry, 4))));
+                },
+                [&] {
+                    store(fields[1], value("OpIAdd", u32, instance + ' ' + word("%metadata", add(group_offset, 4))));
+                    store(fields[2], primitive);
+                });
+            const auto triangle = value("OpIEqual", boolean, intersection + ' ' + constant(1));
+            selection(triangle, [&] {
+                store(fields[3], value("OpRayQueryGetIntersectionBarycentricsKHR", {S::f32, 2}, committed));
+            });
+        }
+    });
+    branch(outer_cont);
+    label(outer_cont);
+    body << next_group << " = OpIAdd " << uint_type << ' ' << group << ' ' << one << '\n';
+    branch(outer_header);
+    label(outer_done);
 }
 
 void SpirvGenerator::resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer) {

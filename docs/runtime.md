@@ -156,6 +156,14 @@ requirements and project versions are unchanged. Interpreter returns
 with `RUNES_ENABLE_RAYTRACING=ON`. Metal uses standard limits
 of 2^28 triangles per mesh and 2^24 instances per acceleration structure.
 
+Vulkan splits meshes, curves and instance lists into native structures according
+to the device's primitive and instance limits. Queries traverse all scene parts,
+retain the nearest hit and restore the original instance and primitive indices.
+Parts share vertex buffers and prototype curve records; uploads are prepared
+one part at a time. Exceeding one structure's limit does not discard geometry.
+Device memory exhaustion still reports an allocation error; this is not an
+out-of-core residency mechanism.
+
 `Device::create_buffer<T>` accepts an optional `BufferUsage` argument after the
 count or initial span. Mesh inputs must opt in to
 `BufferUsage::acceleration_build_input`; ordinary buffer allocation is unchanged.

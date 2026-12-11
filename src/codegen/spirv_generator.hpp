@@ -124,8 +124,8 @@ class SpirvGenerator {
     void statement(const ir::Statement &s);
     void trace(const ir::Node &node);
     void emit_curve_function();
-    std::string curve_candidate(std::uint32_t parameter,const std::string &query,
-                                const std::string &minimum,const std::string &maximum);
+    std::string curve_candidate(const std::string &table, const std::string &query, const std::string &minimum,
+                                const std::string &maximum);
     std::string curve_word(const std::string &buffer,const std::string &index);
     std::string curve_vector(const std::string &buffer,const std::string &index);
     void resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer = false);

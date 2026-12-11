@@ -184,16 +184,12 @@ std::string SpirvGenerator::curve_vector(const std::string &buffer, const std::s
     const auto v = result("OpBitcast", pointer(type({S::f32, 4}), "PhysicalStorageBuffer"), p);
     return value("OpLoad", {S::f32, 4}, v + " Aligned 16");
 }
-std::string SpirvGenerator::curve_candidate(std::uint32_t parameter, const std::string &query,
+std::string SpirvGenerator::curve_candidate(const std::string &table, const std::string &query,
                                             const std::string &minimum, const std::string &maximum) {
-    const auto table_offset = word("%metadata", constant(4 + parameter));
     const auto pointer_type = pointer("%words_block", "PhysicalStorageBuffer");
-    const auto table_address = value("OpCompositeConstruct", {S::u32, 2},
-                                     word("%metadata", table_offset) + ' ' + word("%metadata", add(table_offset, 1)));
-    const auto table = result("OpBitcast", pointer_type, table_address);
     const auto candidate = query + ' ' + constant(0);
     const auto instance = value("OpRayQueryGetIntersectionInstanceIdKHR", u32, candidate);
-    const auto entry = value("OpIMul", u32, instance + ' ' + constant(4));
+    const auto entry = value("OpIMul", u32, instance + ' ' + constant(6));
     const auto data_address =
         value("OpCompositeConstruct", {S::u32, 2}, curve_word(table, entry) + ' ' + curve_word(table, add(entry, 1)));
     const auto data = result("OpBitcast", pointer_type, data_address);

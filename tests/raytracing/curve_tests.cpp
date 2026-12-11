@@ -7,6 +7,8 @@
 #include <runes/backends/metal.hpp>
 #elif defined(RUNES_CURVE_VULKAN)
 #include <runes/backends/vulkan.hpp>
+#include "backends/vulkan/vulkan_ray_device.hpp"
+#include "backends/vulkan/vulkan_ray_resource.hpp"
 #else
 #include <runes/backends/cpu.hpp>
 #endif
@@ -191,9 +193,50 @@ void analytic_cases(Device &device, raytracing::Device &rt) {
     }
     check(valid, "analytic curve comparisons failed");
 }
+void partition_identity_cases(Device &device, raytracing::Device &rt) {
+    std::vector<float3> vertices;
+    std::vector<std::uint32_t> indices;
+    for (unsigned primitive = 0; primitive != 7; ++primitive) {
+        const float x = 2.f * primitive;
+        vertices.insert(vertices.end(), {float3{x, 0, 0}, float3{x + 1, 0, 0}, float3{x, 1, 0}});
+        for (unsigned v = 0; v != 3; ++v)
+            indices.push_back(primitive * 3 + v);
+    }
+    auto vb = require(device.create_buffer<float3>(std::span{vertices}, BufferUsage::acceleration_build_input));
+    auto ib = require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input));
+    auto mesh = require(rt.create_mesh(vb, ib));
+    std::array<raytracing::Instance, 5> instances;
+    for (unsigned i = 0; i != instances.size(); ++i) {
+        instances[i].mesh = mesh;
+        instances[i].mask = 1u << i;
+        instances[i].object_to_world.columns[3][2] = float(i);
+    }
+    auto scene = require(rt.create_accel(instances));
+    auto values = device.create_buffer<float4>(35);
+    auto ids = device.create_buffer<uint3>(35);
+    Kernel1D kernel = [](AccelRef accel, BufferWrite<float4> out, BufferWrite<uint3> ids) {
+        const auto i = dispatch_id().x;
+        const Ray ray{dsl::make_float3(2.f * cast<float>(i % 7u) + .25f, .25f, 10.f), float3{0, 0, -2}, 0.f, 10.f};
+        const auto hit = accel.trace_closest(ray, 1u << (i / 7u));
+        write_hit(hit, accel.occluded(ray, 1u << (i / 7u)), i, out, ids);
+    };
+    auto pipeline = compile_curve_test(device, kernel);
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(scene, values, ids), 35u, 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto actual = require(values.download());
+    const auto actual_ids = require(ids.download());
+    for (unsigned i = 0; i != 35; ++i) {
+        check(actual_ids[i] == uint3{1u, i / 7, i % 7}, "partition changed global instance/primitive IDs");
+        near(actual[i][0], (10.f - float(i / 7)) * .5f, "partition triangle distance");
+        near(actual[i][1], .25f, "partition triangle u");
+        near(actual[i][2], .25f, "partition triangle v");
+        near(actual[i][3], 1.f, "partition triangle occlusion");
+    }
+}
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     try {
 #if defined(RUNES_CURVE_METAL)
         auto device = require(metal::create_device());
@@ -203,10 +246,25 @@ int main() {
         auto device = require(cpu::create_device());
 #endif
         auto rt = require(raytracing::create_device(device));
+#if defined(RUNES_CURVE_VULKAN)
+        const bool partitioned = argc == 2 && std::string_view{argv[1]} == "--partitioned";
+        if (partitioned)
+            rt = raytracing::Device{std::make_shared<vulkan::detail::RayTracingDevice>(
+                std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation()),
+                raytracing::detail::BuildLimits{1, 2})};
+#else
+        (void)argc;
+        (void)argv;
+#endif
         const std::array controls{float4{0, -2, 0, .25f}, float4{0, -1, 0, .25f}, float4{0, 0, 0, .25f},
                                   float4{0, 1, 0, .25f}, float4{0, 2, 0, .25f}};
         const std::array segments{0u, 1u};
         auto curve = require(rt.create_bspline_curves(controls, segments));
+#if defined(RUNES_CURVE_VULKAN)
+        if (partitioned)
+            check(std::static_pointer_cast<vulkan::detail::VulkanAccelerationStructure>(curve.state())->children.size() == 2,
+                  "lowered primitive limit did not create two native curve parts");
+#endif
         const auto bezier = raytracing::detail::bezier_span(std::span<const float4, 4>{controls.data(), 4});
         near(bezier[0][1], -1, "B-spline first endpoint");
         near(bezier[3][1], 0, "B-spline last endpoint");
@@ -230,6 +288,11 @@ int main() {
         instances[2].object_to_world.columns[2][2] = 3.f;
         instances[2].object_to_world.columns[3][0] = 4.f;
         auto accel = require(rt.create_accel(instances));
+#if defined(RUNES_CURVE_VULKAN)
+        if (partitioned)
+            check(std::static_pointer_cast<vulkan::detail::VulkanAccelerationStructure>(accel.state())->groups.size() == 3,
+                  "lowered instance limit did not create three native scene parts");
+#endif
         const std::array origins{float4{0, -.5f, 3, 0}, float4{0, .5f, 3, 0},   float4{0, -.5f, 3, 0},
                                  float4{0, -.5f, 3, 0}, float4{1, -.5f, 3, 0},  float4{4, -.5f, 3, 0},
                                  float4{0, -.5f, 3, 0}, float4{0, -.5f, 3, 1.f}};
@@ -269,6 +332,7 @@ int main() {
         }
         analytic_cases(device, rt);
         embree_cases(device, rt);
+        partition_identity_cases(device, rt);
         std::cout << "round/ribbon B-spline distances, endpoints, near-tangency, masks, transforms, mixed geometry and "
                      "ownership plus 136 curved/twisted/affine Embree references passed\n";
         return 0;
