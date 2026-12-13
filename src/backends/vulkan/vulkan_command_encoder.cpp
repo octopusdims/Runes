@@ -193,7 +193,7 @@ SubmissionContext::ParameterRange VulkanCommandEncoder::parameters(std::span<con
 }
 VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span<const rhi::ResourceBinding> resources,
                                            DispatchSize dispatch, std::shared_ptr<rhi::BufferState> vertices,
-                                           VkPipelineLayout compute_layout) {
+                                           const VulkanPipeline *compute) {
     if (resources.size() != shader.artifact.parameters.size())
         throw Failure{error("SPIR-V binding count mismatch", ErrorCode::invalid_binding)};
     VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, shader.descriptor_sizes);
@@ -238,13 +238,16 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
     };
     for (unsigned k = 0; k < resources.size(); ++k) {
         auto &r = resources[k];
-        auto &b = shader.artifact.parameters[k];
+        const auto &b = shader.artifact.parameters[k];
+        // Compute effects are narrowed after Callable expansion. The tracker
+        // merges multiple descriptor slots referencing the same allocation.
+        const auto access = compute ? compute->parameter_access[k] : b.access;
         if (b.kind == codegen::SpirvResourceKind::value) {
             if (r.kind != ParameterKind::value || r.value.size() != b.element_stride)
                 throw Failure{error("SPIR-V dispatch value layout mismatch", ErrorCode::invalid_binding)};
             std::memcpy(words.data() + value_base + b.binding, r.value.data(), r.value.size());
         } else if (r.buffer) {
-            write_buffer(b.binding, dynamic_cast<VulkanBuffer &>(*r.buffer), b.access);
+            write_buffer(b.binding, dynamic_cast<VulkanBuffer &>(*r.buffer), access);
             words[push_words + 4 + k] = static_cast<unsigned>(r.buffer->count);
         } else if (r.acceleration_structure) {
             auto &a = dynamic_cast<VulkanAccelerationStructure &>(*r.acceleration_structure);
@@ -291,7 +294,7 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
             VkDescriptorImageInfo info{};
             if (r.texture) {
                 auto &t = dynamic_cast<VulkanTexture &>(*r.texture);
-                texture(t, VK_IMAGE_LAYOUT_GENERAL, stage, shader_access(b.access));
+                texture(t, VK_IMAGE_LAYOUT_GENERAL, stage, shader_access(access));
                 info.imageView = t.view;
                 info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
             } else
@@ -306,8 +309,10 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
             writes.push_back(w);
         }
     }
+    if (push_words && !compute)
+        throw Failure{error("push constants require a compute pipeline", ErrorCode::invalid_binding)};
     if (push_words)
-        native().vk.vkCmdPushConstants(cb(), compute_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_words * 4u,
+        native().vk.vkCmdPushConstants(cb(), compute->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_words * 4u,
                                         words.data());
     const auto metadata = std::as_bytes(std::span{words}.subspan(push_words));
     if (metadata.size() > native().properties.limits.maxStorageBufferRange)
@@ -344,7 +349,7 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
                         throw Failure{error("dispatch exceeds Vulkan workgroup count limits",
                                             ErrorCode::invalid_binding)};
                 auto p = pipeline->pipeline;
-                auto set = bind(*pipeline->shader, command.bindings, d, {}, pipeline->layout);
+                auto set = bind(*pipeline->shader, command.bindings, d, {}, pipeline.get());
                 native().vk.vkCmdBindPipeline(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, p);
                 native().vk.vkCmdBindDescriptorSets(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0,
                                                     1, &set, 0, nullptr);
