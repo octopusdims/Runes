@@ -82,8 +82,7 @@ std::optional<Submission> Renderer::draw(const Swapchain *swapchain, bool measur
                                                  static_cast<float>(span / texture.width()), palette_phase}));
     require(encoder.update(_impl->limit, iterations));
     require(encoder.dispatch(_impl->pipeline(texture),
-                             DispatchSize::two(texture.width(), texture.height()),
-                             ThreadgroupSize::two(16, 8)));
+                             DispatchSize::two(texture.width(), texture.height())));
     if (swapchain && !require(encoder.present(*swapchain, texture))) {
         return std::nullopt;
     }

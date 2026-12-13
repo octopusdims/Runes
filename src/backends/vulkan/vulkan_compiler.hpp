@@ -22,11 +22,10 @@ struct VulkanPipeline final : rhi::PipelineImpl {
 
     std::shared_ptr<ShaderModule> shader;
     VkPipelineLayout layout{};
-    std::map<std::array<std::uint32_t, 3>, VkPipeline> variants;
-    std::mutex mutex;
+    VkPipeline pipeline{};
     std::uint32_t matrix_subgroup_size{};
     ~VulkanPipeline() override;
-    VkPipeline specialize(ThreadgroupSize group, CompilationDiagnostics *diagnostics = nullptr);
+    void specialize(CompilationDiagnostics *diagnostics);
 };
 
 struct RasterOptions {

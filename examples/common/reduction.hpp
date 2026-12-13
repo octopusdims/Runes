@@ -34,8 +34,7 @@ namespace runes::examples::workloads {
     auto pipeline = device.compile(make_reduction_kernel(*uploaded));
     if (!pipeline) { return std::unexpected(pipeline.error()); }
     CommandEncoder commands;
-    if (auto recorded = commands.dispatch((*pipeline)(partials), groups * reduction_group_size,
-                                           reduction_group_size); !recorded) {
+    if (auto recorded = commands.dispatch((*pipeline)(partials), groups * reduction_group_size); !recorded) {
         return std::unexpected(recorded.error());
     }
     auto submission = device.submit(std::move(commands));

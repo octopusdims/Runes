@@ -141,7 +141,7 @@ void dispatch(Device &device, const Kernel &kernel, Resources &&...resources) {
 #endif
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(std::forward<Resources>(resources)...), 1u, 1u));
+    require(commands.dispatch(pipeline(std::forward<Resources>(resources)...), 1u));
     require(require(device.submit(std::move(commands))).wait());
 }
 void check_location(const Error &error, std::uint_least32_t line) {
@@ -260,6 +260,7 @@ void buffers_and_arrays(Device &device) {
           "buffer dot/arrow host/Var/Value arguments changed reads or atomic effects");
 
     Kernel1D arrays = [](WriteBuffer output) {
+        set_block_size(1);
         PrivateArray local;
         SharedArray shared;
         UInt one = 1u, two = 2u;

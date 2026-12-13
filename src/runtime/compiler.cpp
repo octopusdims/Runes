@@ -16,14 +16,14 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
     const auto &signature = description->signature;
     if (auto valid = validate_captures(captures, signature.parameters, explicit_count, device.device_id()); !valid)
         return std::unexpected(valid.error());
-    const auto group = options.initial_threadgroup;
+    const auto group = std::visit([](const auto &entry) { return entry->effective_block_size(); }, source);
     if (signature.entry == EntryKind::compute) {
         const auto limits = device.capabilities();
-        if (!group.x || !group.y || !group.z || group.x > limits.max_threadgroup_size_x ||
+        if (!valid_block_size(group, signature.dimensions) || group.x > limits.max_threadgroup_size_x ||
             group.y > limits.max_threadgroup_size_y || group.z > limits.max_threadgroup_size_z ||
             static_cast<std::uint64_t>(group.x) * group.y > limits.max_threads_per_threadgroup / group.z)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                .message = "initial threadgroup dimensions exceed device limits"});
+                .message = "kernel block size is incompatible with its dimensions or device limits"});
     }
     std::vector<ir::ImmutableBufferFacts> facts;
     std::vector<rhi::ImmutableSpecializationBinding> requirements;
@@ -33,7 +33,7 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
         const auto buffer = std::dynamic_pointer_cast<rhi::BufferState>(capture.resource);
         if (!buffer || !buffer->is_immutable() || !buffer->has_immutable_contents()) continue;
         const auto words = buffer->immutable_words();
-        if (words.size_bytes() > remaining) { ++skipped; continue; }
+        if (!options.immutable_fact_bytes || words.size_bytes() > remaining) { ++skipped; continue; }
         facts.push_back({capture.parameter_index, buffer->type, buffer->count, {words.begin(), words.end()}});
         if (options.optimize_ir)
             requirements.push_back({capture.parameter_index, buffer->type, buffer->count, buffer->element_size,
@@ -104,8 +104,41 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
 } // namespace runes::detail
 
 namespace runes::rhi {
+namespace {
+std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
+    // Callable bodies have already been expanded. Narrow broad read/write
+    // permissions once per pipeline, keeping atomics as read-modify-write.
+    std::vector<unsigned> effects(function.parameters.size());
+    for (const auto &n : function.nodes) {
+        switch (n.kind) {
+        case ir::NodeKind::buffer_read:
+        case ir::NodeKind::texture_read:
+        case ir::NodeKind::texture_sample_level: effects.at(n.index) |= 1u; break;
+        case ir::NodeKind::atomic_fetch_add: effects.at(n.index) |= 3u; break;
+        default: break;
+        }
+    }
+    for (const auto &block : function.blocks)
+        for (const auto &s : block.statements)
+            if (s.kind == ir::StatementKind::buffer_write || s.kind == ir::StatementKind::texture_write)
+                effects.at(s.index) |= 2u;
+    std::vector<ResourceAccess> result;
+    result.reserve(effects.size());
+    for (std::size_t i = 0; i < effects.size(); ++i) {
+        auto access = function.parameters[i].access;
+        if (access == ResourceAccess::read_write) {
+            if (effects[i] == 1u) access = ResourceAccess::read;
+            if (effects[i] == 2u) access = ResourceAccess::write;
+        }
+        result.push_back(access);
+    }
+    return result;
+}
+} // namespace
+
 PipelineImpl::PipelineImpl(const ComputeCompileRequest &request)
     : prepared{request.prepared}, function{prepared->function},
+      parameter_access{compute_accesses(*function)}, block_size{function->effective_block_size()},
       requires_full_threadgroups{prepared->requirements.full_threadgroups}, immutable_bindings{request.immutable_bindings} {}
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(
     std::shared_ptr<const ir::Function> function, CompileOptions options, std::span<const CaptureBinding> captures) {

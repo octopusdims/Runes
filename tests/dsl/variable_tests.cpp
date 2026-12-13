@@ -68,6 +68,37 @@ template <typename T> T require(std::expected<T, Error> result) {
 void require(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error(result.error().describe());
 }
+template <class T> concept HasZ = requires(T v) { v.z; };
+static_assert(!HasZ<UInt2> && HasZ<Float3>);
+static_assert(!std::is_assignable_v<decltype((std::declval<Float4 &>().x)), Float>);
+static_assert(std::same_as<decltype(std::declval<UInt2>().x), UInt>);
+
+void components(Device &device) {
+    std::optional<Float> escaped;
+    Kernel1D unused = [&] { escaped.emplace(Float3{float3{}}.z); };
+    check(!unused.build_error(), "unused component could not be recorded");
+    for (const auto &n : unused.ast_function().nodes)
+        check(n.kind != ast::ExpressionKind::extract, "unused vector eagerly extracted a component");
+    Kernel1D expired = [&] { (void)(*escaped + 1.f); };
+    check(expired.build_error().has_value(), "component escaped its recording");
+    Callable<float(float)> twice = [](Float v) { return v + v; };
+    Kernel1D project = [twice](BufferWrite<float4> output) {
+        Var<float3> mutable_value{float3{1, 2, 3}};
+        const auto saved = mutable_value.load().zyx();
+        const auto x = saved.r, y = saved.y;
+        mutable_value.store(float3{});
+        const auto index = dispatch_id().xy().x;
+        if_else(index == 0u, [&] { output.write(index, make_float4(twice(x), y, saved.b, -x)); },
+                [&] { output.write(index, make_float4(x, y, saved.rgb().z, saved.swizzle<0,0>().y)); });
+    };
+    auto out = device.create_buffer<float4>(2);
+    auto shader = require(device.compile(project));
+    CommandEncoder commands;
+    require(commands.dispatch(shader(out), 2u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(out.download()) == std::vector<float4>{{6,2,1,-3}, {3,2,1,3}}, "invalid lazy projection");
+}
+
 void lifetime() {
     std::optional<Var<State>> escaped;
     {
@@ -169,7 +200,7 @@ void compound_assignment(Device &device) {
         auto output = device.create_buffer<float4>(values.size() * 5u);
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(values.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(values.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < values.size(); ++i) {
@@ -218,7 +249,7 @@ void signed_remainder(Device &device) {
         auto output = device.create_buffer<int2>(input.size());
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(pairs, output), unsigned(input.size()), 1u));
+        require(commands.dispatch(shader(pairs, output), unsigned(input.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < input.size(); ++i) {
@@ -271,7 +302,7 @@ void records(Device &device) {
         auto output = device.create_buffer<float4>(values.size() * 5u);
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(values.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(values.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < values.size(); ++i) {
@@ -321,7 +352,7 @@ void expressions(Device &device) {
         auto output = device.create_buffer<uint4>(words.size() * 2u);
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(words.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(words.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < words.size(); ++i) {
@@ -339,6 +370,7 @@ int main(int argc, char **argv) {
         auto result = tests::create_device(argc > 1 ? argv[1] : "");
         if (!result && result.error().code == ErrorCode::backend_unavailable) return 77;
         auto device = require(std::move(result));
+        components(device);
         records(device);
         expressions(device);
         compound_assignment(device);

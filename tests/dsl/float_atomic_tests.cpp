@@ -102,7 +102,7 @@ void contention(Device &device) {
         auto output = device.create_buffer<float2>(count);
         auto pipeline = take(device.compile(ticket, CompileOptions{.optimize_ir = optimize}));
         CommandEncoder commands;
-        take(commands.dispatch(pipeline(counter, output), count, 64));
+        take(commands.dispatch(pipeline(counter, output), count));
         take(take(device.submit(std::move(commands))).wait());
         check(take(counter.download())[0] == float(count), "float atomic contention lost an update");
         const auto values = take(output.download());
@@ -144,7 +144,7 @@ void control_and_callable(Device &device) {
         auto counter = device.create_buffer<float>(1);
         auto pipeline = take(device.compile(kernel, CompileOptions{.optimize_ir = optimize}));
         CommandEncoder commands;
-        take(commands.dispatch(pipeline(counter), 259, 64));
+        take(commands.dispatch(pipeline(counter), 259));
         take(take(device.submit(std::move(commands))).wait());
         check(take(counter.download())[0] == expected, "divergent float atomic control flow is incorrect");
     }
@@ -181,12 +181,12 @@ void typed_storage_and_dependencies(Device &device) {
         const std::array<float, 1> source{-1.25f};
         auto input = take(device.create_buffer<float>(std::span{source}));
         auto increment = device.create_uniform(.5f);
-        take(first.dispatch(pipeline(counter, observed, input, increment, integer_counter), 1, 64));
+        take(first.dispatch(pipeline(counter, observed, input, increment, integer_counter), 1));
         // Captured resources and explicit arguments share exactly the same
         // atomic semantics, binding lifetime, and normal dependency tracker.
         Kernel1D captured = [counter] { (void)counter->atomic_fetch_add(2u, .25f); };
         auto captured_pipeline = take(device.compile(captured));
-        take(first.dispatch(captured_pipeline(), 5, 64));
+        take(first.dispatch(captured_pipeline(), 5));
         check(first.dependency_count() == 2, "float atomic dispatch dependencies were not tracked");
         take(second.copy(counter, copied, 4));
     }
@@ -212,7 +212,7 @@ void barrier_snapshot(Device &device) {
     auto output = device.create_buffer<float2>(64);
     auto pipeline = take(device.compile(kernel));
     CommandEncoder commands;
-    take(commands.dispatch(pipeline(counter, output), 64, 64));
+    take(commands.dispatch(pipeline(counter, output), 64));
     take(take(device.submit(std::move(commands))).wait());
     check(take(counter.download())[0] == 64.f, "float atomic effects failed across barrier");
     std::vector<float> before, after;

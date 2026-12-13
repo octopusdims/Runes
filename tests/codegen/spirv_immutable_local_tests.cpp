@@ -268,7 +268,7 @@ void native_negation(const Device &device) {
             const auto pipeline =
                 require(device.compile(kernel, {.optimize_ir = optimize, .spirv_immutable_locals = locals}));
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(input, vectors, scalars), values.size(), 16));
+            require(commands.dispatch(pipeline(input, vectors, scalars), values.size()));
             require(require(device.submit(std::move(commands))).wait());
             const auto actual = require(vectors.download());
             const auto scalar = require(scalars.download());
@@ -303,8 +303,8 @@ void native_parity() {
         0x7fc12345u, 0xffc12345u, 17u,         101u,        65535u,      0xfffffffeu, 0xffffffffu, 0x7fffffffu};
     volatile float product = .7f * .2f;
     const auto fp_bits = std::bit_cast<std::uint32_t>(product + .1f);
-    const auto ordered = ordered_kernel();
-    const auto barrier = barrier_kernel();
+    const auto ordered = ordered_kernel().with_block_size({16, 1, 1});
+    const auto barrier = barrier_kernel().with_block_size({16, 1, 1});
     for (unsigned fixture = 0; fixture < 2; ++fixture) {
         const auto source = fixture ? runes::tests::executable_ptr(barrier) : runes::tests::executable_ptr(ordered);
         const unsigned width = fixture ? 2u : 14u;
@@ -314,7 +314,6 @@ void native_parity() {
         for (unsigned variant = 0; variant < 2; ++variant) {
             pipelines[variant] =
                 require(device.implementation()->compile(source, {.fast_math = false,
-                                                                  .initial_threadgroup = {16, 1, 1},
                                                                   .optimize_ir = false,
                                                                   .spirv_immutable_locals = variant != 0,
                                                                   .diagnostics = &diagnostics[variant]}));
@@ -325,7 +324,7 @@ void native_parity() {
             require(memory.upload(std::span<const std::uint32_t>{initial}));
             rhi::CommandList commands;
             commands.commands.push_back(
-                rhi::DispatchCommand{pipelines[variant], {memory.binding(), output.binding()}, {16, 1, 1}, {16, 1, 1}});
+                rhi::DispatchCommand{pipelines[variant], {memory.binding(), output.binding()}, {16, 1, 1}});
             auto stream = require(device.implementation()->default_stream());
             require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
             outputs[variant] = require(output.download());
@@ -360,7 +359,6 @@ void native_parity() {
             CompilationDiagnostics hit;
             const auto cached =
                 require(device.implementation()->compile(source, {.fast_math = false,
-                                                                  .initial_threadgroup = {16, 1, 1},
                                                                   .optimize_ir = false,
                                                                   .spirv_immutable_locals = variant != 0,
                                                                   .diagnostics = &hit}));

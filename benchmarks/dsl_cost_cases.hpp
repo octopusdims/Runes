@@ -41,7 +41,7 @@ inline Fixture arithmetic_fixture(const Device &device, unsigned count, bool tem
             }};
         },
         [=](const Device &d, const auto &k) {
-            dispatch(d, k, {1, 1, 1}, {1, 1, 1}, input, output);
+            dispatch(d, k, {1, 1, 1}, input, output);
             return verified({require(output.download_at(0))}, {double(count + (copies ? 0u : 2u))});
         });
 }
@@ -72,7 +72,7 @@ inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsig
             }};
         },
         [=](const Device &d, const auto &kernel) {
-            dispatch(d, kernel, {1, 1, 1}, {1, 1, 1}, output);
+            dispatch(d, kernel, {1, 1, 1}, output);
             const auto value = require(output.download_at(0));
             const double reads = double(count) * repeats;
             return verified({value[0], value[1], value[2], value[3]},
@@ -108,7 +108,7 @@ inline Fixture callable_fixture(const Device &device, unsigned count, unsigned d
             }};
         },
         [=](const Device &d, const auto &k) {
-            dispatch(d, k, {1, 1, 1}, {1, 1, 1}, input, output);
+            dispatch(d, k, {1, 1, 1}, input, output);
             return verified({require(output.download_at(0))}, {double(1u + count * depth)});
         },
         calls ? setup : 0);
@@ -155,7 +155,7 @@ inline Fixture struct_fixture(const Device &device, unsigned count, bool calls) 
             }};
         },
         [=](const Device &d, const auto &k) {
-            dispatch(d, k, {1, 1, 1}, {1, 1, 1}, matrices, output);
+            dispatch(d, k, {1, 1, 1}, matrices, output);
             auto values = require(output.download());
             return verified({values.begin(), values.end()}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
         },
@@ -170,7 +170,7 @@ inline Fixture fractal_fixture(const Device &device) {
     auto output = device.create_texture2d<float4>(width, height);
     return compute_fixture([=] { return examples::workloads::make_fractal_kernel(camera, limit); },
                            [=](const Device &d, const auto &k) {
-                               dispatch(d, k, {width, height, 1}, {1, 1, 1}, output);
+                               dispatch(d, k, {width, height, 1}, output);
                                const auto pixels = require(output.download());
                                std::vector<double> actual, expected;
                                for (unsigned j = 0; j < height; ++j)
@@ -213,7 +213,7 @@ inline Fixture reduction_fixture(const Device &device) {
     auto output = device.create_buffer<std::uint32_t>(3);
     return compute_fixture([=] { return examples::workloads::make_reduction_kernel(input); },
                            [=](const Device &d, const auto &k) {
-                               dispatch(d, k, {192, 1, 1}, {64, 1, 1}, output);
+                               dispatch(d, k, {192, 1, 1}, output);
                                auto values = require(output.download());
                                std::vector<double> expected(3);
                                std::uint64_t host_total = 0, device_total = 0;

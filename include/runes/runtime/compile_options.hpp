@@ -7,9 +7,6 @@ struct CompilationDiagnostics;
 
 struct CompileOptions {
     bool fast_math{false};
-    // Prepare this workgroup variant during compilation. Dispatch may still use
-    // another size; backends without specialized variants only validate the hint.
-    ThreadgroupSize initial_threadgroup{1, 1, 1};
     bool optimize_ir{true};
     // Experimental structured optimization; disabled by default.
     bool eliminate_dead_private_writes{false};

@@ -67,6 +67,7 @@ void values(Device &device) {
     static_assert(std::same_as<decltype(std::declval<UInt>() + 1u), UInt>);
     static_assert(!std::is_copy_assignable_v<Value<float>>);
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory, BufferWrite<std::uint32_t> out) {
+        set_block_size(1);
         Var<std::uint32_t> x = 1u;
         Var<std::uint32_t> y = x.load() + 1u;
         x.store(5u);
@@ -147,7 +148,7 @@ void values(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(16);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(memory, output), 1u, 1u));
+    require(commands.dispatch(pipeline(memory, output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) ==
               std::vector<std::uint32_t>{2, 3, 1, 4, 16, 9, 5, 5, 15, 10, 24, 15, 3, 5, 2, 21},

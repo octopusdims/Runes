@@ -220,11 +220,14 @@ void backend_contract(Device device) {
     check(!Submission{}.profile(), "empty submission has a profile");
     check(!Submission{}.on_complete([](auto) {}), "empty submission accepted a callback");
     auto output = device.create_buffer<std::uint32_t>(64);
-    Kernel1D fill = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 23u); };
+    Kernel1D fill = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(16);
+        out.write(dispatch_id().x, 23u);
+    };
     auto kernel = require(device.compile(fill));
     auto stream = require(device.create_stream());
     CommandEncoder encoder;
-    require(encoder.dispatch(kernel(output), 64, 16));
+    require(encoder.dispatch(kernel(output), 64));
     auto readback = require(encoder.download(output));
     auto submitted = require(stream.submit(std::move(encoder)));
     check(!submitted.on_complete({}), "empty callback accepted");

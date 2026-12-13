@@ -105,7 +105,7 @@ void require(std::expected<void, Error> result) {
 }
 void run(Device &device, BoundKernel kernel, std::uint32_t count) {
     CommandEncoder commands;
-    require(commands.dispatch(std::move(kernel), count, 1u));
+    require(commands.dispatch(std::move(kernel), count));
     require(require(device.submit(std::move(commands))).wait());
 }
 bool same(std::span<const Record> a, std::span<const Record> b) {
@@ -357,7 +357,7 @@ void interpreter_bounds(Device &device) {
             };
             auto pipeline = require(device.compile(bad, {.optimize_ir = optimize}));
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(), 1u, 1u));
+            require(commands.dispatch(pipeline(), 1u));
             auto completion = require(device.submit(std::move(commands)));
             auto result = completion.wait();
             check(!result && result.error().code == ErrorCode::out_of_bounds,
@@ -413,7 +413,7 @@ void storage_contracts(Device &device) {
     auto output = device.create_buffer<unsigned>(1);
     std::array bindings{wrong.binding(), output.binding()};
     CommandEncoder commands;
-    auto result = commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u);
+    auto result = commands.dispatch(require(pipeline.bind(bindings)), 1u);
     check(!result && result.error().code == ErrorCode::invalid_binding, "equal-size different record type was bound");
     auto different = runes::tests::executable(reader);
     different.parameters[0].element_type = runes::type_of<OtherPadded>();

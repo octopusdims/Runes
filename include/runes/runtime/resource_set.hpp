@@ -8,12 +8,16 @@ template<FixedString Name, typename RuntimeResource>
 struct NamedResource {
     static constexpr auto name = Name;
     using resource_type = RuntimeResource;
-    rhi::ResourceBinding resource;
+    std::conditional_t<RegisteredBindingGroup<RuntimeResource>, std::vector<rhi::ResourceBinding>,
+                       rhi::ResourceBinding> resource;
 };
 
 template<FixedString Name, typename RuntimeResource>
 [[nodiscard]] NamedResource<Name, RuntimeResource> bind(const RuntimeResource &resource) {
-    return {resource.binding()};
+    if constexpr (RegisteredBindingGroup<RuntimeResource>)
+        return {detail::bind_arguments(resource)};
+    else
+        return {detail::bind_argument(resource)};
 }
 
 template<typename Contract>
@@ -51,7 +55,10 @@ template<typename Contract, typename... Bindings>
             static_assert(runes::detail::binding_compatible_v<
                               typename Slots::proxy_type, runtime_type>,
                           "resource type or access mode does not match its contract");
-            ordered.emplace_back(named.resource);
+            if constexpr (RegisteredBindingGroup<runtime_type>)
+                ordered.insert(ordered.end(), named.resource.begin(), named.resource.end());
+            else
+                ordered.emplace_back(named.resource);
         }(), ...);
     }(std::type_identity<Contract>{});
     return ResourceSet<Contract>{std::move(ordered)};

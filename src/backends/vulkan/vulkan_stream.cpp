@@ -43,13 +43,19 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
     }
     std::optional<double> gpu;
     if (work->context->queries) {
-        std::uint64_t stamps[2]{};
-        if (n.vk.vkGetQueryPoolResults(n.device, work->context->queries, 0, 2, sizeof(stamps), stamps, 8,
-                                       VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        const auto &ranges = work->commands.profile_ranges;
+        const auto count = static_cast<std::uint32_t>(2 + 2 * ranges.size());
+        std::vector<std::uint64_t> stamps(count);
+        if (n.vk.vkGetQueryPoolResults(n.device, work->context->queries, 0, count, count * sizeof(std::uint64_t),
+                                       stamps.data(), 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             const auto bits = n.families[n.family].timestampValidBits;
             const auto mask = bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
-            double ms = static_cast<double>((stamps[1] - stamps[0]) & mask) * n.properties.limits.timestampPeriod / 1e6;
-            if (std::isfinite(ms) && ms > 0) gpu = ms;
+            const auto elapsed = [&](std::size_t i) {
+                return static_cast<double>((stamps[i + 1] - stamps[i]) & mask) * n.properties.limits.timestampPeriod / 1e6;
+            };
+            if (const auto ms = elapsed(0); std::isfinite(ms) && ms > 0) gpu = ms;
+            for (std::size_t i = 0; i < ranges.size(); ++i)
+                c.profile_data.intervals.push_back({ranges[i].name, elapsed(2 + i * 2)});
         }
     }
     return gpu;
@@ -161,6 +167,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
         auto &c = *work->completion;
         c.device_id = device_id();
         c.dependencies = work->commands.waits;
+        work->commands.initialize_profile(c);
         c.timeline = _timeline;
         std::scoped_lock lock{_native->submit_mutex};
         if (_native->lost.load()) throw Failure{error("Vulkan device is lost")};
@@ -193,13 +200,30 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(_native->vk.vkBeginCommandBuffer(context.command_buffer, &begin), "begin command buffer");
+        const auto &ranges = work->commands.profile_ranges;
+        if (ranges.size() > (UINT32_MAX - 2u) / 2u)
+            throw Failure{error("too many GPU intervals", ErrorCode::invalid_binding)};
+        const auto query_count = static_cast<std::uint32_t>(2 + 2 * ranges.size());
+        context.reserve_queries(query_count);
         if (context.queries) {
-            _native->vk.vkCmdResetQueryPool(context.command_buffer, context.queries, 0, 2);
+            _native->vk.vkCmdResetQueryPool(context.command_buffer, context.queries, 0, query_count);
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
                                              context.queries, 0);
         }
         VulkanCommandEncoder encoder{*work};
-        for (auto &command : work->commands.commands) encoder.encode(command, device_id());
+        std::size_t next{};
+        const auto stamp = [&](std::size_t index) {
+            _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                             context.queries, static_cast<std::uint32_t>(index));
+        };
+        for (std::size_t i = 0; i < work->commands.commands.size(); ++i) {
+            if (context.queries && next < ranges.size() && ranges[next].first == i) stamp(2 + next * 2);
+            encoder.encode(work->commands.commands[i], device_id());
+            if (context.queries && next < ranges.size() && ranges[next].end == i + 1) {
+                stamp(3 + next * 2);
+                ++next;
+            }
+        }
         context.flush_parameters();
         if (context.queries)
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

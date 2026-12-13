@@ -51,6 +51,13 @@ std::expected<std::shared_ptr<Completion>, Error> submit_commands(const std::sha
             if (std::find(commands.waits.begin(), commands.waits.end(), wait) == commands.waits.end())
                 commands.waits.push_back(wait);
 
+        std::size_t previous_end{};
+        for (const auto &range : commands.profile_ranges) {
+            if (range.first < previous_end || range.end <= range.first || range.end > commands.commands.size() ||
+                range.name.empty())
+                return fail(invalid("incomplete or overlapping GPU interval"));
+            previous_end = range.end;
+        }
         commands.usages.clear();
         commands.usages.reserve(commands.commands.size());
         for (const auto &command : commands.commands) commands.usages.push_back(command_usages(command));

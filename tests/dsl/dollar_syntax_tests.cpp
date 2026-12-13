@@ -36,7 +36,7 @@ int main() {
     auto pipeline = device.compile(kernel);
     if (!pipeline) { return 1; }
     CommandEncoder encoder;
-    if (!encoder.dispatch((*pipeline)(output), 1u, 1u)) { return 2; }
+    if (!encoder.dispatch((*pipeline)(output), 1u)) { return 2; }
     auto submission = device.submit(std::move(encoder));
     if (!submission || !submission->wait()) { return 3; }
     auto result = output.download();

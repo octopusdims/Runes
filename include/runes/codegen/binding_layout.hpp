@@ -9,6 +9,7 @@ namespace runes::codegen {
 
 struct ParameterBinding {
     runes::ParameterKind kind{};
+    // Values use a word offset after the metadata size table, independent of the resource ABI.
     std::uint32_t slot{0};
 };
 
@@ -19,6 +20,7 @@ struct BindingLayout {
     // argument buffer at buffer(0).
     // Otherwise slots name the stage's direct buffer/texture/sampler tables.
     bool uses_argument_buffer{false};
+    std::uint32_t value_words{};
 };
 
 // Target lowering: the semantic IR has no physical binding slots.

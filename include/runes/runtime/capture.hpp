@@ -29,6 +29,8 @@ inline void reject_host_access_during_recording(std::string_view resource,
     std::shared_ptr<rhi::ResourceState> resource;
     if (binding.kind == kind) {
         switch (kind) {
+        case runes::ParameterKind::value:
+            break;
         case runes::ParameterKind::buffer:
         case runes::ParameterKind::uniform:
             if (binding.buffer && binding.buffer->type == type) {
@@ -70,6 +72,8 @@ inline void reject_host_access_during_recording(std::string_view resource,
 [[nodiscard]] inline rhi::ResourceBinding captured_binding(const CaptureBinding &capture) {
     rhi::ResourceBinding binding{.kind = capture.descriptor.kind};
     switch (binding.kind) {
+    case runes::ParameterKind::value:
+        break;
     case runes::ParameterKind::buffer:
     case runes::ParameterKind::uniform:
         binding.buffer = std::dynamic_pointer_cast<rhi::BufferState>(capture.resource);
@@ -112,7 +116,8 @@ inline void reject_host_access_during_recording(std::string_view resource,
         if (binding.buffer && binding.buffer->is_immutable() && parameter.access != runes::ResourceAccess::read)
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "immutable buffers cannot be captured for writing"});
-        if (parameter.kind != capture.descriptor.kind || parameter.element_type != capture.descriptor.element_type ||
+        if (parameter.kind == ParameterKind::value || parameter.kind != capture.descriptor.kind ||
+            parameter.element_type != capture.descriptor.element_type ||
             parameter.access != capture.descriptor.access ||
             ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
              (!binding.buffer || binding.buffer->type != parameter.element_type)) ||

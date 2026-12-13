@@ -25,7 +25,7 @@ int main() {
     auto pipeline = device.compile(classify);
     if (!pipeline) { return 2; }
     CommandEncoder encoder;
-    if (!encoder.dispatch((*pipeline)(*input, output), 3u, 2u)) { return 3; }
+    if (!encoder.dispatch((*pipeline)(*input, output), 3u)) { return 3; }
     auto readback = encoder.download(output);
     if (!readback) { return 4; }
     auto stream = device.create_stream();

@@ -14,7 +14,7 @@ int main() {
         return 1;
     auto buffer = device->create_buffer<float>(7);
     runes::CommandEncoder commands;
-    if (!commands.dispatch((*pipeline)(buffer), 7, 4))
+    if (!commands.dispatch((*pipeline)(buffer), 7))
         return 1;
     auto work = device->submit(std::move(commands));
     if (!work || !work->wait())

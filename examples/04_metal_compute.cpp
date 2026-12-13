@@ -28,7 +28,7 @@ int main() {
     auto pipeline = device.compile(add);
     if (!a || !b || !pipeline) { return 1; }
     CommandEncoder encoder;
-    if (!encoder.dispatch((*pipeline)(*a, *b, output), 4u, 4u)) { return 1; }
+    if (!encoder.dispatch((*pipeline)(*a, *b, output), 4u)) { return 1; }
     auto submission = device.submit(std::move(encoder));
     if (!submission) { return 1; }
     if (auto result = submission->wait(); !result) {

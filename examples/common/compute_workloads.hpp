@@ -35,6 +35,7 @@ namespace runes::examples::workloads {
             return color.load();
         };
     return Kernel2D{[camera, limit, escape_count, palette](TextureWrite<float4> image) {
+        set_block_size(16, 8);
         const auto id = dispatch_id();
         const auto size = dispatch_size();
         const auto view = camera->value();
@@ -59,6 +60,7 @@ inline constexpr std::uint32_t reduction_group_size = 64u;
         return value.load();
     };
     return Kernel1D{[load_or_zero](BufferWrite<std::uint32_t> partials) {
+        set_block_size(reduction_group_size);
         const auto lane = thread_id().x;
         ThreadgroupArray<std::uint32_t, reduction_group_size> staged;
         staged.write(lane, load_or_zero(dispatch_id().x));

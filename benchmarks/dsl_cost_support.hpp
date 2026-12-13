@@ -212,10 +212,10 @@ inline Verification verified(std::vector<double> actual, std::vector<double> exp
 }
 
 template<typename K, typename... A>
-void dispatch(const Device &device, const K &kernel, DispatchSize count, ThreadgroupSize group, A &&...arguments) {
+void dispatch(const Device &device, const K &kernel, DispatchSize count, A &&...arguments) {
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(std::forward<A>(arguments)...), count, group));
+    require(commands.dispatch(pipeline(std::forward<A>(arguments)...), count));
     auto submission = require(device.submit(std::move(commands)));
     require(submission.wait());
 }

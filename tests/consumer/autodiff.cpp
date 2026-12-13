@@ -34,7 +34,7 @@ int main() {
     auto pipeline = device.compile(differentiate);
     if (!pipeline) { std::cerr << pipeline.error().describe() << '\n'; return 2; }
     CommandEncoder encoder;
-    if (auto recorded = encoder.dispatch((*pipeline)(output), 1u, 1u); !recorded) {
+    if (auto recorded = encoder.dispatch((*pipeline)(output), 1u); !recorded) {
         std::cerr << recorded.error().describe() << '\n'; return 3;
     }
     auto readback = encoder.download(output);

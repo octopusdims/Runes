@@ -29,9 +29,9 @@ void require(std::expected<void, Error> result, const char *operation) {
 
 template<typename Pipeline, typename... Resources>
 void run_1d(Device &device, Pipeline &pipeline, std::uint32_t count,
-            std::uint32_t group, Resources &...resources) {
+            Resources &...resources) {
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(resources...), count, group), "record dispatch");
+    require(encoder.dispatch(pipeline(resources...), count), "record dispatch");
     auto submission = require(device.submit(std::move(encoder)), "submit");
     require(submission.wait(), "wait");
 }
@@ -49,6 +49,7 @@ int main(int argc, char **argv) {
     // One resource needs 32 bytes of RunesParams, not its 20 bytes of field payload.
     // Explicitly read both metadata fields so GPU API Validation checks the binding size.
     Kernel2D metadata = [](BufferWrite<std::uint32_t> result) {
+        set_block_size(4, 4);
         const auto id = dispatch_id();
         const auto size = dispatch_size();
         result.write(id.y * size.x + id.x, size.x + size.y + result.size());
@@ -57,7 +58,7 @@ int main(int argc, char **argv) {
     auto metadata_pipeline = require(device.compile(metadata), "compile metadata padding regression");
     CommandEncoder metadata_encoder;
     require(metadata_encoder.dispatch(metadata_pipeline(metadata_output),
-                DispatchSize::two(7u, 5u), ThreadgroupSize::two(4u, 4u)), "record metadata regression");
+                DispatchSize::two(7u, 5u)), "record metadata regression");
     require(require(device.submit(std::move(metadata_encoder)), "submit metadata regression").wait(),
             "wait metadata regression");
     if (require(metadata_output.download(), "download metadata regression") !=
@@ -68,6 +69,7 @@ int main(int argc, char **argv) {
 
     Kernel1D add = [](BufferRead<float> a, BufferRead<float> b,
                       Uniform<float> scale, BufferWrite<float> output) {
+        set_block_size(4);
         const auto i = dispatch_id().x;
         if_(i < output.size(), [&] {
             output.write(i, (a.read(i) + b.read(i)) * scale.value());
@@ -88,7 +90,7 @@ int main(int argc, char **argv) {
         std::cerr << "compile options unexpectedly changed structural MSL\n";
         return 1;
     }
-    run_1d(device, add_pipeline, 4u, 4u, a, b, scale, output);
+    run_1d(device, add_pipeline, 4u, a, b, scale, output);
     if (require(output.download(), "download add") !=
         std::vector<float>({5.5f, 11.0f, 16.5f, 22.0f})) {
         std::cerr << "GPU vector add mismatch\n";
@@ -97,6 +99,7 @@ int main(int argc, char **argv) {
 
     Kernel1D reduce = [](BufferRead<std::uint32_t> input,
                          BufferWrite<std::uint32_t> result) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         shared.write(thread_id().x, input.read(dispatch_id().x));
         threadgroup_barrier();
@@ -111,7 +114,7 @@ int main(int argc, char **argv) {
         device.create_buffer<std::uint32_t>(std::span{rv}), "create reduction input");
     auto reduction_output = device.create_buffer<std::uint32_t>(2u);
     auto reduction_pipeline = require(device.compile(reduce), "compile reduction");
-    run_1d(device, reduction_pipeline, 8u, 4u, reduction_input, reduction_output);
+    run_1d(device, reduction_pipeline, 8u, reduction_input, reduction_output);
     if (require(reduction_output.download(), "download reduction") !=
         std::vector<std::uint32_t>({10u, 26u})) {
         std::cerr << "GPU reduction mismatch\n";
@@ -120,6 +123,7 @@ int main(int argc, char **argv) {
 
     Kernel1D histogram = [](BufferRead<std::uint32_t> input,
                             BufferReadWrite<std::uint32_t> bins) {
+        set_block_size(4);
         (void)bins.atomic_fetch_add(input.read(dispatch_id().x), 1u);
     };
     const std::array<std::uint32_t, 8> hv{0u, 1u, 1u, 3u, 0u, 2u, 3u, 1u};
@@ -127,7 +131,7 @@ int main(int argc, char **argv) {
         device.create_buffer<std::uint32_t>(std::span{hv}), "create histogram input");
     auto bins = device.create_buffer<std::uint32_t>(4u);
     auto histogram_pipeline = require(device.compile(histogram), "compile histogram");
-    run_1d(device, histogram_pipeline, 8u, 4u, histogram_input, bins);
+    run_1d(device, histogram_pipeline, 8u, histogram_input, bins);
     if (require(bins.download(), "download histogram") !=
         std::vector<std::uint32_t>({2u, 3u, 1u, 2u})) {
         std::cerr << "GPU histogram mismatch\n";
@@ -137,6 +141,7 @@ int main(int argc, char **argv) {
     Kernel2D transpose = [](BufferRead<float> input, Uniform<std::uint32_t> width,
                             Uniform<std::uint32_t> height,
                             BufferWrite<float> result) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         if_((id.x < width.value()) & (id.y < height.value()), [&] {
             result.write(id.x * height.value() + id.y,
@@ -155,7 +160,7 @@ int main(int argc, char **argv) {
     require(transpose_encoder.dispatch(
                 transpose_pipeline(matrix_input, matrix_width, matrix_height,
                                    matrix_output),
-                DispatchSize::two(3u, 2u), ThreadgroupSize::two(2u, 2u)),
+                DispatchSize::two(3u, 2u)),
             "record GPU transpose");
     auto transpose_submission = require(device.submit(std::move(transpose_encoder)),
                                         "submit GPU transpose");
@@ -167,6 +172,7 @@ int main(int argc, char **argv) {
     }
 
     Kernel2D copy = [](TextureRead<float4> source, TextureWrite<float4> target) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         const auto coordinate = dsl::make_uint2(id.x, id.y);
         target.write(coordinate, source.read(coordinate));
@@ -180,8 +186,7 @@ int main(int argc, char **argv) {
     auto texture_pipeline = require(device.compile(copy), "compile texture copy");
     CommandEncoder encoder;
     require(encoder.dispatch(texture_pipeline(source, target),
-                             DispatchSize::two(2u, 2u),
-                             ThreadgroupSize::two(2u, 2u)), "record texture copy");
+                             DispatchSize::two(2u, 2u)), "record texture copy");
     auto submission = require(device.submit(std::move(encoder)), "submit texture copy");
     require(submission.wait(), "wait texture copy");
     if (require(target.download(), "download texture") !=
@@ -192,13 +197,14 @@ int main(int argc, char **argv) {
 
     Kernel1D sample = [](TextureRead<float4> image, SamplerRef texture_sampler,
                          BufferWrite<float4> result) {
+        set_block_size(1);
         result.write(def(0u), image.sample_level(
             texture_sampler, dsl::make_float2(0.25f, 0.25f), 0.0f));
     };
     auto texture_sampler = device.create_sampler();
     auto sample_output = device.create_buffer<float4>(1u);
     auto sample_pipeline = require(device.compile(sample), "compile GPU sampling");
-    run_1d(device, sample_pipeline, 1u, 1u,
+    run_1d(device, sample_pipeline, 1u,
            source, texture_sampler, sample_output);
     if (require(sample_output.download(), "download GPU sample")[0] != pixels[0]) {
         std::cerr << "GPU explicit-LOD sampling mismatch\n";
@@ -206,6 +212,7 @@ int main(int argc, char **argv) {
     }
 
     Kernel2D blur = [](TextureRead<float4> input, TextureWrite<float4> result) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         const auto extent = input.size();
         Var<runes::float4> sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
@@ -237,8 +244,7 @@ int main(int argc, char **argv) {
     auto blur_pipeline = require(device.compile(blur), "compile GPU convolution");
     CommandEncoder blur_encoder;
     require(blur_encoder.dispatch(blur_pipeline(blur_source, blur_target),
-                                  DispatchSize::two(3u, 3u),
-                                  ThreadgroupSize::two(2u, 2u)),
+                                  DispatchSize::two(3u, 3u)),
             "record GPU convolution");
     auto blur_submission = require(device.submit(std::move(blur_encoder)),
                                    "submit GPU convolution");

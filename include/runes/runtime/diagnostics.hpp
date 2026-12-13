@@ -24,6 +24,9 @@ struct PreparationDiagnostics {
 
 struct CompilationDiagnostics {
     PreparationDiagnostics preparation;
+    // Optional front-end program library, before recording or Device::compile.
+    std::optional<bool> program_cache_hit;
+    std::optional<double> program_cache_lookup_ms;
     // Raster requests report each stage independently; absent on compute requests.
     std::optional<PreparationDiagnostics> vertex_preparation, fragment_preparation;
     std::optional<double> graphics_codegen_ms;

@@ -245,8 +245,13 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         return result;
     }
     case ir::NodeKind::uniform_read: {
-        auto &uniform = *context.bindings->at(node.index).buffer;
+        const auto &binding = context.bindings->at(node.index);
         auto result = zero(node.type);
+        if (!binding.value.empty()) {
+            std::memcpy(result.words.data(), binding.value.data() + node.immediate[0], node.type.size_bytes());
+            return result;
+        }
+        auto &uniform = *binding.buffer;
         std::scoped_lock lock{*uniform.mutex};
         if (node.type.is_bool() && !node.immediate[2]) {
             // Host/MSL bools occupy bytes; interpreter components occupy words.

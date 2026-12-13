@@ -29,6 +29,7 @@ void submit(Device &device, CommandEncoder encoder) { take(take(device.submit(st
 
 void boolean_shared_snapshots(Device &device) {
     Kernel1D kernel = [](BufferWrite<uint4> out) {
+        set_block_size(4);
         ThreadgroupArray<bool, 4> scalar;
         ThreadgroupArray<bool2, 4> pairs;
         ThreadgroupArray<bool3, 4> triples;
@@ -68,9 +69,9 @@ void boolean_shared_snapshots(Device &device) {
 #endif
     for (const bool optimize : {false, true}) {
         auto output = device.create_buffer<uint4>(24);
-        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        const auto pipeline = take(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder encoder;
-        take(encoder.dispatch(pipeline(output), 8u, 4u));
+        take(encoder.dispatch(pipeline(output), 8u));
         submit(device, std::move(encoder));
         const auto actual = take(output.download());
         for (unsigned round = 0; round < 3; ++round)
@@ -89,6 +90,7 @@ void repeated_sync(Device &device) {
     // different iteration counts, including zero; lanes within a group agree.
     Callable<std::uint32_t(std::uint32_t)> bound = [](UInt group) { return group % 4u; };
     Kernel1D kernel = [bound](Uniform<std::uint32_t> extra, BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         Array<std::uint32_t, 2> saved;
         const auto lane = thread_id().x, global = dispatch_id().x;
@@ -108,12 +110,12 @@ void repeated_sync(Device &device) {
         out.write(global, shared.read(lane) + saved.read(0u));
     };
     for (const bool optimize : {false, true}) {
-        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        const auto pipeline = take(device.compile(kernel, {.optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(16);
         for (const auto extra : {0u, 1u, 3u}) {
             auto parameter = device.create_uniform(extra);
             CommandEncoder encoder;
-            take(encoder.dispatch(pipeline(parameter, output), 16u, 4u));
+            take(encoder.dispatch(pipeline(parameter, output), 16u));
             submit(device, std::move(encoder));
             const auto actual = take(output.download());
             for (std::uint32_t group = 0; group < 4; ++group) {
@@ -131,7 +133,7 @@ void repeated_sync(Device &device) {
         }
         auto parameter = device.create_uniform(1u);
         CommandEncoder rejected;
-        const auto partial = rejected.dispatch(pipeline(parameter, output), 15u, 4u);
+        const auto partial = rejected.dispatch(pipeline(parameter, output), 15u);
         check(!partial && partial.error().code == ErrorCode::invalid_binding,
               "nested synchronization accepted a partial group");
         check(!device.submit(std::move(rejected)), "rejected partial dispatch recorded work");
@@ -140,6 +142,7 @@ void repeated_sync(Device &device) {
 
 void uniform_branches_and_exits(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         const auto lane = thread_id().x, group = threadgroup_id().x;
         Var<std::uint32_t> value = dispatch_id().x;
@@ -168,10 +171,10 @@ void uniform_branches_and_exits(Device &device) {
         });
         out.write(dispatch_id().x, value.load());
     };
-    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = take(device.compile(kernel));
     auto output = device.create_buffer<std::uint32_t>(16);
     CommandEncoder encoder;
-    take(encoder.dispatch(pipeline(output), 16u, 4u));
+    take(encoder.dispatch(pipeline(output), 16u));
     submit(device, std::move(encoder));
     const auto actual = take(output.download());
     for (std::uint32_t group = 0; group < 4; ++group) {
@@ -189,6 +192,7 @@ void uniform_branches_and_exits(Device &device) {
 
 void atomic_snapshot(Device &device) {
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> counter, BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         for_(2u, [&](UInt iteration) {
             const auto ticket = counter.atomic_fetch_add(0u, 1u);
             threadgroup_barrier();
@@ -196,12 +200,12 @@ void atomic_snapshot(Device &device) {
             threadgroup_barrier();
         });
     };
-    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = take(device.compile(kernel));
     const std::array<std::uint32_t, 1> zero{0};
     auto counter = take(device.create_buffer<std::uint32_t>(std::span{zero}));
     auto output = device.create_buffer<std::uint32_t>(16);
     CommandEncoder encoder;
-    take(encoder.dispatch(pipeline(counter, output), 8u, 4u));
+    take(encoder.dispatch(pipeline(counter, output), 8u));
     submit(device, std::move(encoder));
     const auto tickets = take(output.download());
     std::array<bool, 16> seen{};
@@ -214,6 +218,7 @@ void atomic_snapshot(Device &device) {
 
 void nested_loop_state(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         const auto lane = thread_id().x;
         Var<std::uint32_t> value = lane;
@@ -229,10 +234,10 @@ void nested_loop_state(Device &device) {
         out.write(dispatch_id().x, value.load());
     };
     for (const bool optimize : {false, true}) {
-        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        auto pipeline = take(device.compile(kernel, {.optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(16);
         CommandEncoder encoder;
-        take(encoder.dispatch(pipeline(output), 16u, 4u));
+        take(encoder.dispatch(pipeline(output), 16u));
         submit(device, std::move(encoder));
         const auto actual = take(output.download());
         for (std::uint32_t group = 0; group < 4; ++group) {
@@ -254,6 +259,7 @@ void nested_loop_state(Device &device) {
 
 void loop_exit_and_reentry(Device &device) {
     Kernel1D kernel = [](Uniform<std::uint32_t> extra, BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         const auto lane = thread_id().x, group = threadgroup_id().x;
         Var<std::uint32_t> value = dispatch_id().x;
@@ -267,12 +273,12 @@ void loop_exit_and_reentry(Device &device) {
         out.write(dispatch_id().x, value.load());
     };
     for (const bool optimize : {false, true}) {
-        const auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        const auto pipeline = take(device.compile(kernel, {.optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(28);
         for (const auto extra : {0u, 2u, 1u}) {
             auto parameter = device.create_uniform(extra);
             CommandEncoder encoder;
-            take(encoder.dispatch(pipeline(parameter, output), 28u, 4u));
+            take(encoder.dispatch(pipeline(parameter, output), 28u));
             submit(device, std::move(encoder));
             const auto actual = take(output.download());
             for (unsigned i = 0; i < actual.size(); ++i) {
@@ -287,14 +293,15 @@ void loop_exit_and_reentry(Device &device) {
 void persistent_loop_budget(Device &device, std::string_view backend) {
     if (!(backend.empty() || backend == "--interpreter" || backend == "--cpu")) return;
     Kernel1D kernel = [] {
+        set_block_size(1);
         for_(2u, [](UInt) {
             for_(600000u, [](UInt) {});
             threadgroup_barrier();
         });
     };
-    auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {1, 1, 1}, .optimize_ir = false}));
+    auto pipeline = take(device.compile(kernel, {.optimize_ir = false}));
     CommandEncoder encoder;
-    take(encoder.dispatch(pipeline(), 1u, 1u));
+    take(encoder.dispatch(pipeline(), 1u));
     auto completion = take(device.submit(std::move(encoder)));
     const auto result = completion.wait();
     check(!result, "resuming a barrier reset the cumulative lane loop budget");

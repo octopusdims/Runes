@@ -42,6 +42,9 @@ struct PipelineImpl {
     BackendKind backend{BackendKind::interpreter};
     const std::shared_ptr<const compiler::PreparedEntry> prepared;
     const std::shared_ptr<const ir::Function> function;
+    // Actual IR effects for scheduling, distinct from the binding contract.
+    const std::vector<ResourceAccess> parameter_access;
+    const ThreadgroupSize block_size;
     const bool requires_full_threadgroups;
     // Equivalent immutable contents can reuse a cached pipeline with different
     // resource identities. These requirements are installed at construction.

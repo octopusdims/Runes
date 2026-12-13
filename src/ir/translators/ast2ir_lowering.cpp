@@ -671,6 +671,7 @@ class Inliner {
         output->name = source.name;
         output->entry = source.entry;
         output->dimensions = source.dimensions;
+        output->block_size = source.block_size;
         enter(source, {});
         const auto begin = std::chrono::steady_clock::now();
         output->entry_block = block();

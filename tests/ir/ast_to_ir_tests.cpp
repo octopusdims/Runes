@@ -25,7 +25,7 @@ void dispatch(const Device &device, const ir::Function &function, std::span<cons
               bool optimize) {
     auto pipeline = require(device.compile(require(Kernel::create(function)), {.optimize_ir = optimize}));
     CommandEncoder commands;
-    require(commands.dispatch(require(pipeline.bind(bindings)), 1u, 1u));
+    require(commands.dispatch(require(pipeline.bind(bindings)), 1u));
     require(require(device.submit(std::move(commands))).wait());
 }
 void call_snapshots(const Device &device) {

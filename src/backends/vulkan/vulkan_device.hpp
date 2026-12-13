@@ -6,6 +6,7 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <atomic>
 #include <map>
+#include <tuple>
 
 namespace runes::vulkan::detail {
 
@@ -48,7 +49,8 @@ struct VulkanPipeline;
 
 class VulkanDevice final : public rhi::DeviceImpl {
     std::mutex _cache_mutex;
-    std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<VulkanPipeline>> _cache;
+    using ShaderKey = std::tuple<std::uint64_t, std::uint64_t, bool, bool, bool>;
+    std::map<ShaderKey, std::map<ThreadgroupSize, std::weak_ptr<VulkanPipeline>>> _cache;
 
   public:
     std::shared_ptr<NativeDevice> native;

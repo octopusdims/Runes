@@ -493,7 +493,9 @@ struct Lowering {
             break;
         case N::uniform_read:
             result = load_words(buffer(n.index, integer(0), true, n.immediate[0]), n.type, true,
-                                n.type.is_bool() && !n.immediate[2], resource_scopes.at(n.index));
+                                n.type.is_bool() && !n.immediate[2] &&
+                                    source.parameters.at(n.index).kind == ParameterKind::uniform,
+                                resource_scopes.at(n.index));
             break;
         case N::texture_size:
             result.push_back(splat(b.CreateTrunc(

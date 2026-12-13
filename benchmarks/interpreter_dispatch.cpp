@@ -51,7 +51,7 @@ Case arithmetic(Device &device, unsigned count) {
     auto out = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
     return {"arithmetic_" + std::to_string(count), {count,1,1}, {64,1,1},
-        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), count, 64u)); return e; },
+        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), count)); return e; },
         [=] {
             const auto values = require(out.download());
             for (unsigned i = 0; i < count; ++i) {
@@ -82,9 +82,9 @@ Case fractal(Device &device, bool smoke) {
     auto camera = device.create_uniform(view);
     auto iterations = device.create_uniform(limit);
     auto out = device.create_texture2d(width, height);
-    auto pipeline = require(device.compile(examples::workloads::make_fractal_kernel(camera, iterations)));
+    auto pipeline = require(device.compile(examples::workloads::make_fractal_kernel(camera, iterations).with_block_size({8, 4, 1})));
     return {"fractal", {width,height,1}, {8,4,1},
-        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), {width,height,1}, {8,4,1})); return e; },
+        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), {width,height,1})); return e; },
         [=] {
             const auto values = require(out.download());
             for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
@@ -102,7 +102,7 @@ Case reduction(Device &device, bool smoke) {
     auto out = device.create_buffer<std::uint32_t>(groups);
     auto pipeline = require(device.compile(examples::workloads::make_reduction_kernel(source)));
     return {"reduction", {groups*64u,1,1}, {64,1,1},
-        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), groups*64u,64u)); return e; },
+        [=] { CommandEncoder e; require(e.dispatch(pipeline(out), groups*64u)); return e; },
         [=] {
             const auto values = require(out.download());
             for (unsigned g = 0; g < groups; ++g) {
@@ -115,6 +115,7 @@ Case reduction(Device &device, bool smoke) {
 Case nested_barriers(Device &device, bool smoke) {
     const unsigned count = smoke ? 32 : 4096;
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         const auto lane = thread_id().x;
         Var<std::uint32_t> value = dispatch_id().x;
@@ -127,13 +128,13 @@ Case nested_barriers(Device &device, bool smoke) {
         out.write(dispatch_id().x, value.load());
     };
     auto out = device.create_buffer<std::uint32_t>(count);
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     return {"nested_barriers",
             {count, 1, 1},
             {4, 1, 1},
             [=] {
                 CommandEncoder e;
-                require(e.dispatch(pipeline(out), count, 4u));
+                require(e.dispatch(pipeline(out), count));
                 return e;
             },
             [=] {
@@ -154,13 +155,14 @@ Case sampling(Device &device, bool smoke) {
         .address_u = TextureAddressMode::repeat, .address_v = TextureAddressMode::repeat});
     auto out = device.create_buffer<float4>(width*height);
     Kernel2D kernel = [](TextureRead<float4> image, SamplerRef sampler, BufferWrite<float4> out) {
+        set_block_size(8, 4);
         const auto id = dispatch_id();
         const auto uv = make_float2(cast<float>(id.x % 4u) * .25f, cast<float>(id.y % 4u) * .25f);
         out.write(id.y * dispatch_size().x + id.x, image.sample_level(sampler, uv, 0.f));
     };
     auto pipeline = require(device.compile(kernel));
     return {"sampling", {width,height,1}, {8,4,1},
-        [=] { CommandEncoder e; require(e.dispatch(pipeline(image,sampler,out), {width,height,1}, {8,4,1})); return e; },
+        [=] { CommandEncoder e; require(e.dispatch(pipeline(image,sampler,out), {width,height,1})); return e; },
         [=] {
             const auto values = require(out.download());
             for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
@@ -199,7 +201,7 @@ Case sparse_state(Device &device, bool smoke) {
             {64, 1, 1},
             [=] {
                 CommandEncoder commands;
-                require(commands.dispatch(pipeline(out), count, 64u));
+                require(commands.dispatch(pipeline(out), count));
                 return commands;
             },
             [=] {

@@ -389,12 +389,12 @@ void native_parity() {
     const auto device =
         require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr}));
     const auto source = std::make_shared<ir::Function>(ordered_fixture());
+    source->block_size = ThreadgroupSize::one(16);
     std::array<std::shared_ptr<rhi::PipelineImpl>, 2> pipelines;
     std::array<std::vector<std::uint32_t>, 2> output, memory;
     std::array<CompilationDiagnostics, 2> reports;
     for (unsigned variant = 0; variant < 2; ++variant) {
         pipelines[variant] = require(device.implementation()->compile(source, {.fast_math = false,
-                                                                               .initial_threadgroup = {16, 1, 1},
                                                                                .optimize_ir = variant != 0,
                                                                                .diagnostics = &reports[variant]}));
         const auto &report = reports[variant];
@@ -419,7 +419,7 @@ void native_parity() {
         require(input.upload(std::span<const std::uint32_t>{initial}));
         rhi::CommandList commands;
         commands.commands.push_back(
-            rhi::DispatchCommand{pipelines[variant], {input.binding(), result.binding()}, {16, 1, 1}, {16, 1, 1}});
+            rhi::DispatchCommand{pipelines[variant], {input.binding(), result.binding()}, {16, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         output[variant] = require(result.download());
@@ -441,7 +441,7 @@ void native_parity() {
     hit.native_pipeline_creation_ms = 17.;
     hit.specialization_cache_hit = false;
     const auto cached = require(device.implementation()->compile(
-        source, {.fast_math = false, .initial_threadgroup = {16, 1, 1}, .optimize_ir = true, .diagnostics = &hit}));
+        source, {.fast_math = false, .optimize_ir = true, .diagnostics = &hit}));
     check(cached == pipelines[1] && hit.backend_cache_lookup && hit.backend_cache_hit,
           "optimization cache did not reuse pipeline");
     check(hit.specialization_cache_hit == true && !hit.spirv_codegen_and_validation_ms &&
@@ -449,19 +449,21 @@ void native_parity() {
           "cache hit incorrectly reused historical compilation timing");
     // A shader-object hit can still require an unseen threadgroup variant.
     CompilationDiagnostics new_group;
+    const auto smaller = std::make_shared<ir::Function>(*source);
+    smaller->block_size = ThreadgroupSize::one(8);
     const auto specialized = require(device.implementation()->compile(
-        source,
-        {.fast_math = false, .initial_threadgroup = {8, 1, 1}, .optimize_ir = true, .diagnostics = &new_group}));
-    check(specialized == pipelines[1] && new_group.backend_cache_hit && new_group.specialization_cache_hit == false &&
+        smaller,
+        {.fast_math = false, .optimize_ir = true, .diagnostics = &new_group}));
+    check(specialized != pipelines[1] && new_group.backend_cache_hit && new_group.specialization_cache_hit == false &&
               !new_group.spirv_codegen_and_validation_ms && new_group.native_pipeline_creation_ms &&
               std::isfinite(*new_group.native_pipeline_creation_ms) && *new_group.native_pipeline_creation_ms >= 0. &&
               *new_group.native_pipeline_creation_ms <= new_group.backend_lowering_ms + 1e-6,
           "shader-cache hit with a new threadgroup did not report native-only creation");
     CompilationDiagnostics group_hit;
     const auto specialized_again = require(device.implementation()->compile(
-        source,
-        {.fast_math = false, .initial_threadgroup = {8, 1, 1}, .optimize_ir = true, .diagnostics = &group_hit}));
-    check(specialized_again == pipelines[1] && group_hit.backend_cache_hit &&
+        smaller,
+        {.fast_math = false, .optimize_ir = true, .diagnostics = &group_hit}));
+    check(specialized_again == specialized && group_hit.backend_cache_hit &&
               group_hit.specialization_cache_hit == true && !group_hit.spirv_codegen_and_validation_ms &&
               !group_hit.native_pipeline_creation_ms,
           "threadgroup cache hit reported native creation that did not execute");
@@ -654,8 +656,7 @@ void immutable_value_classes() {
         commands.commands.push_back(
             rhi::DispatchCommand{pipeline,
                                  {input.binding(), kinds.binding(), cosines.binding(), output.binding()},
-                                 {static_cast<std::uint32_t>(extent), 1, 1},
-                                 {1, 1, 1}});
+                                 {static_cast<std::uint32_t>(extent), 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
         if (extent > rows.size()) {
@@ -814,7 +815,7 @@ void bounded_private_partial_evaluation() {
     auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
     rhi::CommandList commands;
     commands.commands.push_back(
-        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     check(require(output.download()) == std::vector<std::uint32_t>{19, 8, 25, 8},
@@ -1041,7 +1042,7 @@ void loop_backedge_fixed_points() {
         auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
         rhi::CommandList commands;
         commands.commands.push_back(
-            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) == std::vector<std::uint32_t>{7, count & 1u, count, count >= 2u ? 17u : 0u},
@@ -1079,7 +1080,7 @@ void loop_backedge_fixed_points() {
         auto pipeline = require(device.implementation()->compile(retained.function, {.optimize_ir = false}));
         rhi::CommandList commands;
         commands.commands.push_back(
-            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) ==
@@ -1116,8 +1117,7 @@ void demanded_vector_components() {
         rhi::CommandList commands;
         commands.commands.push_back(rhi::DispatchCommand{pipeline,
                                                          {input.binding(), output.binding()},
-                                                         {static_cast<std::uint32_t>(source.size()), 1, 1},
-                                                         {1, 1, 1}});
+                                                         {static_cast<std::uint32_t>(source.size()), 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         const auto actual = require(output.download());
@@ -1451,7 +1451,7 @@ void branch_environment_scaling() {
         auto pipeline = require(device.implementation()->compile(prepared.function, {.optimize_ir = false}));
         rhi::CommandList commands;
         commands.commands.push_back(
-            rhi::DispatchCommand{pipeline, {input_buffer.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+            rhi::DispatchCommand{pipeline, {input_buffer.binding(), output.binding()}, {1, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         const auto actual = require(output.download());

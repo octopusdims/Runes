@@ -252,6 +252,7 @@ std::expected<ASTToIRResult, Error> describe_validated_entry(const ast::Function
         signature->name = source.name;
         signature->entry = source.entry;
         signature->dimensions = source.dimensions;
+        signature->block_size = source.block_size;
         signature->parameters = result.layout.parameters;
         if (auto valid = detail::validate_resource_metadata(*signature); !valid) return std::unexpected(valid.error());
         result.function = std::move(signature);

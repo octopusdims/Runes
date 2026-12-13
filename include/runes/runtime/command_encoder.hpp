@@ -45,6 +45,10 @@ class CommandEncoder {
         return *this;
     }
 
+    // Disjoint, nonempty ranges of commands. Markers neither submit nor add dependencies.
+    [[nodiscard]] std::expected<void, Error> begin_interval(std::string_view name);
+    [[nodiscard]] std::expected<void, Error> end_interval();
+
     // Adds a dependency for the entire submission, regardless of recording order.
     // Function a wait neither submits work nor blocks the calling thread.
     [[nodiscard]] std::expected<void, Error> wait(const Event &event);
@@ -53,12 +57,10 @@ class CommandEncoder {
     // drawable is available: discard this frame's encoder and retry on a later UI tick.
     [[nodiscard]] std::expected<bool, Error> present(const Swapchain &swapchain, const Texture2D<float4> &image);
 
-    [[nodiscard]] std::expected<void, Error> dispatch(BoundKernel kernel, DispatchSize size,
-                                                      ThreadgroupSize group = ThreadgroupSize{64u, 1u, 1u});
+    [[nodiscard]] std::expected<void, Error> dispatch(BoundKernel kernel, DispatchSize size);
 
-    [[nodiscard]] std::expected<void, Error> dispatch(BoundKernel kernel, std::uint32_t count,
-                                                      std::uint32_t group_size = 64u) {
-        return dispatch(std::move(kernel), DispatchSize::one(count), ThreadgroupSize::one(group_size));
+    [[nodiscard]] std::expected<void, Error> dispatch(BoundKernel kernel, std::uint32_t count) {
+        return dispatch(std::move(kernel), DispatchSize::one(count));
     }
 
     template <DataType T, typename Source>

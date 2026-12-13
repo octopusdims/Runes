@@ -71,7 +71,7 @@ void reduction_semantics(const Device &device) {
         compile_compute(runes::tests::executable(kernel));
         auto pipeline = require(device.compile(kernel));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(partials), groups * reduction_group_size, reduction_group_size));
+        require(commands.dispatch(pipeline(partials), groups * reduction_group_size));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(partials.download());
         for (std::size_t group = 0; group < groups; ++group) {
@@ -136,7 +136,7 @@ void fractal_semantics(const Device &device) {
         auto image = device.create_texture2d(width, height);
         CommandEncoder commands;
         require(commands.update(camera, views[frame])); require(commands.update(limit, maximum));
-        require(commands.dispatch(pipeline(image), DispatchSize::two(width, height), ThreadgroupSize::two(16u, 8u)));
+        require(commands.dispatch(pipeline(image), DispatchSize::two(width, height)));
         require(require(device.submit(std::move(commands))).wait());
         const auto pixels = require(image.download());
         for (std::uint32_t y = 0; y < height; ++y) {

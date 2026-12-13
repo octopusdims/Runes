@@ -34,13 +34,13 @@ void reject_non_cpu_storage() {
 }
 
 void empty_segments(Device &device) {
-    Kernel1D empty = [] {};
-    Kernel1D barriers = [] { threadgroup_barrier(); threadgroup_barrier(); };
+    Kernel1D empty = [] { set_block_size(4); };
+    Kernel1D barriers = [] { set_block_size(4); threadgroup_barrier(); threadgroup_barrier(); };
     auto a = require(device.compile(empty));
     auto b = require(device.compile(barriers));
     CommandEncoder commands;
-    require(commands.dispatch(a(), 17u, 4u));
-    require(commands.dispatch(b(), 17u, 4u));
+    require(commands.dispatch(a(), 17u));
+    require(commands.dispatch(b(), 17u));
     require(require(device.submit(std::move(commands))).wait());
 }
 
@@ -67,11 +67,11 @@ void partial_groups(Device &device) {
         out.write(index, shared.read(local));
         threadgroup_barrier();
     };
-    auto pipeline = require(device.compile(kernel));
     auto out = device.create_buffer<std::uint32_t>(7u * 5u * 3u);
     for (auto group : {ThreadgroupSize{4,3,2}, ThreadgroupSize{2,2,2}, ThreadgroupSize{4,3,2}}) {
+        auto pipeline = require(device.compile(kernel.with_block_size(group)));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(out), {7,5,3}, group));
+        require(commands.dispatch(pipeline(out), {7,5,3}));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(out.download());
         for (unsigned z = 0; z < 3; ++z) for (unsigned y = 0; y < 5; ++y) for (unsigned x = 0; x < 7; ++x) {
@@ -102,13 +102,13 @@ void storage_isolation(Device &device) {
         if_(id % 2u == 0u, [&] { return_(); });
         out.write(id, result.load() + before * 100u + private_values.read(private_index));
     };
-    auto pipeline = require(device.compile(kernel, {.optimize_ir = false}));
     auto a = device.create_buffer<std::uint32_t>(37), b = device.create_buffer<std::uint32_t>(37);
     auto sa = require(device.create_stream()), sb = require(device.create_stream());
     for (const auto group_size : {1u, 8u, 4u}) {
+        auto pipeline = require(device.compile(kernel.with_block_size(ThreadgroupSize::one(group_size)), {.optimize_ir = false}));
         CommandEncoder ca, cb;
-        require(ca.dispatch(pipeline(a), 37u, group_size));
-        require(cb.dispatch(pipeline(b), 37u, group_size));
+        require(ca.dispatch(pipeline(a), 37u));
+        require(cb.dispatch(pipeline(b), 37u));
         auto ta = require(sa.submit(std::move(ca))), tb = require(sb.submit(std::move(cb)));
         require(ta.wait());
         require(tb.wait());
@@ -124,9 +124,9 @@ void storage_isolation(Device &device) {
         }
     }
     Kernel1D tiny = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 9u); };
-    auto small = require(device.compile(tiny));
+    auto small = require(device.compile(tiny.with_block_size({std::numeric_limits<std::uint32_t>::max(), 1, 1})));
     CommandEncoder commands;
-    require(commands.dispatch(small(a), 2u, std::numeric_limits<std::uint32_t>::max()));
+    require(commands.dispatch(small(a), 2u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(a.download())[1] == 9u, "nominal group allocated inactive lanes");
 }
@@ -139,11 +139,11 @@ void barrier_free_coordinates(Device &device) {
         out.write(index, make_uint4((t.z * size.y + t.y) * size.x + t.x, g.x + g.y * 10u + g.z * 100u,
                                     size.x * size.y * size.z, extent.x + extent.y * 10u + extent.z * 100u));
     };
-    auto pipeline = require(device.compile(kernel));
     auto out = device.create_buffer<uint4>(7u * 5u * 3u);
     for (const auto group : {ThreadgroupSize{4, 3, 2}, ThreadgroupSize{2, 2, 2}}) {
+        auto pipeline = require(device.compile(kernel.with_block_size(group)));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(out), {7, 5, 3}, group));
+        require(commands.dispatch(pipeline(out), {7, 5, 3}));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(out.download());
         for (unsigned z = 0; z < 3; ++z)
@@ -163,11 +163,11 @@ void per_lane_loop_budget(Device &device) {
         for_(def(400001u), [](UInt) {});
         out.write(dispatch_id().x, 1u);
     };
-    auto pipeline = require(device.compile(kernel, {.optimize_ir = false}));
     auto out = device.create_buffer<std::uint32_t>(3);
     for (const auto group_size : {1u, 4u}) {
+        auto pipeline = require(device.compile(kernel.with_block_size(ThreadgroupSize::one(group_size)), {.optimize_ir = false}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(out), 3u, group_size));
+        require(commands.dispatch(pipeline(out), 3u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(out.download()) == std::vector<std::uint32_t>{1, 1, 1},
               "loop iteration budget leaked between lane invocations");
@@ -176,6 +176,7 @@ void per_lane_loop_budget(Device &device) {
 
 void later_lane_failure(Device &device) {
     Kernel1D kernel = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        set_block_size(4);
         const auto id = dispatch_id().x;
         output.write(id, input.read(id) + 1u);
     };
@@ -183,7 +184,7 @@ void later_lane_failure(Device &device) {
     auto short_input = require(device.create_buffer<std::uint32_t>(std::array{4u, 5u}));
     auto output = require(device.create_buffer<std::uint32_t>(std::array{99u, 99u, 99u, 99u}));
     CommandEncoder bad;
-    require(bad.dispatch(pipeline(short_input, output), 4u, 4u));
+    require(bad.dispatch(pipeline(short_input, output), 4u));
     auto failed = require(device.submit(std::move(bad))).wait();
     check(!failed && failed.error().code == ErrorCode::out_of_bounds && !failed.error().location.file.empty(),
           "a later lane lost its bounds diagnostic");
@@ -192,7 +193,7 @@ void later_lane_failure(Device &device) {
 
     auto input = require(device.create_buffer<std::uint32_t>(std::array{4u, 5u, 6u, 7u}));
     CommandEncoder good;
-    require(good.dispatch(pipeline(input, output), 4u, 4u));
+    require(good.dispatch(pipeline(input, output), 4u));
     require(require(device.submit(std::move(good))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>{5u, 6u, 7u, 8u},
           "a failed dispatch poisoned the next dispatch");
@@ -200,6 +201,7 @@ void later_lane_failure(Device &device) {
 
 void leaf_reads_follow_assignments(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(8);
         UInt id = dispatch_id().x;
         Var<std::uint32_t> value = id;
         UInt snapshot = value.load() + value.load() + 3u;
@@ -210,7 +212,7 @@ void leaf_reads_follow_assignments(Device &device) {
     auto out = device.create_buffer<std::uint32_t>(37);
     for (unsigned pass = 0; pass < 2; ++pass) {
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(out), 37u, 8u));
+        require(commands.dispatch(pipeline(out), 37u));
         require(require(device.submit(std::move(commands))).wait());
         auto values = require(out.download());
         for (unsigned i = 0; i < values.size(); ++i) {

@@ -103,6 +103,10 @@ struct ResourceBinding {
     std::shared_ptr<TextureState> texture;
     std::shared_ptr<SamplerState> sampler;
     std::shared_ptr<AccelerationStructureState> acceleration_structure;
+    // Dispatch constants own their canonical word representation, including
+    // 32-bit boolean lanes. They have no device or resource identity.
+    std::vector<std::byte> value;
+    runes::Type value_type{};
 };
 
 // Synchronous convenience transfers are submitted to the owning device's default stream.

@@ -9,20 +9,20 @@ struct Pipeline final : rhi::PipelineImpl {
 
     NativeProgram program;
     std::vector<FrozenBuffer> frozen;
-    std::vector<std::shared_ptr<Buffer>> frozen_resources;
     std::vector<unsigned> written_bindings;
 
     bool captures_unchanged(const rhi::DispatchCommand &command) const {
         if (frozen.empty()) return false;
-        for (std::size_t i = 0; i < frozen.size(); ++i) {
-            const auto &snapshot = frozen[i];
-            const auto &resource = frozen_resources[i];
+        for (const auto &snapshot : frozen) {
+            // Validate the live binding under the dispatch locks. The compiled
+            // snapshot never needs to own the original host allocation.
             const auto &binding = command.bindings.at(snapshot.binding);
-            if (binding.buffer != resource || resource->count != snapshot.count ||
+            const auto *resource = dynamic_cast<const Buffer *>(binding.buffer.get());
+            if (!resource || resource->count != snapshot.count ||
                 resource->element_size != snapshot.stride || resource->bytes != snapshot.bytes)
                 return false;
             for (const auto writer : written_bindings)
-                if (command.bindings.at(writer).buffer == resource) return false;
+                if (command.bindings.at(writer).buffer == binding.buffer) return false;
         }
         return true;
     }

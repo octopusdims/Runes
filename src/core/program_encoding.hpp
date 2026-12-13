@@ -41,13 +41,19 @@ template <typename ByteSink> struct ProgramEncoder {
         byte(value.is_aggregate());
         if (value.aggregate) layout(*value.aggregate);
     }
-    template <typename Function> void program(const Function &f) {
+    template <typename Function> void program(const Function &f, bool include_block_size = true) {
         integer(static_cast<std::uint64_t>(f.name.size()));
         for (const auto c : f.name) {
             byte(static_cast<std::uint8_t>(c));
         }
         byte(static_cast<std::uint8_t>(f.entry));
         byte(f.dimensions);
+        if (include_block_size && f.entry == EntryKind::compute) {
+            const auto block = f.effective_block_size();
+            integer(block.x);
+            integer(block.y);
+            integer(block.z);
+        }
         integer(f.entry_block);
 
         integer(static_cast<std::uint64_t>(f.parameters.size()));

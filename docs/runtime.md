@@ -254,18 +254,39 @@ compilation device; a foreign-device capture reports `invalid_binding`.
 their device-local cache keys. The interpreter
 accepts the option but does not alter its execution for it.
 
-`CompileOptions::initial_threadgroup` defaults to `{1,1,1}`. Set it to the first
-dispatch's workgroup size to prepare that Vulkan specialization during compile,
-including when the IR is already cached. This avoids creating an unused default
-variant and deferring the actual variant's cost to the first submission. The
-hint must fit device limits on every backend; Metal and Interpreter do not need
-a distinct native pipeline for it. Later dispatches may still choose other sizes.
-Metal also checks the compiled pipeline's thread limit, including on cache hits,
-so a group that fits the device but exceeds that kernel's limit fails at compile.
+The kernel fixes its block size during recording. Call `set_block_size(x, y, z)`
+once at the top level of a compute kernel, omitting trailing unit dimensions.
+Defaults are `{64,1,1}` for 1D, `{8,8,1}` for 2D and `{4,4,4}` for 3D.
+The recorded and compiled handles expose `block_size()`. For tuning, compile
+`kernel.with_block_size({16, 4, 1})` to create a separate variant without
+re-running the recording lambda or changing the original kernel. Compilation
+checks device limits and the concrete Metal pipeline's thread limit. Vulkan
+creates the native specialization during compilation and may reuse a compatible
+shader module across block sizes.
 
-Calling `pipeline(resources...)` returns a `BoundKernel`, not an expected
-result. Its constraints enforce the count and types of explicit resource
-parameters. Captures are retained by the typed pipeline and appended to those
+```cpp
+Kernel2D fill = [](BufferWrite<std::uint32_t> output) {
+    set_block_size(16, 4);
+    const auto id = dispatch_id();
+    output.write(id.y * dispatch_size().x + id.x, 1u);
+};
+auto pipeline = device.compile(fill);
+if (!pipeline) return std::unexpected(pipeline.error());
+return commands.dispatch((*pipeline)(output), DispatchSize::two(width, height));
+```
+
+Calling `pipeline(arguments...)` returns a `BoundKernel` with the checked
+argument types declared by the kernel. The aliases `Shader1D<P...>`,
+`Shader2D<P...>` and `Shader3D<P...>` accept those DSL parameter types directly.
+[Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups)
+use a common binding order. Each value snapshot uses the canonical
+`data_layout<T>()` including zeroed padding and four-byte boolean lanes.
+Snapshots have no resource identity and create no resource dependencies.
+Vulkan packs the entire value range into push constants if it fits the physical
+device limit. Larger blocks share the dispatch metadata storage. Metal passes
+up to 4096 bytes of metadata and values through `setBytes` and uses retained
+storage above that limit. The interpreter and CPU consume the command snapshot.
+Captures are retained by the typed pipeline and appended to those
 bindings automatically. A fully captured kernel is bound with `pipeline()`.
 The call retains handles; actual handle validity, dispatch shape and device
 ownership are checked during recording/submission. `generated_source()` returns
@@ -284,6 +305,45 @@ optimization options; CPU object identity also includes semantic IR, normalized 
 target identity. See
 [CPU cache details](backends.md#llvm-cpu-backend).
 
+### Rebinding resource banks
+
+Use explicit parameters for a fixed signature. For a variable bank of resources
+captured by helpers during recording, enumerate the handles in a stable slot
+order with `BindingTable::add`. An empty handle or `nullptr` reserves a missing
+slot. `layout()` returns the first slot index for each allocation, or
+`BindingTable::missing` for an absent slot. The layout records aliases without
+including resource identities.
+
+```cpp
+BindingTable initial;
+initial.add(scene.vertices);
+initial.add(scene.normals);
+auto result = device.compile(kernel, {.immutable_fact_bytes = 0});
+if (!result) throw std::runtime_error(result.error().describe());
+UnboundShader program{initial, std::move(*result)};
+
+BindingTable next;
+next.add(other.vertices);
+next.add(other.normals);
+auto shader = program.bind(next);
+```
+
+Every captured resource must be present. The unbound shader retains compiled
+code and slot indices. Tables, recordings and bound shaders each own their
+resources independently. `bind` returns another shader of the original type.
+Detaching an empty shader or one specialized on immutable contents throws
+`std::invalid_argument`. Rebinding also throws for different slot counts,
+missing slots or alias patterns, incompatible captured types or access, or
+resources belonging to a different device. A zero fact budget prevents
+immutable specialization and CPU capture snapshots.
+
+Only rebind recordings that have the same host control flow and embedded
+constants. If caching unbound shaders, include the layout, all host values
+that affect recording, the block size and compilation options in the key.
+`device.program_library<Library>()` provides a default-constructed application
+library shared by copies of the host device. Synchronize access to its contents
+and avoid storing the owning device in the library.
+
 ## Command recording
 
 `CommandEncoder` is move-only. Populate it, check operation results, and move it
@@ -293,8 +353,8 @@ into one encoder.
 
 | Operation | Result | Meaning |
 | --- | --- | --- |
-| `dispatch(bound, DispatchSize, ThreadgroupSize)` | `expected<void, Error>` | Record compute; default group is `{64, 1, 1}` |
-| `dispatch(bound, count, group_size)` | `expected<void, Error>` | 1D convenience, group size defaults to 64 |
+| `dispatch(bound, DispatchSize)` | `expected<void, Error>` | Record a compute command with a logical invocation extent |
+| `dispatch(bound, count)` | `expected<void, Error>` | 1D convenience for `DispatchSize::one(count)` |
 | `copy(source, target, count, source_offset, target_offset)` | `expected<void, Error>` | Buffer copy; offsets default to zero |
 | `upload(buffer, values, offset)` | `expected<void, Error>` | Copy a host span into command-owned storage immediately; offset defaults to zero |
 | `update(uniform, value)` | `expected<void, Error>` | Record a snapshot of a uniform update |
@@ -311,9 +371,8 @@ A prepared kernel containing a barrier inside a branch or loop additionally
 requires `dispatch.axis % threadgroup.axis == 0` on every axis. This requirement
 applies on every backend, even when `non_uniform_threadgroups` is true. Recording
 rejects a partial group with `invalid_binding` before appending a command;
-submission validates the requirement again. `initial_threadgroup` is still a
-compile hint, so later dispatches may choose any valid group size that divides
-the dispatch. Round tails up to full groups and mask resource accesses while all
+submission validates the requirement again. Round tails up to full groups
+and mask resource accesses while all
 lanes participate in synchronization. Existing partial-group behavior for
 barrier-free kernels and kernels with only top-level barriers is unchanged.
 The [DSL uniformity rules](dsl.md#simt-and-memory) describe which nested control
@@ -423,7 +482,17 @@ only poll readiness. Scheduling can delay the calling thread beyond the timeout.
 - `elapsed_ms`: host time from backend enqueue to final completion publication,
   including queue/dependency waits, excluding prior recording/validation.
 - `gpu_ms`: optional whole-command-buffer GPU time. Metal includes transfers,
-  compute and any render/display work; Interpreter reports no value.
+  compute and any render/display work. Interpreter reports no value.
+- `dispatch_count` and `dependency_count` count compute dispatches and resource
+  edges in this submission. A transfer can add edges. The scheduler narrows
+  read/write parameters from expanded IR and merges aliases within a command.
+  Atomics retain both effects. Two reads alone generate no dependency.
+- `intervals` contains `{name, gpu_ms}` entries in command order. Use
+  `commands.begin_interval("phase")` and `commands.end_interval()` around
+  one or more commands, checking both results. Names can repeat. Ranges must
+  have nonempty names, be disjoint and close before submission. Vulkan reuses
+  timestamp query pools after completion. The list is empty when unavailable,
+  including on Metal, CPU and Interpreter. Whole-submission timing is separate.
 
 `on_complete(CompletionCallback)` returns `expected<void, Error>` for callback
 registration. The callback receives `expected<SubmissionProfile, Error>`.

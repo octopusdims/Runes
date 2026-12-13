@@ -55,8 +55,7 @@ std::vector<float> execute(Device &device, std::shared_ptr<const ir::Function> f
     rhi::CommandList commands;
     commands.commands.push_back(rhi::DispatchCommand{p,
                                                      {coefficient.binding(), cosines.binding(), output.binding()},
-                                                     {static_cast<unsigned>(count), 1, 1},
-                                                     {1, 1, 1}});
+                                                     {static_cast<unsigned>(count), 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());
@@ -207,8 +206,7 @@ std::vector<float> execute_large(Device &device, std::shared_ptr<const ir::Funct
     rhi::CommandList commands;
     commands.commands.push_back(rhi::DispatchCommand{p,
                                                      {coefficient.binding(), cosines.binding(), output.binding()},
-                                                     {static_cast<unsigned>(count), 1, 1},
-                                                     {1, 1, 1}});
+                                                     {static_cast<unsigned>(count), 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());

@@ -320,6 +320,7 @@ void parameter_buffer_reuse(Device device) {
 
 void parameter_metadata_isolation(Device device) {
     Kernel1D copy = [](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+        set_block_size(8);
         const auto i = dispatch_id().x;
         output.write(i, input.read(i) + input.size());
     };
@@ -339,7 +340,7 @@ void parameter_metadata_isolation(Device device) {
             const unsigned count = (item * 17 + batch * 31) % 129 + 1, value = 1000 * batch + item;
             const auto input = require(device.create_buffer<std::uint32_t>(std::vector<std::uint32_t>(count, value)));
             const auto output = device.create_buffer<std::uint32_t>(129);
-            require(commands.dispatch(pipeline(input, output), count, 8u));
+            require(commands.dispatch(pipeline(input, output), count));
             expected.push_back({require(commands.download(output)), count, value});
         }
         pending.push_back(require(streams[batch % 2].submit(std::move(commands))));
@@ -497,11 +498,11 @@ std::vector<std::uint32_t> partial_groups(Device device) {
         threadgroup_barrier();
         out.write(index, shared.read(local) + size.x * 1000u + size.y * 100u + size.z * 10u);
     };
-    auto pipeline = require(device.compile(kernel));
     auto result = device.create_buffer<std::uint32_t>(7 * 5 * 3);
     for (auto group : {ThreadgroupSize{4, 3, 2}, ThreadgroupSize{2, 2, 2}, ThreadgroupSize{4, 3, 2}}) {
+        auto pipeline = require(device.compile(kernel.with_block_size(group)));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(result), {7, 5, 3}, group));
+        require(commands.dispatch(pipeline(result), {7, 5, 3}));
         require(require(device.submit(std::move(commands))).wait());
     }
     return require(result.download());
@@ -510,6 +511,7 @@ void constants_and_layout(Device device) {
     constexpr std::array<std::uint32_t, 7> bits{0x80000000u, 1u,          0x7f800000u, 0xff800000u,
                                                 0x7fc01234u, 0xffc54321u, 0x3f800001u};
     Kernel1D constants = [bits](BufferWrite<float> out) {
+        set_block_size(1);
         for (unsigned i = 0; i < bits.size(); ++i) out.write(def(i), std::bit_cast<float>(bits[i]));
     };
     auto artifact = require(codegen::compile_spirv(runes::tests::executable(constants)));
@@ -519,7 +521,7 @@ void constants_and_layout(Device device) {
     auto buffer = device.create_buffer<float>(bits.size());
     auto pipeline = require(device.compile(constants));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(buffer), 1, 1));
+    require(commands.dispatch(pipeline(buffer), 1));
     require(require(device.submit(std::move(commands))).wait());
     auto result = require(buffer.download());
     for (unsigned i = 0; i < bits.size(); ++i)
@@ -527,6 +529,7 @@ void constants_and_layout(Device device) {
 
     Kernel1D boolean_layout = [](Uniform<bool> a, Uniform<bool2> b, Uniform<bool3> c, Uniform<bool4> d,
                                  BufferRead<float> empty, BufferWrite<std::uint32_t> out) {
+        set_block_size(8);
         out.write(def(0u), cast<std::uint32_t>(a.value()) + cast<std::uint32_t>(extract<1>(b.value())) * 2u +
                                cast<std::uint32_t>(extract<2>(c.value())) * 4u +
                                cast<std::uint32_t>(extract<3>(d.value())) * 8u + empty.size());
@@ -539,19 +542,20 @@ void constants_and_layout(Device device) {
     auto out = device.create_buffer<std::uint32_t>(1);
     auto bool_pipeline = require(device.compile(boolean_layout));
     CommandEncoder bool_commands;
-    require(bool_commands.dispatch(bool_pipeline(a, b, c, d, empty, out), 1, 8));
+    require(bool_commands.dispatch(bool_pipeline(a, b, c, d, empty, out), 1));
     require(require(device.submit(std::move(bool_commands))).wait());
     check(require(out.download())[0] == 15 && empty.size() == 0, "byte bool or empty buffer layout mismatch");
 }
 void atomic_effects(Device device) {
     Kernel1D kernel = [](BufferReadWrite<std::int32_t> counter, BufferWrite<std::int32_t> out) {
+        set_block_size(16);
         auto prior = counter.atomic_fetch_add(def(0u), -3);
         out.write(dispatch_id().x, prior + prior);
     };
     auto counter = device.create_buffer<std::int32_t>(1), result = device.create_buffer<std::int32_t>(67);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(counter, result), 67, 16));
+    require(commands.dispatch(pipeline(counter, result), 67));
     require(require(device.submit(std::move(commands))).wait());
     check(require(counter.download())[0] == -201, "atomic expression was evaluated more than once");
     auto values = require(result.download());
@@ -768,28 +772,29 @@ void strict_float_controls(Device device) {
     // An explicitly requested relaxed shader does not claim preservation.
     (void)vulkan::detail::create_module(native, relaxed);
 }
-void initial_workgroup(Device device) {
+void fixed_workgroup(Device device) {
     Kernel2D kernel = [](BufferWrite<std::uint32_t> out) {
         const auto i = dispatch_id();
         out.write(i.y * 16u + i.x, i.x + i.y * 16u);
     };
-    const auto implementation = require(
-        device.implementation()->compile(runes::tests::executable_ptr(kernel), {.initial_threadgroup = {8, 8, 1}}));
-    const auto compiled = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(implementation);
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
-    check(compiled && compiled->variants.size() == 1 && compiled->variants.contains({8, 8, 1}),
-          "compile must create only the requested workgroup variant");
+    auto first = require(device.implementation()->compile(runes::tests::executable_ptr(kernel), {}));
+    auto compiled = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(first);
+    auto pipeline = require(device.compile(kernel));
+    check(compiled && compiled->pipeline && compiled->block_size == ThreadgroupSize{8, 8, 1},
+          "compile did not create the requested workgroup variant");
+    const auto native_pipeline = compiled->pipeline;
     auto output = device.create_buffer<std::uint32_t>(256);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16), {8, 8, 1}));
+    require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16)));
     require(require(device.submit(std::move(commands))).wait());
-    check(compiled->variants.size() == 1, "first dispatch repeated pipeline creation");
-    auto second = require(
-        device.implementation()->compile(runes::tests::executable_ptr(kernel), {.initial_threadgroup = {4, 4, 1}}));
-    check(second == implementation && compiled->variants.size() == 2 && compiled->variants.contains({4, 4, 1}),
-          "cache hit must prepare the requested variant on the shared pipeline");
-    check(!device.compile(kernel, {.initial_threadgroup = {0, 8, 1}}), "zero workgroup accepted at compile time");
-    check(!device.compile(kernel, {.initial_threadgroup = {device.capabilities().max_threadgroup_size_x + 1, 1, 1}}),
+    check(compiled->pipeline == native_pipeline, "first dispatch repeated pipeline creation");
+    auto second = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(require(
+        device.implementation()->compile(runes::tests::executable_ptr(kernel.with_block_size({4, 4, 1})), {})));
+    check(second && second != compiled && second->shader == compiled->shader && second->pipeline != native_pipeline &&
+              second->block_size == ThreadgroupSize{4, 4, 1} && compiled->block_size == ThreadgroupSize{8, 8, 1},
+          "the shared shader module did not retain independent block-size variants");
+    check(!device.compile(kernel.with_block_size({0, 8, 1})), "zero workgroup accepted at compile time");
+    check(!device.compile(kernel.with_block_size({device.capabilities().max_threadgroup_size_x + 1, 1, 1})),
           "oversized workgroup accepted at compile time");
     const auto values = require(output.download());
     for (unsigned i = 0; i < values.size(); ++i) check(values[i] == i, "prepared workgroup changed dispatch results");
@@ -842,7 +847,7 @@ int main() {
         rollback_and_reentrancy(device);
         pipeline_resource_limits(device);
         strict_float_controls(device);
-        initial_workgroup(device);
+        fixed_workgroup(device);
         auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
         require(require(device.default_stream()).synchronize());
         check(native->validation_errors == 0, "Vulkan validation errors were reported");

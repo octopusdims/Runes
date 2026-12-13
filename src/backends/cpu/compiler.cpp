@@ -60,9 +60,6 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
     integer(options.optimize_ir);
     integer(preparation_identity);
     integer(options.fast_math);
-    integer(options.initial_threadgroup.x);
-    integer(options.initial_threadgroup.y);
-    integer(options.initial_threadgroup.z);
     runes::detail::encode_semantics(source, [&](std::uint8_t value) { bytes.push_back(static_cast<char>(value)); });
     integer(frozen.size());
     for (const auto &buffer : frozen) {

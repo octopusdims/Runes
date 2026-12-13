@@ -42,7 +42,7 @@ void require(std::expected<void, Error> result) {
 }
 void run(const runes::Device &device, BoundKernel kernel) {
     CommandEncoder commands;
-    require(commands.dispatch(std::move(kernel), 1u, 1u));
+    require(commands.dispatch(std::move(kernel), 1u));
     auto submission = require(device.submit(std::move(commands)));
     require(submission.wait());
 }

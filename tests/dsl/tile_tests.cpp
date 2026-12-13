@@ -52,7 +52,7 @@ void dynamic_signature(const Device &device) {
     b.pop_block();
     auto kernel = require(Kernel::create(b.recording()));
     check(kernel.parameter_count() == 17, "runtime signature lost parameters");
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     auto input = device.create_uninitialized_buffer<float>(9), output = device.create_uninitialized_buffer<float>(9);
     const auto zeros = require(device.create_buffer<float>(3).download());
     check(std::all_of(zeros.begin(), zeros.end(), [](float v) { return v == 0.f; }),
@@ -63,7 +63,7 @@ void dynamic_signature(const Device &device) {
     std::vector<float> values(9, 2.f);
     CommandEncoder encoder;
     require(encoder.upload(input, std::span<const float>{values}));
-    require(encoder.dispatch(require(pipeline.bind(bindings)), {32, 1, 1}, {32, 1, 1}));
+    require(encoder.dispatch(require(pipeline.bind(bindings)), {32, 1, 1}));
     auto readback = require(encoder.download(output));
     auto submitted = require(device.submit(std::move(encoder)));
     require(submitted.wait());
@@ -133,8 +133,10 @@ void tile_dot(const Device &device) {
     invalid_function.tile_dots.front().shared_a = UINT32_MAX;
     check(!ir::validate(invalid_function), "invalid tile dot storage was accepted");
     auto kernel = require(Kernel::create(b.recording()));
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {32, 1, 1}}));
-    check(!device.compile(kernel, {.initial_threadgroup = {16, 1, 1}}),
+    auto pipeline = require(device.compile(kernel));
+    auto wrong_layout = *executable;
+    wrong_layout.block_size = ThreadgroupSize::one(16);
+    check(!device.compile(require(Kernel::create(std::move(wrong_layout)))),
           "tile dot compile accepted a different layout group");
     auto a = device.create_buffer<float>(12), bb = device.create_buffer<float>(20),
          output = device.create_buffer<float>(15);
@@ -145,11 +147,10 @@ void tile_dot(const Device &device) {
     require(encoder.upload(a, std::span<const float>{aa}));
     require(encoder.upload(bb, std::span<const float>{bvalues}));
     const std::array bindings{a.binding(), bb.binding(), output.binding()};
-    check(!encoder.dispatch(require(pipeline.bind(bindings)), {32, 1, 1}, {16, 1, 1}),
-          "tile dot dispatch changed its layout group");
-    check(!encoder.dispatch(require(pipeline.bind(bindings)), {16, 1, 1}, {32, 1, 1}),
+    check(pipeline.block_size() == ThreadgroupSize::one(32), "tile dot lost its recorded layout group");
+    check(!encoder.dispatch(require(pipeline.bind(bindings)), {16, 1, 1}),
           "tile dot accepted a partial workgroup");
-    require(encoder.dispatch(require(pipeline.bind(bindings)), {32, 1, 1}, {32, 1, 1}));
+    require(encoder.dispatch(require(pipeline.bind(bindings)), {32, 1, 1}));
     auto readback = require(encoder.download(output));
     require(require(device.submit(std::move(encoder))).wait());
     const auto values = require(readback.wait());
@@ -209,10 +210,10 @@ void reshape_storage(const Device &device) {
     b.pop_block();
     store(10, t.reduce(local, 0, false));
     auto output = device.create_buffer<std::uint32_t>(11);
-    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording()))));
     std::array bindings{output.binding()};
     CommandEncoder commands;
-    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>{1, 5, 20, 20, 10, 10, 10, 10, 14, 14, 28},
           "reshape collectives and elementwise reads disagree after storage assignment");
@@ -239,10 +240,10 @@ void first_collective_in_loop(const Device &device) {
     t.assign(source, t.binary(runes::BinaryOp::add, source, t.splat(u32(b, 1), {2, 2})));
     b.pop_block();
     auto output = device.create_buffer<std::uint32_t>(8);
-    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording()))));
     std::array bindings{output.binding()};
     CommandEncoder commands;
-    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>{0, 2, 1, 3, 1, 3, 2, 4},
           "loop iteration overwrote transfer scratch before the previous collective finished reading");
@@ -280,10 +281,10 @@ void tile_operations(const Device &device) {
     auto output = device.create_buffer<float>(11);
     auto integer = device.create_buffer<std::uint32_t>(4);
     auto kernel = require(Kernel::create(b.recording()));
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     const std::array bindings{input.binding(), output.binding(), integer.binding()};
     CommandEncoder commands;
-    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) == std::vector<float>{-1, -2, 9, 16, 16, 30, 7, 7, 7, 7, 42},
           "Tile arithmetic, select, reductions or masked out-of-bounds load changed");
@@ -306,10 +307,10 @@ void tile_special_values(const Device &device) {
                                                                 std::numeric_limits<float>::quiet_NaN(),
                                                                 -std::numeric_limits<float>::infinity()}));
     auto output = device.create_buffer<float>(6);
-    auto pipeline = require(device.compile(require(Kernel::create(b.recording())), {.initial_threadgroup = {4, 1, 1}}));
+    auto pipeline = require(device.compile(require(Kernel::create(b.recording()))));
     const std::array bindings{input.binding(), output.binding()};
     CommandEncoder commands;
-    require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+    require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
     require(require(device.submit(std::move(commands))).wait());
     const auto result = require(output.download());
     check(std::bit_cast<std::uint32_t>(result[0]) == 0x80000000u && std::isinf(result[1]) && result[1] > 0 &&

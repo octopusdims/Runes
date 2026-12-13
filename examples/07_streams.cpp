@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
         auto pipeline = require(device.compile(increment));
         CommandEncoder work;
         require(work.upload(values, std::span{initial}));
-        require(work.dispatch(pipeline(values), 4, 4));
+        require(work.dispatch(pipeline(values), 4));
         auto submitted = require(producer.submit(std::move(work)));
         require(consumer.wait(submitted.event())); // Enqueues a dependency without a host wait.
         CommandEncoder readback;

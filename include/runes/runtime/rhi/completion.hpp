@@ -23,6 +23,8 @@ struct Completion : std::enable_shared_from_this<Completion> {
     std::atomic_bool completed{false};
     // Backends must set dependencies BEFORE making the submission executable.
     std::vector<std::shared_ptr<Completion>> dependencies;
+    // Filled by the backend before finish(), then published atomically with completion.
+    SubmissionProfile profile_data;
     virtual ~Completion() = default;
 
     void finish(std::expected<void, Error> result = {}, std::optional<double> gpu_ms = {});

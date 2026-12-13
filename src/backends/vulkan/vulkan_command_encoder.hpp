@@ -20,7 +20,8 @@ class VulkanCommandEncoder {
     void commit();
     void flush() { _resources.flush(native(), cb()); }
     VkDescriptorSet bind(const ShaderModule &shader, std::span<const rhi::ResourceBinding> resources,
-                         DispatchSize dispatch = {}, std::shared_ptr<rhi::BufferState> vertices = {});
+                         DispatchSize dispatch = {}, std::shared_ptr<rhi::BufferState> vertices = {},
+                         VkPipelineLayout compute_layout = VK_NULL_HANDLE);
     void encode(const rhi::RecordedCommand &command, DeviceId device);
     void retain(std::shared_ptr<void> resource) { work.retained.push_back(std::move(resource)); }
     std::shared_ptr<VulkanBuffer> staging(std::span<const std::byte> bytes);

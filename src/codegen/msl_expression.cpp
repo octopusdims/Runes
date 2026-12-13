@@ -61,6 +61,31 @@ std::string MslLocals::declarations(std::size_t depth) const {
 
 std::string msl_storage_type(runes::Type type) { return type.is_aggregate() ? "uchar" : msl_type(type); }
 
+// Packed values are only word aligned. Reconstruct columns explicitly rather
+// than taking a potentially unaligned vector reference into constant memory.
+static std::string dispatch_value(const ir::Node &node) {
+    const auto t = node.type;
+    const auto word = "runes_params.value" + std::to_string(node.index) + '[';
+    std::string result;
+    if (t.is_matrix()) result = msl_type(t) + '(';
+    for (unsigned column = 0; column < t.columns; ++column) {
+        if (column) result += ", ";
+        const auto column_type = msl_type({t.scalar, t.lanes});
+        if (t.is_bool()) result += column_type + '(';
+        else if (t.scalar != ScalarKind::u32) result += "as_type<" + column_type + ">(";
+        if (t.lanes > 1) result += msl_type({ScalarKind::u32, t.lanes}) + '(';
+        for (unsigned lane = 0; lane < t.lanes; ++lane) {
+            if (lane) result += ", ";
+            const auto index = node.immediate[0] / 4u + column * t.column_stride() + lane;
+            result += word + std::to_string(index) + ']';
+        }
+        if (t.lanes > 1) result += ')';
+        if (t.scalar != ScalarKind::u32) result += ')';
+    }
+    if (t.is_matrix()) result += ')';
+    return result;
+}
+
 const char *msl_texture_access_name(runes::ResourceAccess access, bool sampled) {
     switch (access) {
     case runes::ResourceAccess::read:
@@ -373,6 +398,7 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         return "runes_params.buffer_sizes[" + std::to_string(node.index) + "]";
     case ir::NodeKind::buffer_read:
     case ir::NodeKind::uniform_read: {
+        if (_function.parameters[node.index].kind == ParameterKind::value) return dispatch_value(node);
         auto result = msl_storage_reference(
             _function, node.index, node.kind == ir::NodeKind::buffer_read ? reference(node.operands[0]) : std::string{},
             node.type, node.immediate[0]);

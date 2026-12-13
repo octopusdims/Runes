@@ -146,6 +146,7 @@ template <typename Function> std::string dump_program(const Function &f) {
                           : f.parameters[i].kind == ParameterKind::texture                ? "texture"
                           : f.parameters[i].kind == ParameterKind::sampler                ? "sampler"
                           : f.parameters[i].kind == ParameterKind::acceleration_structure ? "accel"
+                          : f.parameters[i].kind == ParameterKind::value                  ? "value"
                                                                                           : "uniform";
         const auto access = f.parameters[i].access == ResourceAccess::read    ? "read"
                             : f.parameters[i].access == ResourceAccess::write ? "write"

@@ -23,7 +23,7 @@ int main() {
 
     CommandEncoder encoder;
     if (!encoder.copy(*source, staging, 4u)) { return 1; }
-    if (!encoder.dispatch((*pipeline)(staging, output), 4u, 4u)) { return 1; }
+    if (!encoder.dispatch((*pipeline)(staging, output), 4u)) { return 1; }
     std::cout << "tracked dependencies: " << encoder.dependency_count() << '\n';
 
     auto submission = device.submit(std::move(encoder));

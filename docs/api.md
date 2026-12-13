@@ -65,6 +65,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment and expression reads, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
+| `runes/dsl/binding_group.hpp`, `runes/runtime/binding.hpp` | `RUNES_BINDING_GROUP`, `BindingGroup<T>`, `ReadBuffer<T>`, `WriteBuffer<T>` | [Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups) |
 | `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, constrained compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
@@ -84,7 +85,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/runtime/device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
 | `runes/runtime/buffer.hpp`, `runes/runtime/uniform.hpp` | `Buffer<T>`, readonly `ImmutableBuffer<T>`, `UniformValue<T>`, synchronous access according to handle permissions, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
 | `runes/runtime/texture.hpp`, `runes/runtime/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
-| `runes/runtime/pipeline.hpp` | `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
+| `runes/runtime/pipeline.hpp` | `Shader1D/2D/3D`, `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
+| `runes/runtime/binding_table.hpp` | `BindingTable`, `UnboundShader<Shader>` | [Rebinding resource banks](runtime.md#rebinding-resource-banks) |
 | `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
 | `runes/runtime/stream.hpp`, `runes/runtime/event.hpp` | `Stream`, `Event`, submit/signal/wait/synchronize, validity and polling | [Streams and events](runtime.md#streams-and-events) |
 | `runes/runtime/readback.hpp` | `Readback<T>::ready/wait` | [Readback](runtime.md#readback-and-synchronous-access) |

@@ -20,7 +20,7 @@ int main() {
     auto pipeline = device.compile(double_values);
     if (!pipeline) { return 2; }
     CommandEncoder encoder;
-    if (!encoder.dispatch((*pipeline)(*input, output), 2u, 2u)) { return 3; }
+    if (!encoder.dispatch((*pipeline)(*input, output), 2u)) { return 3; }
     auto submission = device.submit(std::move(encoder));
     if (!submission) { return 4; }
     if (!submission->wait()) { return 5; }

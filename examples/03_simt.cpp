@@ -10,6 +10,7 @@ using namespace runes;
 int main() {
     Kernel1D histogram = [](BufferRead<std::uint32_t> input,
                             BufferReadWrite<std::uint32_t> bins) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> staged;
         staged.write(thread_id().x, input.read(dispatch_id().x));
         threadgroup_barrier();
@@ -25,7 +26,7 @@ int main() {
     auto pipeline = device.compile(histogram);
     if (!pipeline) { return 1; }
     CommandEncoder encoder;
-    if (!encoder.dispatch((*pipeline)(*input, bins), 8u, 4u)) { return 1; }
+    if (!encoder.dispatch((*pipeline)(*input, bins), 8u)) { return 1; }
     auto submission = device.submit(std::move(encoder));
     if (!submission) { return 1; }
     if (auto result = submission->wait(); !result) { return 1; }

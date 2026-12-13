@@ -114,17 +114,17 @@ inline bool aliases(const std::vector<Range> &in, const std::vector<Range> &out,
 class Prepared {
     struct Stage {
         BoundKernel kernel;
-        std::uint32_t count, group;
+        std::uint32_t count;
     };
     std::vector<Stage> stages_;
 
   public:
-    void append(BoundKernel kernel, std::uint32_t count, std::uint32_t group = 64) {
-        stages_.push_back({std::move(kernel), count, group});
+    void append(BoundKernel kernel, std::uint32_t count) {
+        stages_.push_back({std::move(kernel), count});
     }
     [[nodiscard]] std::expected<void, Error> encode(CommandEncoder &encoder) const {
         for (const auto &stage : stages_)
-            if (auto result = encoder.dispatch(stage.kernel, stage.count, stage.group); !result) return result;
+            if (auto result = encoder.dispatch(stage.kernel, stage.count); !result) return result;
         return {};
     }
     [[nodiscard]] std::size_t dispatch_count() const { return stages_.size(); }
@@ -151,7 +151,7 @@ std::expected<Prepared, Error> prepare_map(const Device &device, std::tuple<In..
             }(std::index_sequence_for<Out...>{});
         });
     };
-    auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
+    auto pipeline = device.compile(kernel);
     if (!pipeline) return std::unexpected(pipeline.error());
     result.append((*pipeline)(), static_cast<std::uint32_t>(count));
     return result;
@@ -188,7 +188,7 @@ prepare_gather(const Device &device, std::tuple<In...> inputs, ArrayView<std::ui
             });
         });
     };
-    auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
+    auto pipeline = device.compile(kernel);
     if (!pipeline) return std::unexpected(pipeline.error());
     result.append((*pipeline)(), static_cast<std::uint32_t>(count));
     return result;
@@ -269,6 +269,7 @@ std::expected<Prepared, Error> prepare_reduce(const Device &device, ArrayView<T,
         const auto groups = std::max<std::size_t>(1, (input.count + 63) / 64);
         auto target = groups == 1 ? output : ArrayView<T, Access::write>{workspace, offset, groups};
         Kernel1D kernel = [=] {
+            set_block_size(64);
             if (parallel) {
                 dsl::ThreadgroupArray<T, 64> shared;
                 auto lane = dsl::thread_id().x, group = dsl::threadgroup_id().x;
@@ -290,7 +291,7 @@ std::expected<Prepared, Error> prepare_reduce(const Device &device, ArrayView<T,
                          [&] { target.write(group, detail::tree<R, 64>(input, group * 64u)); });
             }
         };
-        auto pipeline = device.compile(kernel, {.initial_threadgroup = {64, 1, 1}});
+        auto pipeline = device.compile(kernel);
         if (!pipeline) return std::unexpected(pipeline.error());
         if (parallel && groups > UINT32_MAX / 64)
             return std::unexpected(detail::invalid("reduction dispatch exceeds u32"));

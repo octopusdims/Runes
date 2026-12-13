@@ -245,7 +245,7 @@ void calls_and_dispatch(Device &device) {
         auto out = device.create_buffer<float4>(6);
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(out), 3u, 1u));
+        require(commands.dispatch(shader(out), 3u));
         require(require(device.submit(std::move(commands))).wait());
         const auto result = require(out.download());
         check(result[0] == float4{7.f, -1.f, 1.f, 17.f} && result[2] == float4{6.f, 4.f, 1.f, 17.f} &&
@@ -283,7 +283,7 @@ void aliased_call_snapshots(Device &device) {
         auto output = device.create_buffer<float4>(values.size() * 3);
         const auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(values.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(values.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto result = require(output.download());
         for (unsigned i = 0; i < values.size(); ++i) {
@@ -311,7 +311,7 @@ void field_initialization(Device &device) {
     auto output = device.create_buffer<float4>(3);
     auto shader = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(shader(output), 1u, 1u));
+    require(commands.dispatch(shader(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     check(actual == std::vector<float4>{{5.f, 7.f, 11.f, 13.f}, {17.f, 19.f, 23.f, 13.f}, {29.f, 31.f, 37.f, 41.f}},
@@ -332,7 +332,7 @@ void value_bits(Device &device) {
         auto output = device.create_buffer<uint2>(words.size());
         auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(words.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(words.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < words.size(); ++i)

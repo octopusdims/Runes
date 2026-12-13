@@ -16,9 +16,11 @@ enum class SpirvResourceKind : std::uint8_t {
     sampled_image,
     storage_image,
     sampler,
-    acceleration_structure
+    acceleration_structure,
+    value
 };
 struct SpirvBinding {
+    // A value uses a word offset into the packed dispatch values instead of a descriptor.
     std::uint32_t binding{0};
     SpirvResourceKind kind{SpirvResourceKind::storage_buffer};
     runes::Type element_type;
@@ -51,6 +53,8 @@ struct SpirvOptions {
         std::size_t max_shared_bytes{};
     };
     std::optional<TileMatmulMode> native_tile_matmul;
+    // Portable Vulkan minimum for offline generation. Zero forces metadata storage.
+    std::uint32_t max_push_constant_bytes{128};
 };
 struct SpirvArtifact {
     runes::EntryKind entry{runes::EntryKind::compute};
@@ -67,6 +71,9 @@ struct SpirvArtifact {
     bool uses_tile_matmul{false};
     // Requires device support for FP32 signed zero/Inf/NaN preservation.
     bool uses_strict_float32{false};
+    // Values share one push range or follow the size table in the metadata buffer.
+    std::uint32_t value_words{};
+    bool uses_push_constants{};
 };
 
 [[nodiscard]] std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function,

@@ -18,9 +18,9 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
     const auto &options = request.options;
     @autoreleasepool {
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
-            if (options.initial_threadgroup.volume() > state.maxTotalThreadsPerThreadgroup) {
+            if (function->effective_block_size().volume() > state.maxTotalThreadsPerThreadgroup) {
                 return std::unexpected(Error{.code = ErrorCode::invalid_binding,
-                                             .message = "initial threadgroup exceeds the Metal pipeline thread limit"});
+                                             .message = "kernel block size exceeds the Metal pipeline thread limit"});
             }
             return {};
         };
@@ -61,7 +61,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
         auto artifact = codegen::compile_msl(
             *function, {.force_argument_buffer = force_argument_buffer,
                         .native_tile_matmul = native_tile_matmul,
-                        .threadgroup_size = options.initial_threadgroup.x,
+                        .threadgroup_size = function->effective_block_size().x,
                         .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength),
                         .fast_math = options.fast_math});
         if (!artifact) {

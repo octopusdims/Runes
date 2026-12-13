@@ -22,7 +22,7 @@ int main() {
     auto pipeline = device.compile(kernel);
     if (!pipeline) return 1;
     CommandEncoder commands;
-    if (!commands.dispatch((*pipeline)(output), 1u, 1u)) return 2;
+    if (!commands.dispatch((*pipeline)(output), 1u)) return 2;
     auto submitted = device.submit(std::move(commands));
     if (!submitted || !submitted->wait()) return 3;
     auto values = output.download();

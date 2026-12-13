@@ -4,6 +4,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -17,7 +18,6 @@ struct DispatchCommand {
     std::shared_ptr<PipelineImpl> pipeline;
     std::vector<ResourceBinding> bindings;
     DispatchSize dispatch;
-    ThreadgroupSize threadgroup;
 };
 
 struct BufferCopyCommand {
@@ -90,11 +90,22 @@ class ExtensionCommand {
 using RecordedCommand = std::variant<DispatchCommand, BufferCopyCommand, BufferUploadCommand, BufferDownloadCommand,
                                      TextureUploadCommand, TextureDownloadCommand, std::shared_ptr<ExtensionCommand>>;
 
+struct ProfileRange {
+    std::string name;
+    std::size_t first{}, end{}; // Half-open command range. Zero end denotes an open scope.
+};
+
 struct CommandList {
     std::vector<RecordedCommand> commands;
     std::vector<std::vector<ResourceUsage>> usages;
     std::vector<ResourceDependency> dependencies;
     std::vector<std::shared_ptr<Completion>> waits;
+    std::vector<ProfileRange> profile_ranges;
+    void initialize_profile(Completion &completion) const {
+        completion.profile_data.dependency_count = dependencies.size();
+        for (const auto &command : commands)
+            completion.profile_data.dispatch_count += std::holds_alternative<DispatchCommand>(command);
+    }
 };
 
 [[nodiscard]] std::vector<ResourceUsage> command_usages(const RecordedCommand &command);

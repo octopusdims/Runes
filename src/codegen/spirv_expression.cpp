@@ -449,6 +449,11 @@ std::string SpirvGenerator::emit_expression(ir::NodeId id_) {
         return storage_read(n.type, args.at(n.index), add(offset, n.immediate[0]), false, n.immediate[2] != 0);
     }
     case N::uniform_read:
+        if (f.parameters[n.index].kind == ParameterKind::value) {
+            const auto base = artifact.uses_push_constants ? 0u : 4u + static_cast<std::uint32_t>(f.parameters.size());
+            const auto offset = (base + artifact.parameters[n.index].binding) * 4u + n.immediate[0];
+            return storage_read(n.type, args[n.index], constant(offset), false, true, artifact.uses_push_constants);
+        }
         return storage_read(n.type, args.at(n.index), constant(n.immediate[0]), false, n.immediate[2] != 0);
     case N::private_read:
     case N::shared_read:

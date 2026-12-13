@@ -78,6 +78,7 @@ class InterpreterStream final : public rhi::StreamImpl {
         auto completion = std::make_shared<rhi::Completion>();
         completion->device_id = device_id();
         completion->dependencies = list.waits;
+        list.initialize_profile(*completion);
         {
             std::scoped_lock lock{_queue->mutex};
             _queue->work.push_back({std::move(list), completion});

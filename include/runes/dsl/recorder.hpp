@@ -14,6 +14,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <unordered_map>
 
 #include <runes/ast/function_builder.hpp>
 #include <runes/dsl/function.hpp>
@@ -43,8 +44,12 @@ class BuildFailure final : public std::exception {
 class Recorder : private ast::FunctionBuilder {
     friend class runes::tile::Builder;
     std::shared_ptr<FunctionBindings> _bindings = std::make_shared<FunctionBindings>();
+    std::uint64_t _id{next_id()};
+    std::unordered_map<std::uint64_t, ast::ExprId> _components;
     bool _owned{};
     std::optional<Function> _finished;
+
+    [[nodiscard]] static std::uint64_t next_id() noexcept;
 
   public:
     explicit Recorder(EntryKind entry = EntryKind::compute, std::uint8_t dimensions = 1,
@@ -55,12 +60,14 @@ class Recorder : private ast::FunctionBuilder {
     Recorder(Recorder &&) = delete;
     Recorder &operator=(const Recorder &) = delete;
     Recorder &operator=(Recorder &&) = delete;
+    [[nodiscard]] std::uint64_t id() const noexcept { return _id; }
     [[nodiscard]] const ast::Function &function() const noexcept { return ast::FunctionBuilder::function(); }
     [[nodiscard]] std::shared_ptr<const ast::Function> function_ptr() const noexcept {
         return ast::FunctionBuilder::function_ptr();
     }
     [[nodiscard]] Function recording() const { return _finished ? *_finished : Function{function_ptr(), _bindings}; }
     [[nodiscard]] std::expected<void, Error> finish();
+    void set_block_size(ThreadgroupSize size, SourceLocation location);
     void add_parameter(Parameter parameter) {
         ast::FunctionBuilder::function().parameters.push_back(std::move(parameter));
     }
@@ -90,6 +97,12 @@ class Recorder : private ast::FunctionBuilder {
     using ast::FunctionBuilder::trace_result;
     using ast::FunctionBuilder::construct;
     using ast::FunctionBuilder::extract;
+    // Cache only pure projections of immutable snapshots, never block-local definitions.
+    [[nodiscard]] ast::ExprId component(ast::ExprId vector, unsigned lane, Type type, SourceLocation location = {}) {
+        auto [it, added] = _components.try_emplace((std::uint64_t{vector} << 2u) | lane);
+        if (added) it->second = extract(vector, lane, type, std::move(location));
+        return it->second;
+    }
     using ast::FunctionBuilder::field;
     using ast::FunctionBuilder::insert_field;
     using ast::FunctionBuilder::builtin;
@@ -126,6 +139,19 @@ class Recorder : private ast::FunctionBuilder {
     [[nodiscard]] static Recorder *try_current() noexcept;
     static void set_current(Recorder *builder) noexcept;
 };
+
+struct NodeRef {
+    std::uint64_t recording_id;
+    ast::ExprId node;
+    unsigned lane{4}; // A value in its own right, or a pending scalar projection (0..3).
+};
+
+[[nodiscard]] inline Recorder &require_recorder(NodeRef ref, const char *message) {
+    auto *current = Recorder::try_current();
+    if (!current || current->id() != ref.recording_id || ref.node == ast::invalid_expr)
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message}};
+    return *current;
+}
 
 [[nodiscard]] inline Recorder &require_recorder(Recorder *owner, const std::weak_ptr<const ast::Function> &recording,
                                                 const char *message) {

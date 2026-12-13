@@ -89,14 +89,32 @@ template <typename Result, typename... Actual, typename... Formal>
 struct callable_definition_parameters<Result (*)(Actual...) noexcept, std::tuple<Formal...>, false>
     : callable_definition_parameters<Result (*)(Actual...), std::tuple<Formal...>> {};
 
+// Expand groups into ordinary Callable value/resource formals. The callee
+// never owns dispatch data or captures the caller's runtime allocations.
+template <typename Proxy> Proxy callable_group_member(Recorder &builder) {
+    if constexpr (is_binding_group<Proxy>::value) {
+        return Proxy{std::in_place, [&]<typename Field>(const char *) { return callable_group_member<Field>(builder); }};
+    } else if constexpr (is_value_v<Proxy>) {
+        using T = dsl_value_type_t<Proxy>;
+        return adopt_value<T>(builder, builder.add_value_parameter(type_of<T>(), false));
+    } else {
+        auto proxy = make_placeholder<Proxy>(builder);
+        builder.add_resource_parameter(proxy.parameter());
+        return proxy;
+    }
+}
+
 template <typename Formal, typename Declared> CallablePlaceholder callable_placeholder(Recorder &builder) {
     using T = native_callable_type_t<Formal>;
     using D = std::remove_cvref_t<Declared>;
     CallablePlaceholder placeholder;
-    if constexpr (callable_resource_v<T>) {
+    if constexpr (is_binding_group<T>::value) {
+        static_assert(std::same_as<T, D>, "Callable binding group must match its signature");
+        placeholder.reference_proxy = std::make_shared<T>(callable_group_member<T>(builder));
+    } else if constexpr (callable_resource_v<T>) {
         static_assert(std::same_as<T, D>, "Callable resource definition must match its signature");
         placeholder.resource = static_cast<std::uint32_t>(builder.function().parameters.size());
-        (void)make_placeholder<T>(builder, placeholder.resource);
+        (void)make_placeholder<T>(builder);
         builder.add_resource_parameter(placeholder.resource);
     } else {
         static_assert(DataType<T> && is_dsl_value_v<D>,
@@ -125,7 +143,9 @@ template <typename Declared, typename Formal>
 decltype(auto) callable_definition_argument(Recorder &builder, CallablePlaceholder &placeholder) {
     using T = native_callable_type_t<Formal>;
     using D = std::remove_cvref_t<Declared>;
-    if constexpr (callable_resource_v<T>) {
+    if constexpr (is_binding_group<T>::value) {
+        return *static_cast<const T *>(placeholder.reference_proxy.get());
+    } else if constexpr (callable_resource_v<T>) {
         return T{builder, placeholder.resource, std::in_place};
     } else if constexpr (std::is_lvalue_reference_v<Declared>) {
         return *static_cast<D *>(placeholder.reference_proxy.get());
@@ -139,7 +159,12 @@ decltype(auto) callable_definition_argument(Recorder &builder, CallablePlacehold
 template <typename Formal, typename Actual>
 void callable_argument(Recorder &builder, std::vector<ast::CallArgument> &arguments, Actual &&actual) {
     using T = native_callable_type_t<Formal>;
-    if constexpr (callable_resource_v<T>) {
+    if constexpr (is_binding_group<T>::value) {
+        static_assert(std::same_as<T, std::remove_cvref_t<Actual>>, "Callable binding group type mismatch");
+        actual.visit_bindings([&](const auto &field) {
+            callable_argument<std::remove_cvref_t<decltype(field)>>(builder, arguments, field);
+        });
+    } else if constexpr (callable_resource_v<T>) {
         T proxy = std::forward<Actual>(actual);
         if (&proxy.builder() != &builder) {
             throw BuildFailure{Error{.code = ErrorCode::invalid_program,

@@ -178,7 +178,9 @@ void validation() {
 
 bool available(const ComputeFeature &f) { return f.known && f.supported && f.enabled && f.lowered; }
 void native(Device &device) {
+    constexpr std::uint32_t block = 128, count = block * 3;
     Kernel1D kernel = [](BufferWrite<std::uint32_t> metadata, BufferWrite<float> out) {
+        set_block_size(block);
         const auto id = dispatch_id().x, group = threadgroup_id().x;
         const auto count = subgroup_sum(def(1.f));
         Var<float> masked = 0.f;
@@ -217,13 +219,13 @@ void native(Device &device) {
         }
         return;
     }
-    constexpr std::uint32_t group = 128, count = group * 3;
+    constexpr auto group = block;
     for (const auto optimize : {false, true}) {
-        auto pipeline = take(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}, .optimize_ir = optimize}));
+        auto pipeline = take(device.compile(kernel, {.optimize_ir = optimize}));
         auto metadata = device.create_buffer<std::uint32_t>(count * 2);
         auto output = device.create_buffer<float>(count * 5);
         CommandEncoder commands;
-        take(commands.dispatch(pipeline(metadata, output), count, group));
+        take(commands.dispatch(pipeline(metadata, output), count));
         take(take(device.submit(std::move(commands))).wait());
         const auto ids = take(metadata.download());
         const auto actual = take(output.download());
@@ -238,16 +240,19 @@ void native(Device &device) {
             check(actual[i * 5 + 4] == 2 * float((width + 1) / 2), "masked neutral reduction did not reconverge");
         }
         CommandEncoder rejected;
-        const auto partial = rejected.dispatch(pipeline(metadata, output), count - 1, group);
+        const auto partial = rejected.dispatch(pipeline(metadata, output), count - 1);
         check(!partial && partial.error().code == ErrorCode::invalid_binding && rejected.empty(),
               "collective partial threadgroup was recorded");
     }
     // Query-only kernels have no convergence effect and keep partial dispatch.
-    Kernel1D query = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, subgroup_size()); };
-    auto pipeline = take(device.compile(query, {.initial_threadgroup = {group, 1, 1}}));
+    Kernel1D query = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(block);
+        out.write(dispatch_id().x, subgroup_size());
+    };
+    auto pipeline = take(device.compile(query));
     auto output = device.create_buffer<std::uint32_t>(group - 1);
     CommandEncoder commands;
-    take(commands.dispatch(pipeline(output), group - 1, group));
+    take(commands.dispatch(pipeline(output), group - 1));
     take(take(device.submit(std::move(commands))).wait());
     for (auto size : take(output.download())) check(size > 0, "partial query returned zero subgroup size");
 }

@@ -9,8 +9,8 @@ execute kernels.
 ## Recording model
 
 `Kernel1D`, `Kernel2D`, and `Kernel3D` record a `void` lambda synchronously during
-construction. The lambda's resource proxies identify explicit logical
-parameters, in declaration order. Ordinary operators record typed values and
+construction. The lambda declares values, resource proxies and binding groups
+in argument order. Ordinary operators record typed values and
 local declarations; assignments and control-flow builders append statements to
 structured blocks. Construction validates the recorded function graph and its
 capture layout. Device compilation specializes and expands that graph into one
@@ -215,7 +215,15 @@ Vector and matrix helpers are in `runes::dsl`:
 
 - `make_vector<Scalar, N>`, `make_float2/3/4`, `make_uint2/3/4` construct vectors.
 - `make_float2x2/3x3/4x4` construct matrices from column vectors.
-- `extract<I>(vector)` extracts a scalar; `extract<I>(matrix)` extracts a column.
+- Use `v.x`, `v.y`, `v.z`, `v.w` or their color aliases `r`, `g`, `b`, `a`.
+  Each field is a read-only scalar Value holding the parent snapshot and lane.
+  `auto channel = make_float3(x, y, z).b` survives the temporary. Using it
+  in another recording fails. Unused lanes create no extract nodes. Repeated
+  reads of the same lane share a pure projection within the recording.
+- Use `v.xy()`, `v.xyz()`, `v.zyx()`, `v.rgb()` or `v.swizzle<2, 0, 0>()`.
+  The compiler checks lane indices and the result has two to four components.
+  For mutable storage, take a snapshot with `var.load().x`.
+- `extract<I>(vector)` extracts a scalar and `extract<I>(matrix)` a column.
 
 See [data layout](architecture.md#data-layout) before sharing host memory with a
 backend. In particular, `float3` occupies 16 bytes in host storage.
@@ -344,6 +352,49 @@ Metal implement native ray queries; LLVM CPU implements Embree ray queries
 when its RayTracing component is enabled. Interpreter returns `unsupported`. Traversal callbacks,
 alpha testing, procedural geometry, motion and update/refit are not part of
 this interface.
+
+## Dispatch values and binding groups
+
+Compute kernels accept immutable `Value<T>` arguments, including `UInt`,
+`Float4`, matrices, fixed arrays and registered records. Bind a host value of
+exactly type `T`. The call to the compiled shader copies each value immediately.
+Distinct bindings in one encoder retain distinct values. Changing them requires
+no uniform allocation, upload command or recompilation. Use `Uniform<T>` when
+you need a persistent resource whose updates follow command ordering.
+
+Register a host group at namespace scope to pass several arguments together.
+Members can contain data, runtime handles and other registered groups. The
+device receives named proxy fields in registration order. Groups also pass
+through `Callable` arguments and named compute resource contracts.
+
+```cpp
+struct Pass {
+    runes::ReadBuffer<float> input;
+    runes::WriteBuffer<float> output;
+    float gain;
+};
+RUNES_BINDING_GROUP(Pass, input, output, gain);
+
+// In a function with a Runtime device, input and output buffers:
+using namespace runes;
+Kernel1D scale = [](BindingGroup<Pass> pass, UInt first) {
+    const auto i = first + dispatch_id().x;
+    pass.output.write(i, pass.input.read(i) * pass.gain);
+};
+auto compiled = device.compile(scale);
+if (!compiled) throw std::runtime_error(compiled.error().describe());
+Shader1D<BindingGroup<Pass>, UInt> shader = *compiled;
+CommandEncoder commands;
+auto recorded = commands.dispatch(shader(Pass{input, output, 2.f}, 0u), count);
+```
+
+`ReadBuffer<T>` accepts a `Buffer<T>` or `ImmutableBuffer<T>` and exposes
+`BufferRead<T>`. `WriteBuffer<T>` accepts a mutable buffer and exposes
+`BufferWrite<T>`. Plain `Buffer<T>` and `Texture2D<float4>` fields expose
+read/write access. An `ImmutableBuffer<T>` field always exposes read access.
+`UniformValue<T>`, `Sampler` and `raytracing::Accel` map to their usual proxies.
+Use `RUNES_STRUCT` for a single data record and `RUNES_BINDING_GROUP` for a
+set of separate arguments. A binding group has no device storage layout.
 
 ## Resource parameters
 
@@ -593,6 +644,13 @@ record, never a DSL handle. Initialize `Var<T>` from `value.get<I>()` when a
 member needs mutable state.
 
 ## SIMT and memory
+
+`set_block_size(x, y, z)` fixes a compute kernel's threadgroup dimensions.
+It takes host integers and must appear at most once at the top level.
+Missing y and z axes default to one. Each axis must be positive, and axes
+outside the kernel dimensionality must be one. Calls inside a DSL control-flow
+block, a Callable or a graphics shader fail recording. See the
+[default shapes and variant API](runtime.md#compilation-and-binding).
 
 `dispatch_id()`, `dispatch_size()`, `thread_id()`, `threadgroup_id()`, and
 `threadgroup_size()` return `BuiltinUInt3` with `.x/.y/.z` unsigned snapshots.

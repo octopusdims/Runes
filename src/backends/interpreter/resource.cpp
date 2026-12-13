@@ -19,6 +19,7 @@ std::expected<std::vector<BindingView>, Error> resolve_bindings(const std::vecto
     result.reserve(bindings.size());
     for (const auto &binding : bindings) {
         BindingView view;
+        view.value = binding.value;
         if (binding.buffer) {
             auto bytes = storage(*binding.buffer);
             if (!bytes) return std::unexpected(bytes.error());

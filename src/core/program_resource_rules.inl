@@ -37,6 +37,11 @@ ProgramRules<Function, Node, Statement>::validate_resource_metadata(const Functi
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = "uniform parameters are read-only"});
         }
+        if (parameter.kind == ParameterKind::value &&
+            (parameter.access != ResourceAccess::read || f.entry != EntryKind::compute)) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "dispatch values require read-only compute parameters"});
+        }
         if (parameter.kind == ParameterKind::acceleration_structure && f.entry != EntryKind::compute) {
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "acceleration structures currently require a compute entry"});
@@ -110,7 +115,8 @@ ProgramRules<Function, Node, Statement>::validate_node_resources(const Function 
         }
         break;
     case NodeKind::uniform_read:
-        if (node.index >= f.parameters.size() || f.parameters[node.index].kind != ParameterKind::uniform) {
+        if (node.index >= f.parameters.size() || (f.parameters[node.index].kind != ParameterKind::uniform &&
+                                                  f.parameters[node.index].kind != ParameterKind::value)) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "uniform read uses a non-uniform parameter",
                                          .location = node.location,

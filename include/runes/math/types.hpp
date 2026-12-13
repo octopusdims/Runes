@@ -21,6 +21,30 @@ struct alignas(N == 3u || N == 4u ? sizeof(T) * 4u : sizeof(T) * N) Vec {
 
     [[nodiscard]] constexpr T &operator[](std::size_t i) noexcept { return data[i]; }
     [[nodiscard]] constexpr const T &operator[](std::size_t i) const noexcept { return data[i]; }
+    [[nodiscard]] constexpr T &x() noexcept { return data[0]; }
+    [[nodiscard]] constexpr const T &x() const noexcept { return data[0]; }
+    [[nodiscard]] constexpr T &y() noexcept { return data[1]; }
+    [[nodiscard]] constexpr const T &y() const noexcept { return data[1]; }
+    [[nodiscard]] constexpr T &z() noexcept
+        requires(N >= 3u)
+    {
+        return data[2];
+    }
+    [[nodiscard]] constexpr const T &z() const noexcept
+        requires(N >= 3u)
+    {
+        return data[2];
+    }
+    [[nodiscard]] constexpr T &w() noexcept
+        requires(N >= 4u)
+    {
+        return data[3];
+    }
+    [[nodiscard]] constexpr const T &w() const noexcept
+        requires(N >= 4u)
+    {
+        return data[3];
+    }
     [[nodiscard]] constexpr auto operator<=>(const Vec &) const = default;
 };
 

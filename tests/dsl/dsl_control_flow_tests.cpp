@@ -64,7 +64,7 @@ template <typename Kernel> std::vector<std::uint32_t> run(Device &device, const 
     auto output = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 1u, 1u));
+    require(commands.dispatch(pipeline(output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     return require(output.download());
 }
@@ -100,13 +100,14 @@ void raw_for_values(Device &device) {
                 b.binary(runes::BinaryOp::add, b.builtin(ast::ExpressionKind::dispatch_id, 0), literal(test * 4), type),
                 count, {});
         }
+        function->block_size = ThreadgroupSize::one(4);
         const auto kernel = require(Kernel::create(b.recording()));
         for (const bool optimized : {false, true}) {
             auto output = device.create_buffer<std::uint32_t>(8);
-            auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimized}));
+            auto pipeline = require(device.compile(kernel, {.optimize_ir = optimized}));
             std::array bindings{output.binding()};
             CommandEncoder commands;
-            require(commands.dispatch(require(pipeline.bind(bindings)), 4u, 4u));
+            require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
             require(require(device.submit(std::move(commands))).wait());
             check_values(require(output.download()), {2, 2, 2, 2, 3, 3, 3, 3},
                          "raw for operands did not use current values");
@@ -345,6 +346,7 @@ void eager_boolean_values(Device &device) {
 
 void local_assignment_selections(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        set_block_size(8);
         const auto id = dispatch_id().x;
         Var<std::uint32_t> value = 0u;
         if_(id % 2u == 0u, [&] { value.store(1u); });
@@ -362,11 +364,11 @@ void local_assignment_selections(Device &device) {
     }
     check(labels == 3u && selects == 3u, "simple local assignments were not lowered to selections without branches");
 #endif
-    constexpr unsigned count = 17u, group = 8u;
+    constexpr unsigned count = 17u;
     auto output = device.create_buffer<std::uint32_t>(count);
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), count, group));
+    require(commands.dispatch(pipeline(output), count));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned id = 0; id < count; ++id)
@@ -376,6 +378,7 @@ void local_assignment_selections(Device &device) {
 
 void guarded_operations(Device &device) {
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> memory, BufferWrite<std::uint32_t> output) {
+        set_block_size(8);
         const auto id = dispatch_id().x;
         Var<std::uint32_t> read = 7u, quotient = 0u, previous = 99u, hash = 0u;
         if_(id != 0u, [&] { read.store(memory.read(id)); });
@@ -399,15 +402,15 @@ void guarded_operations(Device &device) {
     // Entry + dispatch guard + three one-arm selections + one two-arm selection.
     check(labels == 12u, "guarded/expensive operations were speculated or empty else blocks were retained");
 #endif
-    constexpr unsigned count = 17u, group = 8u;
+    constexpr unsigned count = 17u;
     std::array<std::uint32_t, count> initial;
     for (unsigned i = 0; i < count; ++i) initial[i] = 100u + i;
     auto memory = device.create_buffer<std::uint32_t>(count);
     auto output = device.create_buffer<std::uint32_t>(count * 4u);
     require(memory.upload(std::span<const std::uint32_t>{initial}));
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {group, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(memory, output), count, group));
+    require(commands.dispatch(pipeline(memory, output), count));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const auto stored = require(memory.download());
@@ -423,6 +426,7 @@ void guarded_operations(Device &device) {
 
 void vector_selection_bits(Device &device) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        set_block_size(8);
         const auto id = dispatch_id().x;
         Var<runes::float3> selected = runes::float3{};
         if_else(
@@ -445,9 +449,9 @@ void vector_selection_bits(Device &device) {
           "vector local assignment did not use OpSelect");
 #endif
     auto output = device.create_buffer<std::uint32_t>(6);
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 1, 1}}));
+    auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 2u, 8u));
+    require(commands.dispatch(pipeline(output), 2u));
     require(require(device.submit(std::move(commands))).wait());
     check_values(require(output.download()), {0x80000000u, 0x7fc12345u, 1u, 0u, 0xffc12345u, 0x7f800000u},
                  "vector selection changed raw bits");
@@ -459,6 +463,7 @@ void negate_selection_bits(Device &device) {
     // payload/denormal contract: native negation already has backend limits.
     const auto make_kernel = [](bool reference) {
         return Kernel1D{[reference](BufferRead<std::uint32_t> input, BufferWrite<std::uint32_t> output) {
+            set_block_size(8);
             const auto id = dispatch_id().x;
             const auto bits = input.read(id);
             const auto x = bitcast<float>(bits);
@@ -558,12 +563,12 @@ void negate_selection_bits(Device &device) {
     auto input = require(device.create_buffer<std::uint32_t>(std::span<const std::uint32_t>{words}));
     auto old_output = device.create_buffer<std::uint32_t>(words.size() * 9u);
     auto new_output = device.create_buffer<std::uint32_t>(words.size() * 9u);
-    const CompileOptions options{.initial_threadgroup = {8, 1, 1}, .optimize_ir = false};
+    const CompileOptions options{.optimize_ir = false};
     auto old_pipeline = require(device.compile(reference, options));
     auto new_pipeline = require(device.compile(selected, options));
     CommandEncoder commands;
-    require(commands.dispatch(old_pipeline(input, old_output), static_cast<std::uint32_t>(words.size()), 8u));
-    require(commands.dispatch(new_pipeline(input, new_output), static_cast<std::uint32_t>(words.size()), 8u));
+    require(commands.dispatch(old_pipeline(input, old_output), static_cast<std::uint32_t>(words.size())));
+    require(commands.dispatch(new_pipeline(input, new_output), static_cast<std::uint32_t>(words.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto old_values = require(old_output.download()), new_values = require(new_output.download());
     for (std::size_t i = 0; i < words.size(); ++i) {

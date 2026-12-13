@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include <optional>
+#include <runes/core/dispatch_size.hpp>
 #include <runes/error.hpp>
 #include <runes/core/program.hpp>
 
@@ -126,6 +128,10 @@ struct Function {
     std::string name{"kernel_main"};
     EntryKind entry{EntryKind::compute};
     std::uint8_t dimensions{1};
+    std::optional<ThreadgroupSize> block_size;
+    [[nodiscard]] ThreadgroupSize effective_block_size() const noexcept {
+        return block_size.value_or(default_block_size(dimensions));
+    }
     std::vector<Parameter> parameters;
     std::vector<Node> nodes;
     std::vector<Block> blocks;

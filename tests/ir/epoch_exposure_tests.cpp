@@ -125,7 +125,7 @@ std::vector<std::uint32_t> execute(const Device &device, std::shared_ptr<const i
     auto pipeline = require(device.implementation()->compile(std::move(function), {.optimize_ir = false}));
     rhi::CommandList commands;
     commands.commands.push_back(
-        rhi::DispatchCommand{pipeline, {input.binding(), table.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), table.binding(), output.binding()}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
     return require(output.download());

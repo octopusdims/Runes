@@ -94,12 +94,13 @@ class SpirvGenerator {
     std::string builtin(T t, const char *semantic);
     std::string cast(T from, T to, const std::string &v);
     std::string strict_float_compare(runes::BinaryOp op, T t, const std::string &x, const std::string &y);
-    std::string word_pointer(const std::string &buffer, const std::string &index);
+    std::string word_pointer(const std::string &buffer, const std::string &index,
+                             const char *storage = "StorageBuffer");
     std::string float_pointer(const std::string &buffer, const std::string &index);
     std::string word(const std::string &buffer, const std::string &index);
     std::string add(const std::string &a, std::uint32_t b);
     std::string storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned = false,
-                             bool word_bool = false);
+                             bool word_bool = false, bool push_constant = false);
     void storage_write(T t, const std::string &buffer, const std::string &index, const std::string &v);
     std::string array_type(const std::string &tid, std::uint32_t count);
     std::string array_type(T t, std::uint32_t count);

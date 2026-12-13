@@ -37,6 +37,7 @@ std::vector<float> arithmetic(Device &device) {
     auto scale = device.create_uniform(2.5f);
     Callable<float(float)> polynomial = [](Float x) { return x * x + 3.0f * x + 1.0f; };
     Kernel1D kernel = [scale, polynomial](BufferWrite<float> out) {
+        set_block_size(32);
         UInt id = dispatch_id().x;
         Float x = cast<float>(id) / 257.0f;
         Var<float> y = 0.0f;
@@ -55,7 +56,7 @@ std::vector<float> arithmetic(Device &device) {
     auto pipeline = check(device.compile(kernel));
     auto stream = check(device.default_stream());
     CommandEncoder commands;
-    check(commands.dispatch(pipeline(buffer), 257u, 32u));
+    check(commands.dispatch(pipeline(buffer), 257u));
     auto result = check(commands.download(buffer));
     check(check(stream.submit(std::move(commands))).wait());
     return check(result.wait());
@@ -64,6 +65,7 @@ std::vector<float> arithmetic(Device &device) {
 std::vector<std::uint32_t> barriers(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(105);
     Kernel3D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(4, 3, 2);
         ThreadgroupArray<std::uint32_t, 24> shared;
         Array<std::uint32_t, 2> privates;
         const auto d = dispatch_id(), t = thread_id(), g = threadgroup_id();
@@ -85,7 +87,7 @@ std::vector<std::uint32_t> barriers(Device &device) {
     };
     auto pipeline = check(device.compile(kernel));
     CommandEncoder commands;
-    check(commands.dispatch(pipeline(output), {7, 5, 3}, {4, 3, 2}));
+    check(commands.dispatch(pipeline(output), {7, 5, 3}));
     auto result = check(commands.download(output));
     check(check(device.submit(std::move(commands))).wait());
     return check(result.wait());
@@ -95,11 +97,12 @@ void atomics(Device &device) {
     auto bins = device.create_buffer<std::uint32_t>(7);
     check(bins.upload(std::vector<std::uint32_t>(7, 0)));
     Kernel1D kernel = [](BufferReadWrite<std::uint32_t> bins) {
+        set_block_size(32);
         (void)bins.atomic_fetch_add(dispatch_id().x % 7u, 1u);
     };
     auto pipeline = check(device.compile(kernel));
     CommandEncoder commands;
-    check(commands.dispatch(pipeline(bins), 100003u, 32u));
+    check(commands.dispatch(pipeline(bins), 100003u));
     auto result = check(commands.download(bins));
     check(check(device.submit(std::move(commands))).wait());
     auto values = check(result.wait());
@@ -109,6 +112,7 @@ void atomics(Device &device) {
 void aliased_resources(Device &device) {
     Kernel1D kernel = [](BufferRead<std::uint32_t>, BufferReadWrite<std::uint32_t> input,
                          BufferWrite<std::uint32_t> output) {
+        set_block_size(32);
         const auto id = dispatch_id().x;
         output.write(id, id);
         for_(4u, [&](UInt i) { output.write(id, input.read(id) + output.size() + i); });
@@ -120,7 +124,7 @@ void aliased_resources(Device &device) {
             auto input = aliased ? buffer : device.create_buffer<std::uint32_t>(count);
             check(input.upload(std::vector<std::uint32_t>(count, 41u)));
             CommandEncoder commands;
-            check(commands.dispatch(pipeline(buffer, input, buffer), count, 32u));
+            check(commands.dispatch(pipeline(buffer, input, buffer), count));
             check(check(device.submit(std::move(commands))).wait());
             const auto actual = check(buffer.download());
             for (unsigned i = 0; i < count; ++i)
@@ -136,6 +140,7 @@ void captured_resources(Device &device, unsigned count) {
     auto increment = device.create_uniform(3u);
     check(input.upload(std::vector<std::uint32_t>(count, 7u)));
     Kernel1D kernel = [input, increment](BufferWrite<std::uint32_t> out) {
+        set_block_size(32);
         const auto id = dispatch_id().x;
         out.write(id, id);
         for_(4u, [&](UInt i) { out.write(id, input->read(id) + increment->value() + i); });
@@ -145,7 +150,7 @@ void captured_resources(Device &device, unsigned count) {
             "read-only buffer capture did not respect the bounded specialization budget");
     auto run = [&](const Buffer<std::uint32_t> &out, bool aliased, unsigned value, unsigned scale) {
         CommandEncoder commands;
-        check(commands.dispatch(pipeline(out), count, 32u));
+        check(commands.dispatch(pipeline(out), count));
         check(check(device.submit(std::move(commands))).wait());
         const auto actual = check(out.download());
         for (unsigned i = 0; i < actual.size(); ++i)
@@ -164,10 +169,45 @@ void captured_resources(Device &device, unsigned count) {
     run(output, false, 9u, 5u);
     auto oversized = device.create_buffer<std::uint32_t>(count + 1u);
     CommandEncoder invalid;
-    check(invalid.dispatch(pipeline(oversized), count + 1u, 32u));
+    check(invalid.dispatch(pipeline(oversized), count + 1u));
     const auto failed = check(device.submit(std::move(invalid))).wait();
     require(!failed && failed.error().code == ErrorCode::out_of_bounds,
             "CPU frozen capture omitted its dynamic index bounds check");
+}
+
+void detached_captures(Device &device) {
+    auto table = [](const Buffer<unsigned> &input) {
+        BindingTable bindings;
+        bindings.add(input);
+        return bindings;
+    };
+    std::weak_ptr<rhi::BufferState> original;
+    const auto detached = [&] {
+        const auto input = check(device.create_buffer<unsigned>(std::array{7u, 0u}));
+        original = input.state();
+        Kernel1D kernel = [input](BufferWrite<unsigned> out, UInt value) {
+            out.write(0u, value);
+            out.write(1u, input->read(0u));
+        };
+        auto specialized = check(device.compile(kernel));
+        auto dynamic = check(device.compile(kernel, {.immutable_fact_bytes = 0}));
+        constexpr auto symbol = "runes_cpu_specialized_";
+        require(specialized.generated_source().find(symbol) != std::string::npos &&
+                    dynamic.generated_source().find(symbol) == std::string::npos,
+                "CPU ignored the capture specialization budget");
+        return UnboundShader{table(input), std::move(specialized)};
+    }();
+    require(original.expired(), "CPU frozen snapshot retained the original buffer");
+
+    auto equal = check(device.create_buffer<unsigned>(std::array{7u, 0u}));
+    auto changed = check(device.create_buffer<unsigned>(std::array{11u, 0u}));
+    auto out = device.create_buffer<unsigned>(2);
+    CommandEncoder commands;
+    check(commands.dispatch(detached.bind(table(equal))(equal, 13u), 1u));
+    check(commands.dispatch(detached.bind(table(changed))(out, 19u), 1u));
+    check(check(device.submit(std::move(commands))).wait());
+    require(check(equal.download_at(1)) == 13u && check(out.download_at(1)) == 11u,
+            "CPU used a frozen snapshot across an aliased writer or a different binding");
 }
 
 template <unsigned words> void independent_arrays(Device &device) {
@@ -178,11 +218,11 @@ template <unsigned words> void independent_arrays(Device &device) {
         scratch.write(index, id + 17u);
         output.write(id, make_uint2(initial, scratch.read(index)));
     };
-    const auto pipeline = check(device.compile(kernel));
     auto out = device.create_buffer<uint2>(137);
     for (const unsigned group : {1u, 32u, 64u}) {
+        const auto pipeline = check(device.compile(kernel.with_block_size(ThreadgroupSize::one(group))));
         CommandEncoder commands;
-        check(commands.dispatch(pipeline(out), 137u, group));
+        check(commands.dispatch(pipeline(out), 137u));
         check(check(device.submit(std::move(commands))).wait());
         const auto actual = check(out.download());
         for (unsigned i = 0; i < actual.size(); ++i)
@@ -283,6 +323,7 @@ void compilation_cache() {
         Kernel1D kernel = [input](BufferWrite<std::uint32_t> output) {
             const auto lane = thread_id().x;
             Array<std::uint32_t, 3> scratch;
+            set_block_size(4);
             ThreadgroupArray<std::uint32_t, 4> shared;
             scratch.write(lane % 3u, lane + 10u);
             Var<std::uint32_t> sum{0u};
@@ -303,7 +344,7 @@ void compilation_cache() {
         for (const auto value : {7u, 9u}) {
             check(input.upload(std::array{value}));
             CommandEncoder commands;
-            check(commands.dispatch(pipeline(output), 4u, 4u));
+            check(commands.dispatch(pipeline(output), 4u));
             check(check(device.submit(std::move(commands))).wait());
             const auto result = check(output.download());
             for (unsigned i = 0; i < 4; ++i)
@@ -527,6 +568,7 @@ void masked_textures(Device &device) {
     check(output.upload(std::vector<float4>(21, float4{})));
     auto sampler = device.create_sampler();
     Kernel2D kernel = [](TextureRead<float4> input, SamplerRef sampler, TextureWrite<float4> output) {
+        set_block_size(4, 2);
         const auto d = dispatch_id();
         const auto id = d.y * 7u + d.x;
         const auto skip = (id % 4u) == 0u;
@@ -539,7 +581,7 @@ void masked_textures(Device &device) {
     };
     auto pipeline = check(device.compile(kernel));
     CommandEncoder commands;
-    check(commands.dispatch(pipeline(input, sampler, output), DispatchSize{7, 3, 1}, DispatchSize{4, 2, 1}));
+    check(commands.dispatch(pipeline(input, sampler, output), DispatchSize{7, 3, 1}));
     check(check(device.submit(std::move(commands))).wait());
     const auto actual = check(output.download());
     for (unsigned i = 0; i < pixels.size(); ++i)
@@ -576,11 +618,11 @@ void divergent_masks(Device &device) {
         });
         output.write(id, sum.load() + 1000u);
     };
-    auto pipeline = check(device.compile(kernel));
     for (const unsigned group : {1u, 3u, 8u, 31u}) {
+        auto pipeline = check(device.compile(kernel.with_block_size(ThreadgroupSize::one(group))));
         check(output.upload(std::vector<std::uint32_t>(count, 0xdeadbeefu)));
         CommandEncoder commands;
-        check(commands.dispatch(pipeline(input, output), count, group));
+        check(commands.dispatch(pipeline(input, output), count));
         check(check(device.submit(std::move(commands))).wait());
         const auto actual = check(output.download());
         for (unsigned id = 0; id < count; ++id) {
@@ -625,6 +667,7 @@ void strict_libm(Device &device) {
         constexpr unsigned operations = 8;
         auto output = check(device.create_buffer<float>(std::vector<float>(values.size() * operations, 123.f)));
         Kernel1D kernel = [operations, sparse](BufferRead<float> input, BufferWrite<float> output) {
+            set_block_size(31);
             const auto id = dispatch_id().x;
             if (sparse) if_((id % 5u) == 4u, [] { return_(); });
             const auto value = input.read(id);
@@ -639,7 +682,7 @@ void strict_libm(Device &device) {
         };
         auto pipeline = check(device.compile(kernel, {.fast_math = false}));
         CommandEncoder commands;
-        check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size()), 31u));
+        check(commands.dispatch(pipeline(input, output), static_cast<unsigned>(values.size())));
         check(check(device.submit(std::move(commands))).wait());
         const auto actual = check(output.download());
         for (unsigned i = 0; i < values.size(); ++i) {
@@ -690,6 +733,7 @@ int main(int argc, char **argv) {
         aliased_resources(cpu);
         captured_resources(cpu, 65);
         captured_resources(cpu, 20000);
+        detached_captures(cpu);
         independent_arrays<13>(cpu);
         independent_arrays<2049>(cpu);
         compilation_cache();

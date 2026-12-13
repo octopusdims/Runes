@@ -1,3 +1,4 @@
+#include "../common/recording.hpp"
 #include <runes/backends/metal.hpp>
 #include "backends/metal/metal_device.hpp"
 #include <iostream>
@@ -58,23 +59,23 @@ void require(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
 }
 
-void initial_workgroup(Device &device) {
+void fixed_workgroup(Device &device) {
     Kernel2D kernel = [](BufferWrite<std::uint32_t> output) {
         const auto i = dispatch_id();
         output.write(i.y * 16u + i.x, i.x + i.y * 16u);
     };
-    const auto first = require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {8, 8, 1}}));
-    const auto second = require(device.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = {4, 4, 1}}));
-    check(first == second, "Metal workgroup hints should share one native pipeline");
-    auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {8, 8, 1}}));
+    auto first = require(device.compile(kernel));
+    auto second = require(device.compile(kernel.with_block_size({4, 4, 1})));
+    check(first.block_size() == ThreadgroupSize{8, 8, 1} && second.block_size() == ThreadgroupSize{4, 4, 1},
+          "Metal block-size variants must retain distinct shapes");
     auto output = device.create_buffer<std::uint32_t>(256);
-    for (auto group : {ThreadgroupSize{8, 8, 1}, ThreadgroupSize{4, 4, 1}}) {
+    for (const auto &pipeline : {first, second}) {
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16), group));
+        require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16)));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (unsigned i = 0; i < values.size(); ++i)
-            check(values[i] == i, "initial Metal workgroup changed dispatch results");
+            check(values[i] == i, "fixed Metal workgroup changed dispatch results");
     }
 }
 
@@ -84,7 +85,7 @@ void pipeline_limit(Device &device) {
     Device constrained{std::make_shared<metal::detail::MetalDevice>(limited)};
     Kernel2D kernel = [] {};
     const auto compile = [&](ThreadgroupSize group) {
-        return constrained.implementation()->compile(kernel.ir_ptr(), {.initial_threadgroup = group});
+        return constrained.compile(kernel.with_block_size(group));
     };
     const auto reject = [&] {
         const auto result = compile({8, 8, 1});
@@ -95,8 +96,9 @@ void pipeline_limit(Device &device) {
     reject();
     const auto valid = require(compile({4, 4, 1}));
     reject();
-    check(require(compile({8, 4, 1})) == valid,
-          "rejected hint damaged the cached pipeline or excluded the exact limit");
+    check(require(compile({8, 4, 1})).block_size() == ThreadgroupSize{8, 4, 1} &&
+              valid.block_size() == ThreadgroupSize{4, 4, 1},
+          "rejected block size damaged the cached pipeline or excluded the exact limit");
 }
 
 void math_policy(Device &device) {
@@ -104,11 +106,12 @@ void math_policy(Device &device) {
     auto observed = [[LimitedThreads alloc] initWithTarget:native];
     Device constrained{std::make_shared<metal::detail::MetalDevice>((id<MTLDevice>)observed)};
     Kernel2D kernel = [](BufferRead<float> input, BufferWrite<std::uint32_t> output) {
+        set_block_size(1);
         output.write(0u, cast<std::uint32_t>(input.read(0u) == 0.f));
     };
     for (const auto fast_math : {false, true}) {
         const auto pipeline = require(constrained.implementation()->compile(
-            kernel.ir_ptr(), {.fast_math = fast_math, .initial_threadgroup = {1, 1, 1}}));
+            runes::tests::executable_ptr(kernel), {.fast_math = fast_math}));
         check((pipeline->generated_source.find("0x7fffffffu") != std::string::npos) == !fast_math,
               "Metal predicate lowering did not honor fast_math");
         auto options = [observed compileOptions];
@@ -203,7 +206,7 @@ int main() {
             return 77;
         }
         try {
-            initial_workgroup(*device);
+            fixed_workgroup(*device);
             pipeline_limit(*device);
             math_policy(*device);
             exceptional_functions(*device);

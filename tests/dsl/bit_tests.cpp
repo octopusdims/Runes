@@ -128,7 +128,7 @@ void shifts(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(inputs.size() * counts.size() * 3);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, shift_counts, output), 64u, 1u));
+    require(commands.dispatch(pipeline(input, shift_counts, output), 64u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -169,7 +169,7 @@ void adjacent_values(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(inputs.size() * inputs.size() * 4);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), 324u, 1u));
+    require(commands.dispatch(pipeline(input, output), 324u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -212,9 +212,9 @@ void adjacent_bit_patterns(Device &device) {
     auto input = require(device.create_buffer<uint2>(std::span{inputs}));
     auto output = device.create_buffer<uint4>(inputs.size());
     for (const bool fast_math : {false, true}) {
-        auto pipeline = require(device.compile(kernel, {.fast_math = fast_math, .initial_threadgroup = {64, 1, 1}}));
+        auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 64u));
+        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -243,7 +243,7 @@ void vector_roundtrip(Device &device, const std::array<U, 2> &inputs) {
     auto output = device.create_buffer<U>(inputs.size());
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), 2u, 1u));
+    require(commands.dispatch(pipeline(input, output), 2u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     check(values[0] == inputs[0] && values[1] == inputs[1], "vector bitcast changed components");
@@ -276,7 +276,7 @@ void vectors_and_snapshots(Device &device) {
     auto data = require(device.create_buffer<std::uint32_t>(std::span{initial}));
     auto snapshot_pipeline = require(device.compile(snapshots));
     CommandEncoder snapshot_commands;
-    require(snapshot_commands.dispatch(snapshot_pipeline(data), 1u, 1u));
+    require(snapshot_commands.dispatch(snapshot_pipeline(data), 1u));
     require(require(device.submit(std::move(snapshot_commands))).wait());
     const auto actual = require(data.download());
     const std::array expected{0u, 0x3f800000u, 0x1fc00000u, 1u, 2u, 3u, 0x3f7fffffu};

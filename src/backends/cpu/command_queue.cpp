@@ -98,6 +98,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> CommandQueue::enqueue(rhi
     auto completion = std::make_shared<rhi::Completion>();
     completion->device_id = _device;
     completion->dependencies = commands.waits;
+    commands.initialize_profile(*completion);
     {
         std::scoped_lock lock{_queue->mutex};
         _queue->work.push_back({std::move(commands), completion});

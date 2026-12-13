@@ -1,10 +1,16 @@
 #include <runes/dsl.hpp>
 #include "ast/function_publication.hpp"
+#include <atomic>
 #include <utility>
 
 namespace runes::dsl::detail {
 namespace {
 thread_local Recorder *active_builder = nullptr;
+std::atomic<std::uint64_t> recorder_sequence{1};
+}
+
+std::uint64_t Recorder::next_id() noexcept {
+    return recorder_sequence.fetch_add(1u, std::memory_order_relaxed);
 }
 
 Recorder::Recorder(EntryKind entry, std::uint8_t dimensions, std::string name)
@@ -13,6 +19,23 @@ Recorder::Recorder(EntryKind entry, std::uint8_t dimensions, std::string name)
     source.name = std::move(name);
     source.entry = entry;
     source.dimensions = dimensions;
+}
+
+void Recorder::set_block_size(ThreadgroupSize size, SourceLocation location) {
+    auto &source = ast::FunctionBuilder::function();
+    if (_finished || source.callable || source.entry != EntryKind::compute || current_block() != source.entry_block)
+        throw BuildFailure{Error{.code = ErrorCode::invalid_control_flow,
+                                 .message = "set_block_size requires the top level of a compute kernel",
+                                 .location = location}};
+    if (source.block_size)
+        throw BuildFailure{Error{.code = ErrorCode::invalid_control_flow,
+                                 .message = "set_block_size can only be called once per kernel",
+                                 .location = location}};
+    if (!valid_block_size(size, source.dimensions))
+        throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
+                                 .message = "block size must be positive and match the kernel dimensionality",
+                                 .location = location}};
+    source.block_size = size;
 }
 
 std::expected<void, Error> Recorder::finish() {

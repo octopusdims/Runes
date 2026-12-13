@@ -390,9 +390,9 @@ int main(int argc, char **argv) {
         "record shared-device draw");
     require(render_chain.end_pass(), "end shared-device pass");
     CommandEncoder chain;
-    require(chain.dispatch(paint_pipeline(image), 1, 1), "record compute producer");
+    require(chain.dispatch(paint_pipeline(image), 1), "record compute producer");
     require(same_device_view.append(chain, std::move(render_chain)), "append raster extension commands");
-    require(chain.dispatch(inspect_pipeline(textured_target.texture(), inspected), 1, 1),
+    require(chain.dispatch(inspect_pipeline(textured_target.texture(), inspected), 1),
             "record compute consumer");
     auto readback = require(chain.download(inspected), "record shared-device readback");
     if (chain.dependency_count() < 3) {

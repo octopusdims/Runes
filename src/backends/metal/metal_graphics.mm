@@ -139,6 +139,9 @@ class MetalRenderPassCommand final : public runes::rhi::ExtensionCommand {
                         }
                         break;
                     }
+                    case runes::ParameterKind::value:
+                        return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                                     .message = "dispatch values require a compute kernel"});
                     case runes::ParameterKind::acceleration_structure:
                         return std::unexpected(
                             Error{.code = ErrorCode::unsupported,

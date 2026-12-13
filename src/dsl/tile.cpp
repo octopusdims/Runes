@@ -5,6 +5,9 @@ Builder::Builder(dsl::detail::Recorder &builder, std::uint32_t group) : _builder
     auto &graph = builder.ast::FunctionBuilder::function().tiles;
     if (!group) throw ast::BuildFailure{Error{.message = "tile workgroup size must be positive"}};
     if (!graph.group_size) graph.group_size = group;
+    auto &entry = builder.ast::FunctionBuilder::function();
+    if (!entry.callable && entry.entry == EntryKind::compute && !entry.block_size)
+        entry.block_size = ThreadgroupSize::one(group);
 }
 ValueId Builder::emit(Node node) {
     node.location = _location;

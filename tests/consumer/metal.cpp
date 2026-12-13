@@ -10,7 +10,7 @@ int main() {
     auto pipeline = device->compile(fill);
     if (!pipeline) { return 1; }
     CommandEncoder commands;
-    if (!commands.dispatch((*pipeline)(buffer), 1, 1)) { return 2; }
+    if (!commands.dispatch((*pipeline)(buffer), 1)) { return 2; }
     auto result = commands.download(buffer);
     if (!result) { return 3; }
     auto submitted = device->submit(std::move(commands));

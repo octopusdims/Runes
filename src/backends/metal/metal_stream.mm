@@ -48,6 +48,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
         auto completion = std::make_shared<MetalCompletion>();
         completion->device_id = device_id();
         completion->dependencies = list.waits;
+        list.initialize_profile(*completion);
         std::scoped_lock lock{_mutex};
         if (_value == std::numeric_limits<std::uint64_t>::max()) {
             return std::unexpected(
@@ -79,15 +80,16 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
         }
         MetalCommandEncoder encoder{_device};
         std::vector<MetalCommandEncoder::PendingReadback> readbacks;
+        // build_dependencies emits edges sorted by destination command.
+        auto edge = list.dependencies.begin();
+        std::vector<std::size_t> waited(list.commands.size(), list.commands.size());
+        std::vector<void *> waits;
         for (std::size_t i = 0; i < list.commands.size(); ++i) {
-            std::vector<void *> waits;
-            for (const auto &dependency : list.dependencies) {
-                if (dependency.after == i) {
-                    auto fence = (__bridge void *)fences[dependency.before];
-                    if (std::find(waits.begin(), waits.end(), fence) == waits.end()) {
-                        waits.push_back(fence);
-                    }
-                }
+            waits.clear();
+            for (; edge != list.dependencies.end() && edge->after == i; ++edge) {
+                if (waited[edge->before] == i) continue;
+                waited[edge->before] = i;
+                waits.push_back((__bridge void *)fences[edge->before]);
             }
             rhi::NativeCommandContext context{rhi::BackendKind::metal, device_id(), (__bridge void *)cb, waits,
                                               (__bridge void *)fences[i]};

@@ -56,6 +56,7 @@ void default_members(Device &device) {
         return Value<fixture::State>{Value<fixture::Pair>{id}};
     };
     Kernel1D kernel = [&](BufferWrite<std::uint32_t> out) {
+        set_block_size(1);
         const auto id = dispatch_id().x;
         const auto value = make(id);
         Var<fixture::State> state{Value<fixture::Pair>{id + 1u}};
@@ -82,7 +83,7 @@ void default_members(Device &device) {
     for (const bool optimize : {false, true}) {
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), 2u, 1u));
+        require(commands.dispatch(pipeline(output), 2u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) ==
                   std::vector<std::uint32_t>{0, 6, 1, 101, 3, 4, 1, 13, 19, 1, 6, 2, 101, 3, 4, 1, 13, 19},
@@ -158,7 +159,7 @@ void values_and_calls(Device &device) {
         for (auto tag : {4u, 999u}) {
             require(tags.upload(std::span{&tag, 1}));
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(tags, output), 1u, 1u));
+            require(commands.dispatch(pipeline(tags, output), 1u));
             require(require(device.submit(std::move(commands))).wait());
             check(require(output.download()) ==
                       std::vector<std::uint32_t>{32, 91, 1, 0, 3, 4, 32, 32, 13, tag == 4 ? 5u : 84u, 47, 120},
@@ -191,7 +192,7 @@ void colliding_field_names(Device &device) {
     for (const bool optimize : {false, true}) {
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), 1u, 1u));
+        require(commands.dispatch(pipeline(output), 1u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) == std::vector<std::uint32_t>{1, 12, 12, 30},
               "field name collision changed value, reference, or snapshot semantics");
@@ -287,7 +288,7 @@ void overlapping_assignment(Device &device) {
     for (bool optimize : {false, true}) {
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), 1u, 1u));
+        require(commands.dispatch(pipeline(output), 1u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) == std::vector<std::uint32_t>{73, 71},
               "whole assignment overwrote an overlapping source before reading it");
@@ -300,6 +301,7 @@ void aggregate_uniformity(Device &device) {
         state.second.store(state.second.load() + 7u);
     };
     Kernel1D kernel = [&](BufferWrite<std::uint32_t> out) {
+        set_block_size(4);
         Var<fixture::Pair> state{Value<fixture::Pair>{threadgroup_id().x, thread_id().x}};
         synchronize(state);
         out.write(dispatch_id().x, state.second.load());
@@ -307,9 +309,9 @@ void aggregate_uniformity(Device &device) {
     check(!kernel.build_error(), "uniform aggregate field was rejected before call expansion");
     auto output = device.create_buffer<std::uint32_t>(8);
     for (const bool optimize : {false, true}) {
-        auto pipeline = require(device.compile(kernel, {.initial_threadgroup = {4, 1, 1}, .optimize_ir = optimize}));
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), 8u, 4u));
+        require(commands.dispatch(pipeline(output), 8u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) == std::vector<std::uint32_t>{7, 8, 9, 10, 7, 8, 9, 10},
               "aggregate state was not preserved across synchronization");

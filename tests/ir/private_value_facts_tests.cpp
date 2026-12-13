@@ -112,7 +112,7 @@ std::vector<std::uint32_t> execute(Device &device, std::shared_ptr<const ir::Fun
     auto out = require(device.create_buffer<std::uint32_t>(initial));
     auto pipeline = require(device.implementation()->compile(std::move(function), {.optimize_ir = false}));
     rhi::CommandList commands;
-    commands.commands.push_back(rhi::DispatchCommand{pipeline, {in.binding(), out.binding()}, {1, 1, 1}, {1, 1, 1}});
+    commands.commands.push_back(rhi::DispatchCommand{pipeline, {in.binding(), out.binding()}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (fault)
@@ -319,7 +319,7 @@ void float_paths(Device &device) {
             auto output = device.create_buffer<std::uint32_t>(3);
             auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(values, output), 3u, 1u));
+            require(commands.dispatch(pipeline(values, output), 3u));
             require(require(device.submit(std::move(commands))).wait());
             results[optimize] = require(output.download());
         }
@@ -340,7 +340,7 @@ void float_paths(Device &device) {
         auto output = device.create_buffer<std::uint32_t>(3);
         auto pipeline = require(device.compile(bits, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), 3u, 1u));
+        require(commands.dispatch(pipeline(output), 3u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) == std::vector<std::uint32_t>(3, 1u),
               "float private subnormal payload changed");
@@ -426,10 +426,10 @@ void tile_output(Device &device) {
          {std::shared_ptr<const ir::Function>{function}, prepared.function}) {
         auto output = device.create_buffer<float>(1);
         auto pipeline = require(
-            device.implementation()->compile(current, {.initial_threadgroup = {32, 1, 1}, .optimize_ir = false}));
+            device.implementation()->compile(current, {.optimize_ir = false}));
         rhi::CommandList commands;
         commands.commands.push_back(rhi::DispatchCommand{
-            pipeline, {left.binding(), right.binding(), output.binding()}, {32, 1, 1}, {32, 1, 1}});
+            pipeline, {left.binding(), right.binding(), output.binding()}, {32, 1, 1}});
         auto stream = require(device.implementation()->default_stream());
         require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
         check(require(output.download()) == std::vector<float>{6.f},

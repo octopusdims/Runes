@@ -31,6 +31,7 @@ class BoundKernel {
 };
 
 class DynamicPipeline {
+    template <typename> friend class UnboundShader;
     std::shared_ptr<rhi::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
     std::size_t _explicit_count{};
@@ -47,6 +48,9 @@ class DynamicPipeline {
         return BoundKernel{_impl, detail::merge_captured_bindings(
                                       std::vector<rhi::ResourceBinding>{bindings.begin(), bindings.end()}, _captures)};
     }
+    [[nodiscard]] ThreadgroupSize block_size() const noexcept {
+        return _impl ? _impl->block_size : ThreadgroupSize{0, 0, 0};
+    }
     [[nodiscard]] std::string_view generated_source() const noexcept {
         return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
     }
@@ -60,6 +64,7 @@ template <unsigned Dimensions, typename ParameterTuple> class ComputePipeline;
 
 template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dimensions, std::tuple<Parameters...>> {
   private:
+    template <typename> friend class UnboundShader;
     std::shared_ptr<rhi::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
     explicit ComputePipeline(std::shared_ptr<rhi::PipelineImpl> impl, std::vector<CaptureBinding> captures)
@@ -75,9 +80,12 @@ template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dim
         requires(sizeof...(Arguments) == sizeof...(Parameters) &&
                  (detail::binding_compatible_v<Parameters, Arguments> && ...))
     [[nodiscard]] BoundKernel operator()(Arguments &&...arguments) const {
-        return BoundKernel{_impl, detail::merge_captured_bindings({arguments.binding()...}, _captures)};
+        return BoundKernel{_impl, detail::merge_captured_bindings(detail::bind_arguments(arguments...), _captures)};
     }
 
+    [[nodiscard]] ThreadgroupSize block_size() const noexcept {
+        return _impl ? _impl->block_size : ThreadgroupSize{0, 0, 0};
+    }
     [[nodiscard]] std::string_view generated_source() const noexcept {
         return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
     }
@@ -86,8 +94,13 @@ template <unsigned Dimensions, typename... Parameters> class ComputePipeline<Dim
     }
 };
 
+template <typename... P> using Shader1D = ComputePipeline<1, std::tuple<P...>>;
+template <typename... P> using Shader2D = ComputePipeline<2, std::tuple<P...>>;
+template <typename... P> using Shader3D = ComputePipeline<3, std::tuple<P...>>;
+
 template<unsigned Dimensions, typename Contract>
 class ResourceComputePipeline {
+    template <typename> friend class UnboundShader;
     std::shared_ptr<rhi::PipelineImpl> _impl;
     std::vector<CaptureBinding> _captures;
     ResourceComputePipeline(std::shared_ptr<rhi::PipelineImpl> impl, std::vector<CaptureBinding> captures)
@@ -101,6 +114,9 @@ class ResourceComputePipeline {
         return BoundKernel{_impl, detail::merge_captured_bindings(std::move(resources).take_bindings(), _captures)};
     }
     [[nodiscard]] BoundKernel operator()(ResourceSet<Contract> resources) const { return bind(std::move(resources)); }
+    [[nodiscard]] ThreadgroupSize block_size() const noexcept {
+        return _impl ? _impl->block_size : ThreadgroupSize{0, 0, 0};
+    }
     [[nodiscard]] std::string_view generated_source() const noexcept {
         return _impl ? std::string_view{_impl->generated_source} : std::string_view{};
     }

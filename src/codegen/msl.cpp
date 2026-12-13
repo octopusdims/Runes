@@ -1,6 +1,7 @@
 #include <runes/codegen/msl.hpp>
 #include <runes/ir/passes/aggregate.hpp>
 #include "msl_expression.hpp"
+#include "dispatch_values.hpp"
 #include "msl_ray.hpp"
 #include "tile_matmul.hpp"
 #include "msl_loop_outlining.hpp"
@@ -372,9 +373,13 @@ class Generator {
         _out << "struct RunesParams {\n"
                 "    uint3 dispatch_size;\n"
                 "    uint buffer_sizes["
-             << count
-             << "];\n"
-                "};\n\n";
+             << count << "];\n";
+        for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
+            const auto &p = _function.parameters[i];
+            if (p.kind == ParameterKind::value)
+                _out << "    uint value" << i << '[' << p.element_type.storage_scalar_count() << "];\n";
+        }
+        _out << "};\n\n";
         const auto indirect = _layout.uses_argument_buffer;
         if (indirect) {
             _out << "struct RunesArguments {\n";
@@ -388,6 +393,8 @@ class Generator {
         for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
             const auto &parameter = _function.parameters[i];
             switch (parameter.kind) {
+            case ParameterKind::value:
+                break;
             case runes::ParameterKind::buffer:
                 _out << "    device ";
                 if (parameter.access == runes::ResourceAccess::read) {
@@ -440,6 +447,7 @@ class Generator {
         if (indirect) {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];
+                if (parameter.kind == ParameterKind::value) continue;
                 if (parameter.kind == runes::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
                     _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " = *runes_args.arg"
                          << i << ";\n";
@@ -525,10 +533,19 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
                                      .message = "MSL argument-buffer specialization requires a compute entry"});
     }
     BindingLayout layout;
+    auto value_words = detail::dispatch_value_words(function);
+    if (!value_words) return std::unexpected(value_words.error());
+    layout.value_words = *value_words;
+    std::uint32_t value_offset{};
     std::uint32_t buffer = function.entry == runes::EntryKind::vertex ? 1u : 0u;
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
     for (const auto &parameter : function.parameters) {
+        if (parameter.kind == ParameterKind::value) {
+            layout.parameters.push_back({parameter.kind, value_offset});
+            value_offset += static_cast<std::uint32_t>(parameter.element_type.storage_scalar_count());
+            continue;
+        }
         if (parameter.kind == runes::ParameterKind::acceleration_structure &&
             function.entry != runes::EntryKind::compute) {
             return std::unexpected(
@@ -541,14 +558,15 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
         layout.parameters.push_back({parameter.kind, slot++});
     }
     layout.metadata_buffer_slot = function.entry == runes::EntryKind::compute ? buffer : 30;
-    if (force_argument_buffer || buffer > (function.entry == runes::EntryKind::compute ? 29u : 30u) || texture > 31u ||
+    if ((force_argument_buffer && (buffer || texture || sampler)) ||
+        buffer > (function.entry == runes::EntryKind::compute ? 29u : 30u) || texture > 31u ||
         sampler > 16u || (function.entry != runes::EntryKind::compute && function.parameters.size() > 32u)) {
         if (function.entry == runes::EntryKind::compute) {
             layout.uses_argument_buffer = true;
             layout.metadata_buffer_slot = 1;
-            for (std::size_t i = 0; i < layout.parameters.size(); ++i) {
-                layout.parameters[i].slot = static_cast<std::uint32_t>(i);
-            }
+            std::uint32_t id{};
+            for (auto &p : layout.parameters)
+                if (p.kind != ParameterKind::value) p.slot = id++;
             return layout;
         }
         return std::unexpected(

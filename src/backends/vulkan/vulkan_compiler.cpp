@@ -2,6 +2,7 @@
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <runes/runtime/diagnostics.hpp>
 #include "vulkan_device.hpp"
+#include "core/program_encoding.hpp"
 #include "vulkan_compiler.hpp"
 #include <algorithm>
 #include <chrono>
@@ -12,7 +13,8 @@ void validate_pipeline_resources(const NativeDevice &native,
                                  std::initializer_list<const codegen::SpirvArtifact *> stages) {
     std::map<VkDescriptorType, std::size_t> counts;
     for (const auto *stage : stages) {
-        for (const auto &binding : stage->parameters) ++counts[descriptor_type(binding.kind)];
+        for (const auto &binding : stage->parameters)
+            if (binding.kind != codegen::SpirvResourceKind::value) ++counts[descriptor_type(binding.kind)];
         counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] += 1 + stage->vertices_binding.has_value();
     }
     const auto &limits = native.properties.limits;
@@ -134,6 +136,8 @@ VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind) {
         return VK_DESCRIPTOR_TYPE_SAMPLER;
     case K::acceleration_structure:
         return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    case K::value:
+        break;
     }
     return VK_DESCRIPTOR_TYPE_MAX_ENUM;
 }
@@ -156,7 +160,8 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     auto append = [&](std::uint32_t slot, VkDescriptorType type) {
         bindings.push_back({slot, type, 1, static_cast<VkShaderStageFlags>(stage), nullptr});
     };
-    for (auto &b : m->artifact.parameters) append(b.binding, descriptor_type(b.kind));
+    for (auto &b : m->artifact.parameters)
+        if (b.kind != codegen::SpirvResourceKind::value) append(b.binding, descriptor_type(b.kind));
     append(m->artifact.metadata_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     if (m->artifact.vertices_binding) append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     std::map<VkDescriptorType, unsigned> counts;
@@ -164,6 +169,10 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     m->descriptor_sizes.reserve(counts.size());
     for (const auto &[type, count] : counts) m->descriptor_sizes.push_back({type, count});
     const auto &limits = m->native->properties.limits;
+    const auto metadata_words = 4 + m->artifact.parameters.size() +
+                                (m->artifact.uses_push_constants ? 0u : m->artifact.value_words);
+    if (metadata_words > limits.maxStorageBufferRange / sizeof(std::uint32_t))
+        throw Failure{error("shader metadata exceeds Vulkan storage buffer range", ErrorCode::unsupported)};
     for (const auto &b : m->artifact.parameters) {
         const bool writable =
             b.access != runes::ResourceAccess::read && (b.kind == codegen::SpirvResourceKind::storage_buffer ||
@@ -193,16 +202,11 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     return m;
 }
 VulkanPipeline::~VulkanPipeline() {
-    for (auto &[key, p] : variants) shader->native->vk.vkDestroyPipeline(shader->native->device, p, nullptr);
+    if (pipeline) shader->native->vk.vkDestroyPipeline(shader->native->device, pipeline, nullptr);
     if (layout) shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
 }
-VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnostics *diagnostics) {
-    std::scoped_lock lock{mutex};
-    std::array<std::uint32_t, 3> key{group.x, group.y, group.z};
-    if (auto it = variants.find(key); it != variants.end()) {
-        if (diagnostics) diagnostics->specialization_cache_hit = true;
-        return it->second;
-    }
+void VulkanPipeline::specialize(CompilationDiagnostics *diagnostics) {
+    std::array<std::uint32_t, 3> key{block_size.x, block_size.y, block_size.z};
     const auto &ids = shader->artifact.local_size_specialization_ids;
     VkSpecializationMapEntry entries[]{{ids[0], 0, 4}, {ids[1], 4, 4}, {ids[2], 8, 4}};
     VkSpecializationInfo info{3, entries, sizeof(key), key.data()};
@@ -220,46 +224,79 @@ VkPipeline VulkanPipeline::specialize(ThreadgroupSize group, CompilationDiagnost
         create.stage.pNext = &subgroup;
         create.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
-    auto [entry, inserted] = variants.emplace(key, VK_NULL_HANDLE);
     if (diagnostics) diagnostics->specialization_cache_hit = false;
     const auto native_begin = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1, &create,
-                                                              nullptr, &entry->second);
+                                                              nullptr, &pipeline);
     if (diagnostics)
         diagnostics->native_pipeline_creation_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - native_begin).count();
-    if (status != VK_SUCCESS) {
-        if (entry->second) shader->native->vk.vkDestroyPipeline(shader->native->device, entry->second, nullptr);
-        variants.erase(entry);
-        check(status, "create compute pipeline");
-    }
-    return entry->second;
+    check(status, "create compute pipeline");
 }
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
     const auto &f = request.prepared->function;
     const auto &options = request.options;
-    const auto key =
-        std::pair{ir::preparation_cache_hash(*f, options.optimize_ir, options.fast_math, request.prepared->preparation_identity),
-                  options.spirv_immutable_locals};
+    // Local size is a SPIR-V specialization constant. Only the module can
+    // be shared across block sizes; dispatch uses an already-built pipeline.
+    std::uint64_t hash = 14695981039346656037ull;
+    auto byte = [&](std::uint8_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    runes::detail::ProgramEncoder{byte}.program(*f, false);
+    const ShaderKey key{hash, request.prepared->preparation_identity, options.optimize_ir, options.fast_math,
+                        options.spirv_immutable_locals};
+    const auto group = f->effective_block_size();
     if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     std::scoped_lock lock{_cache_mutex};
     std::string diagnostic_source;
     try {
-        if (auto it = _cache.find(key); it != _cache.end())
-            if (auto p = it->second.lock()) {
+        auto &variants = _cache[key];
+        if (auto found = variants.find(group); found != variants.end())
+            if (auto cached = found->second.lock()) {
                 if (options.diagnostics) {
                     options.diagnostics->backend_cache_hit = true;
-                    options.diagnostics->local_storage = p->shader->artifact.local_storage;
+                    options.diagnostics->specialization_cache_hit = true;
+                    options.diagnostics->local_storage = cached->shader->artifact.local_storage;
                 }
-                diagnostic_source = p->generated_source;
-                p->specialize(options.initial_threadgroup, options.diagnostics);
-                return p;
+                return cached;
             }
+        auto p = std::make_shared<VulkanPipeline>(request);
+        p->owner = shared_from_this();
+        p->device_id = device_id();
+        p->backend = kind();
+        const auto finish = [&] {
+            p->generated_source = diagnostic_source;
+            VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            create.setLayoutCount = 1;
+            create.pSetLayouts = &p->shader->set_layout;
+            const VkPushConstantRange values{VK_SHADER_STAGE_COMPUTE_BIT, 0u, p->shader->artifact.value_words * 4u};
+            if (p->shader->artifact.uses_push_constants) {
+                create.pushConstantRangeCount = 1;
+                create.pPushConstantRanges = &values;
+            }
+            check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout), "create compute layout");
+            p->specialize(options.diagnostics);
+            variants[group] = p;
+            return p;
+        };
+        for (auto it = variants.begin(); it != variants.end();) {
+            if (auto cached = it->second.lock()) {
+                if (options.diagnostics) {
+                    options.diagnostics->backend_cache_hit = true;
+                    options.diagnostics->local_storage = cached->shader->artifact.local_storage;
+                }
+                diagnostic_source = cached->generated_source;
+                p->shader = cached->shader;
+                p->native_tile_matmul = cached->native_tile_matmul;
+                p->matrix_subgroup_size = cached->matrix_subgroup_size;
+                return finish();
+            }
+            it = variants.erase(it);
+        }
         const auto codegen_begin =
             options.diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
                                               .immutable_locals = options.spirv_immutable_locals};
+        codegen_options.max_push_constant_bytes = native->properties.limits.maxPushConstantsSize;
         if (!f->tile_dots.empty()) {
             auto queried = extension(rhi::ComputeFeaturesExtension::extension_name);
             const auto features =
@@ -284,7 +321,7 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
                                                                   mode->n,
                                                                   mode->k,
                                                                   caps.subgroup.default_size,
-                                                                  options.initial_threadgroup.x,
+                                                                  group.x,
                                                                   native->properties.limits.maxComputeSharedMemorySize};
                     }
                 }
@@ -311,21 +348,10 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
         if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
         diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});
-        auto p = std::make_shared<VulkanPipeline>(request);
-        p->owner = shared_from_this();
-        p->device_id = device_id();
-        p->backend = kind();
-        p->generated_source = a->assembly;
         p->native_tile_matmul = a->uses_tile_matmul;
         if (a->uses_tile_matmul) p->matrix_subgroup_size = codegen_options.native_tile_matmul->subgroup_size;
         p->shader = create_module(native, std::move(*a));
-        VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        create.setLayoutCount = 1;
-        create.pSetLayouts = &p->shader->set_layout;
-        check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout), "create compute layout");
-        p->specialize(options.initial_threadgroup, options.diagnostics);
-        _cache[key] = p;
-        return p;
+        return finish();
     } catch (const Failure &e) {
         auto diagnostic = e.error;
         if (diagnostic.generated_source.empty()) diagnostic.generated_source = std::move(diagnostic_source);

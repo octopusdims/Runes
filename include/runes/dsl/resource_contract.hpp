@@ -85,15 +85,10 @@ class ShaderResources<ResourceContract<Slots...>> {
 private:
     std::tuple<typename Slots::proxy_type...> _resources;
 
-    template <std::size_t... I>
-    explicit ShaderResources(dsl::detail::Recorder &builder, std::index_sequence<I...>)
-        : _resources{
-              dsl::detail::make_placeholder<typename Slots::proxy_type>(builder, static_cast<std::uint32_t>(I))...} {}
-
   public:
     explicit ShaderResources(std::tuple<typename Slots::proxy_type...> resources) : _resources{std::move(resources)} {}
     explicit ShaderResources(dsl::detail::Recorder &builder)
-        : ShaderResources{builder, std::index_sequence_for<Slots...>{}} {}
+        : _resources{dsl::detail::make_placeholders<typename Slots::proxy_type...>(builder)} {}
 
     template<FixedString Name>
     [[nodiscard]] auto get() const {

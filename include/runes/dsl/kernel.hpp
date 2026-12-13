@@ -8,9 +8,31 @@
 #include <runes/dsl/resource_parameter.hpp>
 
 namespace runes::dsl {
+inline void set_block_size(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1,
+                           const std::source_location &where = std::source_location::current()) {
+    detail::Recorder::current().set_block_size({x, y, z}, SourceLocation::current(where));
+}
+
 template <unsigned Dimensions, typename Definition> class KernelDefinition {
     Function _recording;
     std::optional<Error> _error;
+
+  protected:
+    template <typename Kernel>
+    [[nodiscard]] static Kernel variant(Kernel kernel, ThreadgroupSize size) {
+        if (!kernel._error) {
+            if (!valid_block_size(size, Dimensions)) {
+                kernel._error = Error{.code = ErrorCode::invalid_binding,
+                                      .message = "block size must be positive and match the kernel dimensionality"};
+            } else {
+                auto ast = std::make_shared<runes::ast::Function>(*kernel._recording.ast);
+                ast->block_size = size;
+                kernel._recording.ast = std::move(ast);
+            }
+        }
+        return kernel;
+    }
+
   public:
     using definition_type = Definition;
     using traits = detail::function_traits<Definition>;
@@ -40,6 +62,9 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
                            .message = std::string{"kernel recording failed: "} + e.what()};
         }
     }
+    [[nodiscard]] ThreadgroupSize block_size() const noexcept {
+        return _recording.ast ? _recording.ast->effective_block_size() : default_block_size(Dimensions);
+    }
     [[nodiscard]] const Function &recording() const noexcept { return _recording; }
     [[nodiscard]] const ast::Function &ast_function() const { return *_recording.ast; }
     [[nodiscard]] std::shared_ptr<const ast::Function> ast_ptr() const noexcept { return _recording.ast; }
@@ -49,18 +74,27 @@ template <unsigned Dimensions, typename Definition> class KernelDefinition {
 
 template <typename Definition> class Kernel1D : public KernelDefinition<1, Definition> {
   public:
+    [[nodiscard]] Kernel1D with_block_size(ThreadgroupSize size) const {
+        return this->variant(*this, size);
+    }
     explicit(false) Kernel1D(Definition definition) : KernelDefinition<1, Definition>{std::move(definition)} {}
 };
 template <typename Definition> Kernel1D(Definition) -> Kernel1D<std::decay_t<Definition>>;
 
 template <typename Definition> class Kernel2D : public KernelDefinition<2, Definition> {
   public:
+    [[nodiscard]] Kernel2D with_block_size(ThreadgroupSize size) const {
+        return this->variant(*this, size);
+    }
     explicit(false) Kernel2D(Definition definition) : KernelDefinition<2, Definition>{std::move(definition)} {}
 };
 template <typename Definition> Kernel2D(Definition) -> Kernel2D<std::decay_t<Definition>>;
 
 template <typename Definition> class Kernel3D : public KernelDefinition<3, Definition> {
   public:
+    [[nodiscard]] Kernel3D with_block_size(ThreadgroupSize size) const {
+        return this->variant(*this, size);
+    }
     explicit(false) Kernel3D(Definition definition) : KernelDefinition<3, Definition>{std::move(definition)} {}
 };
 template <typename Definition> Kernel3D(Definition) -> Kernel3D<std::decay_t<Definition>>;

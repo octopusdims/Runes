@@ -13,6 +13,9 @@ std::expected<void, Error> validate(const Function &f) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_program, .message = "entry point has invalid dimensionality"});
     }
+    if (f.block_size && (f.entry != EntryKind::compute || !valid_block_size(*f.block_size, f.dimensions))) {
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid kernel block size"});
+    }
     for (std::size_t i = 0; i < f.blocks.size(); ++i) {
         if (f.blocks[i].id != i) {
             return std::unexpected(

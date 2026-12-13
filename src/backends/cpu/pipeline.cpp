@@ -30,7 +30,13 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     std::vector<void *> pointers;
     std::vector<std::uint64_t> counts, strides;
     for (const auto &binding : command.bindings) {
-        if (binding.buffer) {
+        if (binding.kind == ParameterKind::value) {
+            // Invocation uses one pointer table for both writable buffers and
+            // read-only arguments. Only uniform_read can address these bytes.
+            pointers.push_back(const_cast<std::byte *>(binding.value.data()));
+            counts.push_back(1);
+            strides.push_back(binding.value.size());
+        } else if (binding.buffer) {
             pointers.push_back(storage(*binding.buffer).data());
             counts.push_back(binding.buffer->count);
             strides.push_back(binding.buffer->element_size);
@@ -55,7 +61,7 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "CPU compute does not support acceleration structures"});
     }
-    const auto size = command.dispatch, group = command.threadgroup;
+    const auto size = command.dispatch, group = command.pipeline->block_size;
     const auto nx = (size.x - 1u) / group.x + 1u;
     const auto ny = (size.y - 1u) / group.y + 1u;
     const auto nz = (size.z - 1u) / group.z + 1u;
@@ -185,7 +191,7 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         if (written[i]) pipeline->written_bindings.push_back(i);
     // Embed only bounded, actually read-only captures. Uniforms stay dynamic,
     // and dispatch checks both updates and aliases with formal outputs.
-    std::size_t remaining = 64 * 1024;
+    std::size_t remaining = std::min<std::size_t>(64 * 1024, request.options.immutable_fact_bytes);
     for (const auto &capture : captures) {
         const auto index = capture.parameter_index;
         if (capture.descriptor.kind != runes::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
@@ -198,7 +204,6 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         if (aliased_writer) continue;
         std::scoped_lock resource_lock{resource->mutex};
         pipeline->frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
-        pipeline->frozen_resources.push_back(std::move(resource));
         remaining -= pipeline->frozen.back().bytes.size();
     }
     auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen, vector_width, request.prepared->preparation_identity);

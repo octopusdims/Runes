@@ -44,9 +44,9 @@ void require(std::expected<void, Error> result, const char *operation) {
 
 template<typename Pipeline, typename... Resources>
 void run_1d(Device &device, Pipeline &pipeline, std::uint32_t count,
-            std::uint32_t group, Resources &...resources) {
+            Resources &...resources) {
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(resources...), count, group), "record dispatch");
+    require(encoder.dispatch(pipeline(resources...), count), "record dispatch");
     auto submission = require(device.submit(std::move(encoder)), "submit");
     require(submission.wait(), "wait");
 }
@@ -134,6 +134,7 @@ void stable_hashing() {
 
 void full_control_flow() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        set_block_size(1);
         Var<std::uint32_t> value = 0u;
         while_([&] { return value.load() < 10u; }, [&] {
             value.store(value.load() + (1u));
@@ -151,13 +152,14 @@ void full_control_flow() {
     auto device = interpreter::create_device();
     auto output = device.create_buffer<std::uint32_t>(1u);
     auto pipeline = require(device.compile(kernel), "compile full control flow");
-    run_1d(device, pipeline, 1u, 1u, output);
+    run_1d(device, pipeline, 1u, output);
     check(require(output.download(), "download full control flow")[0] == 2u,
           "$while/$continue/$break/$elif/$else semantics");
 }
 
 void standard_builder_control_flow() {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
+        set_block_size(1);
         Var<std::uint32_t> value = 0u;
         for_(1u, 5u, [&](auto i) {
             if_else(i < 3u,
@@ -175,7 +177,7 @@ void standard_builder_control_flow() {
     auto device = interpreter::create_device();
     auto output = device.create_buffer<std::uint32_t>(1u);
     auto pipeline = require(device.compile(kernel), "compile standard builders");
-    run_1d(device, pipeline, 1u, 1u, output);
+    run_1d(device, pipeline, 1u, output);
     check(require(output.download(), "download standard builders")[0] == 9u,
           "portable if/for/while/loop builder semantics");
 }
@@ -183,6 +185,7 @@ void standard_builder_control_flow() {
 void vector_add_and_uniform() {
     Kernel1D add = [](BufferRead<float> a, BufferRead<float> b,
                       Uniform<float> scale, BufferWrite<float> output) {
+        set_block_size(4);
         const auto i = dispatch_id().x;
         if_(i < output.size(), [&] {
             output.write(i, (a.read(i) + b.read(i)) * scale.value());
@@ -197,7 +200,7 @@ void vector_add_and_uniform() {
     auto scale = device.create_uniform(0.5f);
     auto output = device.create_buffer<float>(a_values.size());
     auto pipeline = require(device.compile(add), "compile add");
-    run_1d(device, pipeline, 4u, 4u, a, b, scale, output);
+    run_1d(device, pipeline, 4u, a, b, scale, output);
     const auto result = require(output.download(), "download add");
     check(result == std::vector<float>({5.5f, 11.0f, 16.5f, 22.0f}),
           "interpreter vector add with uniform");
@@ -206,6 +209,7 @@ void vector_add_and_uniform() {
 void private_array() {
     Kernel1D kernel = [](BufferRead<std::uint32_t> input,
                          BufferWrite<std::uint32_t> output) {
+        set_block_size(2);
         Array<std::uint32_t, 2> local;
         const auto i = dispatch_id().x;
         local.write(def(0u), input.read(i));
@@ -217,7 +221,7 @@ void private_array() {
     auto input = require(device.create_buffer<std::uint32_t>(std::span{values}), "create input");
     auto output = device.create_buffer<std::uint32_t>(values.size());
     auto pipeline = require(device.compile(kernel), "compile private array");
-    run_1d(device, pipeline, 3u, 2u, input, output);
+    run_1d(device, pipeline, 3u, input, output);
     check(require(output.download(), "download private array") ==
               std::vector<std::uint32_t>({9u, 11u, 13u}),
           "private fixed array semantics");
@@ -226,6 +230,7 @@ void private_array() {
 void shared_reduction() {
     Kernel1D reduce = [](BufferRead<std::uint32_t> input,
                          BufferWrite<std::uint32_t> output) {
+        set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> tile;
         const auto local = thread_id().x;
         tile.write(local, input.read(dispatch_id().x));
@@ -241,7 +246,7 @@ void shared_reduction() {
     auto input = require(device.create_buffer<std::uint32_t>(std::span{values}), "create reduction input");
     auto output = device.create_buffer<std::uint32_t>(2u);
     auto pipeline = require(device.compile(reduce), "compile reduction");
-    run_1d(device, pipeline, 8u, 4u, input, output);
+    run_1d(device, pipeline, 8u, input, output);
     check(require(output.download(), "download reduction") ==
               std::vector<std::uint32_t>({10u, 26u}),
           "threadgroup barrier and shared memory");
@@ -250,6 +255,7 @@ void shared_reduction() {
 void atomic_histogram() {
     Kernel1D histogram = [](BufferRead<std::uint32_t> input,
                             BufferReadWrite<std::uint32_t> bins) {
+        set_block_size(4);
         const auto i = dispatch_id().x;
         (void)bins.atomic_fetch_add(input.read(i), 1u);
     };
@@ -258,7 +264,7 @@ void atomic_histogram() {
     auto input = require(device.create_buffer<std::uint32_t>(std::span{values}), "create histogram input");
     auto bins = device.create_buffer<std::uint32_t>(4u);
     auto pipeline = require(device.compile(histogram), "compile histogram");
-    run_1d(device, pipeline, 8u, 4u, input, bins);
+    run_1d(device, pipeline, 8u, input, bins);
     check(require(bins.download(), "download histogram") ==
               std::vector<std::uint32_t>({2u, 3u, 1u, 2u}),
           "deterministic atomic histogram");
@@ -266,6 +272,7 @@ void atomic_histogram() {
 
 void texture_copy_and_sample() {
     Kernel2D copy = [](TextureRead<float4> source, TextureWrite<float4> target) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         const auto coordinate = dsl::make_uint2(id.x, id.y);
         target.write(coordinate, source.read(coordinate));
@@ -279,8 +286,7 @@ void texture_copy_and_sample() {
     require(source.upload(std::span{pixels}), "upload texture");
     auto pipeline = require(device.compile(copy), "compile texture copy");
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(source, target), DispatchSize::two(2u, 2u),
-                             ThreadgroupSize::two(2u, 2u)), "record texture copy");
+    require(encoder.dispatch(pipeline(source, target), DispatchSize::two(2u, 2u)), "record texture copy");
     auto submission = require(device.submit(std::move(encoder)), "submit texture copy");
     require(submission.wait(), "wait texture copy");
     check(require(target.download(), "download texture") ==
@@ -289,19 +295,21 @@ void texture_copy_and_sample() {
 
     Kernel1D sample = [](TextureRead<float4> image, SamplerRef sampler,
                          BufferWrite<float4> output) {
+        set_block_size(1);
         output.write(def(0u), image.sample_level(
             sampler, dsl::make_float2(0.25f, 0.25f), 0.0f));
     };
     auto nearest = device.create_sampler();
     auto sampled = device.create_buffer<float4>(1u);
     auto sample_pipeline = require(device.compile(sample), "compile texture sample");
-    run_1d(device, sample_pipeline, 1u, 1u, source, nearest, sampled);
+    run_1d(device, sample_pipeline, 1u, source, nearest, sampled);
     const auto sampled_pixels = require(sampled.download(), "download sample");
     check(sampled_pixels[0].data == pixels[0].data, "explicit LOD texture sampling");
 }
 
 void texture_convolution() {
     Kernel2D blur = [](TextureRead<float4> source, TextureWrite<float4> target) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         const auto extent = source.size();
         Var<runes::float4> sum = float4{0.0f, 0.0f, 0.0f, 0.0f};
@@ -333,8 +341,7 @@ void texture_convolution() {
     require(source.upload(std::span{pixels}), "upload convolution source");
     auto pipeline = require(device.compile(blur), "compile convolution");
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(source, target), DispatchSize::two(3u, 3u),
-                             ThreadgroupSize::two(2u, 2u)),
+    require(encoder.dispatch(pipeline(source, target), DispatchSize::two(3u, 3u)),
             "record convolution");
     auto submission = require(device.submit(std::move(encoder)), "submit convolution");
     require(submission.wait(), "wait convolution");
@@ -349,6 +356,7 @@ void matrix_multiply() {
     Kernel1D multiply = [](BufferRead<float2x2> lhs,
                            BufferRead<float2x2> rhs,
                            BufferWrite<float2x2> output) {
+        set_block_size(1);
         output.write(def(0u), lhs.read(def(0u)) * rhs.read(def(0u)));
     };
     float2x2 a{};
@@ -364,7 +372,7 @@ void matrix_multiply() {
     auto bb = require(device.create_buffer<float2x2>(std::span{bv}), "create matrix b");
     auto output = device.create_buffer<float2x2>(1u);
     auto pipeline = require(device.compile(multiply), "compile matrix multiply");
-    run_1d(device, pipeline, 1u, 1u, ab, bb, output);
+    run_1d(device, pipeline, 1u, ab, bb, output);
     const auto result = require(output.download(), "download matrix")[0];
     check(std::abs(result.columns[0][0] - 23.0f) < 1e-6f &&
               std::abs(result.columns[0][1] - 34.0f) < 1e-6f &&
@@ -377,6 +385,7 @@ void matrix_transpose() {
     Kernel2D transpose = [](BufferRead<float> input, Uniform<std::uint32_t> width,
                             Uniform<std::uint32_t> height,
                             BufferWrite<float> output) {
+        set_block_size(2, 2);
         const auto id = dispatch_id();
         if_((id.x < width.value()) & (id.y < height.value()), [&] {
             output.write(id.x * height.value() + id.y,
@@ -395,8 +404,7 @@ void matrix_transpose() {
     auto pipeline = require(device.compile(transpose), "compile transpose");
     CommandEncoder encoder;
     require(encoder.dispatch(pipeline(input, width, height, output),
-                             DispatchSize::two(3u, 2u),
-                             ThreadgroupSize::two(2u, 2u)),
+                             DispatchSize::two(3u, 2u)),
             "record transpose");
     auto submission = require(device.submit(std::move(encoder)), "submit transpose");
     require(submission.wait(), "wait transpose");
@@ -408,6 +416,7 @@ void matrix_transpose() {
 void copy_and_dependencies() {
     Kernel1D increment = [](BufferRead<std::uint32_t> input,
                             BufferWrite<std::uint32_t> output) {
+        set_block_size(4);
         output.write(dispatch_id().x, input.read(dispatch_id().x) + 1u);
     };
     auto device = interpreter::create_device();
@@ -419,7 +428,7 @@ void copy_and_dependencies() {
     auto pipeline = require(device.compile(increment), "compile after copy");
     CommandEncoder encoder;
     require(encoder.copy(source, intermediate, 4u), "record buffer copy");
-    require(encoder.dispatch(pipeline(intermediate, output), 4u, 4u),
+    require(encoder.dispatch(pipeline(intermediate, output), 4u),
             "record dependent dispatch");
     check(encoder.dependency_count() == 1u,
           "resource dependency tracked between copy and dispatch");
@@ -441,6 +450,7 @@ void dimensions_casts_and_structs() {
         return make_struct(value, value + 1.0f);
     };
     Kernel3D kernel = [duplicate](BufferWrite<float> output) {
+        set_block_size(2, 1, 1);
         const auto id = dispatch_id();
         const auto extent = dispatch_size();
         const auto linear = id.x + extent.x * (id.y + extent.y * id.z);
@@ -451,8 +461,7 @@ void dimensions_casts_and_structs() {
     auto output = device.create_buffer<float>(8u);
     auto pipeline = require(device.compile(kernel), "compile 3D/struct kernel");
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(output), DispatchSize::three(2u, 2u, 2u),
-                             ThreadgroupSize::three(2u, 1u, 1u)),
+    require(encoder.dispatch(pipeline(output), DispatchSize::three(2u, 2u, 2u)),
             "record 3D dispatch");
     auto submission = require(device.submit(std::move(encoder)), "submit 3D dispatch");
     require(submission.wait(), "wait 3D dispatch");
@@ -471,7 +480,7 @@ void diagnostics() {
     auto output = device.create_buffer<float>(1u);
     auto pipeline = require(device.compile(out_of_bounds), "compile oob");
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(output), 1u, 1u), "record oob");
+    require(encoder.dispatch(pipeline(output), 1u), "record oob");
     auto submission = require(device.submit(std::move(encoder)), "submit oob");
     auto result = submission.wait();
     check(!result && result.error().code == ErrorCode::out_of_bounds &&
@@ -517,8 +526,7 @@ void diagnostics() {
     auto dimensional_output = device.create_buffer<std::uint32_t>(1u);
     CommandEncoder wrong_dimensions;
     auto dimensionality = wrong_dimensions.dispatch(
-        one_dimensional_pipeline(dimensional_output), DispatchSize::two(1u, 2u),
-        ThreadgroupSize::two(1u, 1u));
+        one_dimensional_pipeline(dimensional_output), DispatchSize::two(1u, 2u));
     check(!dimensionality && dimensionality.error().code == ErrorCode::invalid_binding,
           "1D kernel rejects a 2D dispatch before backend submission");
 
@@ -534,7 +542,7 @@ void diagnostics() {
                                    "compile empty-texture diagnostic");
     CommandEncoder empty_texture_encoder;
     auto empty_extent = empty_texture_encoder.dispatch(
-        sample_pipeline(empty_texture, sampler, sample_output), 1u, 1u);
+        sample_pipeline(empty_texture, sampler, sample_output), 1u);
     check(!empty_extent && empty_extent.error().code == ErrorCode::invalid_binding,
           "zero-sized textures are rejected before backend submission");
 
@@ -574,7 +582,7 @@ void diagnostics() {
                                      "compile division diagnostic");
     CommandEncoder division_encoder;
     require(division_encoder.dispatch(
-                division_pipeline(division_input, division_output), 1u, 1u),
+                division_pipeline(division_input, division_output), 1u),
             "record division diagnostic");
     auto division_submission = require(device.submit(std::move(division_encoder)),
                                        "submit division diagnostic");

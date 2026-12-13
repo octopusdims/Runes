@@ -125,7 +125,7 @@ void ordered_values(Device &device, bool fast_math = false) {
     auto output = device.create_buffer<uint4>(inputs.size() * 4);
     auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 1));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
     require(require(device.submit(std::move(commands))).wait());
     auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -193,7 +193,7 @@ template <typename V> void composed_vectors(Device &device) {
     auto scalar = device.create_buffer<float>(1);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output, scalar), 1, 1));
+    require(commands.dispatch(pipeline(input, output, scalar), 1));
     require(require(device.submit(std::move(commands))).wait());
     auto values = require(output.download());
     float sum = a[0] * b[0];
@@ -256,7 +256,7 @@ void composed_contracts(Device &device) {
     auto out = device.create_buffer<float>(2);
     auto pipeline = require(device.compile(order));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, out), 1, 1));
+    require(commands.dispatch(pipeline(input, out), 1));
     require(require(device.submit(std::move(commands))).wait());
     check(require(out.download()) == std::vector<float>{1.f, 0.f}, "dot changed reduction order or zero-vector result");
 }
@@ -368,7 +368,7 @@ template <typename V> void fused_values(Device &device) {
     for (bool fast_math : {false, true}) {
         auto pipeline = require(device.compile(kernel, {.fast_math = fast_math}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size()), 1));
+        require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(cases.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (unsigned i = 0; i < cases.size(); ++i) {
@@ -423,7 +423,7 @@ template <std::size_t N> void determinant_values(Device &device) {
     auto output = device.create_buffer<float>(inputs.size());
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size()), 1));
+    require(commands.dispatch(pipeline(input, output), static_cast<unsigned>(inputs.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned i = 0; i < inputs.size(); ++i) {
@@ -537,7 +537,7 @@ void scalar_values(Device &device) {
     auto output = device.create_buffer<float>(inputs.size() * 11);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(inputs.size()), 1u));
+    require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(inputs.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -595,7 +595,7 @@ template <typename V> void acos_accuracy(Device &device) {
     for (const bool optimize : {false, true}) {
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(packed.size()), 64u));
+        require(commands.dispatch(pipeline(input, output), static_cast<std::uint32_t>(packed.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -642,7 +642,7 @@ template <typename V> void vector_math(Device &device, const std::array<V, 2> &i
     auto output = device.create_buffer<V>(inputs.size() * 10);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), 2u, 1u));
+    require(commands.dispatch(pipeline(input, output), 2u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -680,7 +680,7 @@ void vector_values(Device &device) {
     auto flags = device.create_buffer<uint3>(special.size());
     auto classifier = require(device.compile(classify));
     CommandEncoder classify_commands;
-    require(classify_commands.dispatch(classifier(special_input, flags), 2u, 1u));
+    require(classify_commands.dispatch(classifier(special_input, flags), 2u));
     require(require(device.submit(std::move(classify_commands))).wait());
     const auto result = require(flags.download());
     check(result[0] == uint3{0u, 0u, 0u} && result[1] == uint3{1u, 1u, 1u}, "isfinite misclassified f32 values");
@@ -707,7 +707,7 @@ void snapshots(Device &device) {
     auto output = device.create_buffer<float>(6);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), 1u, 1u));
+    require(commands.dispatch(pipeline(input, output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     const std::array expected{2.f, std::sqrt(17.f), 1.f, 2.f, 3.f, std::sqrt(10.f)};
@@ -739,7 +739,7 @@ void polynomial_values(Device &device) {
     auto output = device.create_buffer<float>(4);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 1u, 1u));
+    require(commands.dispatch(pipeline(output), 1u));
     auto submitted = require(device.submit(std::move(commands)));
     require(submitted.wait());
     auto values = require(output.download());

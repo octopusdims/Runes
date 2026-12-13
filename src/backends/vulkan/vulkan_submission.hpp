@@ -35,6 +35,8 @@ struct SubmissionContext {
     VkCommandPool pool{};
     VkCommandBuffer command_buffer{};
     VkQueryPool queries{};
+    std::uint32_t query_capacity{};
+    void reserve_queries(std::uint32_t count);
     std::vector<DescriptorPool> descriptor_pools;
     struct ParameterPage {
         std::shared_ptr<VulkanBuffer> buffer;

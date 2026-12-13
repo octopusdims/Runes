@@ -94,7 +94,7 @@ void device_conversions(Device &device) {
     auto output = device.create_buffer<uint4>(65536);
     auto pipeline = require(device.compile(widen));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(output), 65536u, 64u));
+    require(commands.dispatch(pipeline(output), 65536u));
     require(require(device.submit(std::move(commands))).wait());
     const auto wide = require(output.download());
     for (unsigned i = 0; i < wide.size(); ++i) {
@@ -115,7 +115,7 @@ void device_conversions(Device &device) {
     for (const bool fast_math : {false, true}) {
         auto prepared = require(device.compile(narrow, {.fast_math = fast_math}));
         CommandEncoder encoded;
-        require(encoded.dispatch(prepared(source, narrowed), static_cast<std::uint32_t>(inputs.size()), 64u));
+        require(encoded.dispatch(prepared(source, narrowed), static_cast<std::uint32_t>(inputs.size())));
         require(require(device.submit(std::move(encoded))).wait());
         const auto actual = require(narrowed.download());
         for (std::size_t i = 0; i < inputs.size(); ++i) {

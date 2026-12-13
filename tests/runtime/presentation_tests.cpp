@@ -168,9 +168,9 @@ void contracts() {
     };
     auto pipeline = require(device.compile(fill));
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(image), DispatchSize::two(65, 37), ThreadgroupSize::two(8, 8)));
+    require(encoder.dispatch(pipeline(image), DispatchSize::two(65, 37)));
     check(require(encoder.present(chain, image)), "present was not recorded");
-    require(encoder.dispatch(pipeline(image), DispatchSize::two(65, 37), ThreadgroupSize::two(8, 8)));
+    require(encoder.dispatch(pipeline(image), DispatchSize::two(65, 37)));
     check(require(encoder.present(chain, image)), "second present was not recorded");
     // Commands, not caller handles, keep the acquired frame and resources alive.
     chain = {};

@@ -1,4 +1,5 @@
 #include "spirv_generator.hpp"
+#include "dispatch_values.hpp"
 #include "texture_usage.hpp"
 #include "core/reachable_blocks.hpp"
 #include "ir/uniformity.hpp"
@@ -92,6 +93,19 @@ SpirvArtifact SpirvGenerator::generate() {
                        "OpDecorate %floats_block Block\n";
     }
     artifact.descriptor_set = f.entry == runes::EntryKind::fragment ? 1 : 0;
+    auto value_words = dispatch_value_words(f);
+    if (!value_words) throw std::runtime_error{value_words.error().message};
+    artifact.value_words = *value_words;
+    artifact.uses_push_constants = *value_words != 0 && *value_words <= options.max_push_constant_bytes / 4;
+    if (artifact.uses_push_constants) {
+        const auto length = constant(*value_words);
+        declarations << "%push_words = OpTypeArray " << uint_type << ' ' << length
+                     << "\n%push_block = OpTypeStruct %push_words\n";
+        annotations << "OpDecorate %push_words ArrayStride 4\n"
+                       "OpMemberDecorate %push_block 0 Offset 0\n"
+                       "OpDecorate %push_block Block\n";
+        global("%push_block", "PushConstant", "%push");
+    }
     const bool writable_buffers = std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) {
         return p.kind == runes::ParameterKind::buffer && p.access != runes::ResourceAccess::read;
     });
@@ -99,8 +113,18 @@ SpirvArtifact SpirvGenerator::generate() {
         return p.kind == runes::ParameterKind::texture && p.access != runes::ResourceAccess::read;
     });
     const auto textures = detail::texture_usage(f);
+    std::uint32_t value_offset{};
     for (unsigned k = 0; k < f.parameters.size(); ++k) {
         auto &p = f.parameters[k];
+        if (p.kind == ParameterKind::value) {
+            const auto words = static_cast<std::uint32_t>(p.element_type.storage_scalar_count());
+            artifact.parameters.push_back({value_offset, SpirvResourceKind::value, p.element_type, p.access,
+                                           words * 4u, p.element_type.column_stride() * 4u});
+            value_offset += words;
+            args.emplace_back(artifact.uses_push_constants ? "%push" : "%metadata");
+            image_types.emplace_back();
+            continue;
+        }
         auto kind = SpirvResourceKind::storage_buffer;
         if (p.kind == runes::ParameterKind::sampler) kind = SpirvResourceKind::sampler;
         if (p.kind == runes::ParameterKind::acceleration_structure) kind = SpirvResourceKind::acceleration_structure;

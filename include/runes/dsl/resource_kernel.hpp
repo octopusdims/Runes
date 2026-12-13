@@ -20,6 +20,9 @@ class ResourceKernel : public KernelDefinition<Dimensions, detail::ResourceDefin
     using Base = KernelDefinition<Dimensions, detail::ResourceDefinition<Contract, Definition>>;
   public:
     using resource_contract = Contract;
+    [[nodiscard]] ResourceKernel with_block_size(ThreadgroupSize size) const {
+        return this->variant(*this, size);
+    }
     explicit ResourceKernel(Definition definition) : Base{{std::move(definition)}} {
         static_assert(Dimensions >= 1 && Dimensions <= 3, "kernel dimensions must be 1, 2 or 3");
     }

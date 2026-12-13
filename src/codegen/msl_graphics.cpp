@@ -249,6 +249,7 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
         case runes::ParameterKind::sampler:
             out << "    sampler arg" << i << " [[sampler(" << bindings.parameters[i].slot << ")]],\n";
             break;
+        case runes::ParameterKind::value:
         case runes::ParameterKind::acceleration_structure:
             // Shared IR validation and msl_binding_layout reject compute-only resources.
             break;

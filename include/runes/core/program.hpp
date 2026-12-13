@@ -5,7 +5,7 @@
 namespace runes {
 
 enum class ResourceAccess : std::uint8_t { read, write, read_write };
-enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler, acceleration_structure };
+enum class ParameterKind : std::uint8_t { buffer, uniform, texture, sampler, acceleration_structure, value };
 
 struct Parameter {
     std::string name;

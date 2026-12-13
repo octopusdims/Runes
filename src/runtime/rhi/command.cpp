@@ -9,11 +9,11 @@
 namespace runes::detail {
 std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command) {
     const auto size = command.dispatch;
-    const auto group = command.threadgroup;
     if (!command.pipeline || !command.pipeline->function) {
         return std::unexpected(
             Error{.code = ErrorCode::invalid_binding, .message = "cannot dispatch an empty pipeline"});
     }
+    const auto group = command.pipeline->block_size;
     if (size.x == 0u || size.y == 0u || size.z == 0u || group.x == 0u || group.y == 0u || group.z == 0u) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                      .message = "dispatch and threadgroup dimensions must be positive"});
@@ -53,6 +53,17 @@ std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "resource kind does not match kernel parameter " + std::to_string(i)});
+        }
+        if (parameter.kind == runes::ParameterKind::value) {
+            if (binding.buffer || binding.texture || binding.sampler || binding.acceleration_structure ||
+                binding.value_type != parameter.element_type ||
+                binding.value.size() != parameter.element_type.size_bytes())
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                             .message = "dispatch value does not match kernel parameter " +
+                                                        std::to_string(i)});
+        } else if (!binding.value.empty() || !binding.value_type.is_void()) {
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "dispatch value supplied with a resource binding"});
         }
         if ((parameter.kind == runes::ParameterKind::buffer || parameter.kind == runes::ParameterKind::uniform) &&
             (!binding.buffer || binding.buffer->type != parameter.element_type)) {
@@ -109,8 +120,8 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
                 }
                 for (std::size_t i = 0; i < command.bindings.size(); ++i) {
                     const auto &b = command.bindings[i];
-                    auto access = i < command.pipeline->function->parameters.size()
-                                      ? command.pipeline->function->parameters[i].access
+                    auto access = i < command.pipeline->parameter_access.size()
+                                      ? command.pipeline->parameter_access[i]
                                       : runes::ResourceAccess::read_write;
                     if (b.buffer) {
                         add(b.buffer, access, PipelineStage::compute);
@@ -258,7 +269,7 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                         return std::unexpected(invalid("pipeline belongs to a different device"));
                     }
                     if (auto valid = runes::detail::validate_dispatch(command); !valid) return valid;
-                    const auto &g = command.threadgroup;
+                    const auto &g = command.pipeline->block_size;
                     if (g.x > caps.max_threadgroup_size_x || g.y > caps.max_threadgroup_size_y ||
                         g.z > caps.max_threadgroup_size_z ||
                         static_cast<std::uint64_t>(g.x) * g.y > caps.max_threads_per_threadgroup / g.z) {

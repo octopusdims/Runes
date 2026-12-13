@@ -193,7 +193,7 @@ PendingChain prepare_chain(const Device& device, bool logical_failure) {
     CommandEncoder first;
     require(interop::acquire(context, first, uses, std::array{incoming}));
     auto first_pipeline = stage_one(device);
-    require(first.dispatch(first_pipeline(u, f), count, 8));
+    require(first.dispatch(first_pipeline(u, f), count));
     auto first_submission = require(device.submit(std::move(first)));
     // Use a separate consumer owner. Mutating the producer's retained owner to
     // hold the successor signal would create owner -> successor -> predecessor
@@ -224,7 +224,7 @@ PendingChain prepare_chain(const Device& device, bool logical_failure) {
     pending.expect_failure = logical_failure;
     require(interop::acquire(context, pending.commands, uses, std::array{returned}));
     auto last_pipeline = stage_two(device);
-    require(pending.commands.dispatch(last_pipeline(u, f), count, 8));
+    require(pending.commands.dispatch(last_pipeline(u, f), count));
     pending.u = require(pending.commands.download(u));
     pending.f = require(pending.commands.download(f));
     // Context, source buffers, raw Objective-C locals, first Submission, both
@@ -382,7 +382,7 @@ void automatic_heap_import(const Device& device) {
     Kernel1D add=[](BufferRead<float> x,BufferWrite<float> y) { auto i=dispatch_id().x;y.write(i,x.read(i)+1.f); };
     auto pipeline=require(device.compile(add));
     std::weak_ptr<Allocation> lifetime=allocation;
-    CommandEncoder commands;require(commands.dispatch(pipeline(input,output),count,1));
+    CommandEncoder commands;require(commands.dispatch(pipeline(input,output),count));
     auto readback=require(commands.download(output));
     import.allocation_owner={};missing.allocation_owner={};allocation.reset();input={};alias={};lease={};
     check(!lifetime.expired(),"pending heap command lost its allocator owner");
@@ -457,14 +457,14 @@ void inside_list_and_errors(const Device& device) {
         }));
     check(commands.dependency_count() == 0, "duplicate native uses created a self-dependency");
     auto first = stage_one(device), last = stage_two(device);
-    require(commands.dispatch(first(u, f), count, 8));
+    require(commands.dispatch(first(u, f), count));
     require(interop::record_compute(context, commands, declarations,
         [native, lu, lf](const interop::ComputeContext& borrowed) -> std::expected<void, Error> {
             dispatch_native((__bridge id<MTLComputeCommandEncoder>)borrowed.encoder, native->consumer,
                             (__bridge id<MTLBuffer>)lu.buffer(), (__bridge id<MTLBuffer>)lf.buffer());
             return {};
         }));
-    require(commands.dispatch(last(u, f), count, 8));
+    require(commands.dispatch(last(u, f), count));
     auto read_u = require(commands.download(u));
     auto read_f = require(commands.download(f));
     check(commands.dependency_count() >= 8, "native/Runes RAW/WAR/WAW dependencies absent");
@@ -483,7 +483,7 @@ void inside_list_and_errors(const Device& device) {
     auto write_pipeline = require(device.compile(write));
     for (const bool throws : {false, true}) {
         CommandEncoder bad;
-        require(bad.dispatch(write_pipeline(untouched), 1, 1));
+        require(bad.dispatch(write_pipeline(untouched), 1));
         require(interop::record_compute(context, bad, {}, [throws](const auto&) -> std::expected<void, Error> {
             if (throws) throw std::runtime_error{"controlled native callback exception"};
             return failed("controlled native callback error");
@@ -494,7 +494,7 @@ void inside_list_and_errors(const Device& device) {
     auto stream = require(device.create_stream());
     for (const bool explicit_stream : {false, true}) {
         CommandEncoder bad;
-        require(bad.dispatch(write_pipeline(untouched), 1, 1));
+        require(bad.dispatch(write_pipeline(untouched), 1));
         require(interop::record_compute(context, bad, {},
             [device, stream, untouched, explicit_stream](const auto&) mutable -> std::expected<void, Error> {
                 CommandEncoder nested;

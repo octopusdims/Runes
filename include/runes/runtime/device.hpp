@@ -7,6 +7,9 @@
 #include <cstring>
 #include <expected>
 #include <memory>
+#include <mutex>
+#include <typeindex>
+#include <unordered_map>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -20,6 +23,7 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/runtime/sampler.hpp>
 #include <runes/runtime/pipeline.hpp>
+#include <runes/runtime/binding_table.hpp>
 #include <runes/runtime/submission.hpp>
 #include <runes/runtime/stream.hpp>
 #include <runes/runtime/swapchain.hpp>
@@ -29,6 +33,13 @@ namespace runes {
 class Device {
   private:
     std::shared_ptr<rhi::DeviceImpl> _impl;
+    // Owned by host device handles only. A compiled shader may retain the
+    // backend, so storing this registry in DeviceImpl would form a cycle.
+    struct Libraries {
+        std::mutex mutex;
+        std::unordered_map<std::type_index, std::shared_ptr<void>> entries;
+    };
+    std::shared_ptr<Libraries> _libraries;
 
     [[nodiscard]] rhi::DeviceImpl &require_impl() const {
         if (!_impl) {
@@ -39,7 +50,17 @@ class Device {
 
   public:
     Device() = default;
-    explicit Device(std::shared_ptr<rhi::DeviceImpl> impl) : _impl{std::move(impl)} {}
+    explicit Device(std::shared_ptr<rhi::DeviceImpl> impl) : _impl{std::move(impl)}, _libraries{std::make_shared<Libraries>()} {}
+
+    // Copies of a device share application-defined program libraries. Library
+    // entries must not retain the host Device or scene resources.
+    template <typename Library> [[nodiscard]] Library &program_library() const {
+        (void)require_impl();
+        std::lock_guard guard{_libraries->mutex};
+        auto &entry = _libraries->entries[typeid(Library)];
+        if (!entry) entry = std::make_shared<Library>();
+        return *static_cast<Library *>(entry.get());
+    }
 
     [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(_impl); }
     [[nodiscard]] std::string name() const { return _impl ? _impl->name() : "invalid"; }
@@ -169,6 +190,10 @@ class Device {
         if (kernel.build_error()) return std::unexpected(*kernel.build_error());
         auto recorded = runes::Kernel::create(kernel.recording());
         if (!recorded) return std::unexpected(recorded.error());
+        if (auto validation = detail::validate_captures(recorded->captures(), recorded->signature().parameters,
+                                                       recorded->parameter_count(), id());
+            !validation)
+            return std::unexpected(validation.error());
         auto compiled = _impl->compile(*recorded, options);
         if (!compiled) return std::unexpected(compiled.error());
         return ResourceComputePipeline<Dimensions, Contract>{std::move(*compiled), recorded->captures()};
@@ -206,7 +231,7 @@ class Device {
         auto recorded = runes::Kernel::create(kernel.recording());
         if (!recorded) return std::unexpected(recorded.error());
         if (auto validation = detail::validate_captures(recorded->captures(), recorded->signature().parameters,
-                                                        std::tuple_size_v<Tuple>, id());
+                                                        recorded->parameter_count(), id());
             !validation) {
             return std::unexpected(validation.error());
         }

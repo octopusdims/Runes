@@ -22,6 +22,7 @@ struct SamplerView {
     rhi::AddressMode address_u, address_v;
 };
 struct BindingView {
+    std::span<const std::byte> value;
     std::optional<BufferView> buffer;
     std::optional<TextureView> texture;
     std::optional<SamplerView> sampler;

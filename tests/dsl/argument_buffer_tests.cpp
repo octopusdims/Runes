@@ -185,6 +185,71 @@ void alias_decorations() {
 }
 #endif
 
+void dispatch_values(Device &device) {
+    // Place vectors and a padded matrix immediately after a single word.
+    Kernel1D kernel = [](UInt index, BufferWrite<float4> output, Bool3 mask, Float3 v, Value<float3x3> m,
+                         Uniform<float> extra) {
+        output.write(index, dsl::make_float4(cast<float>(mask.y), v.z, dsl::extract<2>(m).z,
+                                             extra.value() + cast<float>(dispatch_size().x)));
+    };
+    check(!kernel.build_error(), "dispatch values were rejected during recording");
+#if defined(RUNES_TEST_MSL) || defined(RUNES_TEST_SPIRV)
+    const auto function = tests::executable(kernel);
+    constexpr U32 words = 1 + 4 + 4 + 12;
+#endif
+#ifdef RUNES_TEST_MSL
+    for (const bool indirect : {false, true}) {
+        const auto artifact = require(codegen::compile_msl(function, {.force_argument_buffer = indirect}));
+        const auto &layout = artifact.bindings;
+        check(layout.uses_argument_buffer == indirect && layout.value_words == words &&
+                  layout.parameters[1].slot == 0 && layout.parameters[5].slot == 1 &&
+                  layout.parameters[4].slot == 9 && layout.metadata_buffer_slot == (indirect ? 1u : 2u),
+              "MSL values consumed resource slots or lost padded word offsets");
+        check(artifact.source.contains("runes_params.value2[1]") &&
+                  artifact.source.contains("runes_params.value4[10]") && !artifact.source.contains("arg0 [["),
+              "MSL metadata lost the boolean or matrix layout");
+    }
+#endif
+#ifdef RUNES_TEST_SPIRV
+    for (const U32 limit : {words * 4u, words * 4u - 4u, 0u}) {
+        const auto artifact = require(codegen::compile_spirv(function, {.max_push_constant_bytes = limit}));
+        const bool pushed = limit == words * 4u;
+        check(artifact.uses_push_constants == pushed && artifact.assembly.contains("PushConstant") == pushed &&
+                  artifact.value_words == words && artifact.parameters[4].kind == codegen::SpirvResourceKind::value &&
+                  artifact.parameters[4].binding == 9 && !artifact.assembly.contains(" Binding 0\n"),
+              "SPIR-V value packing or push constant limit mismatch");
+    }
+#endif
+    const float3x3 matrix{{float3{1, 2, 3}, float3{4, 5, 6}, float3{7, 8, 9}}};
+    auto output = device.create_buffer<float4>(2);
+    auto extra = device.create_uniform(10.f);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(0u, output, bool3{false, true, false}, float3{2, 3, 5}, matrix, extra), 1u));
+    require(commands.dispatch(pipeline(1u, output, bool3{true, false, true}, float3{5, 7, 11}, matrix, extra), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()) == std::vector<float4>{{1, 5, 9, 11}, {0, 11, 9, 11}},
+          "dispatch values mixed snapshots or misread word padding");
+
+    // Exercise both the Vulkan spill path and Metal's large metadata buffer.
+    using Table = std::array<uint4, 257>;
+    Kernel1D large = [](Value<Table> table, BufferWrite<uint4> out, UInt index) {
+        out.write(index, table.get<256>() + table.get<0>());
+    };
+    Table table{};
+    table.front() = {1, 2, 3, 4};
+    table.back() = {5, 7, 11, 13};
+    auto target = device.create_buffer<uint4>(2);
+    auto spilled = require(device.compile(large));
+    CommandEncoder spill;
+    require(spill.dispatch(spilled(table, target, 0u), 1u));
+    table.back() = {17, 19, 23, 29};
+    require(spill.dispatch(spilled(table, target, 1u), 1u));
+    require(require(device.submit(std::move(spill))).wait());
+    check(require(target.download()) == std::vector<uint4>{{6, 9, 14, 17}, {18, 21, 26, 33}},
+          "spilled values reused a later dispatch or lost the end of an aggregate");
+}
+
 void buffer_alias_snapshots(Device &device) {
     Kernel1D kernel = [](BufferRead<U32> input, BufferReadWrite<U32> memory, BufferWrite<U32> output) {
         const auto i = dispatch_id().x;
@@ -209,9 +274,9 @@ void buffer_alias_snapshots(Device &device) {
             auto aliased_output = device.create_buffer<U32>(initial.size() * 4u);
             auto distinct_output = device.create_buffer<U32>(initial.size() * 4u);
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(input, input, aliased_output), 19u, 4u));
+            require(commands.dispatch(pipeline(input, input, aliased_output), 19u));
             // Rebind the same pipeline to independent storage within one submission.
-            require(commands.dispatch(pipeline(input, memory, distinct_output), 19u, 4u));
+            require(commands.dispatch(pipeline(input, memory, distinct_output), 19u));
             require(require(device.submit(std::move(commands))).wait());
             const auto aliased = require(aliased_output.download());
             const auto distinct = require(distinct_output.download());
@@ -248,7 +313,7 @@ void texture_alias_snapshots(Device &device) {
         auto output = device.create_buffer<float4>(2u);
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(input, input, output), 1u, 1u));
+        require(commands.dispatch(pipeline(input, input, output), 1u));
         require(require(device.submit(std::move(commands))).wait());
         check(require(output.download()) == std::vector<float4>{initial[0], float4{12, 15, 20, 23}},
               "texture alias snapshot crossed a store");
@@ -269,7 +334,7 @@ void texture_alias_snapshots(Device &device) {
     auto output = device.create_buffer<float4>(2u);
     auto pipeline = require(device.compile(inplace));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input, output), 1u, 1u));
+    require(commands.dispatch(pipeline(input, output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output.download()) == std::vector<float4>{initial[0], float4{12, 15, 20, 23}},
           "read/write texture did not observe its own store");
@@ -299,7 +364,7 @@ void concurrent_alias_bindings(Device &device) {
             const bool alias_left = job % 2u == 0u;
             CommandEncoder commands;
             require(commands.dispatch(pipeline(input, alias_left ? input : independent,
-                alias_left ? independent : input, output), 19u, 4u));
+                alias_left ? independent : input, output), 19u));
             require(require(streams[job % streams.size()].submit(std::move(commands))).wait());
             const auto actual = require(output.download());
             for (U32 i = 0; i < initial.size(); ++i) {
@@ -318,8 +383,7 @@ void dispatch_raw(Device &device, std::shared_ptr<rhi::PipelineImpl> pipeline,
     rhi::CommandList commands;
     commands.commands.emplace_back(rhi::DispatchCommand{.pipeline = std::move(pipeline),
                                                         .bindings = std::move(bindings),
-                                                        .dispatch = DispatchSize::one(1u),
-                                                        .threadgroup = ThreadgroupSize::one(1u)});
+                                                        .dispatch = DispatchSize::one(1u)});
     commands.usages.push_back(rhi::command_usages(commands.commands.back()));
     auto stream = require(device.implementation()->default_stream());
     require(require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait());
@@ -431,11 +495,11 @@ void buffers_and_uniforms(Device &device) {
     const float3x3 second{{float3{41, 43, 47}, float3{53, 59, 61}, float3{67, 71, 73}}};
     auto matrix = device.create_uniform(first);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(input_a, output_a, flag, vector, matrix, values_a), 1u, 1u));
+    require(commands.dispatch(pipeline(input_a, output_a, flag, vector, matrix, values_a), 1u));
     require(commands.update(flag, false));
     require(commands.update(vector, float3{79.f, 83.f, 89.f}));
     require(commands.update(matrix, second));
-    require(commands.dispatch(pipeline(input_b, output_b, flag, vector, matrix, values_b), 1u, 1u));
+    require(commands.dispatch(pipeline(input_b, output_b, flag, vector, matrix, values_b), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(output_a.download()) == std::vector<U32>{expected_sum + 7u, 1u} &&
           require(output_b.download()) == std::vector<U32>{expected_sum + 32u + 19u, 3u},
@@ -444,7 +508,7 @@ void buffers_and_uniforms(Device &device) {
           require(values_b.download()) == std::vector<float>{0, 79, 83, 89, 41, 43, 47, 53, 59, 61, 67, 71, 73},
           "argument-buffer uniforms lost bool/vector/matrix alignment or ordered updates");
     CommandEncoder reuse;
-    require(reuse.dispatch(pipeline(input_a, output_a, flag, vector, matrix, values_a), 1u, 1u));
+    require(reuse.dispatch(pipeline(input_a, output_a, flag, vector, matrix, values_a), 1u));
     require(require(device.submit(std::move(reuse))).wait());
     check(require(output_a.download())[0] == expected_sum + 64u + 7u,
           "argument-buffer pipeline reuse retained stale resource state");
@@ -454,7 +518,7 @@ void buffers_and_uniforms(Device &device) {
               "argument-buffer read/write/atomic access did not reach the bound buffer");
     }
     CommandEncoder aliased;
-    require(aliased.dispatch(pipeline(buffers[0], output_a, flag, vector, matrix, values_a), 1u, 1u));
+    require(aliased.dispatch(pipeline(buffers[0], output_a, flag, vector, matrix, values_a), 1u));
     require(require(device.submit(std::move(aliased))).wait());
     check(require(output_a.download()) == std::vector<U32>{expected_sum + 100u, 2u},
           "explicit read alias and captured read/write binding lost their shared buffer state");
@@ -481,7 +545,7 @@ void textures_and_samplers(Device &device) {
     auto target = device.create_texture2d<float4>(1, 1);
     auto pipeline = require(device.compile(read_write));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(target), 1u, 1u));
+    require(commands.dispatch(pipeline(target), 1u));
     require(require(device.submit(std::move(commands))).wait());
     check(require(target.download())[0] == float4{528, 64, 96, 128},
           "argument-buffer texture read/write access lost a texture binding");
@@ -503,7 +567,7 @@ void textures_and_samplers(Device &device) {
     auto sampled = device.create_buffer<float4>(1);
     auto sample_pipeline = require(device.compile(sample));
     CommandEncoder sample_commands;
-    require(sample_commands.dispatch(sample_pipeline(textures[0], sampled), 1u, 1u));
+    require(sample_commands.dispatch(sample_pipeline(textures[0], sampled), 1u));
     require(require(device.submit(std::move(sample_commands))).wait());
     check(require(sampled.download())[0] == float4{17, 34, 51, 68},
           "argument-buffer sampler access lost a sampler binding");
@@ -526,6 +590,7 @@ int main(int argc, char **argv) {
             std::cerr << selected.error().describe() << '\n';
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        dispatch_values(*selected);
         buffer_alias_snapshots(*selected);
         texture_alias_snapshots(*selected);
         concurrent_alias_bindings(*selected);

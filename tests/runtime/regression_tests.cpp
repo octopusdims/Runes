@@ -131,6 +131,7 @@ void aggregate_components(Device &device) {
     Kernel1D kernel = [](BufferRead<FloatVec<N>> vectors,
                          BufferRead<FloatMatrix<N>> matrices,
                          Uniform<BoolVec<N>> flags, BufferWrite<float> output) {
+        set_block_size(2);
         constexpr auto stride = static_cast<std::uint32_t>(N * N + 2u * N);
         const auto i = dispatch_id().x;
         const auto vector = vectors.read(i);
@@ -175,19 +176,22 @@ void aggregate_components(Device &device) {
     auto output = device.create_buffer<float>(expected.size());
     auto pipeline = require(device.compile(kernel));
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(vector_buffer, matrix_buffer, uniform, output), 2u, 2u));
+    require(encoder.dispatch(pipeline(vector_buffer, matrix_buffer, uniform, output), 2u));
     require(require(device.submit(std::move(encoder))).wait());
     check(require(output.download()) == expected,
           "all vector, matrix and bool-uniform components retain their values and layout");
 }
 
 void dispatch_extent_overflow(Device &device) {
-    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 7u); };
+    Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
+        set_block_size(std::numeric_limits<std::uint32_t>::max());
+        out.write(dispatch_id().x, 7u);
+    };
     auto output = device.create_buffer<std::uint32_t>(2u);
     auto pipeline = require(device.compile(kernel));
     CommandEncoder encoder;
     // Only two active lanes; a huge nominal group must not overflow or be iterated in full.
-    require(encoder.dispatch(pipeline(output), 2u, std::numeric_limits<std::uint32_t>::max()));
+    require(encoder.dispatch(pipeline(output), 2u));
     require(require(device.submit(std::move(encoder))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>({7u, 7u}),
           "large threadgroup extent still executes its active lanes");
@@ -196,6 +200,7 @@ void dispatch_extent_overflow(Device &device) {
 void integer_casts(Device &device) {
     Kernel1D kernel = [](BufferRead<std::uint32_t> input,
                          BufferWrite<std::uint32_t> output) {
+        set_block_size(4);
         const auto i = dispatch_id().x;
         output.write(i, cast<std::uint32_t>(cast<std::int32_t>(input.read(i))));
     };
@@ -204,7 +209,7 @@ void integer_casts(Device &device) {
     auto output = device.create_buffer<std::uint32_t>(values.size());
     auto pipeline = require(device.compile(kernel));
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(input, output), 4u, 4u));
+    require(encoder.dispatch(pipeline(input, output), 4u));
     require(require(device.submit(std::move(encoder))).wait());
     check(require(output.download()) == std::vector<std::uint32_t>(values.begin(), values.end()),
           "signed/unsigned integer casts preserve all 32 bits");
@@ -225,6 +230,7 @@ void check_numeric_error(const std::expected<void, Error> &result, Device &devic
 void repeated_texture_sampling(Device &device, [[maybe_unused]] bool check_diagnostics) {
     Kernel1D kernel = [](TextureRead<float4> image, SamplerRef sampler,
                          BufferRead<float2> coordinates, BufferWrite<float4> output) {
+        set_block_size(2);
         const auto i = dispatch_id().x;
         output.write(i, image.sample_level(sampler, coordinates.read(i), 0.0f));
     };
@@ -252,14 +258,14 @@ void repeated_texture_sampling(Device &device, [[maybe_unused]] bool check_diagn
     });
     auto pipeline = require(device.compile(kernel));
     CommandEncoder encoder;
-    require(encoder.dispatch(pipeline(image, sampler, input, output), 6u, 2u));
+    require(encoder.dispatch(pipeline(image, sampler, input, output), 6u));
     require(require(device.submit(std::move(encoder))).wait());
     check(require(output.download()) == expected,
           "linear repeat sampling interpolates across both texture seams");
 
     sampler = device.create_sampler(SamplerDesc{.filter = TextureFilter::linear});
     CommandEncoder clamped;
-    require(clamped.dispatch(pipeline(image, sampler, input, output), 6u, 2u));
+    require(clamped.dispatch(pipeline(image, sampler, input, output), 6u));
     require(require(device.submit(std::move(clamped))).wait());
     check(require(output.download()) == std::vector<float4>{
               pixels[0], pixels[1], pixels[0], pixels[0], pixels[0], pixels[0]},
@@ -273,7 +279,7 @@ void repeated_texture_sampling(Device &device, [[maybe_unused]] bool check_diagn
             for (const auto coordinate : {float2{value, 0.5f}, float2{0.5f, value}}) {
                 require(input.upload_at(0u, coordinate));
                 CommandEncoder invalid;
-                require(invalid.dispatch(pipeline(image, sampler, input, output), 1u, 1u));
+                require(invalid.dispatch(pipeline(image, sampler, input, output), 1u));
                 check_numeric_error(require(device.submit(std::move(invalid))).wait(), device);
             }
         }
@@ -296,7 +302,7 @@ void arithmetic_domains(Device &device) {
         auto output = device.create_buffer<std::int32_t>(1u);
         auto pipeline = require(device.compile(kernel));
         CommandEncoder encoder;
-        require(encoder.dispatch(pipeline(input, output), 1u, 1u));
+        require(encoder.dispatch(pipeline(input, output), 1u));
         require(require(device.submit(std::move(encoder))).wait());
         check(require(output.download_at(0u)) == (remainder ? -1 : -4),
               "host integer division and remainder preserve signed truncation");
@@ -305,7 +311,7 @@ void arithmetic_domains(Device &device) {
                                std::array<std::int32_t, 2>{std::numeric_limits<std::int32_t>::min(), -1}}) {
             require(input.upload(std::span{pair}));
             CommandEncoder invalid;
-            require(invalid.dispatch(pipeline(input, output), 1u, 1u));
+            require(invalid.dispatch(pipeline(input, output), 1u));
             check_numeric_error(require(device.submit(std::move(invalid))).wait(), device);
         }
 #endif
@@ -320,13 +326,13 @@ void arithmetic_domains(Device &device) {
                               std::numeric_limits<float>::quiet_NaN()}) {
         auto uniform = device.create_uniform(value);
         CommandEncoder encoder;
-        require(encoder.dispatch(pipeline(uniform, output), 1u, 1u));
+        require(encoder.dispatch(pipeline(uniform, output), 1u));
         check_numeric_error(require(device.submit(std::move(encoder))).wait(), device);
     }
 #endif
     auto fraction = device.create_uniform(-0.5f);
     CommandEncoder valid;
-    require(valid.dispatch(pipeline(fraction, output), 1u, 1u));
+    require(valid.dispatch(pipeline(fraction, output), 1u));
     require(require(device.submit(std::move(valid))).wait());
     check(require(output.download_at(0u)) == 0u, "float-to-integer conversions truncate before casting");
 
@@ -339,13 +345,13 @@ void arithmetic_domains(Device &device) {
     for (const float value : {2147483648.0f, -2147483904.0f}) {
         auto uniform = device.create_uniform(value);
         CommandEncoder encoder;
-        require(encoder.dispatch(signed_pipeline(uniform, signed_output), 1u, 1u));
+        require(encoder.dispatch(signed_pipeline(uniform, signed_output), 1u));
         check_numeric_error(require(device.submit(std::move(encoder))).wait(), device);
     }
 #endif
     auto minimum = device.create_uniform(-2147483648.0f);
     CommandEncoder signed_valid;
-    require(signed_valid.dispatch(signed_pipeline(minimum, signed_output), 1u, 1u));
+    require(signed_valid.dispatch(signed_pipeline(minimum, signed_output), 1u));
     require(require(device.submit(std::move(signed_valid))).wait());
     check(require(signed_output.download_at(0u)) == std::numeric_limits<std::int32_t>::min(),
           "the minimum signed integer remains a valid float-to-integer conversion");

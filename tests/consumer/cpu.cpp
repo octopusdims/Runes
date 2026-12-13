@@ -17,7 +17,7 @@ int main() {
     }
     auto out = device->create_buffer<float>(11);
     CommandEncoder commands;
-    if (!commands.dispatch((*pipeline)(out), 11u, 4u))
+    if (!commands.dispatch((*pipeline)(out), 11u))
         return 1;
     auto submitted = device->submit(std::move(commands));
     if (!submitted || !submitted->wait())

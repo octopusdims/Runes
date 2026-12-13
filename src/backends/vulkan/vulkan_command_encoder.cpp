@@ -31,13 +31,17 @@ void SubmissionContext::initialize() {
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     check(native->vk.vkAllocateCommandBuffers(native->device, &alloc, &command_buffer),
           "allocate command buffer");
-    if (native->capabilities.gpu_timing) {
-        VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        query.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        query.queryCount = 2;
-        check(native->vk.vkCreateQueryPool(native->device, &query, nullptr, &queries),
-              "create timestamp queries");
-    }
+}
+void SubmissionContext::reserve_queries(std::uint32_t count) {
+    if (!native->capabilities.gpu_timing || count <= query_capacity) return;
+    VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    query.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    query.queryCount = count;
+    VkQueryPool replacement{};
+    check(native->vk.vkCreateQueryPool(native->device, &query, nullptr, &replacement), "create timestamp queries");
+    if (queries) native->vk.vkDestroyQueryPool(native->device, queries, nullptr);
+    queries = replacement;
+    query_capacity = count;
 }
 void SubmissionContext::reset() {
     // Only the completion worker owns this context, and its GPU wait succeeded.
@@ -188,7 +192,8 @@ SubmissionContext::ParameterRange VulkanCommandEncoder::parameters(std::span<con
     return range;
 }
 VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span<const rhi::ResourceBinding> resources,
-                                           DispatchSize dispatch, std::shared_ptr<rhi::BufferState> vertices) {
+                                           DispatchSize dispatch, std::shared_ptr<rhi::BufferState> vertices,
+                                           VkPipelineLayout compute_layout) {
     if (resources.size() != shader.artifact.parameters.size())
         throw Failure{error("SPIR-V binding count mismatch", ErrorCode::invalid_binding)};
     VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, shader.descriptor_sizes);
@@ -201,10 +206,15 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
     images.reserve(count);
     std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelerations;
     accelerations.reserve(count);
-    std::vector<std::uint32_t> metadata(4 + resources.size());
-    metadata[0] = dispatch.x;
-    metadata[1] = dispatch.y;
-    metadata[2] = dispatch.z;
+    // Keep the push range and metadata in a single temporary allocation.
+    // Spilled values precede the variable-length ray tracing tables.
+    const auto header_words = 4 + resources.size();
+    const auto push_words = shader.artifact.uses_push_constants ? shader.artifact.value_words : 0u;
+    const auto value_base = push_words ? 0u : header_words;
+    std::vector<std::uint32_t> words(header_words + shader.artifact.value_words);
+    words[push_words] = dispatch.x;
+    words[push_words + 1] = dispatch.y;
+    words[push_words + 2] = dispatch.z;
     const auto stage = shader.artifact.entry == runes::EntryKind::compute  ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
                        : shader.artifact.entry == runes::EntryKind::vertex ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
                                                                            : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
@@ -229,15 +239,19 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
     for (unsigned k = 0; k < resources.size(); ++k) {
         auto &r = resources[k];
         auto &b = shader.artifact.parameters[k];
-        if (r.buffer) {
+        if (b.kind == codegen::SpirvResourceKind::value) {
+            if (r.kind != ParameterKind::value || r.value.size() != b.element_stride)
+                throw Failure{error("SPIR-V dispatch value layout mismatch", ErrorCode::invalid_binding)};
+            std::memcpy(words.data() + value_base + b.binding, r.value.data(), r.value.size());
+        } else if (r.buffer) {
             write_buffer(b.binding, dynamic_cast<VulkanBuffer &>(*r.buffer), b.access);
-            metadata[4 + k] = static_cast<unsigned>(r.buffer->count);
+            words[push_words + 4 + k] = static_cast<unsigned>(r.buffer->count);
         } else if (r.acceleration_structure) {
             auto &a = dynamic_cast<VulkanAccelerationStructure &>(*r.acceleration_structure);
             if (a.kind != rhi::AccelerationStructureState::Kind::instances)
                 throw Failure{error("ray queries require an instance structure", ErrorCode::invalid_binding)};
-            metadata[4 + k] = static_cast<std::uint32_t>(metadata.size());
-            metadata.push_back(static_cast<std::uint32_t>(a.groups.empty() ? 1 : a.groups.size()));
+            words[push_words + 4 + k] = static_cast<std::uint32_t>(words.size() - push_words);
+            words.push_back(static_cast<std::uint32_t>(a.groups.empty() ? 1 : a.groups.size()));
             const auto append_group = [&](const VulkanAccelerationStructure &part) {
                 buffer(*part.storage, stage, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
                 for (const auto &child : part.children) {
@@ -253,10 +267,10 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
                     address_info.buffer = part.instance_data->buffer;
                     table_address = native().vk.vkGetBufferDeviceAddress(native().device, &address_info);
                 }
-                metadata.insert(metadata.end(), {static_cast<std::uint32_t>(part.address),
-                                                 static_cast<std::uint32_t>(part.address >> 32),
-                                                 static_cast<std::uint32_t>(table_address),
-                                                 static_cast<std::uint32_t>(table_address >> 32), part.instance_base});
+                words.insert(words.end(), {static_cast<std::uint32_t>(part.address),
+                                           static_cast<std::uint32_t>(part.address >> 32),
+                                           static_cast<std::uint32_t>(table_address),
+                                           static_cast<std::uint32_t>(table_address >> 32), part.instance_base});
             };
             if (a.groups.empty())
                 append_group(a);
@@ -292,7 +306,13 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
             writes.push_back(w);
         }
     }
-    auto params = parameters(std::as_bytes(std::span{metadata}));
+    if (push_words)
+        native().vk.vkCmdPushConstants(cb(), compute_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_words * 4u,
+                                        words.data());
+    const auto metadata = std::as_bytes(std::span{words}.subspan(push_words));
+    if (metadata.size() > native().properties.limits.maxStorageBufferRange)
+        throw Failure{error("shader metadata exceeds Vulkan storage buffer range", ErrorCode::unsupported)};
+    auto params = parameters(metadata);
     write_buffer(shader.artifact.metadata_binding, *params.buffer, runes::ResourceAccess::read, params.offset,
                  params.size);
     if (shader.artifact.vertices_binding) {
@@ -316,15 +336,15 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
                 auto pipeline = std::dynamic_pointer_cast<VulkanPipeline>(command.pipeline);
                 if (!pipeline)
                     throw Failure{error("foreign compute pipeline", ErrorCode::invalid_binding)};
-                auto g = command.threadgroup, d = command.dispatch;
+                auto g = command.pipeline->block_size, d = command.dispatch;
                 std::array<std::uint32_t, 3> groups{1 + (d.x - 1) / g.x, 1 + (d.y - 1) / g.y,
                                                     1 + (d.z - 1) / g.z};
                 for (unsigned i = 0; i < 3; ++i)
                     if (groups[i] > native().properties.limits.maxComputeWorkGroupCount[i])
                         throw Failure{error("dispatch exceeds Vulkan workgroup count limits",
                                             ErrorCode::invalid_binding)};
-                auto p = pipeline->specialize(g);
-                auto set = bind(*pipeline->shader, command.bindings, d);
+                auto p = pipeline->pipeline;
+                auto set = bind(*pipeline->shader, command.bindings, d, {}, pipeline->layout);
                 native().vk.vkCmdBindPipeline(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, p);
                 native().vk.vkCmdBindDescriptorSets(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0,
                                                     1, &set, 0, nullptr);

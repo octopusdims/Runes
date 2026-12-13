@@ -21,8 +21,8 @@ std::string SpirvGenerator::builtin(T t, const char *semantic) {
     return n;
 }
 
-std::string SpirvGenerator::word_pointer(const std::string &buffer, const std::string &index) {
-    return result("OpAccessChain", pointer(type(u32), "StorageBuffer"), buffer + ' ' + constant(0) + ' ' + index);
+std::string SpirvGenerator::word_pointer(const std::string &buffer, const std::string &index, const char *storage) {
+    return result("OpAccessChain", pointer(type(u32), storage), buffer + ' ' + constant(0) + ' ' + index);
 }
 
 std::string SpirvGenerator::float_pointer(const std::string &buffer, const std::string &index) {
@@ -34,14 +34,14 @@ std::string SpirvGenerator::word(const std::string &buffer, const std::string &i
 }
 
 std::string SpirvGenerator::storage_read(T t, const std::string &buffer, const std::string &byte_offset, bool unaligned,
-                                         bool word_bool) {
+                                         bool word_bool, bool push_constant) {
     std::vector<std::string> components;
     for (unsigned c = 0; c < t.columns; ++c) {
         std::string column;
         for (unsigned l = 0; l < t.lanes; ++l) {
             const auto offset = add(byte_offset, (c * t.column_stride() + l) * (t.is_bool() && !word_bool ? 1u : 4u));
             auto index = value("OpShiftRightLogical", u32, offset + ' ' + constant(2));
-            auto v = word(buffer, index);
+            auto v = push_constant ? load(u32, word_pointer(buffer, index, "PushConstant")) : word(buffer, index);
             if (unaligned && !t.is_bool()) {
                 auto shift =
                     value("OpIMul", u32, value("OpBitwiseAnd", u32, offset + ' ' + constant(3)) + ' ' + constant(8));

@@ -1,5 +1,6 @@
 runes_add_dsl_suite(dispatch dispatch_tests.cpp)
 runes_add_dsl_suite(resource_contract resource_contract_tests.cpp)
+runes_add_dsl_suite(dispatch_values dispatch_value_tests.cpp)
 
 runes_add_dsl_suite(immutable_buffer immutable_buffer_tests.cpp)
 if(TARGET Runes::NativeInterop)

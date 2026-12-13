@@ -62,9 +62,9 @@ int main(int argc, char **argv) {
             bind_resources<Image>(bind<"image">(image))), 3));
         require(render.end_pass());
         CommandEncoder commands;
-        require(commands.dispatch(producer(bind_resources<Destination>(bind<"image">(image))), 1, 1));
+        require(commands.dispatch(producer(bind_resources<Destination>(bind<"image">(image))), 1));
         require(graphics.append(commands, std::move(render)));
-        require(commands.dispatch(consumer(bind_resources<Image>(bind<"image">(target.texture()))), 1, 1));
+        require(commands.dispatch(consumer(bind_resources<Image>(bind<"image">(target.texture()))), 1));
         auto readback = require(commands.download(output));
         require(require(compute.submit(std::move(commands))).wait());
         auto pixel = require(readback.wait()).front();

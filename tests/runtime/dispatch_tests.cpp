@@ -139,7 +139,7 @@ void execution(Device &device) {
     check(!kernel.build_error(), "typed dispatch recording failed");
     auto shader = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(shader(input, output), static_cast<unsigned>(tags.size()), 1u));
+    require(commands.dispatch(shader(input, output), static_cast<unsigned>(tags.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned i = 0; i < tags.size(); ++i) {
@@ -185,7 +185,7 @@ void registered_execution(Device &device) {
     for (const bool optimized : {false, true}) {
         auto shader = require(device.compile(kernel, {.optimize_ir = optimized, .immutable_fact_bytes = 0}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(input, output), unsigned(tags.size()), 1u));
+        require(commands.dispatch(shader(input, output), unsigned(tags.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < tags.size(); ++i) {
@@ -237,7 +237,7 @@ void tagged_execution(Device &device) {
         auto output = device.create_buffer<uint4>(tags.size());
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize, .immutable_fact_bytes = 0}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(input, output), unsigned(tags.size()), 1u));
+        require(commands.dispatch(pipeline(input, output), unsigned(tags.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned i = 0; i < tags.size(); ++i)

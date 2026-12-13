@@ -22,7 +22,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             if (!specialized) return std::unexpected(specialized.error());
             pipeline = std::move(*specialized);
         }
-        if (!pipeline || command->threadgroup.volume() > pipeline->state.maxTotalThreadsPerThreadgroup) {
+        if (!pipeline || pipeline->block_size.volume() > pipeline->state.maxTotalThreadsPerThreadgroup) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "invalid Metal pipeline or threadgroup size"});
         }
@@ -145,13 +145,29 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         }
         // RunesParams begins with uint3, so Metal aligns the whole struct to 16 bytes.
         // Include tail padding even when the resource count is not a multiple of four.
-        const auto param_words = 4 + std::max<std::size_t>(1, command->bindings.size());
-        std::vector<std::uint32_t> params((param_words + 3) & ~std::size_t{3}, 0);
+        const auto header_words = 4 + std::max<std::size_t>(1, command->bindings.size());
+        const auto param_words = (header_words + pipeline->binding_layout.value_words + 3) & ~std::size_t{3};
+        if (param_words > _device.maxBufferLength / sizeof(std::uint32_t)) {
+            [encoder endEncoding];
+            return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                         .message = "shader metadata exceeds the Metal device allocation limit"});
+        }
+        std::vector<std::uint32_t> params(param_words, 0);
         params[0] = command->dispatch.x;
         params[1] = command->dispatch.y;
         params[2] = command->dispatch.z;
         for (std::size_t i = 0; i < command->bindings.size(); ++i) {
-            if (command->bindings[i].buffer) {
+            const auto &parameter = pipeline->binding_layout.parameters[i];
+            if (parameter.kind == ParameterKind::value) {
+                const auto &binding = command->bindings[i];
+                if (binding.kind != ParameterKind::value ||
+                    binding.value.size() != pipeline->function->parameters[i].element_type.storage_scalar_count() * 4) {
+                    [encoder endEncoding];
+                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                                 .message = "Metal dispatch value layout mismatch"});
+                }
+                std::memcpy(params.data() + header_words + parameter.slot, binding.value.data(), binding.value.size());
+            } else if (command->bindings[i].buffer) {
                 params[4 + i] = static_cast<std::uint32_t>(command->bindings[i].buffer->count);
             }
 #ifdef RUNES_BACKEND_RAYTRACING
@@ -167,7 +183,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             [encoder setBytes:params.data() length:metadata_bytes
                       atIndex:pipeline->binding_layout.metadata_buffer_slot];
         } else {
-            // Large argument tables can also exceed setBytes' 4 KiB limit.
+            // Large argument tables and dispatch values can exceed the 4 KiB setBytes limit.
             auto metadata = [_device newBufferWithBytes:params.data() length:metadata_bytes
                                                options:MTLResourceStorageModeShared];
             if (metadata == nil) {
@@ -178,8 +194,8 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             [encoder setBuffer:metadata offset:0 atIndex:pipeline->binding_layout.metadata_buffer_slot];
         }
         [encoder dispatchThreads:MTLSizeMake(command->dispatch.x, command->dispatch.y, command->dispatch.z)
-            threadsPerThreadgroup:MTLSizeMake(command->threadgroup.x, command->threadgroup.y,
-                                              command->threadgroup.z)];
+            threadsPerThreadgroup:MTLSizeMake(pipeline->block_size.x, pipeline->block_size.y,
+                                              pipeline->block_size.z)];
         if (context.signal_fence) {
             [encoder updateFence:(__bridge id<MTLFence>)context.signal_fence];
         }

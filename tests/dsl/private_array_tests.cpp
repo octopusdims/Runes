@@ -137,7 +137,7 @@ void execution(Device &device) {
             auto output = device.create_buffer<std::uint32_t>(51u);
             auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
             CommandEncoder commands;
-            require(commands.dispatch(shader(output), 17u, 1u));
+            require(commands.dispatch(shader(output), 17u));
             require(require(device.submit(std::move(commands))).wait());
             const auto actual = require(output.download());
             for (unsigned lane = 0; lane < 17u; ++lane) {
@@ -174,7 +174,7 @@ void aggregate_initialization(Device &device) {
         auto output = device.create_buffer<float4>(7u);
         auto shader = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(shader(output), 7u, 1u));
+        require(commands.dispatch(shader(output), 7u));
         require(require(device.submit(std::move(commands))).wait());
         for (const auto &value : require(output.download()))
             check(value == float4{}, "private vector, boolean or matrix initialization changed");
@@ -224,7 +224,7 @@ void loop_carried_storage(Device &device) {
         for (const unsigned offset : {7u, 11u}) {
             CommandEncoder commands;
             require(commands.update(bias, offset));
-            require(commands.dispatch(pipeline(output, bias), 17u, 1u));
+            require(commands.dispatch(pipeline(output, bias), 17u));
             require(require(device.submit(std::move(commands))).wait());
             const auto values = require(output.download());
             for (unsigned lane = 0; lane < 17u; ++lane) {
@@ -270,7 +270,7 @@ void unused_private_storage(Device &device) {
         auto enabled = device.create_uniform(0u);
         auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output, enabled), 17u, 1u));
+        require(commands.dispatch(pipeline(output, enabled), 17u));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned lane = 0; lane < actual.size(); ++lane)
@@ -279,7 +279,7 @@ void unused_private_storage(Device &device) {
         if (device.implementation()->kind() == rhi::BackendKind::interpreter) {
             CommandEncoder invalid;
             require(invalid.update(enabled, 1u));
-            require(invalid.dispatch(pipeline(output, enabled), 17u, 1u));
+            require(invalid.dispatch(pipeline(output, enabled), 17u));
             auto submission = device.submit(std::move(invalid));
             check(!submission || !submission->wait(),
                   "discarding private declarations suppressed a write-only bounds error");

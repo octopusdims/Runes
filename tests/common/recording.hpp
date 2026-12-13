@@ -7,6 +7,7 @@ template <typename Target, typename Source> Target body_fixture(const Source &so
     target.name = source.name;
     target.entry = source.entry;
     target.dimensions = source.dimensions;
+    target.block_size = source.block_size;
     target.parameters = source.parameters;
     target.private_allocations = source.private_allocations;
     target.shared_allocations = source.shared_allocations;

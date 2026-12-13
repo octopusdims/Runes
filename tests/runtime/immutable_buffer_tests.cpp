@@ -49,7 +49,7 @@ template <typename T> void rejected(const std::expected<T, Error> &result) {
 }
 void run(const Device &device, BoundKernel kernel) {
     CommandEncoder encoder;
-    require(encoder.dispatch(std::move(kernel), 1u, 1u));
+    require(encoder.dispatch(std::move(kernel), 1u));
     require(require(device.submit(std::move(encoder))).wait());
 }
 template <typename T>
@@ -230,7 +230,7 @@ void captures_and_cache(const Device &device) {
         };
         auto destination = device.create_buffer<float>(2);
         CommandEncoder encoder;
-        require(encoder.dispatch(require(device.compile(bounds))(destination), 2u, 1u));
+        require(encoder.dispatch(require(device.compile(bounds))(destination), 2u));
         const auto completed = require(device.submit(std::move(encoder))).wait();
         check(!completed && completed.error().code == ErrorCode::out_of_bounds,
               "immutable specialization removed the bounds/effect anchor");
@@ -330,7 +330,7 @@ void specialization_bindings(const Device &device) {
         rhi::CommandList commands;
         std::vector bindings{output.binding(), std::move(input)};
         commands.commands.push_back(
-            rhi::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1), ThreadgroupSize::one(1)});
+            rhi::DispatchCommand{selected, std::move(bindings), DispatchSize::one(1)});
         return rhi::submit_commands(device.implementation(), stream, std::move(commands));
     };
     for (const auto &selected : {pipeline, same_pipeline, concurrent_pipeline}) {
@@ -384,11 +384,11 @@ void write_guards(const Device &device) {
     auto native_pipeline =
         require(device.implementation()->compile(std::make_shared<ir::Function>(runes::tests::executable(writer)), {}));
     rejected(raw_submit(
-        rhi::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1), ThreadgroupSize::one(1)}));
+        rhi::DispatchCommand{native_pipeline, {fixed.binding()}, DispatchSize::one(1)}));
     auto pipeline = require(device.compile(require(Kernel::create(runes::tests::executable(writer)))));
     std::array bindings{fixed.binding()};
     CommandEncoder forged;
-    rejected(forged.dispatch(require(pipeline.bind(bindings)), 1u, 1u));
+    rejected(forged.dispatch(require(pipeline.bind(bindings)), 1u));
     CommandEncoder extension;
     require(extension.append_extension(std::make_shared<WriteExtension>(fixed.state())));
     rejected(device.submit(std::move(extension)));
@@ -576,7 +576,7 @@ void floating_comparisons(const Device &device) {
             const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
             auto output = device.create_buffer<uint4>(left.size() * 4u);
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(left.size()), 1u));
+            require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(left.size())));
             require(require(device.submit(std::move(commands))).wait());
             const auto values = require(output.download());
             for (std::size_t row = 0; row != left.size(); ++row)
@@ -627,7 +627,7 @@ void constant_bound_comparisons(const Device &device) {
         const auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
         auto output = device.create_buffer<std::uint32_t>(patterns.size() * stride);
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(patterns.size()), 1u));
+        require(commands.dispatch(pipeline(output), static_cast<std::uint32_t>(patterns.size())));
         require(require(device.submit(std::move(commands))).wait());
         const auto values = require(output.download());
         for (unsigned row = 0; row != patterns.size(); ++row)

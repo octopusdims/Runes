@@ -100,7 +100,7 @@ inline void numeric_queries(Device &device, const raytracing::Accel &accel) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual_values = require(values.download());
     const auto actual_ids = require(ids.download());
@@ -145,7 +145,7 @@ inline void snapshots(Device &device, const raytracing::Accel &accel) {
     auto values = device.create_buffer<float4>(7u);
     auto ids = device.create_buffer<uint3>(7u);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(values, ids), 1u, 1u));
+    require(commands.dispatch(pipeline(values, ids), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto result = require(values.download());
     const auto indices = require(ids.download());
@@ -173,7 +173,7 @@ inline void streams_and_lifetime(Device &device) {
                 float3{0.f, 0.f, -2.f}, 0.f, 10.f}).t);
         };
         auto pipeline = require(device.compile(trace));
-        require(query.dispatch(pipeline(accel, intermediate), 1u, 1u));
+        require(query.dispatch(pipeline(accel, intermediate), 1u));
     }
     // Encoded bindings retain both the pipeline and the TLAS after host handles die.
     const auto produced = require(producer.submit(std::move(query)));
@@ -181,7 +181,7 @@ inline void streams_and_lifetime(Device &device) {
     Kernel1D read = [](BufferRead<float> input, BufferWrite<float> out) { out.write(0u, input.read(0u) + 2.f); };
     auto pipeline = require(device.compile(read));
     CommandEncoder read_commands;
-    require(read_commands.dispatch(pipeline(intermediate, output), 1u, 1u));
+    require(read_commands.dispatch(pipeline(intermediate, output), 1u));
     auto result = require(read_commands.download(output));
     require(require(consumer.submit(std::move(read_commands))).wait());
     near(require(result.wait())[0], 3.f, "cross-stream event query visibility");
@@ -330,7 +330,7 @@ inline void semantic_edges(Device &device) {
     };
     auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(commands.dispatch(pipeline(accel, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual_values = require(values.download());
     const auto actual_ids = require(ids.download());
@@ -368,7 +368,7 @@ inline void loop_result_reset(Device &device, const raytracing::Accel &accel) {
     auto values = device.create_buffer<float4>(7u);
     auto ids = device.create_buffer<uint3>(7u);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(accel, values, ids), 1u, 1u));
+    require(commands.dispatch(pipeline(accel, values, ids), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual_values = require(values.download());
     const auto actual_ids = require(ids.download());
@@ -409,7 +409,7 @@ inline void many_resources(Device &device, const raytracing::Accel &accel) {
     }
     auto pipeline = require(std::move(compiled));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(accel, output), 1u, 1u));
+    require(commands.dispatch(pipeline(accel, output), 1u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     near(actual[0], 466.f, "high-resource acceleration binding or captured weights");

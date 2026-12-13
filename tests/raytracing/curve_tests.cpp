@@ -79,7 +79,7 @@ void embree_cases(Device &device, raytracing::Device &rt) {
     };
     auto pipeline = compile_curve_test(device, kernel);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(scene, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(commands.dispatch(pipeline(scene, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(values.download());
     const auto actual_ids = require(ids.download());
@@ -164,7 +164,7 @@ void analytic_cases(Device &device, raytracing::Device &rt) {
     };
     auto pipeline = compile_curve_test(device, kernel);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(scene, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size()), 8u));
+    require(commands.dispatch(pipeline(scene, o, d, m, values, ids), static_cast<std::uint32_t>(origins.size())));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(values.download());
     const auto actual_ids = require(ids.download());
@@ -227,7 +227,7 @@ void partition_identity_cases(Device &device, raytracing::Device &rt) {
     };
     auto pipeline = compile_curve_test(device, kernel);
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(scene, values, ids), 35u, 8u));
+    require(commands.dispatch(pipeline(scene, values, ids), 35u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(values.download());
     const auto actual_ids = require(ids.download());

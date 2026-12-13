@@ -265,6 +265,8 @@ class GraphValidator {
         if (std::find(call_uses.begin(), call_uses.end(), 0u) != call_uses.end() ||
             std::find(return_uses.begin(), return_uses.end(), 0u) != return_uses.end())
             fail("call/return payload has no statement");
+        if (f.block_size && (f.callable || f.entry != EntryKind::compute || !valid_block_size(*f.block_size, f.dimensions)))
+            fail("invalid kernel block size");
         if (auto valid = tile::validate(f); !valid) throw Failure{valid.error()};
         for (const auto &block : body.blocks)
             for (const auto &statement : block.statements)
@@ -315,6 +317,7 @@ class GraphValidator {
             }
             if (formal.mode == PassingMode::resource) {
                 if (formal.resource_parameter >= body.parameters.size() ||
+                    body.parameters[formal.resource_parameter].kind == ParameterKind::value ||
                     resource_parameters[formal.resource_parameter]) {
                     fail("Callable resource formal is invalid or duplicated");
                 }
@@ -335,7 +338,8 @@ class GraphValidator {
                 fail("capture slot has no parameter");
             }
             const auto &p = body.parameters[capture.parameter_index];
-            if (p.kind != capture.descriptor.kind || p.element_type != capture.descriptor.element_type ||
+            if (p.kind == ParameterKind::value || p.kind != capture.descriptor.kind ||
+                p.element_type != capture.descriptor.element_type ||
                 p.access != capture.descriptor.access || resource_parameters[capture.parameter_index]) {
                 fail("recorded capture descriptor disagrees with its parameter");
             }

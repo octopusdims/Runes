@@ -140,6 +140,7 @@ void divergent_packets() {
     instance.object_to_world.columns[3] = float4{0, 0, 2, 1};
     const auto high = require(rt.create_accel(std::span{&instance, 1}));
     Kernel1D kernel = [](AccelRef low, AccelRef high, BufferWrite<float> output) {
+        set_block_size(8);
         const auto lane = dispatch_id().x;
         Var<float> sum = 0.f;
         for_(0u, lane % 5u + 1u, 1u, [&](UInt i) {
@@ -162,7 +163,7 @@ void divergent_packets() {
               "SIMD kernel must use matching vector and ray packet widths");
     }
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(low, high, output), 1029u, 8u));
+    require(commands.dispatch(pipeline(low, high, output), 1029u));
     require(require(device.submit(std::move(commands))).wait());
     const auto values = require(output.download());
     for (unsigned lane = 0; lane < values.size(); ++lane) {
@@ -180,6 +181,7 @@ void private_ray_state() {
     auto captured = device.create_buffer<float>(1);
     require(captured.upload(std::array{7.f}));
     Kernel3D kernel = [captured](AccelRef accel, BufferWrite<float> output) {
+        set_block_size(4, 2, 2);
         Array<float, 7> scratch;
         const auto d = dispatch_id(), extent = dispatch_size();
         const auto lane = (d.z * extent.y + d.y) * extent.x + d.x;
@@ -200,7 +202,7 @@ void private_ray_state() {
     for (const float value : {7.f, 11.f, 7.f}) {
         require(captured.upload(std::array{value}));
         CommandEncoder commands;
-        require(commands.dispatch(pipeline(accel, output), DispatchSize{31, 7, 3}, DispatchSize{4, 2, 2}));
+        require(commands.dispatch(pipeline(accel, output), DispatchSize{31, 7, 3}));
         require(require(device.submit(std::move(commands))).wait());
         const auto actual = require(output.download());
         for (unsigned lane = 0; lane < actual.size(); ++lane)
@@ -208,6 +210,7 @@ void private_ray_state() {
                  "ray queries corrupted private state, 3-D IDs, captures or a saved hit");
     }
     Kernel1D cooperative = [](AccelRef accel, BufferWrite<float> out) {
+        set_block_size(4);
         ThreadgroupArray<float, 4> shared;
         shared.write(thread_id().x, cast<float>(dispatch_id().x));
         threadgroup_barrier();
@@ -217,7 +220,7 @@ void private_ray_state() {
     };
     const auto cooperative_pipeline = require(device.compile(cooperative));
     CommandEncoder commands;
-    require(commands.dispatch(cooperative_pipeline(accel, output), 32u, 4u));
+    require(commands.dispatch(cooperative_pipeline(accel, output), 32u));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(output.download());
     for (unsigned lane = 0; lane < 32; ++lane)
@@ -354,7 +357,7 @@ void randomized_mesh() {
     };
     const auto pipeline = require(device.compile(kernel));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(accel, o, d, out, ids), count, 64u));
+    require(commands.dispatch(pipeline(accel, o, d, out, ids), count));
     require(require(device.submit(std::move(commands))).wait());
     const auto actual = require(out.download());
     const auto actual_ids = require(ids.download());

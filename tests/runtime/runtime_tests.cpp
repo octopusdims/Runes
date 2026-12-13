@@ -9,10 +9,12 @@
 #endif
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 using namespace runes;
@@ -96,13 +98,13 @@ void ownership(Device &a, Device &b) {
     auto pipeline = require(a.compile(kernel));
     auto foreign = b.create_buffer<std::uint32_t>(4);
     CommandEncoder wrong_resource;
-    require(wrong_resource.dispatch(pipeline(foreign), 4, 4));
+    require(wrong_resource.dispatch(pipeline(foreign), 4));
     auto ticket = require(wrong_resource.download(foreign));
     check(!a.submit(std::move(wrong_resource)), "foreign resource accepted by same-backend device");
     check(ticket.ready() && !ticket.wait(), "rejected submission stranded its readback");
 
     CommandEncoder wrong_pipeline;
-    require(wrong_pipeline.dispatch(pipeline(foreign), 4, 4));
+    require(wrong_pipeline.dispatch(pipeline(foreign), 4));
     check(!b.submit(std::move(wrong_pipeline)), "foreign pipeline accepted");
     auto own = a.create_buffer<std::uint32_t>(4);
     CommandEncoder wrong_copy;
@@ -118,6 +120,63 @@ void ownership(Device &a, Device &b) {
     check(!Stream{}.signal(), "invalid stream signaled an event");
 }
 
+template <typename Encoder>
+concept TakesDispatchBlock = requires(Encoder &encoder, BoundKernel bound, DispatchSize extent) {
+    encoder.dispatch(std::move(bound), extent, ThreadgroupSize{4, 4, 1});
+};
+template <typename Encoder>
+concept TakesLinearDispatchBlock = requires(Encoder &encoder, BoundKernel bound) {
+    encoder.dispatch(std::move(bound), 16u, 4u);
+};
+static_assert(!TakesDispatchBlock<CommandEncoder> && !TakesLinearDispatchBlock<CommandEncoder>);
+
+void fixed_block_contract(Device &device) {
+    Kernel1D linear = [] {};
+    Kernel2D image = [] {};
+    Kernel3D volume = [] {};
+    check(linear.block_size() == ThreadgroupSize{64, 1, 1} && image.block_size() == ThreadgroupSize{8, 8, 1} &&
+              volume.block_size() == ThreadgroupSize{4, 4, 4}, "unexpected default kernel block size");
+    Kernel1D duplicate = [] {
+        set_block_size(4);
+        set_block_size(4);
+    };
+    Kernel2D nested = [] { if_(dispatch_id().x == 0u, [] { set_block_size(4, 2); }); };
+    Callable<void()> invalid_callable = [] { set_block_size(4); };
+    check(duplicate.build_error() && nested.build_error() && invalid_callable.build_error(),
+          "block size escaped the one-definition top-level kernel contract");
+    Kernel1D zero = [] { set_block_size(0); };
+    Kernel1D wrong_axis = [] { set_block_size(2, 2); };
+    Kernel2D wrong_depth = [] { set_block_size(8, 8, 2); };
+    check(zero.build_error() && wrong_axis.build_error() && wrong_depth.build_error(),
+          "invalid block dimensions survived recording");
+
+    Kernel2D shape = [](BufferWrite<uint2> output) {
+        set_block_size(4, 2);
+        const auto id = dispatch_id(), size = threadgroup_size();
+        output.write(id.y * dispatch_size().x + id.x, dsl::make_uint2(size.x, size.y));
+    };
+    auto variant = shape.with_block_size({2, 4, 1});
+    auto first = require(device.compile(shape)), second = require(device.compile(variant));
+    check(first.block_size() == ThreadgroupSize{4, 2, 1} && second.block_size() == ThreadgroupSize{2, 4, 1} &&
+              ast::stable_hash(shape.ast_function()) != ast::stable_hash(variant.ast_function()) &&
+              ir::stable_hash(*first.prepared_ir()) != ir::stable_hash(*second.prepared_ir()),
+          "kernel variant lost its shape or changed a previously compiled pipeline");
+    const auto dynamic = require(device.compile(require(Kernel::create(shape.recording()))));
+    check(dynamic.block_size() == first.block_size(), "dynamic pipeline lost its recorded shape");
+    const auto named = make_kernel<1, EmptyResources>([](Resources<EmptyResources>) { set_block_size(16); });
+    check(require(device.compile(named)).block_size() == ThreadgroupSize::one(16),
+          "named pipeline lost its recorded shape");
+
+    auto a = device.create_buffer<uint2>(32), b = device.create_buffer<uint2>(32);
+    CommandEncoder commands;
+    require(commands.dispatch(first(a), DispatchSize::two(8, 4)));
+    require(commands.dispatch(second(b), DispatchSize::two(8, 4)));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(a.download()) == std::vector<uint2>(32, uint2{4, 2}) &&
+              require(b.download()) == std::vector<uint2>(32, uint2{2, 4}),
+          "threadgroup_size did not match the compiled kernel variant");
+}
+
 void compilation_contract(Device &device) {
     const auto &impl = device.implementation();
     auto null = impl->compile(std::shared_ptr<const ir::Function>{}, {});
@@ -126,20 +185,20 @@ void compilation_contract(Device &device) {
     require(impl->compile(runes::tests::executable_ptr(empty), {}));
     for (const auto group : {ThreadgroupSize{0, 1, 1}, ThreadgroupSize{1, 0, 1}, ThreadgroupSize{1, 1, 0},
                              ThreadgroupSize{device.capabilities().max_threadgroup_size_x + 1, 1, 1}}) {
-        const auto invalid = device.compile(empty, {.initial_threadgroup = group});
+        const auto invalid = device.compile(empty.with_block_size(group));
         check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
-              "invalid initial workgroup reached backend compiler");
+              "invalid kernel block size reached backend compiler");
     }
     // Interpreter axis limits permit these sizes individually. Their product
     // exceeds the thread count limit; the second also overflows uint64_t.
     auto cpu = interpreter::create_device();
     Kernel3D volume = [] {};
     for (const auto group : {ThreadgroupSize{65536, 65536, 1}, ThreadgroupSize{1u << 22, 1u << 22, 1u << 22}}) {
-        const auto invalid = cpu.compile(volume, {.initial_threadgroup = group});
+        const auto invalid = cpu.compile(volume.with_block_size(group));
         check(!invalid && invalid.error().code == ErrorCode::invalid_binding,
-              "initial workgroup volume exceeded the device limit");
+              "kernel block size volume exceeded the device limit");
     }
-    require(cpu.compile(volume, {.initial_threadgroup = {std::numeric_limits<std::uint32_t>::max(), 1, 1}}));
+    require(cpu.compile(volume.with_block_size({std::numeric_limits<std::uint32_t>::max(), 1, 1})));
     for (auto entry : {runes::EntryKind::vertex, runes::EntryKind::fragment}) {
         auto function = std::make_shared<ir::Function>(runes::tests::executable(empty));
         function->entry = entry;
@@ -184,7 +243,7 @@ void raw_dispatch_contract(Device &device) {
     auto wrong_type = device.create_buffer<float>(1);
     const auto reject = [&](DispatchSize size, std::vector<rhi::ResourceBinding> bindings) {
         rhi::CommandList list;
-        list.commands.emplace_back(rhi::DispatchCommand{pipeline, std::move(bindings), size, ThreadgroupSize::one(1)});
+        list.commands.emplace_back(rhi::DispatchCommand{pipeline, std::move(bindings), size});
         auto status = rhi::submit_commands(owner, stream, std::move(list));
         check(!status && status.error().code == ErrorCode::invalid_binding,
               "invalid raw dispatch was accepted for enqueue");
@@ -277,6 +336,7 @@ void transfers_and_streams(Device &device) {
         }
     }
     Kernel1D increment = [](BufferReadWrite<std::uint32_t> value) {
+        set_block_size(4);
         const auto i = dispatch_id().x;
         value.write(i, value.read(i) + 1u);
     };
@@ -289,16 +349,16 @@ void transfers_and_streams(Device &device) {
     CommandEncoder first;
     require(first.upload(values, std::span{initial}));
     initial.fill(999); // Upload owns a snapshot from recording time.
-    require(first.dispatch(pipeline(values), 8, 4));
+    require(first.dispatch(pipeline(values), 8));
     auto submission = require(producer.submit(std::move(first)));
-    check(!first.dispatch(pipeline(values), 8, 4), "submitted encoder can still be recorded into");
+    check(!first.dispatch(pipeline(values), 8), "submitted encoder can still be recorded into");
     auto point = submission.event();
     auto wait = require(consumer.wait(point));
     (void)wait;
 
     for (unsigned i = 0; i < 24; ++i) {
         CommandEncoder next;
-        require(next.dispatch(pipeline(values), 8, 4));
+        require(next.dispatch(pipeline(values), 8));
         require(consumer.submit(std::move(next))); // Intentionally no host wait between submissions.
     }
     CommandEncoder last;
@@ -369,6 +429,62 @@ void resource_usage_aliases() {
     }
 }
 
+void dispatch_profiles(Device &device) {
+    // Both parameters permit read/write. Only the IR knows that src is shared read-only.
+    Kernel1D copy = [](BufferReadWrite<std::uint32_t> src, BufferReadWrite<std::uint32_t> dst) {
+        const auto i = dispatch_id().x;
+        dst.write(i, src.read(i));
+    };
+    const auto shader = require(device.compile(copy));
+    auto input = device.create_buffer<std::uint32_t>(13);
+    auto a = device.create_buffer<std::uint32_t>(13);
+    auto b = device.create_buffer<std::uint32_t>(13);
+    CommandEncoder invalid;
+    check(!invalid.begin_interval("") && !invalid.end_interval(), "accepted unnamed or unmatched interval");
+    require(invalid.begin_interval("unfinished"));
+    check(!invalid.begin_interval("nested") && !invalid.end_interval(), "accepted nested or empty interval");
+    auto readback = require(invalid.download(input));
+    check(!device.submit(std::move(invalid)), "accepted an unclosed interval");
+    check(readback.ready() && !readback.wait(), "invalid interval stranded its readback");
+
+    // Grow and reuse the same stream's query storage. Repeated names must keep
+    // their recording order, and untimed commands must not inherit old queries.
+    auto stream = require(device.default_stream());
+    for (const auto passes : {1u, 7u, 2u, 0u}) {
+        CommandEncoder commands;
+        const auto count = passes ? passes : 1u;
+        for (unsigned i = 0; i < count; ++i) {
+            std::string name = i % 2 == 0 ? "pair" : "other";
+            if (passes) require(commands.begin_interval(name));
+            name.clear();
+            require(commands.dispatch(shader(input, a), 13u));
+            require(commands.dispatch(shader(input, b), 13u));
+            if (passes) require(commands.end_interval());
+        }
+        check(!commands.end_interval(), "accepted interval closed twice");
+        const auto result = require(commands.download(b));
+        auto submission = require(stream.submit(std::move(commands)));
+        check(!commands.begin_interval("late") && !commands.end_interval(), "accepted interval after submission");
+        require(submission.wait());
+        const auto profile = require(submission.profile());
+        check(profile.dispatch_count == count * 2u, "transfer or interval counted as dispatch");
+        // Only the repeated writes to each output and final download need edges.
+        check(profile.dependency_count == (count - 1u) * 2u + 1u, "independent reads serialized or write lost");
+        check(require(result.wait()).size() == 13, "profiled download failed");
+        if (!device.capabilities().gpu_timing || !passes)
+            check(profile.intervals.empty(), "reported stale or unsupported GPU timestamps");
+        if (!profile.intervals.empty() ||
+            (device.implementation()->kind() == rhi::BackendKind::vulkan && device.capabilities().gpu_timing)) {
+            check(profile.intervals.size() == passes, "incorrect timestamp query count");
+            for (std::size_t i = 0; i < profile.intervals.size(); ++i) {
+                const auto &interval = profile.intervals[i];
+                check(interval.name == (i % 2 == 0 ? "pair" : "other"), "interval name/order lost");
+                check(std::isfinite(interval.gpu_ms) && interval.gpu_ms >= 0., "invalid GPU interval duration");
+            }
+        }
+    }
+}
+
 void dependency_graph(Device &device) {
     auto buffer = device.create_buffer<std::uint32_t>(1);
     const std::array<std::uint32_t, 1> one{1}, two{2};
@@ -388,7 +504,7 @@ void dependency_graph(Device &device) {
     };
     auto pipeline = require(device.compile(alias));
     CommandEncoder aliases;
-    require(aliases.dispatch(pipeline(buffer, buffer), 1, 1));
+    require(aliases.dispatch(pipeline(buffer, buffer), 1));
     auto read = require(aliases.download(buffer));
     check(aliases.dependency_count() == 1, "read alias erased a write in the same command");
     require(require(device.submit(std::move(aliases))).wait());
@@ -415,7 +531,7 @@ void texture_transfers(Device &device) {
     auto pipeline = require(device.compile(read_uniform));
     CommandEncoder update;
     require(update.update(uniform, 42u));
-    require(update.dispatch(pipeline(uniform, output), 1, 1));
+    require(update.dispatch(pipeline(uniform, output), 1));
     auto uniform_result = require(update.download(output));
     require(require(device.submit(std::move(update))).wait());
     check(require(uniform_result.wait())[0] == 42u, "recorded uniform update is not ordered before dispatch");
@@ -428,10 +544,13 @@ void lifetime(const Context::DeviceFactory &factory) {
             auto device = require(factory());
             auto stream = require(device.create_stream());
             auto output = device.create_buffer<std::uint32_t>(32);
-            Kernel1D fill = [](BufferWrite<std::uint32_t> out) { out.write(dispatch_id().x, 19u); };
+            Kernel1D fill = [](BufferWrite<std::uint32_t> out) {
+                set_block_size(8);
+                out.write(dispatch_id().x, 19u);
+            };
             auto pipeline = require(device.compile(fill));
             CommandEncoder commands;
-            require(commands.dispatch(pipeline(output), 32, 8));
+            require(commands.dispatch(pipeline(output), 32));
             result = require(commands.download(output));
             require(stream.submit(std::move(commands)));
         } // Device, stream, resource, pipeline, and Submission handles all disappear before the readback
@@ -456,7 +575,7 @@ void failed_event() {
     auto buffer = device.create_buffer<std::uint32_t>(1);
     auto pipeline = require(device.compile(invalid));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(buffer), 1, 1));
+    require(commands.dispatch(pipeline(buffer), 1));
     auto submission = require(source.submit(std::move(commands)));
     auto dependent = require(target.wait(submission.event()));
     check(!dependent.wait(), "event wait lost its producer's execution failure");
@@ -495,12 +614,13 @@ void recorded_event_waits(Device &device, Device &foreign) {
     auto first = require(producer_a.submit(std::move(upload_a)));
     auto second = require(producer_b.submit(std::move(upload_b)));
     Kernel1D add = [](BufferRead<std::uint32_t> x, BufferRead<std::uint32_t> y, BufferWrite<std::uint32_t> z) {
+        set_block_size(4);
         auto i = dispatch_id().x;
         z.write(i, x.read(i) + y.read(i));
     };
     auto pipeline = require(device.compile(add));
     CommandEncoder commands;
-    require(commands.dispatch(pipeline(a, b, out), 8, 4));
+    require(commands.dispatch(pipeline(a, b, out), 8));
     auto read = require(commands.download(out));
     // Added after work: both events must still order the entire batch.
     require(commands.wait(first.event()));
@@ -550,12 +670,14 @@ int main(int argc, char **argv) {
         auto b = require(factory());
         ownership(a, b);
         compilation_contract(a);
+        fixed_block_contract(a);
         raw_dispatch_contract(a);
         initialized_resources(a);
         initialization_failure();
         transfers_and_streams(a);
         recorded_event_waits(a, b);
         dependency_graph(a);
+        dispatch_profiles(a);
         texture_transfers(a);
         lifetime(factory);
         failed_event();

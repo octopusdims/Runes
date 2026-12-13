@@ -508,7 +508,9 @@ so different captures cannot inherit a previous caller's resources on a cache hi
 
 The Metal and Vulkan compute compilers combine this hash with
 `CompileOptions::fast_math` and keep weak pipeline references within each device.
-Vulkan additionally caches native pipelines specialized for each workgroup size.
+The resolved kernel block size participates in AST and IR identity. Vulkan
+shares compatible shader modules across block sizes and compiles an independent
+native pipeline for each shape. Dispatch uses that pipeline directly.
 Graphics caches use both
 stage hashes, the vertex layout and pipeline state. Expired pipelines can be
 compiled again. These GPU caches are device-local and are not persisted to disk.

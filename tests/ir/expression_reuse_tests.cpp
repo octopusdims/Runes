@@ -104,7 +104,7 @@ std::expected<std::vector<unsigned>, Error> execute(Device &device, std::shared_
     auto pipeline = require(device.implementation()->compile(std::move(function), options));
     rhi::CommandList commands;
     commands.commands.push_back(
-        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (!status) return std::unexpected(status.error());
@@ -190,6 +190,7 @@ void boundaries(Device &device) {
     check(require(execute(device, optimize(loop.f, 1), 0))[0] == 3, "loop snapshot did not execute on each iteration");
 
     Fixture barrier;
+    barrier.f.block_size = ThreadgroupSize::one(1);
     auto local = barrier.local(barrier.input(0));
     barrier.output(0, barrier.plus(local));
     auto child = barrier.block();

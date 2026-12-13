@@ -91,7 +91,7 @@ std::expected<std::vector<unsigned>, Error> execute(Device &device, std::shared_
     auto pipeline = require(device.implementation()->compile(std::move(function), options));
     rhi::CommandList commands;
     commands.commands.push_back(
-        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}, {1, 1, 1}});
+        rhi::DispatchCommand{pipeline, {input.binding(), output.binding()}, {1, 1, 1}});
     auto stream = require(device.implementation()->default_stream());
     auto status = require(rhi::submit_commands(device.implementation(), stream, std::move(commands)))->wait();
     if (!status) return std::unexpected(status.error());
