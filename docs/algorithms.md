@@ -42,5 +42,7 @@ submission does not defer compilation of that workgroup variant.
 An empty map/gather appends nothing. An empty reduction still writes its identity.
 Concurrent reductions must use distinct workspaces and output ranges.
 
-There is no lazy graph, implicit synchronization, automatic broadcasting,
-cross-kernel fusion, scan, scatter, or compaction in this component.
+Within a map, a DSL scalar can multiply a vector element directly, as in
+`color * exposure`. Views still require matching element counts. Shorter
+inputs do not repeat across a batch. This component has no lazy graph, implicit
+synchronization, cross-kernel fusion, scan, scatter, or compaction.

@@ -4,7 +4,8 @@
 
 Include `runes/dsl.hpp` or `runes/dsl/syntax.hpp` and link `Runes::DSL` for
 recording. Backend entry headers also expose the DSL needed to construct and
-execute kernels.
+execute kernels. Start with [Writing shaders](shader-writing.md) for the
+optional `$if` syntax, vector operations and a guarded resource read.
 
 ## Recording model
 
@@ -29,16 +30,14 @@ using namespace runes;
 
 Kernel1D classify = [](BufferRead<float> input, BufferWrite<float> output) {
     const auto i = dispatch_id().x;
-    if_(i < output.size(), [&] {
-        if_else(input.read(i) > 0.0f,
-                [&] { output.write(i, 1.0f); },
-                [&] { output.write(i, 0.0f); });
+    if_(all(i < input.size(), i < output.size()), [&] {
+        output.write(i, select(input.read(i) > 0.f, 1.f, 0.f));
     });
 };
 ```
 
-The caller must bind input and output buffers with compatible extents. A guard
-against the output size does not validate the input's size.
+Both size queries are safe on every lane. The input read and output write are
+inside the branch, so a lane outside either buffer performs neither access.
 
 `build_error()` returns `const std::optional<Error>&`. Check it when inspecting
 recording independently; `Device::compile` also propagates it.
@@ -197,14 +196,35 @@ if_(value > 2u, [&] { copied = value; });
 // before remains 1; copied becomes 3; expression remains 9.
 ```
 
-Arithmetic requires matching DSL operand types. Host literals are converted to
-the corresponding DSL type. Boolean arithmetic is rejected; integer modulo and
-bitwise operations require integer operands. Comparisons produce scalar boolean
-values and do not accept aggregate vector/matrix comparisons. Scalar boolean
-`&`, `|`, and `!` provide logical conjunction, disjunction, and negation.
-Both operands of `&` and `|` are evaluated. DSL `&&` and `||` are rejected;
-use `if_` to guard resource accesses and other conditional effects. Parenthesize
-comparisons, for example `(x < width) & (y < height)`.
+For arithmetic on matching shapes, DSL operand types must match. Host literals
+convert to the corresponding DSL type. The operators `+`, `-`, `*`, `/` also
+combine a numeric vector with its exact scalar element type in either order.
+The scalar is read once and broadcast to every lane. At least one operand
+must be a DSL expression. Mutable vectors accept the same scalar with `+=`,
+`-=`, `*=` and `/=`. Use `Float3{1.f}` or `UInt2{0u}` to fill a vector
+explicitly. Arithmetic excludes booleans. Modulo requires scalar integers.
+Comparisons produce a scalar boolean and reject vectors and matrices.
+
+### Conditions and selection
+
+`all(a, b, ...)`, `any(a, b, ...)` and `none(a, b, ...)` combine one or more
+scalar DSL booleans, including mutable variables and individual lanes.
+A single `Bool2`, `Bool3` or `Bool4` argument reduces across its components.
+Each result is an immutable `Bool`. Use `Bool{flag}` to record a host flag
+as a device value, or ordinary C++ `if` to specialize the recorded program.
+
+`select(condition, yes, no)` returns a snapshot of the first candidate when
+the scalar DSL condition holds and the second otherwise. Both candidates must
+have the same scalar or vector type. Host literals such as `1.f` and `0.f`
+are valid candidates.
+
+All arguments to these functions are evaluated eagerly. Guard reads, division
+and side effects inside `$if` or `if_` whenever their execution depends on a
+condition. Runes rejects scalar DSL `&&` and `||`. The older scalar boolean
+operators `&`, `|` and `!` remain available. Integer `&` and `|` perform
+bitwise operations.
+
+### Vectors and matrices
 
 Matrices support addition, subtraction and matrix multiplication. Matrix
 division and matrix casts are rejected by IR validation. `cast<T>` explicitly
@@ -216,13 +236,20 @@ Vector and matrix helpers are in `runes::dsl`:
 - `make_vector<Scalar, N>`, `make_float2/3/4`, `make_uint2/3/4` construct vectors.
 - `make_float2x2/3x3/4x4` construct matrices from column vectors.
 - Use `v.x`, `v.y`, `v.z`, `v.w` or their color aliases `r`, `g`, `b`, `a`.
-  Each field is a read-only scalar Value holding the parent snapshot and lane.
-  `auto channel = make_float3(x, y, z).b` survives the temporary. Using it
-  in another recording fails. Unused lanes create no extract nodes. Repeated
-  reads of the same lane share a pure projection within the recording.
+  On a `Value`, each field is an immutable scalar projection.
+  `auto channel = dsl::make_float3(x, y, z).b` survives the temporary.
+  Unused lanes create no extract nodes. Repeated reads of a lane from the
+  same immutable snapshot share a pure projection.
+- On a non-const `Var`, a single lane accepts assignment and compound updates,
+  including `v.x = v.y` and `v.z *= -1.f`. Other lanes retain their values
+  after evaluation of the right side. A copy such as `auto saved = v.x` reads
+  that lane once. Writing back through the copied proxy fails during recording.
+  Use `Var saved = v.x` for an independent mutable copy. A lane belongs to its
+  original recording, including when it comes from a field or array element.
 - Use `v.xy()`, `v.xyz()`, `v.zyx()`, `v.rgb()` or `v.swizzle<2, 0, 0>()`.
-  The compiler checks lane indices and the result has two to four components.
-  For mutable storage, take a snapshot with `var.load().x`.
+  The compiler checks lane indices. Swizzles of both `Value` and `Var` return
+  immutable snapshots with two to four components. Assign individual lanes
+  or replace the entire vector to update a variable.
 - `extract<I>(vector)` extracts a scalar and `extract<I>(matrix)` a column.
 
 See [data layout](architecture.md#data-layout) before sharing host memory with a
@@ -277,10 +304,11 @@ transcendental or a bitwise equality guarantee across devices. Other native
 transcendentals retain their backend accuracy rules.
 
 The same header provides composed f32 operations `min`, `max`, `abs`, `clamp`,
-`splat<N>`, `scale`, `dot` and `cross`. Scalar/vector shapes must match;
-matrices and DSL integers are rejected. `min/max` accept a matching host value
-when the other argument is a DSL value, and operate componentwise on vectors.
-They use ordered comparisons: ties (including signed zeros) and unordered
+`splat<N>`, `scale`, `dot` and `cross`. These functions reject matrices and
+DSL integers. `min` and `max` work componentwise on vectors and accept a scalar
+float on either side. At least one operand must be a DSL value. Each bound of
+`clamp(color, 0.f, 1.f)` can also be a matching float vector.
+Ordered comparisons mean that ties (including signed zeros) and unordered
 comparisons retain the first operand. Thus a first-operand NaN is retained,
 whereas a second-operand NaN is ignored; these are not `fmin/fmax` semantics.
 Integer guards preserve NaN operands and zero ties even when the backend
@@ -540,7 +568,7 @@ guarantee.
 using namespace runes;
 
 Kernel1D sum_four = [](BufferRead<float> input, BufferWrite<float> output) {
-    Var<float> sum = 0.0f;
+    Var sum = 0.0f;
     for_(4u, [&](UInt j) { sum += input.read(j); });
     output.write(dispatch_id().x, sum);
 };
@@ -550,7 +578,7 @@ Use a predicate lambda for `while_`, so that reading mutable state and computing
 its condition happen inside the device loop:
 
 ```cpp
-Var<std::uint32_t> index = 0u;
+Var index = 0u;
 while_([&] { return index < 4u; }, [&] {
     index += 1u;
     if_(index == 2u, [&] { continue_(); });
@@ -573,6 +601,21 @@ Include `runes/dsl/sugar.hpp` and link `Runes::DollarSyntax` to enable
 `$return`. They lower through the same builders and have the same device
 semantics. Standard umbrella headers exclude this header. The compiler must
 accept `$` in identifiers, as checked by [CMake](build.md#cmake-options).
+End each control-flow expression with a semicolon, including the final
+`$else` block in a chain. Conditions accept scalar DSL booleans. A mutable
+predicate is read inside the corresponding device control flow.
+
+```cpp
+Var running = true;
+Var i = 0u;
+$while (running) {
+    i += 1u;
+    running = i < 4u;
+};
+```
+
+Use `$return()` or `$return(value)` to exit a recorded function. Plain C++
+`return` inside a `$` body exits the host recording lambda for that body.
 
 ## Callables and structs
 

@@ -9,8 +9,8 @@ using namespace runes;
 int main() {
     Kernel1D add = [](BufferRead<float> a, BufferRead<float> b,
                       BufferWrite<float> output) {
-        auto i = dispatch_id().x;
-        if_(i < output.size(), [&] {
+        const auto i = dispatch_id().x;
+        if_(all(i < a.size(), i < b.size(), i < output.size()), [&] {
             output.write(i, a.read(i) + b.read(i));
         });
     };

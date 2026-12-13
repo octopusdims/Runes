@@ -11,6 +11,17 @@ namespace runes::dsl {
 
 namespace detail {
 
+// Evaluate inside the predicate body. In particular a Var<bool> must be read
+// in the loop block, never copied as a C++ variable handle.
+template <Predicate T>
+[[nodiscard]] Bool predicate_value(const T &condition,
+                                   const std::source_location &where = std::source_location::current()) {
+    if constexpr (is_var_v<T>)
+        return condition.load(where);
+    else
+        return condition;
+}
+
 class IfChain;
 
 class IfBuilder {
@@ -25,6 +36,11 @@ class IfBuilder {
 };
 
 class ElseIfBuilder;
+
+struct ElseIfCondition {
+    std::function<Bool()> evaluate;
+    SourceLocation location;
+};
 
 class IfChain {
   private:
@@ -46,18 +62,17 @@ class IfChain {
         _builder->pop_block();
     }
 
-    template <typename Condition> ElseIfBuilder operator*(Condition &&condition);
+    ElseIfBuilder operator*(ElseIfCondition condition);
 };
 
 class ElseIfBuilder {
   private:
     IfChain _chain;
-    std::function<Value<bool>()> _condition;
+    ElseIfCondition _condition;
 
   public:
-    template <typename Condition>
-    ElseIfBuilder(IfChain chain, Condition &&condition)
-        : _chain{std::move(chain)}, _condition{std::forward<Condition>(condition)} {}
+    ElseIfBuilder(IfChain chain, ElseIfCondition condition)
+        : _chain{std::move(chain)}, _condition{std::move(condition)} {}
 
     template <typename Body> IfChain operator%(Body &&body);
 };
@@ -79,15 +94,14 @@ template <typename Body> IfChain IfBuilder::operator%(Body &&body) {
     return IfChain{builder, parent, statement_index};
 }
 
-template <typename Condition> ElseIfBuilder IfChain::operator*(Condition &&condition) {
-    return ElseIfBuilder{*this, std::forward<Condition>(condition)};
+inline ElseIfBuilder IfChain::operator*(ElseIfCondition condition) {
+    return ElseIfBuilder{*this, std::move(condition)};
 }
 
 template <typename Body> IfChain ElseIfBuilder::operator%(Body &&body) {
     auto &builder = Recorder::current();
     _chain.operator/([&] {
-        auto condition = _condition();
-        IfBuilder nested{condition, SourceLocation::current()};
+        IfBuilder nested{_condition.evaluate(), _condition.location};
         auto nested_chain = nested % std::forward<Body>(body);
         // Return metadata for the nested if. The nested statement is the final
         // statement appended to this else block.
@@ -223,6 +237,22 @@ void if_else(const Value<bool> &condition, ThenBody &&then_body, ElseBody &&else
              const std::source_location &where = std::source_location::current()) {
     auto chain = detail::IfBuilder{condition, SourceLocation::current(where)} % std::forward<ThenBody>(then_body);
     chain / std::forward<ElseBody>(else_body);
+}
+
+// Both candidates are evaluated and snapshotted before the branch. For
+// conditional reads or side effects, use if_else instead.
+template <detail::Predicate P, typename Y, typename N>
+    requires std::same_as<detail::operand_t<Y>, detail::operand_t<N>> && DslPrimitive<detail::operand_t<Y>> &&
+             (!is_float_matrix_v<detail::operand_t<Y>>)
+[[nodiscard]] auto select(const P &condition, Y &&yes, N &&no,
+                          const std::source_location &where = std::source_location::current()) {
+    using T = detail::operand_t<Y>;
+    const auto test = detail::predicate_value(condition, where);
+    const auto on_true = detail::as_value<T>(std::forward<Y>(yes));
+    const auto on_false = detail::as_value<T>(std::forward<N>(no));
+    Var<T> result{on_false, where};
+    if_(test, [&] { result.store(on_true, where); }, where);
+    return result.load(where);
 }
 
 template <typename Predicate, typename Body>

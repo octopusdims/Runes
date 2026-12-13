@@ -24,6 +24,11 @@ concept FloatMathOperands =
     BinaryOperands<L, R> && FloatMathValue<Value<binary_value_t<L, R>>> &&
     math_operand_matches<L, binary_value_t<L, R>> && math_operand_matches<R, binary_value_t<L, R>>;
 
+template <typename L, typename R>
+concept FloatBoundOperands =
+    FloatMathOperands<L, R> || (ArithmeticOperands<L, R> && (ScalarForVector<L, R> || ScalarForVector<R, L>) &&
+                                FloatMathValue<Value<arithmetic_type_t<L, R>>>);
+
 template <typename... Args> struct math_argument_type {
     using type = void;
 };
@@ -57,11 +62,11 @@ template <runes::IntrinsicOp Op, FloatMathValue X>
 }
 
 template <runes::IntrinsicOp Op, typename Y, typename X>
-    requires FloatMathOperands<Y, X>
+    requires FloatBoundOperands<Y, X>
 [[nodiscard]] auto math_binary(Y &&y, X &&x, const std::source_location &where) {
-    using T = detail::binary_value_t<Y, X>;
-    auto a = detail::as_value<T>(std::forward<Y>(y));
-    auto b = detail::as_value<T>(std::forward<X>(x));
+    using T = arithmetic_type_t<Y, X>;
+    auto a = arithmetic_operand<T>(std::forward<Y>(y));
+    auto b = arithmetic_operand<T>(std::forward<X>(x));
     auto &builder = a.builder();
     const auto location = SourceLocation::current(where);
     return detail::materialize<T>(builder,
@@ -146,12 +151,12 @@ template <typename A, typename B, typename C>
 
 // Semantic operations preserve first-operand ties/NaNs and the sign-bit abs contract.
 template <typename L, typename R>
-    requires detail::FloatMathOperands<L, R>
+    requires detail::FloatBoundOperands<L, R>
 [[nodiscard]] auto min(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
     return detail::math_binary<runes::IntrinsicOp::ordered_min>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
 template <typename L, typename R>
-    requires detail::FloatMathOperands<L, R>
+    requires detail::FloatBoundOperands<L, R>
 [[nodiscard]] auto max(L &&lhs, R &&rhs, const std::source_location &where = std::source_location::current()) {
     return detail::math_binary<runes::IntrinsicOp::ordered_max>(std::forward<L>(lhs), std::forward<R>(rhs), where);
 }
@@ -161,8 +166,8 @@ template <detail::FloatMathValue X>
 }
 
 template <detail::FloatMathValue X, typename L, typename H>
-    requires detail::math_operand_matches<L, detail::dsl_value_type_t<X>> &&
-             detail::math_operand_matches<H, detail::dsl_value_type_t<X>>
+    requires(detail::math_operand_matches<L, detail::dsl_value_type_t<X>> || detail::ScalarForVector<L, X>) &&
+            (detail::math_operand_matches<H, detail::dsl_value_type_t<X>> || detail::ScalarForVector<H, X>)
 [[nodiscard]] auto clamp(X &&value, L &&low, H &&high) {
     return dsl::min(dsl::max(std::forward<X>(value), std::forward<L>(low)), std::forward<H>(high));
 }

@@ -11,8 +11,17 @@ else()
     set(compiler_options -std=c++23 -I "${RUNES_INCLUDE_DIR}" -fsyntax-only)
 endif()
 
-set(empty_source "${RUNES_BINARY_DIR}/runes-public-header-check.cpp")
-file(WRITE "${empty_source}" "// Intentionally empty.\n")
+# Each compiler invocation gets a separate file. Reusing one path can race
+# a Windows file lock as the previous compilation finishes.
+set(check_dir "${RUNES_BINARY_DIR}/runes-public-headers")
+file(MAKE_DIRECTORY "${check_dir}")
+function(check_source contents)
+    string(SHA1 key "${contents}")
+    set(path "${check_dir}/${key}.cpp")
+    file(WRITE "${path}" "${contents}")
+    set(source "${path}" PARENT_SCOPE)
+endfunction()
+
 file(GLOB_RECURSE headers LIST_DIRECTORIES FALSE
     "${RUNES_INCLUDE_DIR}/runes/*.hpp")
 
@@ -46,10 +55,10 @@ foreach(header IN LISTS headers)
         endif()
     endif()
 
-    file(WRITE "${empty_source}" "#include \"${header}\"\n")
+    check_source("#include \"${header}\"\n")
     execute_process(
         COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
-                ${extra_options} "${empty_source}"
+                ${extra_options} "${source}"
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error)
@@ -65,9 +74,9 @@ foreach(first IN ITEMS "runes/dsl/kernel.hpp" "runes/dsl/callable.hpp")
     else()
         set(second "runes/dsl/kernel.hpp")
     endif()
-    file(WRITE "${empty_source}" "#include <${first}>\n#include <${second}>\n")
+    check_source("#include <${first}>\n#include <${second}>\n")
     execute_process(COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
-        "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+        "${source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Module header include order failed: ${first}, ${second}\n${output}\n${error}")
     endif()
@@ -80,9 +89,9 @@ foreach(value_header IN ITEMS "runes/raytracing/ray.hpp" "runes/raytracing/hit.h
         else()
             set(order "#include <${value_header}>\n#include <runes/dsl/callable.hpp>\n")
         endif()
-        file(WRITE "${empty_source}" "${order}")
+        check_source("${order}")
         execute_process(COMMAND "${RUNES_CXX_COMPILER}" ${compiler_options}
-            "${empty_source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+            "${source}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
         if(NOT result EQUAL 0)
             message(FATAL_ERROR "Ray tracing value / Callable include order failed: ${value_header}\n${output}\n${error}")
         endif()

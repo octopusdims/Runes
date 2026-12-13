@@ -8,8 +8,8 @@ int main() {
     Kernel1D add = [](BufferRead<float> a,
                       BufferRead<float> b,
                       BufferWrite<float> out) {
-        auto i = dispatch_id().x;
-        if_(i < out.size(), [&] {
+        const auto i = dispatch_id().x;
+        if_(all(i < a.size(), i < b.size(), i < out.size()), [&] {
             out.write(i, a.read(i) + b.read(i));
         });
     };

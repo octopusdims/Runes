@@ -122,17 +122,20 @@ template <typename Formal, typename Declared> CallablePlaceholder callable_place
         static_assert(std::same_as<T, dsl_value_type_t<D>>, "Callable value definition type mismatch");
         constexpr bool reference =
             std::is_lvalue_reference_v<Formal> && !std::is_const_v<std::remove_reference_t<Formal>>;
-        static_assert(!reference || (std::is_lvalue_reference_v<Declared> && is_var_v<D> &&
+        static_assert(!reference || (std::is_lvalue_reference_v<Declared> && std::same_as<D, Var<T>> &&
                                      !std::is_const_v<std::remove_reference_t<Declared>>),
                       "Callable reference definitions require mutable Var<T>& parameters");
-        static_assert(reference || is_value_v<D>, "Callable value definitions require immutable Value<T> parameters");
+        // A lane proxy can supply a scalar argument, but cannot represent a
+        // formal. The erased reference must contain exactly the declared type.
+        static_assert(reference || std::same_as<D, Value<T>>,
+                      "Callable value definitions require immutable Value<T> parameters");
         auto node = builder.add_value_parameter(runes::type_of<T>(), reference);
         placeholder.node = node;
         if constexpr (std::is_lvalue_reference_v<Declared>) {
             if constexpr (is_var_v<D>) {
-                placeholder.reference_proxy = std::make_shared<Var<T>>(adopt_var<T>(builder, node));
+                placeholder.reference_proxy = std::make_shared<D>(adopt_var<T>(builder, node));
             } else {
-                placeholder.reference_proxy = std::make_shared<Value<T>>(adopt_value<T>(builder, node));
+                placeholder.reference_proxy = std::make_shared<D>(adopt_value<T>(builder, node));
             }
         }
     }

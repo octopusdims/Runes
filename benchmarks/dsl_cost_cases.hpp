@@ -59,7 +59,7 @@ inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsig
     return compute_fixture(
         [=] {
             return Kernel1D{[=](BufferWrite<float4> out) {
-                Var<float4> sum = float4{};
+                Var sum = float4{};
                 for (unsigned repeat = 0; repeat < repeats; ++repeat) {
                     for (unsigned i = 0; i < count; ++i) {
                         if (i % 2 == 0)
@@ -68,7 +68,7 @@ inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsig
                             sum += textures[i]->sample_level(sampler, float2{.5f, .5f}, 0.f);
                     }
                 }
-                out.write(0u, sum.load());
+                out.write(0u, sum);
             }};
         },
         [=](const Device &d, const auto &kernel) {
@@ -97,14 +97,14 @@ inline Fixture callable_fixture(const Device &device, unsigned count, unsigned d
     return compute_fixture(
         [=] {
             return Kernel1D{[=](BufferRead<float> values, BufferWrite<float> result) {
-                Var<float> x = values.read(0u);
+                Var x = values.read(0u);
                 for (unsigned i = 0; i < count; ++i) {
                     if (calls)
-                        x.store(helper(x.load()));
+                        x = helper(x);
                     else
-                        for (unsigned j = 0; j < depth; ++j) x.store(x.load() + (1.f));
+                        for (unsigned j = 0; j < depth; ++j) x += 1.f;
                 }
-                result.write(0u, x.load());
+                result.write(0u, x);
             }};
         },
         [=](const Device &d, const auto &k) {
@@ -148,10 +148,10 @@ inline Fixture struct_fixture(const Device &device, unsigned count, bool calls) 
                     (out.write(static_cast<unsigned>(4 + I), dsl::extract<I>(value->get<4>())), ...);
                 }(std::make_index_sequence<4>{});
                 auto first = dsl::extract<0>(value->get<5>()), second = dsl::extract<1>(value->get<5>());
-                out.write(8u, dsl::extract<0>(first));
-                out.write(9u, dsl::extract<1>(first));
-                out.write(10u, dsl::extract<0>(second));
-                out.write(11u, dsl::extract<1>(second));
+                out.write(8u, first.x);
+                out.write(9u, first.y);
+                out.write(10u, second.x);
+                out.write(11u, second.y);
             }};
         },
         [=](const Device &d, const auto &k) {

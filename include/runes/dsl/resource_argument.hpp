@@ -12,8 +12,7 @@ namespace runes::dsl::detail {
 
 template <typename A, typename T>
 concept ResourceValueArgument =
-    std::same_as<std::remove_cvref_t<A>, T> || std::same_as<std::remove_cvref_t<A>, Value<T>> ||
-    std::same_as<std::remove_cvref_t<A>, Var<T>>;
+    std::same_as<std::remove_cvref_t<A>, T> || (is_dsl_value_v<A> && std::same_as<dsl_value_type_t<A>, T>);
 
 template <typename I>
 concept HostResourceIndex = std::integral<std::remove_cvref_t<I>> && !std::same_as<std::remove_cvref_t<I>, bool>;

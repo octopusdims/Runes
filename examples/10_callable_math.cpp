@@ -13,7 +13,7 @@ void require(std::expected<void, Error> r) { if (!r) throw std::runtime_error(r.
 int main() {
     try {
         Callable<float(float3)> energy = [](Float3 v) {
-            const auto cosine = runes::clamp(extract<0>(normalize(v)), -.99f, .99f);
+            const auto cosine = runes::clamp(normalize(v).x, -.99f, .99f);
             return pow(length(v), 2.5f) + acos(cosine);
         };
         // Transform the pure function once, outside kernel recording.

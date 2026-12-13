@@ -11,32 +11,34 @@
 #include <source_location>
 #include <runes/dsl/syntax.hpp>
 
-#define $if(...)                                                                    \
-    ::runes::dsl::detail::IfBuilder{(__VA_ARGS__),                                  \
-                                    ::runes::SourceLocation::current()} %            \
+#define $if(...)                                                                                               \
+    ::runes::dsl::detail::IfBuilder{::runes::dsl::detail::predicate_value((__VA_ARGS__)),                      \
+                                    ::runes::SourceLocation::current()} %                                      \
         [&]() -> void
 
 #define $else / [&]() -> void
 
-#define $elif(...)                                                                  \
-    *([&]() { return (__VA_ARGS__); }) % [&]() -> void
-
-#define $while(...)                                                                 \
-    ::runes::dsl::detail::WhileBuilder{[&]() { return (__VA_ARGS__); },             \
-                                       ::runes::SourceLocation::current()} %         \
+#define $elif(...)                                                                                             \
+    *::runes::dsl::detail::ElseIfCondition{                                                                     \
+        [&]() { return ::runes::dsl::detail::predicate_value((__VA_ARGS__)); }, ::runes::SourceLocation::current()} % \
         [&]() -> void
 
-#define $loop                                                                       \
-    ::runes::dsl::detail::LoopBuilder{::runes::SourceLocation::current()} %          \
+#define $while(...)                                                                                            \
+    ::runes::dsl::detail::WhileBuilder{[&]() { return ::runes::dsl::detail::predicate_value((__VA_ARGS__)); }, \
+                                       ::runes::SourceLocation::current()} %                                   \
         [&]() -> void
 
-#define $for(variable, ...)                                                         \
-    ::runes::dsl::detail::make_for(::runes::SourceLocation::current(),              \
-                                   __VA_ARGS__) %                                    \
+#define $loop                                                                                                  \
+    ::runes::dsl::detail::LoopBuilder{::runes::SourceLocation::current()} %                                    \
+        [&]() -> void
+
+#define $for(variable, ...)                                                                                    \
+    ::runes::dsl::detail::make_for(::runes::SourceLocation::current(),                                         \
+                                   __VA_ARGS__) %                                                              \
         [&](auto variable) -> void
 
 #define $break ::runes::dsl::break_(std::source_location::current())
 #define $continue ::runes::dsl::continue_(std::source_location::current())
-#define $return(...)                                                                \
-    ::runes::dsl::return_at(::runes::SourceLocation::current() __VA_OPT__(,)         \
+#define $return(...)                                                                                           \
+    ::runes::dsl::return_at(::runes::SourceLocation::current() __VA_OPT__(,)                                   \
                                 __VA_ARGS__)

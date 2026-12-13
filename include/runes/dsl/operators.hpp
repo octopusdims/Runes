@@ -12,38 +12,70 @@
 
 namespace runes::dsl {
 
+namespace detail {
+template <typename X>
+using operand_t = typename std::conditional_t<is_dsl_value_v<X>, dsl_value_type<std::remove_cvref_t<X>>,
+                                              std::type_identity<std::remove_cvref_t<X>>>::type;
+
+// Only arithmetic and componentwise bounds broadcast. Bit operations, dot,
+// cross, assignment and resource binding keep their exact shape contracts.
+template <typename S, typename V>
+concept ScalarForVector = is_vec_v<operand_t<V>> && !std::same_as<operand_t<S>, bool> &&
+                          std::same_as<operand_t<S>, typename is_vec<operand_t<V>>::scalar_type>;
+
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+concept ArithmeticOperands =
+    (BinaryOperands<L, R> &&
+     (!is_dsl_value_v<L> || !is_dsl_value_v<R> || std::same_as<operand_t<L>, operand_t<R>>)) ||
+    ((is_dsl_value_v<L> || is_dsl_value_v<R>) && (ScalarForVector<L, R> || ScalarForVector<R, L>));
+
+template <typename L, typename R>
+using arithmetic_type_t = std::conditional_t<is_vec_v<operand_t<L>>, operand_t<L>,
+                          std::conditional_t<is_vec_v<operand_t<R>>, operand_t<R>, binary_value_t<L, R>>>;
+
+template <typename T, typename X>
+[[nodiscard]] Value<T> arithmetic_operand(X &&v) {
+    if constexpr (ScalarForVector<X, T>)
+        return Value<T>{std::forward<X>(v)};
+    else
+        return as_value<T>(std::forward<X>(v));
+}
+
+template <runes::BinaryOp Op, typename L, typename R>
+[[nodiscard]] auto arithmetic_expression(L &&lhs, R &&rhs) {
+    using T = arithmetic_type_t<L, R>;
+    static_assert(!runes::type_of<T>().is_bool(), "Runes arithmetic operators do not accept bool values");
+    static_assert(Op != runes::BinaryOp::divide || !is_float_matrix_v<T>,
+                  "Runes does not define matrix division");
+    if constexpr (ScalarForVector<L, R> || ScalarForVector<R, L>) {
+        auto a = arithmetic_operand<T>(std::forward<L>(lhs));
+        auto b = arithmetic_operand<T>(std::forward<R>(rhs));
+        return arithmetic(Op, a, b);
+    } else {
+        return arithmetic(Op, std::forward<L>(lhs), std::forward<R>(rhs));
+    }
+}
+} // namespace detail
+
+template <typename L, typename R>
+    requires detail::ArithmeticOperands<L, R>
 [[nodiscard]] auto operator+(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(runes::BinaryOp::add, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic_expression<runes::BinaryOp::add>(std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::ArithmeticOperands<L, R>
 [[nodiscard]] auto operator-(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(runes::BinaryOp::subtract, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic_expression<runes::BinaryOp::subtract>(std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::ArithmeticOperands<L, R>
 [[nodiscard]] auto operator*(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes arithmetic operators do not accept bool values");
-    return detail::arithmetic(runes::BinaryOp::multiply, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic_expression<runes::BinaryOp::multiply>(std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::ArithmeticOperands<L, R>
 [[nodiscard]] auto operator/(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes arithmetic operators do not accept bool values");
-    static_assert(!is_float_matrix_v<T>, "Runes v0.1 does not define matrix division");
-    return detail::arithmetic(runes::BinaryOp::divide, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::arithmetic_expression<runes::BinaryOp::divide>(std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
     requires detail::BinaryOperands<L, R>
@@ -96,8 +128,9 @@ template <typename L, typename R>
 
 namespace detail {
 template <typename L, typename R>
-concept CompoundOperands = is_var_v<L> && !std::is_const_v<std::remove_reference_t<L>> && BinaryOperands<L, R> &&
-                           field_initializable<dsl_value_type_t<L>, R>();
+concept CompoundOperands =
+    (is_var_v<L> || is_lane_v<L>) && !std::is_const_v<std::remove_reference_t<L>> &&
+    ((BinaryOperands<L, R> && field_initializable<dsl_value_type_t<L>, R>()) || ScalarForVector<R, L>);
 
 template <typename L>
 concept IntegerVariable =
@@ -239,6 +272,47 @@ template <DslPrimitive To, typename From>
     auto &builder = value.builder();
     return detail::materialize<bool>(builder,
                                      builder.unary(runes::UnaryOp::logical_not, value.node(), runes::type_of<bool>()));
+}
+
+namespace detail {
+template <typename T>
+concept Predicate = is_dsl_value_v<T> && std::same_as<dsl_value_type_t<T>, bool>;
+
+template <typename T>
+concept BooleanVector = is_dsl_value_v<T> && is_vec_v<dsl_value_type_t<T>> &&
+                        std::same_as<typename is_vec<dsl_value_type_t<T>>::scalar_type, bool>;
+
+template <bool All, BooleanVector T>
+[[nodiscard]] Bool reduce_boolean(const T &value) {
+    using V = dsl_value_type_t<T>;
+    auto mask = as_value<V>(value); // One snapshot even for a mutable vector.
+    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+        if constexpr (All)
+            return (... & mask.template get<I>());
+        else
+            return (... | mask.template get<I>());
+    }(std::make_index_sequence<is_vec<V>::size>{});
+}
+} // namespace detail
+
+// These are reductions of evaluated conditions. Use a device branch to
+// guard a resource access or other operation that must not execute.
+template <detail::Predicate... P>
+    requires(sizeof...(P) != 0)
+[[nodiscard]] Bool all(const P &...conditions) {
+    return (... & detail::as_value<bool>(conditions));
+}
+template <detail::Predicate... P>
+    requires(sizeof...(P) != 0)
+[[nodiscard]] Bool any(const P &...conditions) {
+    return (... | detail::as_value<bool>(conditions));
+}
+template <detail::BooleanVector T> [[nodiscard]] Bool all(const T &mask) { return detail::reduce_boolean<true>(mask); }
+template <detail::BooleanVector T> [[nodiscard]] Bool any(const T &mask) { return detail::reduce_boolean<false>(mask); }
+template <typename... P>
+    requires requires(const P &...conditions) { dsl::any(conditions...); }
+[[nodiscard]] Bool none(const P &...conditions) {
+    return !dsl::any(conditions...);
 }
 
 namespace detail {

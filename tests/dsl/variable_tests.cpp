@@ -23,6 +23,10 @@ struct State {
     unsigned count{3u};
 };
 RUNES_STRUCT(State, pair, history, count);
+struct Vectors {
+    std::array<float4, 2> colors{};
+};
+RUNES_STRUCT(Vectors, colors);
 
 static_assert(!std::is_copy_constructible_v<Var<Pair>>);
 static_assert(!std::is_copy_assignable_v<Value<Pair>>);
@@ -72,6 +76,109 @@ template <class T> concept HasZ = requires(T v) { v.z; };
 static_assert(!HasZ<UInt2> && HasZ<Float3>);
 static_assert(!std::is_assignable_v<decltype((std::declval<Float4 &>().x)), Float>);
 static_assert(std::same_as<decltype(std::declval<UInt2>().x), UInt>);
+
+template <class T> concept CanWriteXY = requires(T &v) { v.xy() = float2{}; };
+static_assert(!HasZ<Var<uint2>> && HasZ<Var<float3>>);
+static_assert(!CanWriteXY<Var<float4>>);
+using ColorArray = std::array<float4, 2>;
+static_assert(std::same_as<decltype(std::declval<const Var<ColorArray> &>()[0]), Float4>);
+static_assert(std::same_as<decltype(std::declval<Var<ColorArray> &&>()[0]), Var<float4>>);
+static_assert(std::same_as<decltype(field<&Vectors::colors>(std::declval<const Var<Vectors> &>())), Value<ColorArray>>);
+static_assert(std::same_as<decltype(field<&Vectors::colors>(std::declval<Var<Vectors> &&>())), Var<ColorArray>>);
+template <class T> concept CanWriteNestedLane = requires(T &v) { field<&Vectors::colors>(v)[0].x = 1.f; };
+static_assert(CanWriteNestedLane<Var<Vectors>> && !CanWriteNestedLane<const Var<Vectors>>);
+static_assert(!std::is_assignable_v<decltype((std::declval<const Var<float3> &>().x)), Float>);
+static_assert(!AddAssignable<decltype((std::declval<const Var<float3> &>().x)), float>);
+static_assert(std::is_assignable_v<decltype((std::declval<Var<float3> &>().z)), Float>);
+static_assert(!std::is_assignable_v<decltype((std::declval<Var<float3> &>().z)), UInt>);
+
+void mutable_components(Device &device) {
+    Kernel1D unused = [] {
+        Var v = Float3{1.f};
+        Var moved = std::move(v);
+    };
+    check(!unused.build_error(), "moving vector failed");
+    for (const auto &n : unused.ast_function().nodes)
+        check(n.kind != ast::ExpressionKind::extract, "unused mutable lanes eagerly extracted");
+    Kernel1D moved = [] {
+        Var v = Float3{1.f};
+        Var owner = std::move(v);
+        v.y = 42.f;
+    };
+    check(moved.build_error().has_value(), "moved-from vector component accepted a write");
+    Kernel1D copied = [] {
+        Var v = Float3{1.f};
+        auto old_x = v.x;
+        old_x += 42.f;
+    };
+    check(copied.build_error().has_value(), "copied component wrote through to its source");
+    std::optional<Var<float3>> escaped;
+    {
+        Kernel1D owner = [&] { escaped.emplace(float3{}); };
+        check(!owner.build_error(), "vector owner failed recording");
+        Kernel1D foreign = [&] { escaped->z = 2.f; };
+        check(foreign.build_error().has_value(), "foreign vector component write accepted");
+    }
+    Kernel1D expired = [&] { const auto saved = escaped->x; };
+    check(expired.build_error().has_value(), "expired vector component accepted a snapshot");
+
+    Callable<float(float4 &)> advance = [](Var<float4> &v) -> Float {
+        v.y = 7.f;
+        v.x *= 2.f;
+        return v.z;
+    };
+    Callable<float(float)> twice = [](Float x) { return x + x; };
+    Kernel1D kernel = [advance, twice](BufferWrite<float4> out) {
+        Var offsets = UInt2{dispatch_id().x};
+        offsets.x *= 4u;
+        Var<Vectors> state;
+        state.colors[0] = float4{1, 2, 3, 4};
+        const auto saved = state.colors[0].x;
+        auto first = state.colors[0];
+        Var copy = first.x;
+        const Float old_y = first.y;
+        const auto old_rgb = first.zyx();
+        first.r = first.g;
+        first.x += first.x;
+        first.b = -first.z;
+        first.a = twice(first.b);
+        copy += 2.f;
+        out.write(offsets.x, make_float4(saved, old_y, copy, old_rgb.x));
+        out.write(offsets.x + 1u, first);
+
+        // The right operand modifies two lanes before the compound read.
+        first.x += advance(first);
+        state.colors[0].y = 9.f;
+        auto owner = std::move(first);
+        owner.z = owner.y;
+        out.write(offsets.x + 2u, owner);
+
+        Var second = Float4{owner.x};
+        const auto previous = second.swizzle<0, 0>();
+        if_else(offsets.y == 0u, [&] { second.x = 23.f; }, [&] { second.x = 29.f; });
+        const auto temporary = Var{Float3{7.f}}.z;
+        out.write(offsets.x + 3u, make_float4(second.x, previous.y, temporary, second.r));
+    };
+    if (kernel.build_error()) throw std::runtime_error(kernel.build_error()->describe());
+#ifdef RUNES_TEST_MSL
+    require(codegen::compile_msl(runes::tests::executable(kernel)));
+#endif
+    for (bool optimize : {false, true}) {
+        auto out = device.create_buffer<float4>(8u);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(out), 2u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto result = require(out.download());
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto branch = i ? 29.f : 23.f;
+            check(result[i * 4] == float4{1, 2, 3, 3}, "copied lane or swizzle lost its snapshot");
+            check(result[i * 4 + 1] == float4{4, 2, -3, -6}, "compound component update changed another lane");
+            check(result[i * 4 + 2] == float4{5, 9, 9, -6}, "nested vector write lost an aliased update");
+            check(result[i * 4 + 3] == float4{branch, 5, 7, branch}, "lane projection reused a stale definition");
+        }
+    }
+}
 
 void components(Device &device) {
     std::optional<Float> escaped;
@@ -371,6 +478,7 @@ int main(int argc, char **argv) {
         if (!result && result.error().code == ErrorCode::backend_unavailable) return 77;
         auto device = require(std::move(result));
         components(device);
+        mutable_components(device);
         records(device);
         expressions(device);
         compound_assignment(device);

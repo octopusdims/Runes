@@ -51,7 +51,7 @@ be addressed by a checked host index.
 runes::Var<example::Particle> state;
 const runes::Value<example::Particle> placed{runes::Float3{runes::float3{1, 2, 3}}};
 // placed.mass == 1, placed.active == true, and placed.weights are zero.
-const auto saved = state.load();
+const runes::Value saved{state};
 state.mass *= 2.0f;
 state.weights[1] = 0.5f;
 state = saved; // restores a complete immutable snapshot

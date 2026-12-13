@@ -40,8 +40,7 @@ std::expected<std::vector<float4>, Error> render_triangle(std::uint32_t size) {
     auto vertex = make_vertex_shader<VIn, VOut>(
         [](VertexInput<VIn> input, VertexOutput<VOut> output) {
             const auto p = input.get<0u>();
-            output.position(dsl::make_float4(dsl::extract<0u>(p),
-                                             dsl::extract<1u>(p), 0.0f, 1.0f));
+            output.position(dsl::make_float4(p.x, p.y, 0.0f, 1.0f));
             output.set<0u>(input.get<1u>());
         });
     auto fragment = make_fragment_shader<FIn, FOut>(

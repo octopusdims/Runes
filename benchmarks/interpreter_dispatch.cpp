@@ -41,12 +41,12 @@ struct Case {
 };
 Case arithmetic(Device &device, unsigned count) {
     Kernel1D kernel = [](BufferWrite<std::uint32_t> output) {
-        Var<std::uint32_t> value = dispatch_id().x;
-        for_(def(8u), [&](UInt) {
-            const auto a = static_cast<Value<std::uint32_t>>(value.load()) + 3u;
-            value.store((a * a) ^ (a + a));
+        Var value = dispatch_id().x;
+        for_(8u, [&](UInt) {
+            const auto a = value + 3u;
+            value = (a * a) ^ (a + a);
         });
-        output.write(dispatch_id().x, value.load());
+        output.write(dispatch_id().x, value);
     };
     auto out = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
@@ -118,14 +118,14 @@ Case nested_barriers(Device &device, bool smoke) {
         set_block_size(4);
         ThreadgroupArray<std::uint32_t, 4> shared;
         const auto lane = thread_id().x;
-        Var<std::uint32_t> value = dispatch_id().x;
+        Var value = dispatch_id().x;
         for_(threadgroup_id().x % 4u, [&](UInt round) {
-            shared.write(lane, value.load());
+            shared.write(lane, value);
             threadgroup_barrier();
-            value.store(shared.read((lane + 1u) % 4u) + round + 1u);
+            value = shared.read((lane + 1u) % 4u) + round + 1u;
             threadgroup_barrier();
         });
-        out.write(dispatch_id().x, value.load());
+        out.write(dispatch_id().x, value);
     };
     auto out = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));
@@ -183,16 +183,16 @@ Case sparse_state(Device &device, bool smoke) {
     const unsigned count = smoke ? 129 : 4099;
     Kernel1D kernel = [](BufferWrite<std::uint32_t> out) {
         const auto id = dispatch_id().x;
-        Var<std::uint32_t> result = id;
+        Var result = id;
         // A rare branch keeps a large expression graph but few mutable locals.
         if_(id == 0u, [&] {
             std::vector<UInt> values{id};
             values.reserve(257);
             for (unsigned step = 0; step < 256; ++step)
                 values.push_back(values.back() * 1664525u + (1013904223u + step));
-            result.store(values.back());
+            result = values.back();
         });
-        out.write(id, result.load());
+        out.write(id, result);
     };
     auto out = device.create_buffer<std::uint32_t>(count);
     auto pipeline = require(device.compile(kernel));

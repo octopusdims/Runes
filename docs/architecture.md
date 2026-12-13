@@ -230,7 +230,12 @@ are rejected. Var move construction transfers the handle without a device
 instruction; assignment, including move assignment, copies device values.
 Supported compound assignments use ordinary arithmetic followed by a store.
 Whole-record assignment snapshots every source field before any destination
-write. Ordinary operations and
+write. Mutable vector lanes carry the recording identity, position and index.
+Copying a lane reads a snapshot. Writing a lane evaluates the right side,
+reads the current vector, reconstructs it with one replacement and assigns
+the result. Only immutable projections are eligible for component caching.
+Scalar broadcasts use vector construction. Boolean reductions and `select`
+reuse logical operations and structured control flow. Ordinary operations and
 resource reads materialize immutable snapshot anchors using existing local IR;
 these anchors are never exposed as mutable Vars. C++ object destruction does not
 end device-storage lifetime; declaration scope remains an IR/backend contract.

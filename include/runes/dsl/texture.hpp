@@ -86,7 +86,7 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
     }
 
     template <detail::ResourceValueArgument<uint2> C, typename V>
-        requires(Access != runes::ResourceAccess::read && (detail::is_value_v<V> || std::convertible_to<V, T>))
+        requires(Access != runes::ResourceAccess::read && detail::field_initializable<T, V>())
     void write(C &&coordinate, V &&value, const std::source_location &where = std::source_location::current()) const {
         auto location = SourceLocation::current(where);
         auto &owner = builder();
@@ -96,7 +96,7 @@ template <typename T, runes::ResourceAccess Access> class TextureArg {
     }
 
     template <detail::ResourceValueArgument<float2> UV, typename L>
-        requires(Access != runes::ResourceAccess::write && (detail::is_value_v<L> || std::convertible_to<L, float>))
+        requires(Access != runes::ResourceAccess::write && detail::field_initializable<float, L>())
     [[nodiscard]] Value<T> sample_level(const SamplerRef &sampler, UV &&uv, L &&lod,
                                         const std::source_location &where = std::source_location::current()) const {
         auto &owner = builder();

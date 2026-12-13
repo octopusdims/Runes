@@ -36,6 +36,9 @@ if(RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
     target_link_libraries(runes-control-flow PRIVATE
         Runes::Interpreter
         Runes::DollarSyntax)
+    if(RUNES_BUILD_TESTS)
+        runes_add_test(NAME runes.control_flow.example LABEL host COMMAND runes-control-flow)
+    endif()
 endif()
 
 if(TARGET Runes::Metal)

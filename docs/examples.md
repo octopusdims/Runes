@@ -13,7 +13,7 @@ created under the build directory's `examples` subdirectory.
 | Executable | Source | Additional condition / behavior |
 | --- | --- | --- |
 | `runes-recording` | `examples/01_recording.cpp` | Print compute IR and generated MSL; no native GPU needed |
-| `runes-control-flow` | `examples/02_control_flow.cpp` | Compiler must accept DollarSyntax; run control flow on Interpreter |
+| `runes-control-flow` | `examples/02_control_flow.cpp` | DollarSyntax and Interpreter. Guard a padded dispatch, classify signed values with writable RGB channels, and check the resulting colors |
 | `runes-simt` | `examples/03_simt.cpp` | Interpreter histogram with shared memory/barrier and atomic operations |
 | `runes-metal-compute` | `examples/04_metal_compute.cpp` | Metal target enabled and a native device available |
 | `runes-command-system` | `examples/05_command_system.cpp` | Interpreter dispatch/copy dependencies and asynchronous submission |

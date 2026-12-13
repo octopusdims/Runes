@@ -63,13 +63,13 @@ and extraction helpers can be qualified with `runes::dsl`.
 | Header | Symbols | Contract |
 | --- | --- | --- |
 | `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
-| `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment and expression reads, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment, expression reads and writable vector lanes, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
 | `runes/dsl/binding_group.hpp`, `runes/runtime/binding.hpp` | `RUNES_BINDING_GROUP`, `BindingGroup<T>`, `ReadBuffer<T>`, `WriteBuffer<T>` | [Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups) |
-| `runes/dsl/operators.hpp` | Arithmetic/comparison/boolean operators, constrained compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/operators.hpp` | Arithmetic with scalar broadcasts, comparisons, `all`, `any`, `none`, compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
-| `runes/dsl/stmt.hpp` | `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
+| `runes/dsl/stmt.hpp` | `select`, `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
 | `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
 | `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |

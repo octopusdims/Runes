@@ -62,6 +62,75 @@ static_assert(!HasDot<Float, Float> && !HasDot<Float2, Float3>);
 static_assert(HasCross<Float3, float3> && !HasCross<Float2, Float2> && !HasCross<Float4, Float4>);
 static_assert(HasScale<Float3, float> && HasScale<Float3, Float> && !HasScale<Float3, UInt>);
 
+template <typename L, typename R>
+concept CanAdd = requires(L l, R r) { l + r; };
+template <typename L, typename R>
+concept CanMultiplyAssign = requires(L l, R r) { l *= r; };
+template <typename... T>
+concept CanReduce = requires(T &...x) { all(x...); any(x...); none(x...); };
+template <typename Y, typename N>
+concept CanSelect = requires(Bool b, Y &yes, N &no) { runes::select(b, yes, no); };
+static_assert(CanAdd<Float3, float> && CanAdd<Var<float>, Float4> && CanAdd<UInt, uint2>);
+static_assert(!CanAdd<Float3, int> && !CanAdd<Float3, UInt> && !CanAdd<Float3, Float2>);
+static_assert(CanMultiplyAssign<Var<uint3>, unsigned> && CanMultiplyAssign<Var<float3>, Float>);
+static_assert(!CanMultiplyAssign<Var<uint3>, int> && !CanMultiplyAssign<Var<float>, Float3>);
+static_assert(HasMin<Float3, float> && HasMin<Float, Float3> && !HasMin<Float3, unsigned>);
+static_assert(!HasDot<Float3, Float> && !HasCross<Float, Float3>);
+static_assert(CanReduce<Bool, Var<bool>> && CanReduce<Bool4> && CanReduce<Var<bool2>>);
+static_assert(!CanReduce<> && !CanReduce<Float> && !CanReduce<Bool, UInt> && !CanReduce<bool>);
+static_assert(CanSelect<Var<float3>, Float3> && CanSelect<unsigned, UInt>);
+static_assert(!CanSelect<float, UInt> && !CanSelect<Float2, Float3> && !CanSelect<Float3, float>);
+
+void mixed_operands(Device &device) {
+    Kernel1D kernel = [](BufferWrite<float3> values, BufferWrite<uint4> masks) {
+        const auto i = dispatch_id().x;
+        Var factor = 2.f;
+        Var v = dsl::make_float3(1.f, 2.f, 4.f);
+        const auto filled = Float3{factor};
+        v *= factor;
+        v += 1.f;
+        v -= factor;
+        v /= 2.f;
+        factor = 8.f;
+        values.write(i * 4u, v);
+        values.write(1u + i * 4u, factor / filled - v);
+        values.write(2u + i * 4u, clamp(4.f - v, 1.f, 3.f));
+        values.write(3u + i * 4u, max(2.f, min(v, factor)));
+
+        const Bool a = (i & 1u) != 0u;
+        Var b = (i & 2u) != 0u;
+        Var flags = bool3{};
+        flags.x = a;
+        flags.y = b;
+        flags.z = (i & 4u) != 0u;
+        const auto c = flags.z;
+        const auto bits = make_uint4(select(all(a, b, c), 1u, 0u), select(any(a, b, c), 1u, 0u),
+                                    select(none(a, b, c), 1u, 0u), select(all(flags), 1u, 0u));
+        Var fallback = UInt4{5u};
+        Var result = bits + select(any(flags), UInt4{0u}, fallback);
+        result += select(none(flags), 10u, 0u);
+        fallback = UInt4{0u};
+        flags = bool3{};
+        masks.write(i, result);
+    };
+    auto values = device.create_buffer<float3>(32);
+    auto masks = device.create_buffer<uint4>(8);
+    auto pipeline = require(device.compile(kernel));
+    CommandEncoder commands;
+    require(commands.dispatch(pipeline(values, masks), 8u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto out = require(values.download());
+    const auto bits = require(masks.download());
+    for (unsigned i = 0; i < 8; ++i) {
+        check(out[i * 4] == float3{.5f, 1.5f, 3.5f}, "vector compound assignment");
+        check(out[i * 4 + 1] == float3{3.5f, 2.5f, .5f}, "scalar left division or fill snapshot");
+        check(out[i * 4 + 2] == float3{3.f, 2.5f, 1.f}, "vector clamp with scalar bounds");
+        check(out[i * 4 + 3] == float3{2.f, 2.f, 3.5f}, "mixed min/max");
+        const auto expected = i == 0 ? uint4{15u, 15u, 16u, 15u} : uint4{i == 7u, 1u, 0u, i == 7u};
+        check(bits[i] == expected, "predicate reduction or value selection");
+    }
+}
+
 void ordered_values(Device &device, bool fast_math = false) {
     const auto nan = std::bit_cast<float>(0xffc01234u);
     const auto inf = std::numeric_limits<float>::infinity();
@@ -757,6 +826,7 @@ int main(int argc, char **argv) {
             std::cerr << device.error().describe() << '\n';
             return device.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
+        mixed_operands(*device);
         ordered_values(*device);
         ordered_values(*device, true);
         composed_vectors<float2>(*device);

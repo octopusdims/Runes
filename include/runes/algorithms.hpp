@@ -227,22 +227,19 @@ template <Reduction R, class T> auto combine(dsl::Value<T> a, dsl::Value<T> b) {
         return dsl::min(a, b);
     else if constexpr (std::same_as<T, float> && R == Reduction::max)
         return dsl::max(a, b);
-    else {
-        dsl::Var<T> value = a;
-        if constexpr (R == Reduction::min)
-            dsl::if_(b < a, [&] { value.store(b); });
-        else
-            dsl::if_(b > a, [&] { value.store(b); });
-        return value.load();
-    }
+    else if constexpr (R == Reduction::min)
+        return dsl::select(b < a, b, a);
+    else
+        return dsl::select(b > a, b, a);
 }
 // A balanced tree expressed as immutable scalars: CPU SIMD spans independent
 // chunks and does not need a private array or barrier fallback.
-template <Reduction R, std::size_t Width, class T> auto tree(ArrayView<T, Access::read> input, dsl::UInt base) {
+template <Reduction R, std::size_t Width, class T>
+dsl::Value<T> tree(ArrayView<T, Access::read> input, dsl::UInt base) {
     if constexpr (Width == 1) {
-        dsl::Var<T> value = identity<R, T>();
-        dsl::if_(base < static_cast<std::uint32_t>(input.count), [&] { value.store(input.read(base)); });
-        return value.load();
+        dsl::Var value = identity<R, T>();
+        dsl::if_(base < static_cast<std::uint32_t>(input.count), [&] { value = input.read(base); });
+        return value;
     } else
         return combine<R>(tree<R, Width / 2>(input, base),
                           tree<R, Width / 2>(input, base + static_cast<std::uint32_t>(Width / 2)));
@@ -274,9 +271,9 @@ std::expected<Prepared, Error> prepare_reduce(const Device &device, ArrayView<T,
                 dsl::ThreadgroupArray<T, 64> shared;
                 auto lane = dsl::thread_id().x, group = dsl::threadgroup_id().x;
                 auto i = group * 64u + lane;
-                dsl::Var<T> value = detail::identity<R, T>();
-                dsl::if_(i < static_cast<std::uint32_t>(input.count), [&] { value.store(input.read(i)); });
-                shared.write(lane, value.load());
+                dsl::Var value = detail::identity<R, T>();
+                dsl::if_(i < static_cast<std::uint32_t>(input.count), [&] { value = input.read(i); });
+                shared.write(lane, value);
                 dsl::threadgroup_barrier();
                 for (std::uint32_t step = 1; step < 64; step *= 2) {
                     dsl::if_((lane % (step * 2)) == 0u, [&] {

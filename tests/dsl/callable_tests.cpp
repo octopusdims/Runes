@@ -94,6 +94,27 @@ template <typename K, typename... A> void dispatch(Device &device, const K &kern
 #endif
 }
 
+void lane_and_struct_inputs(Device &device) {
+    Callable<float(float)> twice = [](const Float &x) { return x + x; };
+    Kernel1D kernel = [twice](BufferWrite<float> output) {
+        Var scalar = 2.f;
+        Var vector = Float3{3.f};
+        auto saved = make_struct(scalar, vector, vector.x, twice(vector.y));
+        static_assert(std::same_as<decltype(saved), Struct<float, float3, float, float>>);
+        scalar = 8.f;
+        vector = Float3{9.f};
+        output.write(0u, saved.get<0>());
+        output.write(1u, saved.get<1>().z);
+        output.write(2u, saved.get<2>());
+        output.write(3u, saved.get<3>());
+    };
+    auto out = device.create_buffer<float>(4u);
+    dispatch(device, kernel, out);
+    const auto values = require(out.download());
+    check(values[0] == 2.f && values[1] == 3.f && values[2] == 3.f && values[3] == 6.f,
+          "Callable lane or make_struct variable argument lost its snapshot");
+}
+
 void independent_recording(Device &device) {
     int recorded = 0;
     Callable<float(float)> add = [&recorded](Float input) {
@@ -824,6 +845,7 @@ int main(int argc, char **argv) {
         call_site_locations();
         expansion_limit_locations();
         diagnostics();
+        lane_and_struct_inputs(*selected);
         independent_recording(*selected);
         early_return(*selected);
         lifetime_and_effects(*selected);

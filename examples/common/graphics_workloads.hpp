@@ -28,9 +28,8 @@ using TexturedFragmentOutputs = graphics::StageIO<graphics::Color<0u, float4>>;
     return graphics::make_vertex_shader<TexturedVertexInputs, TexturedVertexOutputs>(
         [](graphics::VertexInput<TexturedVertexInputs> input,
            graphics::VertexOutput<TexturedVertexOutputs> output) {
-            auto position = input.get<0u>();
-            output.position(dsl::make_float4(dsl::extract<0u>(position),
-                                              dsl::extract<1u>(position), 0.f, 1.f));
+            const auto position = input.get<0u>();
+            output.position(dsl::make_float4(position.x, position.y, 0.f, 1.f));
             output.set<0u>(input.get<1u>());
         });
 }

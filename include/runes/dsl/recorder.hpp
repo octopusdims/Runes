@@ -143,7 +143,8 @@ class Recorder : private ast::FunctionBuilder {
 struct NodeRef {
     std::uint64_t recording_id;
     ast::ExprId node;
-    unsigned lane{4}; // A value in its own right, or a pending scalar projection (0..3).
+    std::uint8_t lane{4}; // A value in its own right, or a pending scalar projection (0..3).
+    bool position{};      // A writable lane of a local vector until copied as a snapshot.
 };
 
 [[nodiscard]] inline Recorder &require_recorder(NodeRef ref, const char *message) {

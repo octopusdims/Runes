@@ -14,7 +14,7 @@ template <DataType... Members> using Struct = Value<std::tuple<Members...>>;
 
 namespace detail {
 
-template <typename T, bool IsDsl = is_value_v<T>> struct struct_member_type {
+template <typename T, bool IsDsl = is_dsl_value_v<T>> struct struct_member_type {
     using raw = std::remove_cvref_t<T>;
     using type = std::conditional_t<std::same_as<raw, int>, std::int32_t, raw>;
 };

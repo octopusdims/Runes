@@ -38,10 +38,24 @@ template <DataType T> [[nodiscard]] Value<T> adopt_value(Recorder &, ast::ExprId
 
 // A component is itself a scalar Value. It can outlive its parent temporary,
 // participate in template argument deduction and cross no recording boundaries.
+template <DataType S> class VarLane;
+
+// Copying a member such as "auto saved = v.x" must freeze its value at this
+// statement. Never cache an extract of a mutable location across writes.
+template <DataType T> [[nodiscard]] NodeRef snapshot_lane(NodeRef ref) {
+    if (!ref.position) return ref;
+    auto &b = require_recorder(ref, "vector component belongs to a different or expired recording context");
+    const auto type = type_of<T>();
+    return {b.id(), b.definition(type, b.extract(ref.node, ref.lane, type))};
+}
+
 template <DataType T> struct ValueStorage {
   protected:
     NodeRef _runes_ref;
-    explicit ValueStorage(Recorder &builder, ast::ExprId node, unsigned lane) : _runes_ref{builder.id(), node, lane} {}
+    explicit ValueStorage(Recorder &builder, ast::ExprId node, unsigned lane)
+        : _runes_ref{builder.id(), node, static_cast<std::uint8_t>(lane)} {}
+    explicit ValueStorage(NodeRef ref) : _runes_ref{ref} {}
+    ValueStorage(const ValueStorage &other) : _runes_ref{snapshot_lane<T>(other._runes_ref)} {}
 };
 
 template <typename S> struct ValueStorage<Vec<S, 2>> {
@@ -121,9 +135,64 @@ template <typename T, typename... U> consteval bool aggregate_initializable() {
         }(std::index_sequence_for<U...>{});
 }
 template <AggregateType T, typename... U> ast::ExprId aggregate_value_node(Recorder &, U &&...);
+// Both kinds of vector handle expose the same names. A Var takes one
+// whole-vector snapshot per swizzle, even when a lane occurs more than once.
+template <class Handle, DataType T> struct Swizzles {};
+template <class Handle, typename S, std::size_t N> struct Swizzles<Handle, Vec<S, N>> {
+#define RUNES_DETAIL_SWIZZLE(Name, Width, ...)                                                                          \
+    [[nodiscard]] auto Name(const std::source_location &where = std::source_location::current()) const                 \
+        requires(N >= Width)                                                                                         \
+    {                                                                                                                \
+        return static_cast<const Handle &>(*this).template swizzle<__VA_ARGS__>(where);                               \
+    }
+    RUNES_DETAIL_SWIZZLE(xx, 2, 0, 0)
+    RUNES_DETAIL_SWIZZLE(xy, 2, 0, 1)
+    RUNES_DETAIL_SWIZZLE(yx, 2, 1, 0)
+    RUNES_DETAIL_SWIZZLE(yy, 2, 1, 1)
+    RUNES_DETAIL_SWIZZLE(rg, 2, 0, 1)
+    RUNES_DETAIL_SWIZZLE(xz, 3, 0, 2)
+    RUNES_DETAIL_SWIZZLE(yz, 3, 1, 2)
+    RUNES_DETAIL_SWIZZLE(zx, 3, 2, 0)
+    RUNES_DETAIL_SWIZZLE(zy, 3, 2, 1)
+    RUNES_DETAIL_SWIZZLE(zz, 3, 2, 2)
+    RUNES_DETAIL_SWIZZLE(rb, 3, 0, 2)
+    RUNES_DETAIL_SWIZZLE(gb, 3, 1, 2)
+    RUNES_DETAIL_SWIZZLE(xyz, 3, 0, 1, 2)
+    RUNES_DETAIL_SWIZZLE(xzy, 3, 0, 2, 1)
+    RUNES_DETAIL_SWIZZLE(yxz, 3, 1, 0, 2)
+    RUNES_DETAIL_SWIZZLE(yzx, 3, 1, 2, 0)
+    RUNES_DETAIL_SWIZZLE(zxy, 3, 2, 0, 1)
+    RUNES_DETAIL_SWIZZLE(zyx, 3, 2, 1, 0)
+    RUNES_DETAIL_SWIZZLE(rgb, 3, 0, 1, 2)
+    RUNES_DETAIL_SWIZZLE(xw, 4, 0, 3)
+    RUNES_DETAIL_SWIZZLE(yw, 4, 1, 3)
+    RUNES_DETAIL_SWIZZLE(zw, 4, 2, 3)
+    RUNES_DETAIL_SWIZZLE(wx, 4, 3, 0)
+    RUNES_DETAIL_SWIZZLE(wy, 4, 3, 1)
+    RUNES_DETAIL_SWIZZLE(wz, 4, 3, 2)
+    RUNES_DETAIL_SWIZZLE(ww, 4, 3, 3)
+    RUNES_DETAIL_SWIZZLE(xyw, 4, 0, 1, 3)
+    RUNES_DETAIL_SWIZZLE(xzw, 4, 0, 2, 3)
+    RUNES_DETAIL_SWIZZLE(yzw, 4, 1, 2, 3)
+    RUNES_DETAIL_SWIZZLE(xyzw, 4, 0, 1, 2, 3)
+    RUNES_DETAIL_SWIZZLE(rgba, 4, 0, 1, 2, 3)
+#undef RUNES_DETAIL_SWIZZLE
+};
+
+template <typename T, typename U> consteval bool vector_fill() {
+    if constexpr (!is_vec_v<T>) return false;
+    else if constexpr (is_dsl_value_v<U>)
+        return std::same_as<typename is_vec<T>::scalar_type, dsl_value_type_t<U>>;
+    else
+        return std::same_as<typename is_vec<T>::scalar_type, std::remove_cvref_t<U>>;
+}
+template <DataType T, typename U> [[nodiscard]] Value<T> filled_vector(U &&v, SourceLocation where);
 } // namespace detail
-// Immutable device-value snapshot. Copy/move only copies the recording handle.
-template <DataType T> class Value : public detail::named_fields<T, Value>, public detail::ValueStorage<T> {
+// Immutable device-value snapshot. Projected mutable lanes freeze on copy.
+template <DataType T> class Value : public detail::named_fields<T, Value>, public detail::ValueStorage<T>,
+                                    public detail::Swizzles<Value<T>, T> {
+    template <DataType S> friend class detail::VarLane;
+    explicit Value(std::in_place_t, detail::NodeRef ref) : detail::named_fields<T, Value>{ref}, detail::ValueStorage<T>{ref} {}
     template <DataType U> friend struct detail::ValueStorage;
     Value(detail::Recorder &b, ast::ExprId node, unsigned lane = 4)
         : detail::named_fields<T, Value>{detail::value_fields<T>{b, node}},
@@ -143,8 +212,12 @@ template <DataType T> class Value : public detail::named_fields<T, Value>, publi
     Value(U &&...fields)
         : Value{detail::Recorder::current(),
                 detail::aggregate_value_node<T>(detail::Recorder::current(), std::forward<U>(fields)...)} {}
+    template <typename U>
+        requires(detail::vector_fill<T, U>())
+    explicit Value(U &&scalar, const std::source_location &where = std::source_location::current())
+        : Value{detail::filled_vector<T>(std::forward<U>(scalar), SourceLocation::current(where))} {}
     Value(const Value &) = default;
-    Value(Value &&) noexcept = default;
+    Value(Value &&) = default;
     Value &operator=(const Value &) = delete;
     Value &operator=(Value &&) = delete;
     [[nodiscard]] detail::Recorder &builder() const {
@@ -155,6 +228,7 @@ template <DataType T> class Value : public detail::named_fields<T, Value>, publi
         auto &owner = builder();
         const auto ref = this->_runes_ref;
         if constexpr (DslPrimitive<T> && !is_vec_v<T> && !is_float_matrix_v<T>) {
+            if (ref.position) return detail::snapshot_lane<T>(ref).node;
             if (ref.lane < 4) return owner.component(ref.node, ref.lane, type_of<T>());
         }
         return ref.node;
@@ -192,37 +266,6 @@ template <DataType T> class Value : public detail::named_fields<T, Value>, publi
                                      static_cast<std::uint32_t>(sizeof...(I)), location),
                          location));
     }
-    [[nodiscard]] auto xx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T>) { return swizzle<0, 0>(where); }
-    [[nodiscard]] auto xy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T>) { return swizzle<0, 1>(where); }
-    [[nodiscard]] auto yx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T>) { return swizzle<1, 0>(where); }
-    [[nodiscard]] auto yy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T>) { return swizzle<1, 1>(where); }
-    [[nodiscard]] auto rg(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T>) { return swizzle<0, 1>(where); }
-    [[nodiscard]] auto xz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<0, 2>(where); }
-    [[nodiscard]] auto yz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<1, 2>(where); }
-    [[nodiscard]] auto zx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<2, 0>(where); }
-    [[nodiscard]] auto zy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<2, 1>(where); }
-    [[nodiscard]] auto zz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<2, 2>(where); }
-    [[nodiscard]] auto rb(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<0, 2>(where); }
-    [[nodiscard]] auto gb(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<1, 2>(where); }
-    [[nodiscard]] auto xyz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<0, 1, 2>(where); }
-    [[nodiscard]] auto xzy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<0, 2, 1>(where); }
-    [[nodiscard]] auto yxz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<1, 0, 2>(where); }
-    [[nodiscard]] auto yzx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<1, 2, 0>(where); }
-    [[nodiscard]] auto zxy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<2, 0, 1>(where); }
-    [[nodiscard]] auto zyx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<2, 1, 0>(where); }
-    [[nodiscard]] auto rgb(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 3u) { return swizzle<0, 1, 2>(where); }
-    [[nodiscard]] auto xw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<0, 3>(where); }
-    [[nodiscard]] auto yw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<1, 3>(where); }
-    [[nodiscard]] auto zw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<2, 3>(where); }
-    [[nodiscard]] auto wx(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<3, 0>(where); }
-    [[nodiscard]] auto wy(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<3, 1>(where); }
-    [[nodiscard]] auto wz(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<3, 2>(where); }
-    [[nodiscard]] auto ww(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<3, 3>(where); }
-    [[nodiscard]] auto xyw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<0, 1, 3>(where); }
-    [[nodiscard]] auto xzw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<0, 2, 3>(where); }
-    [[nodiscard]] auto yzw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<1, 2, 3>(where); }
-    [[nodiscard]] auto xyzw(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<0, 1, 2, 3>(where); }
-    [[nodiscard]] auto rgba(const std::source_location &where = std::source_location::current()) const requires(is_vec_v<T> && is_vec<T>::size >= 4u) { return swizzle<0, 1, 2, 3>(where); }
     [[nodiscard]] auto operator[](std::size_t index) const
         requires(runes::detail::fixed_array<T>::value)
     {
@@ -265,6 +308,21 @@ template <DataType T, typename U>
         return literal_value<T>(v);
     else
         return literal_value<T>(static_cast<T>(std::forward<U>(v)));
+}
+template <DataType T, typename U> [[nodiscard]] Value<T> filled_vector(U &&v, SourceLocation where) {
+    using S = typename is_vec<T>::scalar_type;
+    if constexpr (!is_dsl_value_v<U>) {
+        T literal{};
+        literal.data.fill(v);
+        return literal_value<T>(literal, std::move(where));
+    } else {
+        const auto scalar = as_value<S>(std::forward<U>(v));
+        auto &b = scalar.builder();
+        std::array<ast::ExprId, 4> operands{ast::invalid_expr, ast::invalid_expr, ast::invalid_expr, ast::invalid_expr};
+        const auto node = scalar.node();
+        for (std::size_t i = 0; i < is_vec<T>::size; ++i) operands[i] = node;
+        return materialize<T>(b, b.construct(type_of<T>(), operands, is_vec<T>::size, where), where);
+    }
 }
 template <AggregateType T, typename... U> ast::ExprId aggregate_value_node(Recorder &b, U &&...fields) {
     auto result = b.literal(runes::type_of<T>(), {}, {});
