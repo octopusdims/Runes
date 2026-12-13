@@ -1157,6 +1157,36 @@ void lifetime_kernel(Device &device) {
     }
     std::cout << "domain lifetime kernel and independent integer oracle passed\n";
 }
+void component_range(Device &device) {
+    auto zero = require(device.create_immutable_buffer<float>(std::array{-0.f}));
+    Kernel1D kernel = [zero](BufferRead<float2> input, BufferWrite<float3> output) {
+        const auto i = dispatch_id().x;
+        const auto v = input.read(i);
+        const auto k = zero->read(0u);
+        Var<float> guarded = -1.f, sibling = -1.f;
+        if_(v.y >= 1.f, [&] {
+            guarded.store(runes::exp(k * (1.f / v.y)));
+            sibling.store(runes::exp(k * (1.f / v.x)));
+        });
+        output.write(i, make_float3(guarded.load(), sibling.load(), runes::exp(k * (1.f / v.y))));
+    };
+    const auto shader = require(device.compile(kernel));
+    const auto &nodes = shader.prepared_ir()->nodes;
+    const auto exponentials = std::count_if(nodes.begin(), nodes.end(), [](const auto &n) {
+        return n.kind == ir::NodeKind::intrinsic && n.intrinsic == IntrinsicOp::exp;
+    });
+    check(exponentials == 2, "a guarded vector lane must refine only its own reciprocal in the true branch");
+    auto input = require(device.create_buffer<float2>(
+        std::array{float2{0.f, std::numeric_limits<float>::infinity()}, float2{0.f, 0.f}}));
+    auto output = device.create_buffer<float3>(2);
+    CommandEncoder commands;
+    require(commands.dispatch(shader(input, output), 2u));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    check(values[0][0] == 1.f && std::isnan(values[0][1]) && values[0][2] == 1.f &&
+              values[1][0] == -1.f && values[1][1] == -1.f && std::isnan(values[1][2]),
+          "vector range refinement escaped its guarded lane or branch");
+}
 void range_boundaries(Device &device) {
     const std::array<std::array<std::uint32_t, 2>, 3> ranges{{
         {0x5f7ffffeu, 0x5f7fffffu}, // Both squares remain finite, close to FLT_MAX.
@@ -1525,6 +1555,7 @@ int main(int argc, char **argv) {
         exit_transfer::run(device, argc <= 1 || std::string_view(argv[1]) == "--interpreter");
         edge_counter::run(device, true);
         domain_storage::lifetime_kernel(device);
+        domain_storage::component_range(device);
         domain_storage::range_boundaries(device);
         reaching_fact_storage::run(device);
         indexed_refinement::run(device);

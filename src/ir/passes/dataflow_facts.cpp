@@ -443,14 +443,24 @@ auto StructuredDataflow::constrain(NodeId predicate, bool truth, Environment &en
     // A true ordered floating comparison excludes NaN, but does not exclude
     // infinity. Keeping infinite endpoints lets 1/max(x,c) prove a finite
     // range without making a global finite-math assumption.
-    if (truth && b.word && inspect_node(n.operands[0]).type == type_of<float>() &&
-        inspect_node(n.operands[0]).kind == NodeKind::local) {
+    if (truth && b.word && inspect_node(n.operands[0]).type == type_of<float>()) {
         const auto bound = std::bit_cast<float>(*b.word);
         if (!std::isfinite(bound)) return;
-        auto &entry = env.locals[n.operands[0]];
-        entry.refined = true;
+        // A lazy vector component has no scalar local of its own. Refine
+        // just that lane of the immutable snapshot in this branch.
+        const auto &operand = inspect_node(n.operands[0]);
+        auto local = operand.id;
+        unsigned component = 0;
+        if (operand.kind == NodeKind::extract) {
+            local = operand.operands[0];
+            if (local >= mutable_locals.size() || mutable_locals[local] || !inspect_node(local).type.is_vector())
+                return;
+            component = operand.index;
+        }
+        if (inspect_node(local).kind != NodeKind::local || n.binary == BinaryOp::not_equal) return;
+        auto &entry = env.locals[local];
         auto updated = facts(entry);
-        auto &lane = updated[0];
+        auto &lane = updated[component];
         double lower = lane.ordered ? lane.lower : -std::numeric_limits<double>::infinity();
         double upper = lane.ordered ? lane.upper : std::numeric_limits<double>::infinity();
         if (n.binary == BinaryOp::greater || n.binary == BinaryOp::greater_equal)
@@ -464,6 +474,7 @@ auto StructuredDataflow::constrain(NodeId predicate, bool truth, Environment &en
         const auto column = lane.column;
         lane = interval(lower, upper);
         lane.column = column;
+        entry.refined = true;
         entry.facts = store_facts(std::move(updated));
     }
 }
