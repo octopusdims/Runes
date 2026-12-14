@@ -248,6 +248,42 @@ void first_collective_in_loop(const Device &device) {
     check(require(output.download()) == std::vector<std::uint32_t>{0, 2, 1, 3, 1, 3, 2, 4},
           "loop iteration overwrote transfer scratch before the previous collective finished reading");
 }
+void mixed_tile_layouts(const Device &device) {
+    for (bool narrow_first : {false, true}) {
+        auto function = std::make_shared<ast::Function>();
+        function->parameters = {{"output", ParameterKind::buffer, type_of<std::uint32_t>(), ResourceAccess::write}};
+        Builder b{function};
+        const auto lane = b.builtin(ast::ExpressionKind::thread_id, 0);
+        const auto write_lanes = [&](std::uint32_t width, std::uint32_t base) {
+            tile::Builder t{b, width};
+            const auto offsets = t.arange(base, base + 5);
+            const auto lanes = t.splat(lane, {5});
+            const auto mask = t.splat(b.literal(type_of<bool>(), {1}), {5});
+            t.store(offsets, lanes, mask, 0);
+        };
+        if (narrow_first) write_lanes(2, 0);
+        write_lanes(4, 5);
+        if (!narrow_first) write_lanes(2, 0);
+        [[maybe_unused]] tile::Builder unused{b, 8};
+        auto pipeline = require(device.compile(require(Kernel::create(b.recording()))));
+        check(pipeline.block_size() == ThreadgroupSize::one(4), "tile block size depends on builder order");
+        auto output = device.create_buffer<std::uint32_t>(10);
+        const std::array bindings{output.binding()};
+        CommandEncoder commands;
+        require(commands.dispatch(require(pipeline.bind(bindings)), 4u));
+        require(require(device.submit(std::move(commands))).wait());
+        check(require(output.download()) == std::vector<std::uint32_t>{0, 1, 0, 1, 0, 0, 1, 2, 3, 0},
+              "mixed tile layouts lost lanes or allowed extra lanes to write the next slot");
+    }
+
+    Builder b;
+    b.set_block_size(ThreadgroupSize::one(2), {});
+    tile::Builder t{b, 4};
+    (void)t.arange(0, 4);
+    const auto incompatible = ir::lower_entry(b.function_ptr());
+    check(!incompatible && incompatible.error().code == ErrorCode::invalid_binding,
+          "tile builder overrode or accepted an incompatible explicit block size");
+}
 void tile_operations(const Device &device) {
     auto function = std::make_shared<ast::Function>();
     function->parameters = {{"input", ParameterKind::buffer, type_of<float>(), ResourceAccess::read},
@@ -330,6 +366,7 @@ int main(int argc, char **argv) {
         tile_dot(*device);
         reshape_storage(*device);
         first_collective_in_loop(*device);
+        mixed_tile_layouts(*device);
         tile_operations(*device);
         tile_special_values(*device);
         failed_event_dependency(*device);

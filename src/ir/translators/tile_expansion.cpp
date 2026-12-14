@@ -38,6 +38,11 @@ ast::ExprId TileExpansion::index(std::uint32_t slot) {
     return _builder.binary(runes::BinaryOp::add, _builder.builtin(ast::ExpressionKind::thread_id, 0, _location),
                            u32(slot * _group), runes::type_of<std::uint32_t>(), _location);
 }
+ast::ExprId TileExpansion::active(ast::ExprId flat, std::uint32_t slot, std::uint32_t size) {
+    // A wider physical block must not let extra lanes process the next slot.
+    const auto end = std::min(size, (slot + 1) * _group);
+    return _builder.binary(runes::BinaryOp::less, flat, u32(end), runes::type_of<bool>(), _location);
+}
 TileValue TileExpansion::allocate(Op op, Shape shape, runes::Type type, std::vector<ValueId> inputs,
                                   std::string detail) {
     const auto size = count(shape);
@@ -56,7 +61,7 @@ void TileExpansion::compute(const TileValue &value,
     for (std::uint32_t slot = 0; slot < (size + _group - 1) / _group; ++slot) {
         auto flat = index(slot);
         auto block = _builder.create_block();
-        auto condition = _builder.binary(runes::BinaryOp::less, flat, u32(size), runes::type_of<bool>(), _location);
+        auto condition = active(flat, slot, size);
         _builder.append_statement(
             {.kind = ast::StatementKind::if_, .operands = {condition}, .body = block, .location = _location});
         _builder.push_block(block);
@@ -394,7 +399,7 @@ void TileExpansion::store(ValueId offsets, ValueId values, ValueId mask,
     const auto size = count(shape);
     for (std::uint32_t slot = 0; slot < (size + _group - 1) / _group; ++slot) {
         auto flat = index(slot), block = _builder.create_block();
-        auto tail = _builder.binary(runes::BinaryOp::less, flat, u32(size), runes::type_of<bool>(), _location);
+        auto tail = active(flat, slot, size);
         _builder.append_statement(
             {.kind = ast::StatementKind::if_, .operands = {tail}, .body = block, .location = _location});
         _builder.push_block(block);

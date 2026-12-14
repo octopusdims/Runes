@@ -1,12 +1,16 @@
 #include "tile.hpp"
+#include "ast/statement_payloads.hpp"
 #include <unordered_map>
 
 namespace runes::ir::detail {
 namespace {
 class TileGraphExpansion {
+    ThreadgroupSize block_size;
     std::unordered_map<const ast::Function *, std::shared_ptr<const ast::Function>> memo;
 
   public:
+    explicit TileGraphExpansion(ThreadgroupSize size) : block_size{size} {}
+
     std::shared_ptr<const ast::Function> run(const std::shared_ptr<const ast::Function> &source) {
         if (auto found = memo.find(source.get()); found != memo.end()) return found->second;
         std::vector<std::shared_ptr<const ast::Function>> callees;
@@ -60,6 +64,10 @@ class TileGraphExpansion {
         };
         const auto scalar = [&](ast::ExprId id) { return id == ast::invalid_expr ? id : nodes.at(id); };
         for (const auto &operation : source->tiles.nodes) {
+            if (block_size.y != 1 || block_size.z != 1 || block_size.x < operation.group_size ||
+                (operation.op == tile::Op::dot && block_size.x != operation.group_size))
+                ast::detail::fail("tile layout is incompatible with the kernel block size", operation.location,
+                                  ErrorCode::invalid_binding);
             prefix(operation.scalar_count, operation.block_count, operation.private_count, operation.shared_count,
                    operation.statement_counts);
             builder.push_block(blocks.at(operation.block));
@@ -180,6 +188,6 @@ class TileGraphExpansion {
 };
 } // namespace
 std::shared_ptr<const ast::Function> expand_tiles(const std::shared_ptr<const ast::Function> &function) {
-    return TileGraphExpansion{}.run(function);
+    return TileGraphExpansion{function->effective_block_size()}.run(function);
 }
 } // namespace runes::ir::detail

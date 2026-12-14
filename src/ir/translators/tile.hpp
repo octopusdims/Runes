@@ -31,6 +31,7 @@ class TileExpansion {
     SourceLocation _location;
     [[nodiscard]] ast::ExprId u32(std::uint32_t);
     [[nodiscard]] ast::ExprId index(std::uint32_t slot);
+    [[nodiscard]] ast::ExprId active(ast::ExprId flat, std::uint32_t slot, std::uint32_t size);
     [[nodiscard]] TileValue allocate(Op, Shape, runes::Type, std::vector<ValueId>, std::string = {});
     void compute(const TileValue &, const std::function<ast::ExprId(ast::ExprId, std::uint32_t)> &);
     void share(ValueId);

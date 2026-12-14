@@ -1,18 +1,23 @@
 #include <runes/dsl/tile.hpp>
+#include <algorithm>
 
 namespace runes::tile {
 Builder::Builder(dsl::detail::Recorder &builder, std::uint32_t group) : _builder{builder}, _group{group} {
-    auto &graph = builder.ast::FunctionBuilder::function().tiles;
     if (!group) throw ast::BuildFailure{Error{.message = "tile workgroup size must be positive"}};
-    if (!graph.group_size) graph.group_size = group;
-    auto &entry = builder.ast::FunctionBuilder::function();
-    if (!entry.callable && entry.entry == EntryKind::compute && !entry.block_size)
-        entry.block_size = ThreadgroupSize::one(group);
 }
 ValueId Builder::emit(Node node) {
     node.location = _location;
     node.group_size = _group;
-    return tile::append(_builder, std::move(node));
+    const auto result = tile::append(_builder, std::move(node));
+    // Infer from the layouts actually used, independently of builder order.
+    auto &entry = _builder.ast::FunctionBuilder::function();
+    entry.tiles.group_size = std::max(entry.tiles.group_size, _group);
+    if (!entry.callable && entry.entry == EntryKind::compute &&
+        (!entry.block_size || _builder._inferred_tile_block_size)) {
+        entry.block_size = ThreadgroupSize::one(entry.tiles.group_size);
+        _builder._inferred_tile_block_size = true;
+    }
+    return result;
 }
 ValueId Builder::splat(ast::ExprId scalar, Shape shape) {
     return emit({.op = Op::splat, .shape = std::move(shape), .scalar = scalar});

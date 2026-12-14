@@ -56,6 +56,7 @@ class Recorder : private ast::FunctionBuilder {
     std::uint64_t _id{next_id()};
     std::unordered_map<std::uint64_t, ast::ExprId> _components;
     bool _owned{};
+    bool _inferred_tile_block_size{};
     std::optional<Function> _finished;
     RecordingDiagnostics _diagnostics;
 

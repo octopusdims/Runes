@@ -27,7 +27,7 @@ void Recorder::set_block_size(ThreadgroupSize size, SourceLocation location) {
         throw BuildFailure{Error{.code = ErrorCode::invalid_control_flow,
                                  .message = "set_block_size requires the top level of a compute kernel",
                                  .location = location}};
-    if (source.block_size)
+    if (source.block_size && !_inferred_tile_block_size)
         throw BuildFailure{Error{.code = ErrorCode::invalid_control_flow,
                                  .message = "set_block_size can only be called once per kernel",
                                  .location = location}};
@@ -36,6 +36,7 @@ void Recorder::set_block_size(ThreadgroupSize size, SourceLocation location) {
                                  .message = "block size must be positive and match the kernel dimensionality",
                                  .location = location}};
     source.block_size = size;
+    _inferred_tile_block_size = false;
 }
 
 std::expected<void, Error> Recorder::finish() {
