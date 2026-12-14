@@ -1,5 +1,8 @@
 #include "fractal/fractal.hpp"
 #include <runes/backends/interpreter.hpp>
+#ifdef RUNES_EXAMPLE_CPU
+#include <runes/backends/cpu.hpp>
+#endif
 #ifdef RUNES_EXAMPLE_VULKAN
 #include <runes/backends/vulkan.hpp>
 #endif
@@ -22,6 +25,8 @@ Options parse_options(int argc, char **argv) {
     result.backend = "metal";
 #elif defined(RUNES_EXAMPLE_VULKAN)
     result.backend = "vulkan";
+#elif defined(RUNES_EXAMPLE_CPU)
+    result.backend = "cpu";
 #else
     result.backend = "interpreter";
 #endif
@@ -88,7 +93,7 @@ int main(int argc, char **argv) {
         const auto options = parse_options(argc, argv);
         if (options.help) {
             std::cout << "Runes Mandelbrot (backend-independent compute)\n"
-                         "  --backend NAME        vulkan, metal or interpreter (Interpreter is headless only)\n"
+                         "  --backend NAME        vulkan, metal, cpu or interpreter (Interpreter is headless only)\n"
                          "  --width N --height N   Window points, or benchmark pixels (default 960x640)\n"
                          "  --iterations N        Maximum iterations, 1..4096 (default 256)\n"
                          "  --benchmark           Headless, no VSync; prints GPU/wall median and P95\n"
@@ -106,6 +111,9 @@ int main(int argc, char **argv) {
         Context context;
         require(context.register_backend(
             "interpreter", [] { return std::expected<Device, Error>{interpreter::create_device()}; }));
+#ifdef RUNES_EXAMPLE_CPU
+        require(context.register_backend("cpu", [] { return cpu::create_device(); }));
+#endif
 #ifdef RUNES_EXAMPLE_METAL
         require(context.register_backend("metal", metal::create_device));
 #endif

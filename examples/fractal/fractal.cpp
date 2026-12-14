@@ -48,10 +48,7 @@ void Metrics::wait_idle() {
 }
 
 struct Renderer::Impl {
-    using Pipeline = decltype(require(std::declval<Device>().compile(
-        workloads::make_fractal_kernel(std::declval<UniformValue<float4>>(),
-                                       std::declval<UniformValue<std::uint32_t>>()))));
-    Pipeline pipeline;
+    Shader2D<TextureWrite<float4>> pipeline;
     UniformValue<float4> camera;
     UniformValue<std::uint32_t> limit;
     double compile_ms;
