@@ -18,6 +18,12 @@ void check_metal_partitions(const raytracing::Geometry &, const raytracing::Acce
 #include <runes/backends/cpu.hpp>
 #endif
 
+// Win32 headers pulled in by Vulkan define near as an empty macro.
+// Keep calls to the ray test helper from becoming comma expressions.
+#ifdef near
+#undef near
+#endif
+
 using namespace runes;
 using namespace runes::tests::ray;
 
