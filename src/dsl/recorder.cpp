@@ -42,12 +42,13 @@ std::expected<void, Error> Recorder::finish() {
     if (_finished) return {};
     if (!_owned) {
         if (auto valid = ast::validate(function()); !valid) return valid;
-        _finished = Function{function_ptr(), _bindings};
+        _finished = Function{function_ptr(), _bindings, std::move(_diagnostics)};
         return {};
     }
     auto published = ast::detail::FunctionPublication::finish(ast::FunctionBuilder::function());
     if (!published) return std::unexpected(published.error());
-    _finished = Function{std::move(*published), std::make_shared<const FunctionBindings>(std::move(*_bindings))};
+    _finished = Function{std::move(*published), std::make_shared<const FunctionBindings>(std::move(*_bindings)),
+                             std::move(_diagnostics)};
     return {};
 }
 

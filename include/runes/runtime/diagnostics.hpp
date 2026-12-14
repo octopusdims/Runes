@@ -1,6 +1,7 @@
 #pragma once
 #include <runes/ir/translators/diagnostics.hpp>
 #include <runes/codegen/diagnostics.hpp>
+#include <runes/dsl/function.hpp>
 #include <optional>
 
 namespace runes {
@@ -15,6 +16,7 @@ struct PreparationDiagnostics {
     ir::OptimizationStatistics optimizations;
     std::vector<ir::OptimizationPassDiagnostics> optimization_passes;
     std::vector<ir::ExpansionContribution> expansion_sources;
+    std::vector<dsl::RecordingRegion> recording_regions;
     unsigned iterations{};
     ir::PipelineExitReason exit_reason{ir::PipelineExitReason::disabled};
     void merge(ir::TranslationDiagnostics);

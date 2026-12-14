@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -8,6 +9,19 @@
 #include <runes/dsl/resource_parameter.hpp>
 
 namespace runes::dsl {
+// Inclusive host recording cost only. Labels never enter the device program.
+template <typename F>
+    requires std::same_as<std::invoke_result_t<F>, void>
+void record_region(std::string name, F &&record) {
+    auto &builder = detail::Recorder::current();
+    const auto before = builder.function().nodes.size();
+    const auto start = std::chrono::steady_clock::now();
+    std::invoke(std::forward<F>(record));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    builder.add_region({std::move(name), builder.function().nodes.size() - before,
+                        std::chrono::duration<double, std::milli>(elapsed).count()});
+}
+
 inline void set_block_size(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1,
                            const std::source_location &where = std::source_location::current()) {
     detail::Recorder::current().set_block_size({x, y, z}, SourceLocation::current(where));

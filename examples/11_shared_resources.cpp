@@ -37,9 +37,9 @@ int main(int argc, char **argv) {
         if (!selected && selected.error().code == ErrorCode::backend_unavailable) return 77;
         auto compute = require(std::move(selected));
         auto graphics = require(graphics::create_device(compute));
-        Callable<float4(float4)> shade = [](Float4 color) { return color * float4{0.5f, 0.5f, 0.5f, 0.5f}; };
+        Callable<float4(float4)> shade = [](Float4 color) { return color * 0.5f; };
         auto paint = make_kernel<1, Destination>([&](Resources<Destination> resources) {
-            resources.get<"image">().write(dsl::make_uint2(0u, 0u), shade(def(float4{0.8f, 0.4f, 0.2f, 1.f})));
+            resources.get<"image">().write(dsl::make_uint2(0u, 0u), shade(float4{0.8f, 0.4f, 0.2f, 1.f}));
         });
         auto fragment = graphics::make_fragment_shader<TexturedFragmentInputs, TexturedFragmentOutputs, Image>(
             [&](auto, auto output, Resources<Image> resources) {

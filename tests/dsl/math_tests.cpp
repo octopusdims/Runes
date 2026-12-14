@@ -34,6 +34,36 @@ void require(std::expected<void, Error> value) {
         throw std::runtime_error{value.error().describe()};
     }
 }
+void expression_arguments(Device &device) {
+    Callable<float(float, float3)> scale = [](Float factor, Float3 n) -> Float {
+        return factor * dot(n, n);
+    };
+    auto make = [&](std::string label) {
+        return Kernel1D{[&](BufferWrite<float4> out) {
+            Var n = float3{3.f, 4.f, 0.f};
+            const Float3 before = n;
+            record_region(label, [&] {
+                n.z = -n.y;
+                out.write(dispatch_id().x, make_float4(scale(2.f, before), scale(n.x, n),
+                    normalize_safe(Float3{0.f}, 1e-30f).x, max(0.f, n.y - 1.f)));
+            });
+        }};
+    };
+    auto kernel = make("math");
+    const auto &regions = kernel.recording().diagnostics.regions;
+    check(regions.size() == 1 && regions.front().nodes && regions.front().name == "math",
+          "recording region missing");
+    check(ir::stable_hash(tests::executable(kernel)) == ir::stable_hash(tests::executable(make("renamed"))),
+          "profiling label changed kernel identity");
+    auto output = device.create_buffer<float4>(1);
+    CompilationDiagnostics diagnostics;
+    auto shader = require(device.compile(kernel, {.diagnostics = &diagnostics}));
+    check(diagnostics.preparation.recording_regions.size() == 1, "missing recording region in compiler report");
+    CommandEncoder commands;
+    require(commands.dispatch(shader(output), 1u));
+    require(require(device.submit(std::move(commands))).wait());
+    check(require(output.download()).at(0) == float4{50.f, 123.f, 0.f, 3.f}, "incorrect typed snapshot");
+}
 void near(float actual, float expected, const char *operation) {
     if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-5f * std::max(1.f, std::abs(expected))) {
         throw std::runtime_error{std::string{operation} + ": actual=" + std::to_string(actual) +
@@ -833,6 +863,7 @@ int main(int argc, char **argv) {
         composed_vectors<float3>(*device);
         composed_vectors<float4>(*device);
         composed_contracts(*device);
+        expression_arguments(*device);
         scalar_values(*device);
         acos_accuracy<float>(*device);
         acos_accuracy<float2>(*device);

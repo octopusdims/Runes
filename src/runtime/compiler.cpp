@@ -64,6 +64,7 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
         if (prepared->translation) d.merge(*prepared->translation);
         d.merge(prepared->diagnostics);
         d.recording_ms = recording.recording_ms;
+        d.recording_regions = std::move(recording.regions);
         d.record_validation_ms += recording.validation_ms;
     }
     const auto &required = prepared->requirements;

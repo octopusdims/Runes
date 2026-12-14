@@ -9,9 +9,15 @@ struct FunctionBindings {
     std::vector<ResourceLease> captures;
     std::vector<std::shared_ptr<const FunctionBindings>> calls;
 };
+struct RecordingRegion {
+    std::string name;
+    std::size_t nodes{};
+    double elapsed_ms{};
+};
 struct RecordingDiagnostics {
     double recording_ms{};
     double validation_ms{};
+    std::vector<RecordingRegion> regions;
 };
 struct Function {
     std::shared_ptr<const ast::Function> ast;

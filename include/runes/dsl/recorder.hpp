@@ -48,6 +48,7 @@ class Recorder : private ast::FunctionBuilder {
     std::unordered_map<std::uint64_t, ast::ExprId> _components;
     bool _owned{};
     std::optional<Function> _finished;
+    RecordingDiagnostics _diagnostics;
 
     [[nodiscard]] static std::uint64_t next_id() noexcept;
 
@@ -66,6 +67,7 @@ class Recorder : private ast::FunctionBuilder {
         return ast::FunctionBuilder::function_ptr();
     }
     [[nodiscard]] Function recording() const { return _finished ? *_finished : Function{function_ptr(), _bindings}; }
+    void add_region(RecordingRegion region) { _diagnostics.regions.push_back(std::move(region)); }
     [[nodiscard]] std::expected<void, Error> finish();
     void set_block_size(ThreadgroupSize size, SourceLocation location);
     void add_parameter(Parameter parameter) {
