@@ -185,6 +185,27 @@ namespace runes::interpreter::detail {
         return Signal::return_;
     case ir::StatementKind::barrier:
         return Signal::none;
+    case ir::StatementKind::call: {
+        // Each acyclic definition owns a disjoint range of lane locals. Stage
+        // all input values before exposing any updates to the caller.
+        const auto &site = function.module.calls[statement.index];
+        const auto &fn = function.module.functions[site.function];
+        for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
+            auto id = fn.parameters[i];
+            if (i < fn.value_count + fn.reference_count) {
+                auto value = evaluate(site.arguments[i], context);
+                if (!value) return std::unexpected(value.error());
+                context.locals[id] = *value;
+            } else {
+                context.locals[id] = zero(function.node(id).type);
+            }
+        }
+        auto result = execute_block(fn.entry_block, context);
+        if (!result) return std::unexpected(result.error());
+        for (auto i = fn.value_count; i < fn.parameters.size(); ++i)
+            context.locals[site.arguments[i]] = context.locals[fn.parameters[i]];
+        return Signal::none;
+    }
     case ir::StatementKind::tile_dot:
         return execute_block(statement.body, context);
     case ir::StatementKind::expression: {

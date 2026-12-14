@@ -44,6 +44,7 @@ class ObjectCache final : public llvm::ObjectCache {
     LoweringResult layout;
 
   public:
+    std::atomic_size_t compiled_bytes{};
     struct CachedObject {
         std::unique_ptr<llvm::MemoryBuffer> object;
         std::string source;
@@ -98,6 +99,7 @@ class ObjectCache final : public llvm::ObjectCache {
         layout = lowering;
     }
     void notifyObjectCompiled(const llvm::Module *module, llvm::MemoryBufferRef object) override {
+        compiled_bytes.fetch_add(object.getBufferSize(), std::memory_order_relaxed);
         if (statistics) statistics->compilations.fetch_add(1, std::memory_order_relaxed);
         if (directory.empty()) return;
         const auto path = directory / (module->getModuleIdentifier() + ".objcache");

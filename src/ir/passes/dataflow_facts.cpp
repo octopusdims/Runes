@@ -482,6 +482,10 @@ auto StructuredDataflow::constrain(NodeId predicate, bool truth, Environment &en
 auto StructuredDataflow::collect_writes(BlockId block, std::unordered_set<NodeId> &written) const -> void {
     for (const auto &s : f.block(block).statements) {
         if (s.kind == StatementKind::assign_local || s.kind == StatementKind::for_) written.insert(s.operands[0]);
+        if (s.kind == StatementKind::call) {
+            const auto outputs = writebacks(f.module.calls[s.index]);
+            written.insert(outputs.begin(), outputs.end());
+        }
         if (s.body != invalid_block) collect_writes(s.body, written);
         if (s.else_body != invalid_block) collect_writes(s.else_body, written);
     }

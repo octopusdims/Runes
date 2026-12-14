@@ -16,6 +16,8 @@ template <typename Program>
     if (function.blocks.empty() || function.entry_block >= function.blocks.size()) return reachable;
     std::vector<std::uint32_t> pending;
     pending.push_back(function.entry_block);
+    if constexpr (requires { function.module; })
+        for (const auto &helper : function.module.functions) pending.push_back(helper.entry_block);
     while (!pending.empty()) {
         const auto id = pending.back();
         pending.pop_back();

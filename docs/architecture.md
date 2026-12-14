@@ -115,7 +115,7 @@ under `include/runes` and do not introduce additional components.
 - `src/ir/ir.cpp` implements executable dumps and structural hashing.
   `validation_*.cpp` retain the executable checks. AST validation checks source
   scopes, signatures, recursion and uniformity independently.
-- `src/ir/translators` describes entry signatures and expands source calls.
+- `src/ir/translators` describes entry signatures and lowers source calls.
   AST and IR share private primitive validation and aggregate utilities through
   Core; neither representation depends on the other.
 - `src/ir/passes` owns aggregate lowering, constant/control-flow cleanup and
@@ -202,7 +202,7 @@ Runtime capture collection -> describe_entry + symbolic parameter layout
 Device::compile -> immutable facts + call-site argument propagation
         |
         v
-ir::lower_entry -> call-free ir::Function -> shared IR preparation
+ir::lower_entry -> ir::Function + module -> shared IR preparation
                                             +-----------+------------+
                                             |           |            |
                                        Interpreter     MSL         SPIR-V
@@ -255,7 +255,7 @@ resource identity, merges access and validates device ownership. Resource
 addresses never enter a program hash.
 
 `Device::compile` supplies immutable resource facts and propagates known actual
-arguments before expanding reachable calls. `ir::lower_entry` remaps locals and
+arguments before lowering reachable calls. `ir::lower_entry` remaps locals and
 resources, lowers callable returns, and validates the resulting `ir::Function`.
 `RecordedEntry::create(recording)` exposes the Runtime capture layout and a
 concurrent-safe lazy `ir_function()`/`ir_ptr()` inspection path. It also accepts
@@ -264,8 +264,23 @@ an independently constructed `ir::Function`. `signature()` returns a typed
 `Kernel` restricts this shared entry wrapper to compute. Raster construction
 retains the source entry; compute and raster lower through `compiler::prepare_entry`
 only during compilation or explicit IR inspection.
-All backends consume call-free prepared entries.
-There is no native device call ABI for `Callable`. Registered records use the
+
+### Retained compute functions
+
+The [call policy](dsl.md#call-policy) controls whether lowering expands a call
+or emits `ir::StatementKind::call`. In the latter case the statement indexes
+`module.calls`, and the site identifies a definition in `module.functions`.
+A definition owns an entry block and disjoint locals in the same node and
+block arenas as the entry. Nested callees precede callers. Each resource slot
+maps to the entry signature. The same body can serve calls with different
+input values. Different resource slot mappings or different alias patterns
+among reference arguments produce distinct variants.
+
+Arguments start with value inputs, then unique inout locals, then result
+locals. Lowering maps repeated references to one formal. The call reads all
+inputs before effects and exposes the inout and result values to its caller
+on completion. Backend representations differ as described in the
+[capability matrix](backends.md#compute-callables). Registered records use the
 canonical storage layout described in [structure contracts](structs.md).
 
 A typed pipeline owns its compiled representation, shared const function, and
@@ -452,8 +467,9 @@ specializations are not measurements of this initial compile request.
 Diagnostics do not change shader IR, compilation options or cache identity.
 `call_at(std::source_location::current(), ...)` provides explicit caller locations.
 
-Callable contributions measure independently recorded functions; they do not
-identify repeated IR emitted by ordinary C++ helpers. Counts of locals and
+Each Callable contribution lists individual policy decisions and their
+reasons. To measure an ordinary C++ recording helper, wrap its invocation
+in [`record_region`](dsl.md#call-policy). Counts of locals and
 allocations describe IR, not physical memory or measured device throughput.
 
 ## Data layout
@@ -502,7 +518,7 @@ serialized-program format, a cryptographic identity or a cross-version cache
 compatibility promise.
 
 Hashing and backend metadata operate on the finalized entry, including all
-inlined callees and captured parameter descriptors. Callee code and captured
+inlined and retained callees, call sites and captured parameter descriptors. Callee code and captured
 access modes therefore affect the cache key. Concrete captured handle identities,
 device pointers and resource contents do not enter the structural code hash.
 The preparation cache identity additionally includes the analyzed immutable

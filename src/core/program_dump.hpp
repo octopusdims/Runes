@@ -79,8 +79,8 @@ template <typename NodeKind> [[nodiscard]] std::string_view node_kind_name(NodeK
 }
 
 template <typename StatementKind> [[nodiscard]] std::string_view statement_kind_name(StatementKind kind) {
-    if constexpr (requires { StatementKind::call; }) {
-        if (kind == StatementKind::call) return "call";
+    if (kind == StatementKind::call) return "call";
+    if constexpr (requires { StatementKind::return_values; }) {
         if (kind == StatementKind::return_values) return "return_values";
         if (kind == StatementKind::tile) return "tile";
     }
@@ -279,6 +279,13 @@ template <typename Function> std::string dump_program(const Function &f) {
             if (stmt.kind == StatementKind::set_varying || stmt.kind == StatementKind::set_color) {
                 out << " [location=" << stmt.index << ']';
             }
+            if constexpr (requires { f.module; }) {
+                if (stmt.kind == StatementKind::call && stmt.index < f.module.calls.size()) {
+                    const auto &call = f.module.calls[stmt.index];
+                    out << " @fn" << call.function;
+                    for (auto arg : call.arguments) out << " %" << arg;
+                }
+            }
             if constexpr (requires { f.calls; }) {
                 if (stmt.kind == StatementKind::tile) out << " [operation=" << stmt.index << ']';
                 if (stmt.kind == StatementKind::call && stmt.index < f.calls.size()) {
@@ -294,6 +301,14 @@ template <typename Function> std::string dump_program(const Function &f) {
                 if (stmt.dispatch_selector != invalid_node)
                     out << " [candidate %" << stmt.dispatch_selector << '=' << stmt.dispatch_tag << ']';
             }
+            out << '\n';
+        }
+    }
+    if constexpr (requires { f.module; }) {
+        for (std::size_t i = 0; i < f.module.functions.size(); ++i) {
+            const auto &fn = f.module.functions[i];
+            out << "  func @fn" << i << " block=" << fn.entry_block;
+            for (auto p : fn.parameters) out << " %" << p;
             out << '\n';
         }
     }

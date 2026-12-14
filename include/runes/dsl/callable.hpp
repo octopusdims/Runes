@@ -222,6 +222,7 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
                    ...),
                   "Callable references require mutable data T& signatures");
     Function _recording;
+    std::optional<CallPolicy> _policy;
     std::optional<Error> _error;
 
     template <typename Definition, std::size_t... I>
@@ -248,6 +249,11 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
 
   public:
     Callable() = default;
+    [[nodiscard]] Callable with_policy(CallPolicy policy) const {
+        auto result = *this;
+        result._policy = policy;
+        return result;
+    }
     Callable(const Callable &) = default;
     Callable(Callable &&) noexcept = default;
     Callable &operator=(const Callable &) = default;
@@ -293,7 +299,7 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         std::vector<ast::CallArgument> arguments;
         arguments.reserve(sizeof...(Args));
         (detail::callable_argument<Args>(builder, arguments, std::forward<Actual>(actual)), ...);
-        auto results = builder.call(_recording, std::move(arguments), SourceLocation::current(where));
+        auto results = builder.call(_recording, std::move(arguments), SourceLocation::current(where), _policy);
         using T = detail::native_callable_type_t<R>;
         if constexpr (std::is_void_v<T>) {
             return;

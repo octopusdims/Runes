@@ -35,7 +35,7 @@ class FunctionBuilder {
     void add_resource_parameter(std::uint32_t parameter);
     [[nodiscard]] std::vector<ExprId> call(std::shared_ptr<const Function> callee, std::vector<CallArgument> arguments,
                                            std::vector<std::uint32_t> capture_parameters = {},
-                                           SourceLocation location = {});
+                                           SourceLocation location = {}, std::optional<CallPolicy> policy = {});
     void return_values(std::vector<ExprId> values, SourceLocation location = {});
     [[nodiscard]] std::uint32_t add_capture(Parameter descriptor);
     [[nodiscard]] BlockId current_block() const;

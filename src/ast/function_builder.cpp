@@ -27,7 +27,8 @@ void FunctionBuilder::add_resource_parameter(std::uint32_t parameter) {
 }
 
 std::vector<ExprId> FunctionBuilder::call(std::shared_ptr<const Function> callee, std::vector<CallArgument> arguments,
-                                          std::vector<std::uint32_t> capture_parameters, SourceLocation location) {
+                                          std::vector<std::uint32_t> capture_parameters, SourceLocation location,
+                                          std::optional<CallPolicy> policy) {
     if (!callee || !callee->callable)
         throw BuildFailure{Error{
             .code = ErrorCode::invalid_program, .message = "call target is not a Callable", .location = location}};
@@ -37,7 +38,7 @@ std::vector<ExprId> FunctionBuilder::call(std::shared_ptr<const Function> callee
         results.push_back(append_node(Expression{.kind = ExpressionKind::local, .type = type, .location = location}));
     auto index = static_cast<std::uint32_t>(_function->calls.size());
     _function->calls.push_back(
-        {std::move(callee), std::move(arguments), results, std::move(capture_parameters), location});
+        {std::move(callee), std::move(arguments), results, std::move(capture_parameters), location, policy});
     append_statement(Statement{.kind = StatementKind::call, .index = index, .location = std::move(location)});
     // Result slots are private to the invocation. Expose immutable snapshots.
     for (auto &result : results)

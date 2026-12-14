@@ -132,6 +132,23 @@ auto StructuredDataflow::block(BlockId id, Environment &env) -> void {
     while (!statements.empty()) {
         auto s = statements.back();
         statements.pop_back();
+        if (s.kind == StatementKind::call) {
+            // A direct IR producer can use the same site at different points.
+            // Leave its value expressions in place, including anchored effects.
+            // Writebacks take effect together after evaluation of all inputs.
+            const auto &site = f.module.calls[s.index];
+            for (const auto id : writebacks(site)) env.locals.erase(id);
+            env.invalidate();
+            const auto &resources = f.module.functions[site.function].resources;
+            if (std::any_of(resources.begin(), resources.end(),
+                            [&](auto slot) { return f.parameters[slot].access != ResourceAccess::read; })) {
+                // A writable slot may alias any of the caller's earlier reads.
+                env.reads.clear();
+                env.expressions.clear();
+            }
+            output.push_back(s);
+            continue;
+        }
         std::vector<Statement> expanded;
         if (unroll(s, env, expanded)) {
             statements.insert(statements.end(), expanded.rbegin(), expanded.rend());
@@ -444,8 +461,11 @@ auto StructuredDataflow::scalarize_private() -> void {
     };
     for (const auto &b : f.blocks)
         if (reachable[b.id])
-            for (const auto &s : b.statements)
+            for (const auto &s : b.statements) {
+                if (s.kind == StatementKind::call)
+                    for (const auto arg : f.module.calls[s.index].arguments) visit(arg);
                 for (auto operand : s.operands) visit(operand);
+            }
     for (const auto &n : f.nodes)
         if (live[n.id] && n.kind == NodeKind::private_read) {
             has_reads[n.index] = true;
@@ -489,6 +509,11 @@ auto StructuredDataflow::scalarize_private() -> void {
     for (auto &n : f.nodes)
         for (auto &operand : n.operands)
             if (const auto alias = aliases.find(operand); alias != aliases.end()) operand = alias->second;
+    // A private read can also be the root of a call argument. Replace it
+    // with the promoted local at precisely the same evaluation point.
+    for (auto &site : f.module.calls)
+        for (auto &arg : site.arguments)
+            if (const auto alias = aliases.find(arg); alias != aliases.end()) arg = alias->second;
     for (auto &b : f.blocks)
         if (reachable[b.id])
             for (auto &s : b.statements) {
@@ -518,7 +543,15 @@ auto StructuredDataflow::scalarize_private() -> void {
 }
 
 auto StructuredDataflow::run() -> bool {
-    if (force_retain_runtime_) {
+    const bool has_calls = !f.module.functions.empty();
+    if (has_calls) {
+        // Literal-exposure analysis and loop cloning are intraprocedural.
+        // Reuse dominating runtime expressions and reads independently in
+        // each frame without exposing new literals to a different function.
+        std::fill(retain_runtime.begin(), retain_runtime.end(), true);
+        runtime_only_ = true;
+        fallback("device-calls-runtime-only-transfer", false);
+    } else if (force_retain_runtime_) {
         // Same-prepare conservative policy, not an old NodeId bitmap.
         // Runtime CSE and read reuse still execute below.
         std::fill(retain_runtime.begin(), retain_runtime.end(), true);
@@ -586,9 +619,13 @@ auto StructuredDataflow::run() -> bool {
             }
         }
     }
-    if (runtime_only_) fallback("floating-exposure-runtime-only-transfer", false);
+    if (runtime_only_ && !has_calls) fallback("floating-exposure-runtime-only-transfer", false);
     Environment env;
     block(f.entry_block, env);
+    for (const auto &fn : f.module.functions) {
+        Environment local;
+        block(fn.entry_block, local);
+    }
     if (!guarded_regions.empty()) sink_guard_dependencies();
     scalarize_private();
     ++stats.dataflow_iterations;

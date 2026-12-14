@@ -833,6 +833,8 @@ void diagnostics() {
 }
 } // namespace
 
+#include "retained_cases.hpp"
+
 int main(int argc, char **argv) {
     try {
         auto selected = tests::create_device(argc > 1 ? argv[1] : "");
@@ -845,6 +847,7 @@ int main(int argc, char **argv) {
         call_site_locations();
         expansion_limit_locations();
         diagnostics();
+        retained_cases(*selected);
         lane_and_struct_inputs(*selected);
         independent_recording(*selected);
         early_return(*selected);

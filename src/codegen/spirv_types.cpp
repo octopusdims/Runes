@@ -29,6 +29,15 @@ std::string SpirvGenerator::type(T t) {
     return types[t] = name;
 }
 
+std::string SpirvGenerator::helper_type(const std::string &declaration) {
+    auto [it, inserted] = helper_types.try_emplace(declaration);
+    if (inserted) {
+        it->second = id();
+        declarations << it->second << " = " << declaration << '\n';
+    }
+    return it->second;
+}
+
 std::string SpirvGenerator::pointer(const std::string &t, const std::string &storage) {
     const auto key = storage + t;
     if (auto it = pointers.find(key); it != pointers.end()) return it->second;

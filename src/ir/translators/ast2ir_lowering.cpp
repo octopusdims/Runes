@@ -392,7 +392,9 @@ class Inliner {
         }
         return f.nodes[id];
     }
-    Frame clone(const ast::Function &source, const Frame *caller = nullptr, const ast::Call *call = nullptr) {
+    Frame clone(const ast::Function &source, const Frame *caller = nullptr, const ast::Call *call = nullptr,
+                const std::vector<NodeId> *positions = nullptr) {
+        std::size_t reference_index = 0;
         const auto &body = source;
         Frame f{source,
                 ast::detail::StatementPayloads{source},
@@ -409,7 +411,7 @@ class Inliner {
                 const auto &p = source.formals[i];
                 const auto &a = call->arguments[i];
                 if (p.mode == ast::PassingMode::reference) {
-                    f.nodes[p.node] = mapped(*caller, a.node);
+                    f.nodes[p.node] = positions ? positions->at(reference_index++) : mapped(*caller, a.node);
                 }
                 if (p.mode == ast::PassingMode::resource) {
                     f.parameters[p.resource_parameter] = caller->parameters.at(a.resource_parameter);
@@ -493,12 +495,151 @@ class Inliner {
                                         .body = body});
         }
     }
+    struct BodyInfo {
+        std::size_t sites{}, operations{};
+        bool branches{};
+        const char *restriction{};
+    };
+    std::unordered_map<const ast::Function *, BodyInfo> graph;
+    bool converged_entry{};
+
+    const BodyInfo &analyze(const ast::Function &f) {
+        auto [pos, first] = graph.try_emplace(&f);
+        auto &info = pos->second;
+        if (!first) return info;
+        using E = ast::ExpressionKind;
+        using S = ast::StatementKind;
+        if (!f.private_allocations.empty()) info.restriction = "private array lifetime";
+        if (!f.shared_allocations.empty() || !f.tile_dots.empty()) converged_entry = true;
+        if (f.derivative_origin != ast::DerivativeOrigin::none) info.restriction = "derivative function";
+        for (const auto &n : f.nodes) {
+            if (n.kind != E::constant && n.kind != E::local) ++info.operations;
+            switch (n.kind) {
+            case E::subgroup_size: case E::subgroup_lane_id: case E::subgroup_sum:
+                converged_entry = true;
+                break;
+            case E::dispatch_id: case E::dispatch_size: case E::thread_id:
+            case E::threadgroup_id: case E::threadgroup_size:
+                info.restriction = "implicit entry builtin";
+                break;
+            default: break;
+            }
+        }
+        for (const auto &b : f.blocks) {
+            info.operations += b.statements.size();
+            for (const auto &s : b.statements) {
+                info.branches |= s.kind == S::if_;
+                converged_entry |= s.kind == S::barrier;
+            }
+        }
+        for (const auto &site : f.calls) {
+            const auto &child = analyze(*site.callee);
+            ++graph.at(site.callee.get()).sites;
+            if (child.restriction) info.restriction = child.restriction;
+        }
+        return info;
+    }
+    bool retain(const Frame &caller, const ast::Call &site) {
+        const auto &info = graph.at(site.callee.get());
+        const auto policy = site.policy.value_or(options.call_policy);
+        auto decide = [&](bool kept, const char *reason) {
+            diagnostics.expansion_sources[chain.back().contribution].decisions.push_back(
+                {site.location, reason, info.operations, kept});
+            return kept;
+        };
+        if (policy == CallPolicy::Inline) return decide(false, "forced inline");
+        const char *reason = info.restriction;
+        if (!options.device_functions || output->entry != EntryKind::compute)
+            reason = "target cannot retain calls";
+        if (converged_entry) reason = "entry requires converged execution";
+        if (reason) {
+            if (policy == CallPolicy::Preserve)
+                fail(std::string{"cannot preserve Callable: "} + reason, site.location, ErrorCode::unsupported);
+            return decide(false, reason);
+        }
+        if (policy == CallPolicy::Preserve) return decide(true, "forced preserve");
+        if (!options.auto_preserve) return decide(false, "target uses inline baseline");
+        if (info.sites == 1) return decide(false, "single call site");
+        if (info.sites <= 3 && info.operations <= 50) return decide(false, "small body");
+        if (options.specialize_calls && info.branches)
+            for (const auto &arg : site.arguments)
+                if (arg.mode == ast::PassingMode::value && literal(mapped(caller, arg.node)))
+                    return decide(false, "constant branch specialization");
+        return decide(true, "shared body");
+    }
+
+    // A definition can be reused for different values. Resource arguments
+    // specialize on logical slots only; reference aliases specialize on the
+    // partition of formal positions, never on caller IDs or host addresses.
+    struct Variant {
+        std::vector<std::uint32_t> slots, aliases;
+        std::uint32_t index;
+    };
+    std::unordered_map<const ast::Function *, std::vector<Variant>> variants;
+
+    void retained_call(const Frame &caller, const ast::Call &site, BlockId destination, unsigned depth,
+                       const std::vector<NodeId> &results) {
+        CallSite invocation;
+        std::vector<NodeId> refs;
+        std::vector<std::uint32_t> slots, aliases;
+        for (const auto &arg : site.arguments) {
+            if (arg.mode == ast::PassingMode::resource) {
+                slots.push_back(caller.parameters.at(arg.resource_parameter));
+            } else if (arg.mode == ast::PassingMode::reference) {
+                const auto actual = mapped(caller, arg.node);
+                const auto found = std::find(refs.begin(), refs.end(), actual);
+                aliases.push_back(static_cast<std::uint32_t>(found - refs.begin()));
+                if (found == refs.end()) refs.push_back(actual);
+            } else {
+                invocation.arguments.push_back(mapped(caller, arg.node));
+            }
+        }
+        for (auto p : site.capture_parameters) slots.push_back(caller.parameters.at(p));
+        auto &group = variants[site.callee.get()];
+        auto found = std::find_if(group.begin(), group.end(), [&](const Variant &v) {
+            return v.slots == slots && v.aliases == aliases;
+        });
+        if (found == group.end()) {
+            DeviceFunction fn;
+            fn.entry_block = block();
+            fn.value_count = static_cast<std::uint32_t>(invocation.arguments.size());
+            fn.reference_count = static_cast<std::uint32_t>(refs.size());
+            for (auto p : slots)
+                if (std::find(fn.resources.begin(), fn.resources.end(), p) == fn.resources.end())
+                    fn.resources.push_back(p);
+            std::vector<NodeId> formal_refs, outputs;
+            for (auto id : refs)
+                formal_refs.push_back(node(Node{.kind = NodeKind::local, .type = output->node(id).type}));
+            std::vector<NodeId> positions;
+            for (auto alias : aliases) positions.push_back(formal_refs.at(alias));
+            auto callee = clone(*site.callee, &caller, &site, &positions);
+            for (const auto &formal : site.callee->formals)
+                if (formal.mode == ast::PassingMode::value) fn.parameters.push_back(mapped(callee, formal.node));
+            fn.parameters.insert(fn.parameters.end(), formal_refs.begin(), formal_refs.end());
+            for (auto id : results)
+                outputs.push_back(node(Node{.kind = NodeKind::local, .type = output->node(id).type}));
+            fn.parameters.insert(fn.parameters.end(), outputs.begin(), outputs.end());
+            auto done = local(fn.entry_block, type_of<bool>(), constant(type_of<bool>()), site.location);
+            emit_range(callee, site.callee->entry_block, 0, fn.entry_block, done, outputs, depth + 1);
+            // Nested functions precede callers, so emitters can walk in order.
+            invocation.function = static_cast<std::uint32_t>(output->module.functions.size());
+            output->module.functions.push_back(std::move(fn));
+            group.push_back({std::move(slots), std::move(aliases), invocation.function});
+        } else {
+            invocation.function = found->index;
+        }
+        invocation.arguments.insert(invocation.arguments.end(), refs.begin(), refs.end());
+        invocation.arguments.insert(invocation.arguments.end(), results.begin(), results.end());
+        for (auto ref : refs) remember(ref, {});
+        const auto index = static_cast<std::uint32_t>(output->module.calls.size());
+        output->module.calls.push_back(std::move(invocation));
+        emit(destination, Statement{.kind = StatementKind::call, .index = index, .location = site.location});
+    }
     void call(const Frame &caller, const ast::Call &site, BlockId destination, unsigned depth) {
         if (depth > 64) {
             expansion_limit("Callable expansion exceeded depth 64", site.location);
         }
         enter(*site.callee, site.location);
-        auto callee = clone(*site.callee, &caller, &site);
         std::vector<NodeId> results;
         for (auto id : site.results) {
             auto target = mapped(caller, id);
@@ -507,6 +648,12 @@ class Inliner {
                                         .location = site.location});
             results.push_back(target);
         }
+        if (retain(caller, site)) {
+            retained_call(caller, site, destination, depth, results);
+            chain.pop_back();
+            return;
+        }
+        auto callee = clone(*site.callee, &caller, &site);
         for (std::size_t i = 0; i < site.callee->formals.size(); ++i) {
             auto &formal = site.callee->formals[i];
             if (formal.mode != ast::PassingMode::value) {
@@ -668,6 +815,7 @@ class Inliner {
         if (source.callable) {
             fail("finalize_entry requires an entry function");
         }
+        if (!source.calls.empty()) analyze(source);
         output->name = source.name;
         output->entry = source.entry;
         output->dimensions = source.dimensions;

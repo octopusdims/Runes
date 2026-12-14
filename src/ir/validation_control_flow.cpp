@@ -146,6 +146,11 @@ class ScopeValidator {
         std::vector<NodeId> declarations;
         for (const auto &statement : _function.block(id).statements) {
             const auto &operands = statement.operands;
+            if (statement.kind == StatementKind::call) {
+                for (const auto argument : _function.module.calls[statement.index].arguments)
+                    if (auto result = use(argument); !result) return result;
+                continue;
+            }
             if (statement.kind == StatementKind::declare_local) {
                 if (auto result = use(operands[1]); !result) {
                     return result;
@@ -219,6 +224,12 @@ class ScopeValidator {
           _visited(function.nodes.size()) {}
     std::expected<void, Error> run(std::span<const NodeId> collective_nodes) {
         if (auto result = block(_function.entry_block); !result) return result;
+        for (const auto &fn : _function.module.functions) {
+            for (auto id : fn.parameters)
+                if (auto result = declare(id); !result) return result;
+            if (auto result = block(fn.entry_block); !result) return result;
+            for (auto id : fn.parameters) _available[id] = false;
+        }
         for (const auto id : collective_nodes)
             if (!_declared[id]) return fail(id, "collective result requires one anchored expression statement");
         return {};

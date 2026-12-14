@@ -256,6 +256,7 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
                     options.diagnostics->backend_cache_hit = true;
                     options.diagnostics->specialization_cache_hit = true;
                     options.diagnostics->local_storage = cached->shader->artifact.local_storage;
+                    options.diagnostics->artifact_bytes = cached->shader->artifact.words.size() * sizeof(std::uint32_t);
                 }
                 return cached;
             }
@@ -283,6 +284,7 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
                 if (options.diagnostics) {
                     options.diagnostics->backend_cache_hit = true;
                     options.diagnostics->local_storage = cached->shader->artifact.local_storage;
+                    options.diagnostics->artifact_bytes = cached->shader->artifact.words.size() * sizeof(std::uint32_t);
                 }
                 diagnostic_source = cached->generated_source;
                 p->shader = cached->shader;
@@ -345,7 +347,10 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
                     error("Vulkan buffer FP32 atomic add requires supported optional compute features",
                           ErrorCode::unsupported));
         }
-        if (options.diagnostics) options.diagnostics->local_storage = a->local_storage;
+        if (options.diagnostics) {
+            options.diagnostics->local_storage = a->local_storage;
+            options.diagnostics->artifact_bytes = a->words.size() * sizeof(std::uint32_t);
+        }
         diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});
         p->native_tile_matmul = a->uses_tile_matmul;

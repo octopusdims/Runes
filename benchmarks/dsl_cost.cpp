@@ -40,6 +40,7 @@ Result run(const Workload &workload, const Options &options, const Device &devic
     Result row;
     row.name = workload.name;
     row.variant = workload.variant;
+    if (program.policy) row.call_policy = row.variant;
     row.pair = workload.pair;
     row.size = workload.size;
     row.depth = workload.depth;
@@ -62,7 +63,19 @@ Result run(const Workload &workload, const Options &options, const Device &devic
     }
     row.timings["finalize_inclusive"] = measure(options, [&] { return finalize(program); });
     row.timings["compiler_prepare_api"] = measure(options, [&] { return prepare(program); });
-    for (const auto &entry : prepare(program)) count_function(*entry.function, row.prepared);
+    for (const auto &entry : prepare(program)) {
+        count_function(*entry.function, row.prepared);
+        if (!entry.translation) continue;
+        for (const auto &source : entry.translation->expansion_sources) {
+            for (const auto &decision : source.decisions) {
+                ++row.call_reasons[decision.reason];
+                if (decision.retained)
+                    ++row.retained_decisions;
+                else
+                    ++row.inline_decisions;
+            }
+        }
+    }
     row.msl_bytes = msl(program).size();
     row.timings["msl_api"] = measure(options, [&] { return msl(program); });
 #ifdef RUNES_BENCH_SPIRV
@@ -74,11 +87,13 @@ Result run(const Workload &workload, const Options &options, const Device &devic
     row.timings["spirv_api"] = measure(options, [&] { return spirv(program); });
 #endif
     row.codegen_validation = true;
-    if (options.backend == "interpreter") {
-        row.cache_status = "not_applicable: Interpreter::compile has no Runes cache";
+    if (program.measure_dispatch) program.measure_dispatch(device, options, row);
+    if (options.backend == "interpreter" || options.backend == "cpu") {
+        row.cache_status = options.backend == "cpu" ? "CPU persistent object cache disabled"
+                                                   : "not_applicable: Interpreter::compile has no Runes cache";
 #ifdef RUNES_BENCH_GRAPHICS
         if (program.layout) {
-            row.cache_status = "not_applicable: Interpreter has no graphics pipeline compiler";
+            row.cache_status = "not_applicable: host backend has no graphics pipeline compiler";
             return row;
         }
 #endif
@@ -131,14 +146,14 @@ Options arguments(int argc, char **argv) {
         else if (arg == "--smoke")
             result.smoke = true;
         else if (arg == "--help") {
-            std::cout << "runes-dsl-benchmark [--backend interpreter|vulkan|metal] [--smoke]\n"
+            std::cout << "runes-dsl-benchmark [--backend interpreter|cpu|vulkan|metal] [--smoke]\n"
                          "  --output PREFIX  Write PREFIX.jsonl and PREFIX.md (default dsl-cost)\n"
                          "  --filter TEXT    Select matching workload names\n"
                          "  --cpu TEXT       Record CPU model; defaults to unspecified\n"
                          "  --driver TEXT    Record driver version; defaults to unreported\n"
                          "  --environment TEXT  Record OS version and run conditions\n"
                          "Default: 3 warmups, 30 samples, 7 Runes-cache misses.\n"
-                         "Smoke: reduced sizes, 1 warmup, 2 samples and 2 misses. No GPU time is measured.\n";
+                         "Smoke: reduced sizes, 1 warmup, 2 samples and 2 misses. Only call_policy times dispatch batches.\n";
             std::exit(0);
         } else
             throw std::runtime_error{"unknown argument: " + arg};
@@ -181,9 +196,9 @@ void metadata(std::ostream &out, const Options &options, const Device &device, s
         << ",\"miss_samples\":" << options.misses << ",\"smoke\":" << (options.smoke ? "true" : "false")
         << ",\"time_unit\":\"microseconds\",\"driver_cache\":\"uncontrolled\","
            "\"construction_scope\":\"complete factory including local Callable definitions; compute and graphics record and validate their source graphs; prebuilt synthetic Callable setup reported separately\","
-           "\"finalize_scope\":\"source validation gate plus expansion plus flat validation; published immutable graphs reuse source validation; generic inspection expansion is outside construction for all stages\","
+           "\"finalize_scope\":\"source validation gate plus lowering plus IR validation; published immutable graphs reuse source validation; generic inspection expansion is outside construction for all stages\","
            "\"codegen_scope\":\"complete APIs including validation, bindings, assembly/disassembly as applicable\","
-           "\"native_scope\":\"Device compile API, not pure driver compile; no dispatch in timing\"}\n";
+           "\"native_scope\":\"Complete Device compile API. call_policy also measures separate execution batches\"}\n";
 }
 } // namespace runes::bench
 

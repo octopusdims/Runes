@@ -32,6 +32,9 @@ struct PrepareRequest {
     EntrySource source;
     const ir::EntryLayout *layout{};
     ir::OptimizationOptions options;
+    CallPolicy call_policy{CallPolicy::Inline};
+    bool device_functions{true};
+    bool auto_preserve{true};
 };
 struct PreparedEntry {
     std::shared_ptr<const ir::Function> function;

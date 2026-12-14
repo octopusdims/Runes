@@ -35,6 +35,9 @@ struct CompilationDiagnostics {
     // Inclusive compile_impl wall time: backend codegen, driver compilation,
     // pipeline specialization and cache lookup. It is not shader-only timing.
     double backend_lowering_ms{};
+    // SPIR-V binary, Metal source or LLVM JIT object size, according to backend.
+    // No estimate of hardware register allocation is derived from IR locals.
+    std::optional<std::size_t> artifact_bytes;
     // Per-request Vulkan compute stages; null means not reported/executed.
     // Codegen includes IR validation, assembly, SPIR-V validation and text.
     std::optional<double> spirv_codegen_and_validation_ms;

@@ -64,10 +64,14 @@ std::string dump_diagnostics(const PreparationDiagnostics &d) {
             << " immutable_reused=" << pass.immutable_reads_reused << '\n';
     for (const auto &fallback : d.optimizations.fallbacks)
         out << "fallback: " << fallback.reason << " count=" << fallback.count << '\n';
-    for (const auto &s : d.expansion_sources)
+    for (const auto &s : d.expansion_sources) {
         out << "source " << s.function << " hash=" << s.recorded_hash << " calls=" << s.invocations
             << " nodes=" << s.nodes << " statements=" << s.statements << " private=" << s.private_allocations << " at "
             << s.call_site.file << ':' << s.call_site.line << '\n';
+        for (const auto &call : s.decisions)
+            out << "  " << (call.retained ? "preserve" : "inline") << " ops=" << call.operations << " ("
+                << call.reason << ") at " << call.location.file << ':' << call.location.line << '\n';
+    }
     return out.str();
 }
 } // namespace runes

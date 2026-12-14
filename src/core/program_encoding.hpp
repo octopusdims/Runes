@@ -86,6 +86,28 @@ template <typename ByteSink> struct ProgramEncoder {
             }
         }
 
+        if constexpr (requires { f.module; }) {
+            if (!f.module.functions.empty()) {
+                integer(std::uint64_t{0x4d4f44554c45});
+                const auto ids = [&](const auto &values) {
+                    integer(static_cast<std::uint64_t>(values.size()));
+                    for (auto id : values) integer(id);
+                };
+                integer(static_cast<std::uint64_t>(f.module.functions.size()));
+                for (const auto &fn : f.module.functions) {
+                    integer(fn.entry_block);
+                    integer(fn.value_count);
+                    integer(fn.reference_count);
+                    ids(fn.parameters);
+                    ids(fn.resources);
+                }
+                integer(static_cast<std::uint64_t>(f.module.calls.size()));
+                for (const auto &call : f.module.calls) {
+                    integer(call.function);
+                    ids(call.arguments);
+                }
+            }
+        }
         integer(static_cast<std::uint64_t>(f.nodes.size()));
         for (const auto &node : f.nodes) {
             integer(node.id);

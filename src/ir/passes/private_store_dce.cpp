@@ -163,6 +163,7 @@ class PrivateStoreDCE {
                 (void)block(statement.body, {.all = true}, depth + 1);
                 live = {.all = true};
                 break;
+            case StatementKind::call: // May read private operands and write back references.
             case StatementKind::barrier:
             case StatementKind::break_:
             case StatementKind::continue_:

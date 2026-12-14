@@ -246,8 +246,10 @@ with `accel->trace_closest(ray)` / `accel->occluded(ray)`; see
 `Device::compile(kernel, CompileOptions{})` returns an expected typed
 `ComputePipeline<Dimensions, ParameterTuple>`. Recording errors propagate from
 `build_error()`. Kernel construction records and validates its independent
-callable graph; compilation specializes and expands that graph into common
-entry IR. Explicit `ir_function()` inspection lazily expands a generic entry.
+callable graph. Compilation lowers that graph according to
+[`CompileOptions::call_policy`](dsl.md#call-policy), which defaults to `Auto`.
+Explicit `ir_function()` inspection uses the generic `Inline` default.
+An explicit `Callable::with_policy` overrides either default.
 Captured resources must belong to the
 compilation device; a foreign-device capture reports `invalid_binding`.
 `CompileOptions::fast_math` defaults to false; native compilers include it in

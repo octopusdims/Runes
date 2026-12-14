@@ -3,6 +3,9 @@
 #include "dsl_cost_report.hpp"
 #include <runes/compiler.hpp>
 #include <runes/backends/interpreter.hpp>
+#ifdef RUNES_BENCH_CPU
+#include <runes/backends/cpu.hpp>
+#endif
 #include <runes/codegen/msl.hpp>
 #ifdef RUNES_BENCH_SPIRV
 #include <runes/codegen/spirv.hpp>
@@ -43,6 +46,9 @@ struct Options {
 
 inline Device create_device(const std::string &backend) {
     if (backend == "interpreter") return interpreter::create_device();
+#ifdef RUNES_BENCH_CPU
+    if (backend == "cpu") return require(cpu::create_device());
+#endif
 #ifdef RUNES_BENCH_VULKAN
     if (backend == "vulkan") return require(vulkan::create_device());
 #endif
@@ -61,9 +67,11 @@ struct Program {
     std::vector<std::shared_ptr<const ast::Function>> recorded;
     std::vector<std::shared_ptr<const ir::Function>> flat;
     std::size_t capture_count{};
+    std::optional<CallPolicy> policy;
     double construction_us{};
     std::function<Compiled(const Device &)> compile;
     std::function<Verification(const Device &)> verify;
+    std::function<void(const Device &, const Options &, Result &)> measure_dispatch;
 #ifdef RUNES_BENCH_GRAPHICS
     std::optional<graphics::VertexLayout> layout;
 #endif
@@ -82,9 +90,10 @@ struct Workload {
     std::function<Fixture(const Device &)> prepare;
 };
 
-template<typename Factory, typename Verify>
-Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0) {
-    return {[factory, verify] {
+template<typename Factory, typename Verify, typename Time = std::nullptr_t>
+Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0,
+                        std::optional<CallPolicy> policy = {}, Time time = nullptr) {
+    return {[factory, verify, policy, time] {
         const auto start = Clock::now();
         auto kernel = factory();
         auto entry = require(Kernel::create(kernel.recording()));
@@ -93,16 +102,29 @@ Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0) {
         Program program;
         program.construction_us = elapsed;
         program.recorded = {kernel.ast_ptr()};
-        program.flat = {entry.ir_ptr()};
+        program.policy = policy;
+        // Generic inspection defaults to Inline, independent of Device::compile.
+        // For policy comparisons also lower the offline codegen input with that policy.
+        if (policy)
+            program.flat = {require(ir::lower_entry(kernel.ast_ptr(), {.call_policy = *policy})).function};
+        else
+            program.flat = {entry.ir_ptr()};
         program.capture_count = entry.captures().size();
-        program.compile = [kernel](const Device &device) {
+        program.compile = [kernel, policy](const Device &device) {
             const auto start = Clock::now();
-            auto result = device.compile(kernel, {.fast_math = false});
+            auto result = device.compile(kernel, {.call_policy = policy.value_or(CallPolicy::Auto)});
             const auto elapsed = microseconds(Clock::now() - start);
             auto pipeline = require(std::move(result));
             return Compiled{std::make_shared<decltype(pipeline)>(std::move(pipeline)), elapsed};
         };
         program.verify = [kernel, verify](const Device &device) { return verify(device, kernel); };
+        if constexpr (!std::same_as<Time, std::nullptr_t>) {
+            if (policy) {
+                program.measure_dispatch = [kernel, time, policy](const Device &d, const Options &o, Result &r) {
+                    time(d, kernel, *policy, o, r);
+                };
+            }
+        }
         return program;
     }, setup_us};
 }
@@ -111,6 +133,11 @@ template <typename Function> void count_function(const Function &f, Counts &c) {
     using NodeKind = decltype(f.nodes.front().kind);
     using StatementKind = decltype(f.blocks.front().statements.front().kind);
     ++c.functions;
+    if constexpr (std::same_as<Function, ir::Function>) {
+        c.functions += f.module.functions.size();
+        c.retained_functions += f.module.functions.size();
+        for (const auto &fn : f.module.functions) c.parameters += fn.parameters.size();
+    }
     c.nodes += f.nodes.size(); c.blocks += f.blocks.size(); c.parameters += f.parameters.size();
     c.private_allocations += f.private_allocations.size(); c.shared_allocations += f.shared_allocations.size();
     for (const auto &node : f.nodes) c.locals += node.kind == NodeKind::local;
@@ -118,6 +145,7 @@ template <typename Function> void count_function(const Function &f, Counts &c) {
         c.statements += block.statements.size();
         for (const auto &s : block.statements) {
             c.returns += s.kind == StatementKind::return_;
+            if constexpr (std::same_as<Function, ir::Function>) c.calls += s.kind == StatementKind::call;
             const bool declaration = s.kind == StatementKind::declare_local;
             const bool assignment = s.kind == StatementKind::assign_local;
             c.declarations += declaration; c.assignments += assignment;
@@ -153,13 +181,16 @@ inline Counts count_flat(const Program &program) {
 
 inline std::vector<compiler::PreparedEntry> prepare(const Program &program) {
     std::vector<compiler::PreparedEntry> result;
-    for (const auto &source : program.recorded) result.push_back(require(compiler::prepare_entry({source})));
+    for (const auto &source : program.recorded)
+        result.push_back(require(compiler::prepare_entry({.source = source,
+            .call_policy = program.policy.value_or(CallPolicy::Inline)})));
     return result;
 }
 
 inline std::vector<ir::ASTToIRResult> finalize(const Program &program) {
     std::vector<ir::ASTToIRResult> result;
-    for (const auto &f : program.recorded) result.push_back(require(ir::lower_entry(f)));
+    for (const auto &f : program.recorded)
+        result.push_back(require(ir::lower_entry(f, {.call_policy = program.policy.value_or(CallPolicy::Inline)})));
     return result;
 }
 
@@ -212,12 +243,55 @@ inline Verification verified(std::vector<double> actual, std::vector<double> exp
 }
 
 template<typename K, typename... A>
-void dispatch(const Device &device, const K &kernel, DispatchSize count, A &&...arguments) {
-    auto pipeline = require(device.compile(kernel));
+void dispatch(const Device &device, const K &kernel, CallPolicy policy, DispatchSize count, A &&...arguments) {
+    auto pipeline = require(device.compile(kernel, {.call_policy = policy}));
     CommandEncoder commands;
     require(commands.dispatch(pipeline(std::forward<A>(arguments)...), count));
     auto submission = require(device.submit(std::move(commands)));
     require(submission.wait());
+}
+
+template<typename K, typename... A>
+void dispatch(const Device &device, const K &kernel, DispatchSize count, A &&...arguments) {
+    dispatch(device, kernel, CallPolicy::Auto, count, std::forward<A>(arguments)...);
+}
+
+// Each call-policy fixture writes independent, contiguous records. Uploads,
+// compilation, command encoding, profile retrieval and readback are untimed.
+template<typename K, typename Input>
+void measure_policy_dispatch(const Device &device, const K &kernel, CallPolicy policy,
+                             const Options &options, Result &row, const Input &input) {
+    row.items_per_dispatch = options.smoke ? 64u : options.backend == "interpreter" ? 128u : 4096u;
+    row.dispatches_per_batch = options.smoke ? 2u : 4u;
+    const auto &expected = row.verification.expected;
+    auto output = device.create_buffer<float>(row.items_per_dispatch * expected.size());
+    CompilationDiagnostics diagnostics;
+    auto shader = require(device.compile(kernel, {.call_policy = policy, .diagnostics = &diagnostics}));
+    row.artifact_bytes = diagnostics.artifact_bytes;
+    count_function(*shader.prepared_ir(), row.runtime);
+    Samples gpu;
+    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+        CommandEncoder commands;
+        for (unsigned j = 0; j < row.dispatches_per_batch; ++j)
+            require(commands.dispatch(shader(input, output), row.items_per_dispatch));
+        const auto start = Clock::now();
+        auto submission = require(device.submit(std::move(commands)));
+        require(submission.wait());
+        const auto host_us = microseconds(Clock::now() - start);
+        if (i < options.warmups) continue;
+        row.timings["batch_submit_wait"].us.push_back(host_us);
+        const auto profile = require(submission.profile());
+        if (profile.gpu_ms && std::isfinite(*profile.gpu_ms) && *profile.gpu_ms >= 0)
+            gpu.us.push_back(*profile.gpu_ms * 1000.);
+    }
+    if (gpu.us.size() == options.samples) row.timings["batch_gpu"] = std::move(gpu);
+    const auto actual = require(output.download());
+    for (unsigned lane = 0; lane < row.items_per_dispatch; ++lane) {
+        for (std::size_t k = 0; k < expected.size(); ++k) {
+            const auto reference = expected[k] + (k == 0 ? lane : 0u);
+            check(actual[lane * expected.size() + k] == reference, "call policy batch differs from host reference");
+        }
+    }
 }
 
 } // namespace runes::bench

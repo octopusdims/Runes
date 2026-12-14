@@ -20,7 +20,7 @@ double milliseconds(Clock::time_point begin) {
 } // namespace
 
 StageMetrics measure(const Function &f) {
-    StageMetrics result{.functions = 1,
+    StageMetrics result{.functions = 1 + f.module.functions.size(),
                         .nodes = f.nodes.size(),
                         .blocks = f.blocks.size(),
                         .parameters = f.parameters.size(),

@@ -17,6 +17,16 @@ reports a change, with a limit of four iterations:
 2. Exact constant folding, constant control-flow pruning, dead-value removal,
    and compaction of nodes, blocks and unused private allocations.
 
+When the module has [retained functions](architecture.md#retained-compute-functions),
+the optimizer applies cleanup to each function. The optional private store
+elimination pass keeps stores live across calls, and regional expression reuse
+starts a fresh region at each call. Structured dataflow reuses dominating
+runtime expressions and reads within each function, invalidates writebacks
+and clears cached reads across calls with writable resources. The diagnostic
+`device-calls-runtime-only-transfer` signals that literal propagation and loop
+cloning are disabled in this mode. Compare against `CallPolicy::Inline` to
+measure the impact on compilation and execution.
+
 Preparation's expression keys contain all 16 semantic words. With MSVC STL,
 their transient hash-table index uses a fixed-size XXH64 calculation over
 explicitly packed little-endian words; other standard libraries retain their

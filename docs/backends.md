@@ -7,6 +7,7 @@
 | Capability | Interpreter | Metal | Vulkan | LLVM CPU |
 | --- | --- | --- | --- | --- |
 | Compute DSL execution | Deterministic host evaluation | Generated MSL | Native SPIR-V, specialized workgroups | LLVM ORC JIT for the host CPU |
+| Retained compute [Callables](#compute-callables) | IR calls | MSL helper functions | `OpFunctionCall` | Internal LLVM functions |
 | Device-owned resources | Host bytes | Native buffers, images, samplers | VMA buffers/images, native samplers | Host allocations |
 | Ordered streams / events | Worker queue | Shared-event timeline | Per-stream timeline semaphores | Ordered commands and shared worker pool |
 | Partial threadgroups without nested barriers | Active lanes | Device dependent | Barrier-separated active-lane segments | Barrier-separated active-lane segments |
@@ -23,6 +24,29 @@ submission supplies a valid GPU timestamp. Unsupported functionality must
 remain distinguishable from a successful empty result. Uniform nested barriers
 require full threadgroups on all four backends; the partial-group capability
 does not override this per-kernel requirement.
+
+## Compute Callables
+
+The [call policy](dsl.md#call-policy) applies at each recorded call. A
+retained body has one definition per resource and reference-alias variant.
+Automatic retention requires qualification on the target backend. The current
+runtime keeps `Auto` on the inline baseline on all backends. On Interpreter,
+Vulkan and LLVM CPU the repeated-call benchmark reduced compiler preparation
+time but could increase execution time, especially with aggregate arguments.
+Metal still needs native comparisons. Use `Preserve` for an eligible call or
+whole entry to evaluate the tradeoff on a specific workload. Offline preparation
+can exercise the Auto heuristic independently with `auto_preserve = true`.
+
+| Target | How retained calls execute |
+| --- | --- |
+| Interpreter | Evaluates the helper block with its own lane locals and returns updated references and results. |
+| Metal | Generates `noinline` MSL helpers with explicit resource arguments and `thread` references for inouts and outputs. |
+| Vulkan | Emits `OpFunction` with `DontInline` and `OpFunctionCall`. Inputs pass by value. Multiple outputs return in a composite and are stored in the caller. |
+| LLVM CPU | Emits internal `noinline` functions with flattened inputs and a result tuple. A failed check propagates through the caller. |
+
+The policy constrains Runes code generation. Native compiler and driver
+decisions determine the final machine code. Measure the target workload
+before assuming an improvement in register use, execution time or code size.
 
 ## Interpreter execution
 
@@ -403,9 +427,9 @@ lowering, not expression substitution or a general SSA optimizer. Any local
 targeted by an assignment or a `for_` induction update remains stored. Atomic
 and trace nodes retain their result storage; immutable snapshots of those
 results bind at their declarations. Private/shared allocation layouts do not
-change. Ordinary expanded IR has no address-valued local or retained
-reference-call instruction, so Callable reference writes are included in the
-same whole-function write scan.
+change. A retained call marks its result and reference arguments as written.
+Each emitted function allocates its own storage, including for atomic and
+ray-query results.
 
 Compute entries with a top-level barrier conservatively retain all local
 storage. The legacy partial-group path wraps each barrier-separated region in
@@ -516,11 +540,10 @@ the Runtime–DSL capture bridge.
 ### Recorded entries and storage layout
 
 Compute construction retains validated independent callable graphs. The common
-Runtime compile entry prepares and expands them before the backend's
-`compile_impl` hook; standalone IR callers supply their own expanded function.
-Backends consume the same call-free `ir::Function` for compute
-and raster stages; they do not replay C++ definitions or implement a device call
-ABI. Captures appear as ordinary logical resource parameters in this function.
+Runtime compile entry prepares them before the backend's `compile_impl`
+hook. Standalone IR callers supply their own lowered function. A compute
+`ir::Function` may carry a module of retained definitions. Raster uses inlined
+calls. Captures appear as ordinary logical resource parameters in this function.
 The typed runtime pipeline holds their concrete bindings separately and appends
 them when commands are bound. A cached `PipelineImpl` must not retain the first
 caller's captured resources as bindings for later users of the same code.

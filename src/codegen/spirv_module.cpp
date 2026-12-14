@@ -1,7 +1,6 @@
 #include "spirv_generator.hpp"
 #include "dispatch_values.hpp"
 #include "texture_usage.hpp"
-#include "core/reachable_blocks.hpp"
 #include "ir/uniformity.hpp"
 #include <algorithm>
 #include <bit>
@@ -16,17 +15,49 @@ void SpirvGenerator::classify_locals() {
     immutable_values.resize(count);
     float_atomic_buffers.resize(f.parameters.size());
     std::vector<bool> written(count), initialized(count);
-    const auto reachable = runes::detail::structurally_reachable_blocks(f);
-    for (const auto &b : f.blocks)
-        if (b.id < reachable.size() && reachable[b.id])
-            for (const auto &s : b.statements) {
-                if (s.kind == ir::StatementKind::declare_local) {
+    // The IR arena is shared, but Function storage belongs to a single SPIR-V
+    // function. Track the owner at each definition, including effect-result
+    // storage. Calls never transfer their caller's locals to another frame.
+    std::vector<bool> reachable(f.blocks.size());
+    std::vector<std::size_t> owner(count);
+    frame_locals.resize(f.module.functions.size() + 1);
+    for (std::size_t frame = 0; frame < frame_locals.size(); ++frame) {
+        auto entry = f.entry_block;
+        if (frame) {
+            const auto &fn = f.module.functions[frame - 1];
+            entry = fn.entry_block;
+            for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
+                const auto formal = fn.parameters[i];
+                owner.at(formal) = frame;
+                initialized.at(formal) = i < fn.value_count + fn.reference_count;
+            }
+        }
+        std::vector pending{entry};
+        while (!pending.empty()) {
+            const auto block = pending.back();
+            pending.pop_back();
+            if (reachable.at(block)) continue;
+            reachable[block] = true;
+            for (const auto &s : f.block(block).statements) {
+                using K = ir::StatementKind;
+                if (s.body != ir::invalid_block) pending.push_back(s.body);
+                if (s.else_body != ir::invalid_block) pending.push_back(s.else_body);
+                if (s.kind == K::declare_local || s.kind == K::for_ || s.kind == K::expression)
+                    owner.at(s.operands[0]) = frame;
+                if (s.kind == K::declare_local) {
                     initialized[s.operands[0]] = s.operands[1] != ir::invalid_node;
-                } else if (s.kind == ir::StatementKind::assign_local || s.kind == ir::StatementKind::for_) {
+                } else if (s.kind == K::assign_local || s.kind == K::for_) {
                     // for_ writes its induction local without assign_local statements.
                     written[s.operands[0]] = true;
+                } else if (s.kind == K::call) {
+                    const auto &site = f.module.calls.at(s.index);
+                    const auto &fn = f.module.functions.at(site.function);
+                    for (std::size_t i = fn.value_count; i < site.arguments.size(); ++i)
+                        written.at(site.arguments[i]) = true;
                 }
             }
+        }
+    }
     auto &metrics = artifact.local_storage;
     metrics.supported = true;
     metrics.enabled = options.immutable_locals;
@@ -46,6 +77,9 @@ void SpirvGenerator::classify_locals() {
             float_atomic_buffers.at(n.index) = true;
             artifact.uses_float_atomic_add = true;
         }
+        if (ir::is_collective(n.kind) || n.kind == ir::NodeKind::atomic_fetch_add ||
+            n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded)
+            frame_locals[owner[n.id]].push_back(n.id);
         if (n.kind != ir::NodeKind::local) continue;
         if (written[n.id]) ++metrics.mutable_locals;
         const bool eligible = initialized[n.id] && !written[n.id];
@@ -53,9 +87,88 @@ void SpirvGenerator::classify_locals() {
         immutable_locals[n.id] = eligible && metrics.enabled && !metrics.control_flow_fallback;
         if (immutable_locals[n.id])
             ++metrics.lowered;
-        else
+        else {
             ++metrics.retained;
+            frame_locals[owner[n.id]].push_back(n.id);
+        }
     }
+}
+
+void SpirvGenerator::emit_locals(std::size_t frame) {
+    for (const auto local : frame_locals[frame]) {
+        const auto p = pointer(type(f.node(local).type), "Function");
+        locals[local] = id();
+        body << locals[local] << " = OpVariable " << p << " Function\n";
+        ++artifact.local_storage.function_variables;
+    }
+    if (!uses_ray_query) return;
+    for (const auto local : frame_locals[frame]) {
+        const auto &n = f.node(local);
+        if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
+            const auto p = pointer("%ray_query_type", "Function");
+            const auto query = id();
+            body << query << " = OpVariable " << p << " Function\n";
+            ++artifact.local_storage.function_variables;
+            ray_queries[n.id] = query;
+            if (n.kind == ir::NodeKind::trace_closest) {
+                constexpr std::array<T, 4> field_types{f32, u32, u32, T{S::f32, 2}};
+                auto &fields = ray_results[n.id];
+                for (std::size_t i = 0; i < fields.size(); ++i) {
+                    const auto field_pointer = pointer(type(field_types[i]), "Function");
+                    fields[i] = id();
+                    body << fields[i] << " = OpVariable " << field_pointer << " Function\n";
+                    ++artifact.local_storage.function_variables;
+                }
+            }
+        }
+    }
+}
+
+void SpirvGenerator::emit_helpers() {
+    if (f.module.functions.empty()) return;
+    helper_types.emplace("OpTypeFunction " + type({}), "%fn_type");
+
+    // Intern signatures and reserve all function IDs before emitting any
+    // bodies. A helper may call a function defined later in the arena.
+    helpers.reserve(f.module.functions.size());
+    for (const auto &fn : f.module.functions) {
+        const auto parameter_type = [&](std::size_t i) { return type(f.node(fn.parameters[i]).type); };
+        const auto outputs = fn.parameters.size() - fn.value_count;
+        auto result_type = type({});
+        if (outputs == 1) {
+            result_type = parameter_type(fn.value_count);
+        } else if (outputs > 1) {
+            std::string members{"OpTypeStruct"};
+            for (std::size_t i = fn.value_count; i < fn.parameters.size(); ++i) members += ' ' + parameter_type(i);
+            result_type = helper_type(members);
+        }
+        auto signature = "OpTypeFunction " + result_type;
+        for (std::size_t i = 0; i < fn.value_count + fn.reference_count; ++i) signature += ' ' + parameter_type(i);
+        helpers.push_back({id(), result_type, helper_type(signature)});
+    }
+
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        current_helper = i;
+        const auto &fn = f.module.functions[i];
+        const auto &helper = helpers[i];
+        body << helper.name << " = OpFunction " << helper.return_type << " DontInline " << helper.signature << '\n';
+        std::vector<std::string> inputs;
+        for (std::size_t k = 0; k < fn.value_count + fn.reference_count; ++k)
+            inputs.push_back(result("OpFunctionParameter", type(f.node(fn.parameters[k]).type)));
+        label(id());
+        emit_locals(i + 1);
+        for (std::size_t k = 0; k < fn.parameters.size(); ++k) {
+            const auto formal = fn.parameters[k];
+            if (immutable_locals[formal])
+                immutable_values[formal] = inputs.at(k);
+            else
+                store(locals[formal], k < inputs.size() ? inputs[k] : zero(type(f.node(formal).type)));
+        }
+        block(fn.entry_block);
+        if (!terminated) emit_return();
+        body << "OpFunctionEnd\n";
+    }
+    current_helper.reset();
 }
 
 SpirvGenerator::SpirvGenerator(const ir::Function &function, const SpirvOptions &o) : f{function}, options{o} {
@@ -218,37 +331,11 @@ SpirvArtifact SpirvGenerator::generate() {
         subgroup_id = builtin(u32, "SubgroupId");
     }
     if (uses_ray_query) emit_curve_function();
+    locals.resize(f.nodes.size());
+    emit_helpers();
     body << "%main = OpFunction " << void_type << " None %fn_type\n";
     label(id());
-    locals.resize(f.nodes.size());
-    for (auto &n : f.nodes)
-        if (n.kind == ir::NodeKind::local || ir::is_collective(n.kind) || n.kind == ir::NodeKind::atomic_fetch_add ||
-            n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
-            if (n.kind == ir::NodeKind::local && immutable_locals[n.id]) continue;
-            auto p = pointer(type(n.type), "Function");
-            locals[n.id] = id();
-            body << locals[n.id] << " = OpVariable " << p << " Function\n";
-            ++artifact.local_storage.function_variables;
-        }
-    for (const auto &n : f.nodes) {
-        if (n.kind == ir::NodeKind::trace_closest || n.kind == ir::NodeKind::trace_occluded) {
-            const auto p = pointer("%ray_query_type", "Function");
-            const auto query = id();
-            body << query << " = OpVariable " << p << " Function\n";
-            ++artifact.local_storage.function_variables;
-            ray_queries[n.id] = query;
-            if (n.kind == ir::NodeKind::trace_closest) {
-                constexpr std::array<T, 4> field_types{f32, u32, u32, T{S::f32, 2}};
-                auto &fields = ray_results[n.id];
-                for (std::size_t i = 0; i < fields.size(); ++i) {
-                    const auto field_pointer = pointer(type(field_types[i]), "Function");
-                    fields[i] = id();
-                    body << fields[i] << " = OpVariable " << field_pointer << " Function\n";
-                    ++artifact.local_storage.function_variables;
-                }
-            }
-        }
-    }
+    emit_locals(0);
     for (auto &a : f.private_allocations) {
         auto t = array_type(a.element_type, a.count), p = pointer(t, "Function"), n = id();
         body << n << " = OpVariable " << p << " Function " << zero(t) << '\n';

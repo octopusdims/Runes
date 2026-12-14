@@ -50,7 +50,16 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
         .max_added_nodes = options.max_added_nodes,
         .max_added_statements = options.max_added_statements,
         .max_growth_percent = options.max_growth_percent};
-    auto prepared = compiler::prepare_entry({std::move(source), layout, optimization});
+    const auto kind = device.kind();
+    const bool functions = kind == rhi::BackendKind::interpreter || kind == rhi::BackendKind::vulkan ||
+                           kind == rhi::BackendKind::cpu || kind == rhi::BackendKind::metal;
+    // The shared-body heuristic reduced preparation times but regressed
+    // execution in the scalar/record policy trials on Interpreter, Vulkan
+    // and LLVM. Metal still needs native measurements. Keep Auto on the
+    // inline baseline until a backend qualifies. Preserve remains explicit.
+    constexpr bool auto_preserve = false;
+    auto prepared = compiler::prepare_entry(
+        {std::move(source), layout, optimization, options.call_policy, functions, auto_preserve});
     if (!prepared) return std::unexpected(prepared.error());
     prepared->diagnostics.optimizations.budget_fallbacks += skipped;
     if (skipped) prepared->diagnostics.optimizations.fallbacks.push_back(
@@ -107,7 +116,7 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
 namespace runes::rhi {
 namespace {
 std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
-    // Callable bodies have already been expanded. Narrow broad read/write
+    // Helpers share the entry node and block arenas. Narrow broad read/write
     // permissions once per pipeline, keeping atomics as read-modify-write.
     std::vector<unsigned> effects(function.parameters.size());
     for (const auto &n : function.nodes) {

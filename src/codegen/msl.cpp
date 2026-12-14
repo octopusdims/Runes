@@ -30,6 +30,7 @@ class Generator {
     detail::MslExpressions _expressions;
     detail::MslLocals _locals{_function};
     std::vector<ir::NodeId> _closest_traces;
+    bool _uses_closest{false};
     bool _uses_occluded{false};
     bool _uses_float_atomic_add{false};
     detail::TileMatrixStorage _matrices;
@@ -37,25 +38,97 @@ class Generator {
     const ir::Statement *_only_statement{};
     std::vector<detail::MslLoopOutline> _outlines;
 
+    // An argument buffer stores pointers to uniforms. Once unpacked, the
+    // same resource declaration works for both entry paths and all helpers.
+    std::string resource_declaration(std::size_t i, bool indirect = false) const {
+        const auto &p = _function.parameters[i];
+        const auto name = "arg" + std::to_string(i);
+        switch (p.kind) {
+        case ParameterKind::buffer:
+            return std::string{"device "} + (p.access == ResourceAccess::read ? "const " : "") +
+                   msl_storage_type(p.element_type) + " *" + name;
+        case ParameterKind::uniform:
+            return "constant " + msl_storage_type(p.element_type) +
+                   (indirect || p.element_type.is_aggregate() ? " *" : " &") + name;
+        case ParameterKind::texture:
+            return std::string{"texture2d<float, access::"} + msl_texture_access_name(p.access, _textures[i].sampled) +
+                   "> " + name;
+        case ParameterKind::sampler:
+            return "sampler " + name;
+        case ParameterKind::acceleration_structure:
+            return "RunesAccelArgument " + name;
+        case ParameterKind::value:
+            break; // Packed in RunesParams.
+        }
+        return {};
+    }
+
+    std::string callable_arguments(const ir::DeviceFunction &fn, const ir::CallSite *site = nullptr) {
+        std::string result;
+        const auto add = [&](std::string value) {
+            if (!result.empty()) result += ", ";
+            result += std::move(value);
+        };
+        // Value arguments are evaluated before entry. Inout and result
+        // arguments are distinct caller locals after alias specialization.
+        for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
+            const bool by_value = i < fn.value_count;
+            if (site) {
+                const auto id = site->arguments[i];
+                add(by_value ? expression(id) : "v" + std::to_string(id));
+            } else {
+                const auto id = fn.parameters[i];
+                const auto type = msl_type(_function.node(id).type);
+                add((by_value ? type + " v" : "thread " + type + " &v") + std::to_string(id));
+            }
+        }
+        for (const auto index : fn.resources) {
+            if (_function.parameters[index].kind != ParameterKind::value)
+                add(site ? "arg" + std::to_string(index) : resource_declaration(index));
+        }
+        if (!fn.resources.empty()) add(site ? "runes_params" : "constant RunesParams &runes_params");
+        return result;
+    }
+
+    std::string callable_helpers() {
+        const auto &functions = _function.module.functions;
+        std::string result;
+        // Validation guarantees nested callees precede their callers.
+        for (std::size_t i = 0; i < functions.size(); ++i) {
+            Generator helper{_function, _layout, _options, _textures};
+            helper.emit_block(functions[i].entry_block, 1u);
+            if (helper._error) {
+                _error = std::move(helper._error);
+                return {};
+            }
+            _uses_float_atomic_add |= helper._uses_float_atomic_add;
+            _uses_closest |= helper._uses_closest;
+            _uses_occluded |= helper._uses_occluded;
+            result += "__attribute__((noinline)) void runes_callable_" + std::to_string(i) + "(" +
+                      callable_arguments(functions[i]) + ") {\n";
+            result += helper._locals.declarations(1u) + helper.trace_declarations() +
+                      helper._expressions.declarations(1u);
+            // Direct IR may reuse an initialized local as an output target.
+            // Reset output-only parameters after value arguments are evaluated.
+            const auto &fn = functions[i];
+            for (std::size_t p = fn.value_count + fn.reference_count; p < fn.parameters.size(); ++p) {
+                const auto id = fn.parameters[p];
+                result += "    v" + std::to_string(id) + " = " + msl_type(_function.node(id).type) + "{};\n";
+            }
+            result.append(helper._out.view());
+            result += "}\n\n";
+        }
+        return result;
+    }
+
     std::string loop_arguments(const detail::MslLoopOutline &outline, bool declarations) const {
         std::string result;
         const auto add = [&](std::string value) {
             if (!result.empty()) result += ", ";
             result += std::move(value);
         };
-        for (const auto index : outline.parameters) {
-            const auto &p = _function.parameters[index];
-            std::string value = "arg" + std::to_string(index);
-            if (declarations) {
-                if (p.kind == runes::ParameterKind::uniform)
-                    value = "constant " + msl_storage_type(p.element_type) +
-                            (p.element_type.is_aggregate() ? " *" : " &") + value;
-                else
-                    value = std::string{"device "} + (p.access == runes::ResourceAccess::read ? "const " : "") +
-                            msl_storage_type(p.element_type) + " *" + value;
-            }
-            add(std::move(value));
-        }
+        for (const auto index : outline.parameters)
+            add(declarations ? resource_declaration(index) : "arg" + std::to_string(index));
         if (outline.metadata) add(declarations ? "constant RunesParams &runes_params" : "runes_params");
         for (const auto index : outline.private_arrays) {
             const auto &a = _function.private_allocations[index];
@@ -125,6 +198,7 @@ class Generator {
     void emit_trace(const ir::Node &node, std::size_t depth) {
         const auto closest = node.kind == ir::NodeKind::trace_closest;
         if (closest) {
+            _uses_closest = true;
             _closest_traces.push_back(node.id);
         } else {
             _uses_occluded = true;
@@ -213,6 +287,13 @@ class Generator {
                 }
             }
             switch (statement.kind) {
+            case ir::StatementKind::call: {
+                const auto &site = _function.module.calls[statement.index];
+                indent(depth);
+                _out << "runes_callable_" << site.function << '('
+                     << callable_arguments(_function.module.functions[site.function], &site) << ");\n";
+                break;
+            }
             case ir::StatementKind::declare_local:
                 _locals.add(statement.operands[0]);
                 indent(depth);
@@ -391,38 +472,11 @@ class Generator {
                  << (indirect ? ";\n" : ",\n");
         };
         for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
-            const auto &parameter = _function.parameters[i];
-            switch (parameter.kind) {
-            case ParameterKind::value:
-                break;
-            case runes::ParameterKind::buffer:
-                _out << "    device ";
-                if (parameter.access == runes::ResourceAccess::read) {
-                    _out << "const ";
-                }
-                _out << msl_storage_type(parameter.element_type) << " *arg" << i;
-                attribute(i, "buffer");
-                break;
-            case runes::ParameterKind::uniform:
-                _out << "    constant " << msl_storage_type(parameter.element_type)
-                     << (indirect || parameter.element_type.is_aggregate() ? " *arg" : " &arg") << i;
-                attribute(i, "buffer");
-                break;
-            case runes::ParameterKind::texture: {
-                _out << "    texture2d<float, access::"
-                     << msl_texture_access_name(parameter.access, _textures[i].sampled) << "> arg" << i;
-                attribute(i, "texture");
-                break;
-            }
-            case runes::ParameterKind::sampler:
-                _out << "    sampler arg" << i;
-                attribute(i, "sampler");
-                break;
-            case runes::ParameterKind::acceleration_structure:
-                _out << "    RunesAccelArgument arg" << i;
-                attribute(i, "buffer");
-                break;
-            }
+            const auto kind = _function.parameters[i].kind;
+            if (kind == ParameterKind::value) continue;
+            _out << "    " << resource_declaration(i, indirect);
+            attribute(i, kind == ParameterKind::texture ? "texture"
+                         : kind == ParameterKind::sampler ? "sampler" : "buffer");
         }
         if (indirect) {
             _out << "};\n\nkernel void " << _function.name
@@ -483,6 +537,10 @@ class Generator {
         if (_error) {
             return std::unexpected(*_error);
         }
+        auto helpers = callable_helpers();
+        if (_error) return std::unexpected(*_error);
+        helpers += loop_helpers();
+        if (_error) return std::unexpected(*_error);
         std::string prelude = "#include <metal_stdlib>\nusing namespace metal;\n";
         if (_matrices.used()) prelude += "#include <metal_simdgroup_matrix>\n";
         const auto uses_acceleration_structure =
@@ -494,19 +552,17 @@ class Generator {
             prelude += detail::msl_accel_argument_type;
         }
         prelude += '\n';
-        if (!_closest_traces.empty() || _uses_occluded) {
+        if (_uses_closest || _uses_occluded) {
             prelude += detail::msl_curve_intersection_helper();
             prelude += detail::msl_curve_candidate_helper;
         }
-        if (!_closest_traces.empty()) {
+        if (_uses_closest) {
             prelude += detail::msl_ray_result_type;
             prelude += detail::msl_trace_closest_helper;
         }
         if (_uses_occluded) {
             prelude += detail::msl_trace_occluded_helper;
         }
-        const auto helpers = loop_helpers();
-        if (_error) return std::unexpected(*_error);
         if (!helpers.empty()) {
             const auto entry = prefix.find("kernel void ");
             prefix.insert(entry, helpers);

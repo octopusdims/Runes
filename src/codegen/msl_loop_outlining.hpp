@@ -48,6 +48,14 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
             if (s.kind == ir::StatementKind::declare_local || s.kind == ir::StatementKind::for_)
                 declared.insert(s.operands[0]);
             if (s.kind == ir::StatementKind::buffer_write) outline.parameters.insert(s.index);
+            if (s.kind == ir::StatementKind::call) {
+                const auto &site = function.module.calls[s.index];
+                pending.insert(pending.end(), site.arguments.begin(), site.arguments.end());
+                const auto &resources = function.module.functions[site.function].resources;
+                if (!resources.empty()) outline.metadata = true;
+                for (const auto index : resources)
+                    if (function.parameters[index].kind != ParameterKind::value) outline.parameters.insert(index);
+            }
             if (s.kind == ir::StatementKind::private_write) outline.private_arrays.insert(s.index);
             for (const auto id : s.operands)
                 if (id != ir::invalid_node) pending.push_back(id);

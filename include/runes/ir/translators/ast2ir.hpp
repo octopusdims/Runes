@@ -16,6 +16,9 @@ struct ASTToIROptions {
     bool specialize_calls{false};
     const EntryLayout *layout{};
     std::span<const ImmutableBufferFacts> immutable_buffers{};
+    CallPolicy call_policy{CallPolicy::Inline};
+    bool device_functions{true};
+    bool auto_preserve{true};
 };
 struct ASTToIRResult {
     std::shared_ptr<const Function> function;

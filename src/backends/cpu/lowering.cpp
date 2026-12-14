@@ -38,6 +38,8 @@ struct Lowering {
     llvm::Value *invocation{};
     std::unordered_map<ir::NodeId, Values> memo;
     std::vector<Values> locals;
+    std::vector<std::vector<ir::NodeId>> frame_locals;
+    std::vector<llvm::Function *> callees;
     std::vector<std::size_t> offsets, private_offsets, shared_offsets;
     std::vector<std::pair<llvm::BasicBlock *, llvm::BasicBlock *>> loops;
     llvm::Value *iterations{};
@@ -131,11 +133,7 @@ struct Lowering {
         persistent = resumable;
         for (const auto &statement : source.block(source.entry_block).statements)
             persistent |= statement.kind == ir::StatementKind::barrier;
-        for (const auto &node : source.nodes)
-            if (node.kind == ir::NodeKind::local || stored_effect(node.kind)) {
-                offsets[node.id] = local_words;
-                local_words += storage_words(node);
-            }
+        partition_locals();
         if (persistent) iteration_word = local_words++; // per-lane loop budget survives barriers
         if (resumable) continuation_word = local_words++;
         for (const auto &allocation : source.private_allocations) {
@@ -145,6 +143,40 @@ struct Lowering {
         for (const auto &allocation : source.shared_allocations) {
             shared_offsets.push_back(shared_words);
             shared_words += allocation.count * allocation.element_type.scalar_count();
+        }
+    }
+    // IDs are shared across the module, native storage is not. A barrier
+    // resumes only the entry frame, so never reserve per-lane scratch for
+    // temporaries belonging to one of the device functions.
+    void partition_locals() {
+        const auto &functions = source.module.functions;
+        frame_locals.resize(functions.size() + 1);
+        std::vector<std::size_t> owners;
+        if (!functions.empty()) {
+            owners.resize(source.nodes.size());
+            for (std::size_t i = 0; i < functions.size(); ++i) {
+                const auto &fn = functions[i];
+                for (auto id : fn.parameters) owners.at(id) = i + 1;
+                auto visit = [&](auto &self, ir::BlockId block_id) -> void {
+                    for (const auto &s : source.block(block_id).statements) {
+                        using S = ir::StatementKind;
+                        if (s.kind == S::declare_local || s.kind == S::for_ || s.kind == S::expression)
+                            owners.at(s.operands[0]) = i + 1;
+                        if (s.body != ir::invalid_block) self(self, s.body);
+                        if (s.else_body != ir::invalid_block) self(self, s.else_body);
+                    }
+                };
+                visit(visit, fn.entry_block);
+            }
+        }
+        for (const auto &node : source.nodes) {
+            if (node.kind != ir::NodeKind::local && !stored_effect(node.kind)) continue;
+            auto frame = owners.empty() ? 0 : owners[node.id];
+            frame_locals[frame].push_back(node.id);
+            if (!frame) {
+                offsets[node.id] = local_words;
+                local_words += storage_words(node);
+            }
         }
     }
     llvm::Type *scalar(Kind kind) {
@@ -188,9 +220,17 @@ struct Lowering {
         // Invalid bindings and exhausted loop budgets are exceptional exits.
         b.CreateCondBr(valid, ok, bad, llvm::MDBuilder(context).createBranchWeights(4096, 1));
         b.SetInsertPoint(bad);
-        b.CreateStore(b.getInt32(status), pointer_field(offsetof(Invocation, status)));
-        b.CreateRetVoid();
+        // A failing callee has already recorded the original fault in status.
+        if (status) b.CreateStore(b.getInt32(status), pointer_field(offsetof(Invocation, status)));
+        if (function->getReturnType()->isVoidTy())
+            b.CreateRetVoid();
+        else
+            b.CreateRet(llvm::Constant::getNullValue(function->getReturnType()));
         b.SetInsertPoint(ok);
+    }
+    void check_status() {
+        auto *status = b.CreateLoad(b.getInt32Ty(), pointer_field(offsetof(Invocation, status)));
+        guard(b.CreateICmpEQ(status, b.getInt32(0)), 0);
     }
     llvm::Value *binding_word(std::size_t member, unsigned index) {
         if (const auto *frozen = frozen_buffers.at(index)) {
@@ -523,14 +563,7 @@ struct Lowering {
                                         false));
             b.CreateCall(callee,
                          {invocation, b.getInt32(n.index), b.getInt32(n.immediate[0]), uv[0], uv[1], lod[0], output});
-            auto *status = b.CreateLoad(b.getInt32Ty(), pointer_field(offsetof(Invocation, status)));
-            // Preserve the helper's error category.
-            auto *valid = llvm::BasicBlock::Create(context, "sample.valid", function);
-            auto *invalid = llvm::BasicBlock::Create(context, "sample.invalid", function);
-            b.CreateCondBr(b.CreateICmpEQ(status, b.getInt32(0)), valid, invalid);
-            b.SetInsertPoint(invalid);
-            b.CreateRetVoid();
-            b.SetInsertPoint(valid);
+            check_status();
             result = load_words(output, n.type);
             break;
         }
@@ -683,15 +716,7 @@ struct Lowering {
                 b.CreateCall(callee, {invocation, b.getInt32(n.index), b.getInt32(n.immediate[0]),
                                       b.CreateExtractElement(uv[0], lane), b.CreateExtractElement(uv[1], lane),
                                       b.CreateExtractElement(lod, lane), output});
-                // Return immediately on helper failure without overwriting its status.
-                auto *valid = llvm::BasicBlock::Create(context, "sample.valid", function);
-                auto *invalid = llvm::BasicBlock::Create(context, "sample.invalid", function);
-                b.CreateCondBr(b.CreateICmpEQ(b.CreateLoad(b.getInt32Ty(), pointer_field(offsetof(Invocation, status))),
-                                              b.getInt32(0)),
-                               valid, invalid);
-                b.SetInsertPoint(invalid);
-                b.CreateRetVoid();
-                b.SetInsertPoint(valid);
+                check_status();
                 for (unsigned c = 0; c < 4; ++c)
                     b.CreateStore(b.CreateInsertElement(b.CreateLoad(scalar(Kind::f32), slots[c]),
                                                         b.CreateLoad(b.getFloatTy(), word(output, b.getInt32(c))),
@@ -878,6 +903,14 @@ struct Lowering {
     }
     void statement(const ir::Statement &s) {
         memo.clear();
+        if (s.kind == ir::StatementKind::call) {
+            auto emit = [&] { device_call(source.module.calls.at(s.index)); };
+            if (simd)
+                vector_region(emit);
+            else
+                emit();
+            return;
+        }
         if (simd) {
             vector_statement(s);
             return;
@@ -1024,6 +1057,114 @@ struct Lowering {
             throw std::runtime_error("CPU code generation does not support this statement");
         }
     }
+    void allocate_locals(std::size_t frame) {
+        for (auto id : frame_locals[frame]) {
+            const auto &node = source.node(id);
+            locals[id].clear();
+            auto *type = scalar(stored_effect(node.kind) && node.kind != ir::NodeKind::atomic_fetch_add
+                                    ? Kind::u32
+                                    : node.type.scalar);
+            for (unsigned i = 0; i < storage_words(node); ++i) {
+                llvm::Value *address;
+                if (!frame && persistent)
+                    address = word(pointer_field(offsetof(Invocation, locals)), b.getInt64(offsets[id] + i));
+                else
+                    address = b.CreateAlloca(type);
+                if (simd) b.CreateStore(llvm::Constant::getNullValue(type), address);
+                locals[id].push_back(address);
+            }
+        }
+    }
+    void initialize_mask(llvm::Value *ids, llvm::Value *initial) {
+        lane_ids = ids;
+        active_mask = b.CreateAlloca(scalar(Kind::bool_));
+        alive_mask = b.CreateAlloca(scalar(Kind::bool_));
+        b.CreateStore(initial, active_mask);
+        b.CreateStore(initial, alive_mask);
+    }
+    // A retained function takes the current invocation and loop budget, then
+    // the SIMD execution context (if present), then flattened value and inout
+    // arguments. Return success followed by the inouts and ordinary results.
+    // This keeps the caller's locals in SSA even when the callee is noinline.
+    void device_functions() {
+        for (const auto &fn : source.module.functions) {
+            std::vector<llvm::Type *> args{b.getPtrTy(), b.getPtrTy()};
+            if (simd) {
+                args.push_back(b.getPtrTy());
+                args.push_back(scalar(Kind::bool_));
+            }
+            std::vector<llvm::Type *> outputs{b.getInt1Ty()};
+            for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
+                const auto &type = source.node(fn.parameters[i]).type;
+                if (i < fn.value_count + fn.reference_count)
+                    args.insert(args.end(), type.scalar_count(), scalar(type.scalar));
+                if (i >= fn.value_count)
+                    outputs.insert(outputs.end(), type.scalar_count(), scalar(type.scalar));
+            }
+            auto *signature = llvm::FunctionType::get(llvm::StructType::get(context, outputs), args, false);
+            auto *callee = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage,
+                                                   entry_prefix + "callable_" + std::to_string(callees.size()), module);
+            callee->setCallingConv(llvm::CallingConv::Fast);
+            callee->addFnAttr(llvm::Attribute::NoInline);
+            callees.push_back(callee);
+        }
+        // Forward declarations also cover calls to functions later in the arena.
+        for (std::size_t i = 0; i < callees.size(); ++i) {
+            const auto &fn = source.module.functions[i];
+            function = callees[i];
+            b.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", function));
+            invocation = function->getArg(0);
+            iterations = function->getArg(1);
+            if (simd) initialize_mask(function->getArg(2), function->getArg(3));
+            allocate_locals(i + 1);
+            unsigned arg = simd ? 4u : 2u;
+            for (std::size_t p = 0; p < fn.parameters.size(); ++p) {
+                const auto id = fn.parameters[p];
+                const auto &type = source.node(id).type;
+                for (auto *slot : locals.at(id)) {
+                    if (p < fn.value_count + fn.reference_count)
+                        b.CreateStore(function->getArg(arg++), slot);
+                    else
+                        b.CreateStore(llvm::Constant::getNullValue(scalar(type.scalar)), slot);
+                }
+            }
+            block(fn.entry_block);
+            llvm::Value *result = llvm::PoisonValue::get(function->getReturnType());
+            result = b.CreateInsertValue(result, b.getTrue(), 0);
+            unsigned position = 1;
+            for (std::size_t p = fn.value_count; p < fn.parameters.size(); ++p)
+                for (auto *component : local(fn.parameters[p]))
+                    result = b.CreateInsertValue(result, component, position++);
+            b.CreateRet(result);
+            annotate_memory();
+        }
+    }
+    void device_call(const ir::CallSite &site) {
+        const auto &fn = source.module.functions.at(site.function);
+        Values args{invocation, iterations};
+        if (simd) {
+            args.push_back(lane_ids);
+            args.push_back(mask());
+        }
+        // Snapshot every actual before executing any callee effect. The IR
+        // already coalesces aliased inouts into a shared formal.
+        for (std::size_t i = 0; i < fn.value_count + fn.reference_count; ++i) {
+            auto value = expression(site.arguments.at(i));
+            args.insert(args.end(), value.begin(), value.end());
+        }
+        auto *call = b.CreateCall(callees.at(site.function), args);
+        call->setCallingConv(llvm::CallingConv::Fast);
+        // A failed nested bounds or iteration check has set the invocation's
+        // status. Unwind without writing back stale results or running more code.
+        guard(b.CreateExtractValue(call, 0), 0);
+        unsigned position = 1;
+        for (std::size_t p = fn.value_count; p < fn.parameters.size(); ++p) {
+            Values value;
+            for (unsigned i = 0; i < source.node(fn.parameters[p]).type.scalar_count(); ++i)
+                value.push_back(b.CreateExtractValue(call, position++));
+            assign(site.arguments.at(p), value);
+        }
+    }
     void segment(unsigned number, std::size_t begin, std::size_t end) {
         function = llvm::Function::Create(
             llvm::FunctionType::get(b.getVoidTy(),
@@ -1034,14 +1175,8 @@ struct Lowering {
         invocation = function->getArg(0);
         auto *entry = llvm::BasicBlock::Create(context, "entry", function);
         b.SetInsertPoint(entry);
-        if (simd) {
-            lane_ids = function->getArg(1);
-            active_mask = b.CreateAlloca(scalar(Kind::bool_));
-            alive_mask = b.CreateAlloca(scalar(Kind::bool_));
-            auto *initial = b.CreateICmpULT(lane_indices(), splat(function->getArg(2)));
-            b.CreateStore(initial, active_mask);
-            b.CreateStore(initial, alive_mask);
-        }
+        if (simd)
+            initialize_mask(function->getArg(1), b.CreateICmpULT(lane_indices(), splat(function->getArg(2))));
         // Small independent private arrays stay in the native frame so LLVM
         // can scalarize them. Barrier state and large arrays retain worker
         // scratch, avoiding unbounded native stack growth.
@@ -1056,26 +1191,7 @@ struct Lowering {
         }
         memo.clear();
         loops.clear();
-        for (const auto &node : source.nodes) {
-            locals[node.id].clear();
-            if (node.kind != ir::NodeKind::local && !stored_effect(node.kind)) continue;
-            for (unsigned i = 0; i < storage_words(node); ++i) {
-                llvm::Value *address;
-                if (persistent)
-                    address = word(pointer_field(offsetof(Invocation, locals)), b.getInt64(offsets[node.id] + i));
-                else
-                    address = b.CreateAlloca(stored_effect(node.kind) && node.kind != ir::NodeKind::atomic_fetch_add
-                                                 ? scalar(Kind::u32)
-                                                 : scalar(node.type.scalar));
-                if (simd)
-                    b.CreateStore(llvm::Constant::getNullValue(stored_effect(node.kind) &&
-                                                                       node.kind != ir::NodeKind::atomic_fetch_add
-                                                                   ? scalar(Kind::u32)
-                                                                   : scalar(node.type.scalar)),
-                                  address);
-                locals[node.id].push_back(address);
-            }
-        }
+        allocate_locals(0);
         if (persistent)
             iterations = word(pointer_field(offsetof(Invocation, locals)), b.getInt64(iteration_word));
         else {
@@ -1104,6 +1220,9 @@ struct Lowering {
             if (resumable) b.CreateStore(b.getInt32(UINT32_MAX), continuation);
             b.CreateRetVoid();
         }
+        annotate_memory();
+    }
+    void annotate_memory() {
         // Command validation requires exact resource element types, and CPU
         // resources own their storage. Different types cannot share a concrete
         // state; same-type aliases keep the same scope. Metadata/scratch are
@@ -1127,6 +1246,7 @@ LoweringResult lower_function(const ir::Function &source, llvm::LLVMContext &con
         flags.setFast();
         lower.b.setFastMathFlags(flags);
     }
+    lower.device_functions();
     unsigned segments = 0;
     std::size_t begin = 0;
     const auto &statements = source.block(source.entry_block).statements;

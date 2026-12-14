@@ -212,6 +212,11 @@ class StageGenerator {
                 }
                 break;
             }
+            case ir::StatementKind::call:
+                _error = Error{.code = ErrorCode::unsupported,
+                               .message = "MSL retained device calls require a compute entry",
+                               .location = statement.location};
+                break;
             case ir::StatementKind::barrier:
             case ir::StatementKind::shared_write:
                 _error = Error{.code = ErrorCode::unsupported,

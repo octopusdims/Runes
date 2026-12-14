@@ -1,4 +1,5 @@
 #pragma once
+#include <runes/core/call_policy.hpp>
 #include <runes/runtime/dispatch_size.hpp>
 #include <cstddef>
 
@@ -19,6 +20,7 @@ struct CompileOptions {
     std::size_t max_added_nodes{32 * 1024};
     std::size_t max_added_statements{32 * 1024};
     unsigned max_growth_percent{50};
+    CallPolicy call_policy{CallPolicy::Auto};
     // Optional per-invocation sink; it is neither retained by a pipeline nor
     // part of cache identity. Kernel preparation diagnostics are separate.
     CompilationDiagnostics *diagnostics{};

@@ -56,6 +56,10 @@ class FunctionHash {
         encoder.integer(static_cast<std::uint64_t>(function.calls.size()));
         for (const auto &call : function.calls) {
             if (!call.callee) throw std::invalid_argument{"empty AST call target cannot be hashed"};
+            if (call.policy) {
+                encoder.integer(std::uint64_t{0x504f4c494359});
+                byte(static_cast<std::uint8_t>(*call.policy));
+            }
             encoder.integer(hash(*call.callee, depth + 1));
             encoder.integer(static_cast<std::uint64_t>(call.arguments.size()));
             for (const auto &argument : call.arguments) {

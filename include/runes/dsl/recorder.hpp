@@ -134,7 +134,7 @@ class Recorder : private ast::FunctionBuilder {
     using ast::FunctionBuilder::return_;
 
     [[nodiscard]] std::vector<ast::ExprId> call(const Function &callee, std::vector<ast::CallArgument> arguments,
-                                                SourceLocation location = {});
+                                                SourceLocation location = {}, std::optional<CallPolicy> policy = {});
     [[nodiscard]] std::uint32_t capture_resource(ParameterKind kind, Type type, ResourceAccess access,
                                                  ResourceLease resource, SourceLocation location = {});
     [[nodiscard]] static Recorder &current();

@@ -85,6 +85,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "Metal compute argument buffers require Tier 2 support"});
         }
+        if (options.diagnostics) options.diagnostics->artifact_bytes = artifact->source.size();
         auto *source = &artifact->source;
         NSString *source_string = [[NSString alloc] initWithBytes:source->data()
                                                            length:source->size()

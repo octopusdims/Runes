@@ -6,6 +6,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
@@ -67,6 +68,14 @@ class SpirvGenerator {
     bool uses_math{false};
     bool uses_ray_query{false};
     std::string curve_function;
+    struct Helper {
+        std::string name, return_type, signature;
+    };
+    std::vector<Helper> helpers;
+    std::map<std::string, std::string> helper_types;
+    // Frame 0 is the entry. Helper i owns frame i + 1.
+    std::vector<std::vector<ir::NodeId>> frame_locals;
+    std::optional<std::size_t> current_helper;
     ir::detail::EvaluationCache<std::string> expression_cache;
     std::vector<bool> immutable_locals;
     std::vector<std::string> immutable_values;
@@ -78,6 +87,11 @@ class SpirvGenerator {
     static constexpr std::size_t selection_budget = 16;
 
     void classify_locals();
+    void emit_locals(std::size_t frame);
+    std::string helper_type(const std::string &declaration);
+    void emit_helpers();
+    void emit_call(const ir::CallSite &site);
+    void emit_return();
     std::string id();
     std::string type(T t);
     std::string pointer(const std::string &t, const std::string &storage);

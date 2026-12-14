@@ -53,7 +53,7 @@ std::expected<void, Error> Recorder::finish() {
 }
 
 std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast::CallArgument> arguments,
-                                        SourceLocation location) {
+                                        SourceLocation location, std::optional<CallPolicy> policy) {
     if (!callee.ast || !callee.ast->callable || !callee.bindings ||
         callee.bindings->captures.size() != callee.ast->captures.size())
         throw BuildFailure{Error{.code = ErrorCode::invalid_program,
@@ -68,7 +68,7 @@ std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast:
         captures.push_back(capture_resource(slot.descriptor.kind, slot.descriptor.element_type, slot.descriptor.access,
                                             callee.bindings->captures[i], location));
     }
-    auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), std::move(location));
+    auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), std::move(location), policy);
     _bindings->calls.push_back(callee.bindings);
     return results;
 }

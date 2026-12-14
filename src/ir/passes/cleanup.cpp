@@ -191,6 +191,15 @@ class Optimizer {
                     s.operands[i] = replacement;
                 }
             }
+            if (s.kind == StatementKind::call) {
+                auto &site = f.module.calls[s.index];
+                const auto &fn = f.module.functions[site.function];
+                for (unsigned i = 0; i < fn.value_count; ++i) {
+                    const auto replacement = resolve(site.arguments[i]);
+                    changed |= site.arguments[i] != replacement;
+                    site.arguments[i] = replacement;
+                }
+            }
             if (s.body != invalid_block) rewrite_block(s.body);
             if (s.else_body != invalid_block) rewrite_block(s.else_body);
             if (s.kind == StatementKind::declare_local && aliases[s.operands[0]] != s.operands[0]) {
@@ -244,11 +253,14 @@ class Optimizer {
                 if (s.kind == StatementKind::declare_local) remaining_initializers[s.operands[0]] = s.operands[1];
                 if (s.kind != StatementKind::declare_local || writes[s.operands[0]] || !pure(s.operands[1], pure_memo))
                     for (auto operand : s.operands) use(operand);
+                if (s.kind == StatementKind::call)
+                    for (auto id : f.module.calls[s.index].arguments) use(id);
                 if (s.body != invalid_block) scan(s.body);
                 if (s.else_body != invalid_block) scan(s.else_body);
             }
         };
         scan(f.entry_block);
+        for (const auto &fn : f.module.functions) scan(fn.entry_block);
         // Follow snapshot dependencies without consuming one call frame per
         // declaration: even shallow expressions can form very long chains.
         while (!pending.empty()) {
@@ -285,6 +297,7 @@ class Optimizer {
             for (auto operand : n.operands) use_node(operand);
         };
         std::vector<bool> used_dots(f.tile_dots.size());
+        std::vector<bool> used_calls(f.module.calls.size()), used_functions(f.module.functions.size());
         std::function<void(BlockId)> use_block = [&](BlockId id) {
             if (used_blocks[id]) return;
             used_blocks[id] = true;
@@ -293,6 +306,14 @@ class Optimizer {
                 if (s.kind == StatementKind::tile_dot) {
                     used_dots[s.index] = true;
                     used_private[f.tile_dots[s.index].private_output] = true;
+                }
+                if (s.kind == StatementKind::call) {
+                    const auto &site = f.module.calls[s.index];
+                    const auto &fn = f.module.functions[site.function];
+                    used_calls[s.index] = used_functions[site.function] = true;
+                    for (auto id : site.arguments) use_node(id);
+                    for (auto id : fn.parameters) use_node(id);
+                    use_block(fn.entry_block);
                 }
                 for (auto operand : s.operands) use_node(operand);
                 if (s.body != invalid_block) use_block(s.body);
@@ -311,7 +332,8 @@ class Optimizer {
         };
         // Every old ID then maps to itself. Keep prior fold/prune changes and
         // statistics, but avoid rebuilding these unchanged outer vectors.
-        if (all_used(used_nodes) && all_used(used_blocks) && all_used(used_dots) && all_used(used_private)) return;
+        if (all_used(used_nodes) && all_used(used_blocks) && all_used(used_dots) && all_used(used_private) &&
+            all_used(used_calls) && all_used(used_functions)) return;
         std::vector<NodeId> node_ids(f.nodes.size(), invalid_node);
         std::vector<BlockId> block_ids(f.blocks.size(), invalid_block);
         // Private addresses cannot escape ordinary IR. Keep every
@@ -350,10 +372,29 @@ class Optimizer {
             for (auto &operand : n.operands)
                 if (operand != invalid_node) operand = node_ids[operand];
         }
+        Module module;
+        std::vector<std::uint32_t> functions(used_functions.size()), calls(used_calls.size());
+        for (std::size_t i = 0; i < used_functions.size(); ++i) {
+            if (!used_functions[i]) continue;
+            functions[i] = static_cast<std::uint32_t>(module.functions.size());
+            auto &fn = module.functions.emplace_back(std::move(f.module.functions[i]));
+            fn.entry_block = block_ids[fn.entry_block];
+            for (auto &id : fn.parameters) id = node_ids[id];
+        }
+        for (std::size_t i = 0; i < used_calls.size(); ++i) {
+            if (!used_calls[i]) continue;
+            calls[i] = static_cast<std::uint32_t>(module.calls.size());
+            auto &site = module.calls.emplace_back(std::move(f.module.calls[i]));
+            site.function = functions[site.function];
+            for (auto &id : site.arguments) id = node_ids[id];
+        }
+        changed |= module.calls.size() != f.module.calls.size() || module.functions.size() != f.module.functions.size();
+        f.module = std::move(module);
         for (auto &b : blocks) {
             b.id = block_ids[b.id];
             for (auto &s : b.statements) {
                 if (s.kind == StatementKind::tile_dot) s.index = dot_ids[s.index];
+                if (s.kind == StatementKind::call) s.index = calls[s.index];
                 if (s.kind == StatementKind::private_write) s.index = private_ids[s.index];
                 for (auto &operand : s.operands)
                     if (operand != invalid_node) operand = node_ids[operand];
@@ -384,6 +425,11 @@ class Optimizer {
         for (const auto &b : f.blocks)
             if (b.id < reachable.size() && reachable[b.id])
                 for (const auto &s : b.statements) {
+                    if (s.kind == StatementKind::call) {
+                        const auto &site = f.module.calls[s.index];
+                        const auto &fn = f.module.functions[site.function];
+                        for (auto i = fn.value_count; i < site.arguments.size(); ++i) ++writes[site.arguments[i]];
+                    }
                     if (s.kind == StatementKind::assign_local || s.kind == StatementKind::for_) ++writes[s.operands[0]];
                     if (s.kind == StatementKind::declare_local) initializers[s.operands[0]] = s.operands[1];
                 }
@@ -396,6 +442,7 @@ class Optimizer {
                 if (kind == NodeKind::constant || kind == NodeKind::local) ++stats.copy_candidates;
             }
         rewrite_block(f.entry_block);
+        for (const auto &fn : f.module.functions) rewrite_block(fn.entry_block);
         prune_dead_values();
         compact();
         return changed;

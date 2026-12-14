@@ -233,6 +233,40 @@ void SpirvGenerator::tile_dot(const ir::Statement &statement) {
     matrix_barrier();
 }
 
+// Use value-in/value-out for Function locals. Reference aliases are folded
+// into one formal by IR lowering. Take all inputs before the call and scatter
+// the returned tuple afterwards, avoiding escaping pointers or alias rules.
+void SpirvGenerator::emit_call(const ir::CallSite &site) {
+    const auto &fn = f.module.functions.at(site.function);
+    const auto &helper = helpers.at(site.function);
+    auto operands = helper.name;
+    for (std::size_t i = 0; i < fn.value_count + fn.reference_count; ++i)
+        operands += ' ' + expression(site.arguments.at(i));
+    const auto returned = result("OpFunctionCall", helper.return_type, operands);
+    const auto outputs = fn.parameters.size() - fn.value_count;
+    for (std::size_t k = 0; k < outputs; ++k) {
+        const auto actual = site.arguments.at(fn.value_count + k);
+        const auto field = outputs == 1 ? returned : extract(f.node(actual).type, returned, static_cast<unsigned>(k));
+        store(locals.at(actual), field);
+    }
+}
+
+void SpirvGenerator::emit_return() {
+    const auto *fn = current_helper ? &f.module.functions[*current_helper] : nullptr;
+    if (!fn || fn->parameters.size() == fn->value_count) {
+        body << "OpReturn\n";
+    } else {
+        auto returned = expression(fn->parameters[fn->value_count]);
+        if (fn->parameters.size() - fn->value_count > 1) {
+            for (std::size_t i = fn->value_count + 1; i < fn->parameters.size(); ++i)
+                returned += ' ' + expression(fn->parameters[i]);
+            returned = result("OpCompositeConstruct", helpers[*current_helper].return_type, returned);
+        }
+        body << "OpReturnValue " << returned << '\n';
+    }
+    terminated = true;
+}
+
 void SpirvGenerator::statement(const ir::Statement &s) {
     using K = ir::StatementKind;
     switch (s.kind) {
@@ -322,9 +356,11 @@ void SpirvGenerator::statement(const ir::Statement &s) {
     case K::continue_:
         branch(loops.back().second);
         break;
+    case K::call:
+        emit_call(f.module.calls.at(s.index));
+        break;
     case K::return_:
-        body << "OpReturn\n";
-        terminated = true;
+        emit_return();
         break;
     case K::barrier:
         body << "OpControlBarrier " << constant(2) << ' ' << constant(2) << ' ' << constant(0x108) << '\n';

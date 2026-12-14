@@ -62,7 +62,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 
 | Header | Symbols | Contract |
 | --- | --- | --- |
-| `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
+| `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `record_region`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
 | `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment, expression reads and writable vector lanes, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
 | `runes/dsl/binding_group.hpp`, `runes/runtime/binding.hpp` | `RUNES_BINDING_GROUP`, `BindingGroup<T>`, `ReadBuffer<T>`, `WriteBuffer<T>` | [Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups) |
@@ -75,7 +75,8 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/dsl/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
-| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, signature deduction, `build_error/ast_function/ast_ptr/dump_ast/recording`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
+| `runes/dsl/callable.hpp`, `runes/dsl/struct.hpp` | Independent `Callable<R(Args...)>`, `with_policy`, signature deduction, `build_error/ast_function/ast_ptr/dump_ast/recording`, registered structure arguments/results/references, tuple `Struct` compatibility | [Callables and structs](dsl.md#callables-and-structs), [named structures](structs.md) |
+| `runes/core/call_policy.hpp` | `CallPolicy::Auto`, `CallPolicy::Inline`, `CallPolicy::Preserve` | [Call policy](dsl.md#call-policy) |
 
 ## Runtime
 
@@ -93,7 +94,7 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/runtime/submission.hpp`, `runes/runtime/profiling.hpp` | `Submission`, `SubmissionProfile`, `CompletionCallback`, wait/wait_for/ready/event/profile/on_complete | [Completion and profiling](runtime.md#completion-and-profiling) |
 | `runes/runtime/surface.hpp`, `runes/runtime/swapchain.hpp` | `SurfaceKind`, `NativeSurface`, `SwapchainOptions`, `Swapchain`, resize/set_vsync/options/device_id | [Presentation](runtime.md#presentation) |
 | `runes/runtime/rhi/device_info.hpp` | `DeviceId`, `DeviceCapabilities` | [Capabilities](backends.md#capability-matrix) |
-| `runes/runtime/rhi/pipeline.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
+| `runes/runtime/rhi/pipeline.hpp`, `runes/runtime/compile_options.hpp` | `DispatchSize`, `ThreadgroupSize`, `CompileOptions::call_policy` | [Compilation](runtime.md#compilation-and-binding), [dispatch](runtime.md#command-recording) |
 
 The Interpreter factory returns `Device` directly. Native backend factories
 return `expected<Device, Error>`; see [device creation](runtime.md#devices-and-backends).
@@ -134,7 +135,7 @@ are optional and link `Runes::RayTracing`.
 | `runes/ast/expression.hpp`, `runes/ast/statement.hpp`, `runes/ast/function.hpp`, `runes/ast/function_builder.hpp` | Independent `ast::Function`, nodes, statements, calls, returns, capture slots and `FunctionBuilder` | [Source functions](architecture.md#ir-structure) |
 | `runes/compiler.hpp` | `compiler::EntrySource`, `EntrySignature`, `PreparedEntry`, `describe_entry`, `prepare_entry` | [Compilation](architecture.md#recording-and-execution-flow) |
 | `runes/ir/translators/ast2ir.hpp` | `ir::EntryLayout`, `ASTToIROptions`, `ASTToIRResult`, `describe_entry`, `lower_entry` | [Translation](architecture.md#recording-and-execution-flow) |
-| `runes/ir/translators/diagnostics.hpp` | `ir::TranslationDiagnostics`, source expansion contributions | [Translation](architecture.md#recording-and-execution-flow) |
+| `runes/ir/translators/diagnostics.hpp` | `ir::TranslationDiagnostics`, `ir::CallDecision`, source expansion contributions | [Translation](architecture.md#recording-and-execution-flow) |
 | `runes/ir/passes/pipeline.hpp` | `ir::prepare_function`, `OptimizationOptions`, `OptimizationDiagnostics`, pass and fixed-point exit reasons | [Optimization](optimization.md) |
 | `runes/runtime/diagnostics.hpp` | `PreparationDiagnostics`, `CompilationDiagnostics`, combined phase reports | [Diagnostics](runtime.md#errors-and-diagnostics) |
 | `runes/runtime/kernel.hpp` | `Kernel::create`, lazy IR inspection, retained captures | [Recording model](dsl.md#recording-model) |

@@ -139,6 +139,7 @@ class ExpressionReuse {
                 writes = true;
                 continue;
             }
+            case StatementKind::call: // May read private operands and write back references.
             case StatementKind::barrier:
             case StatementKind::break_:
             case StatementKind::continue_:
@@ -249,6 +250,10 @@ class ExpressionReuse {
         }
         Environment environment;
         (void)block(function.entry_block, environment);
+        for (const auto &fn : function.module.functions) {
+            Environment local;
+            (void)block(fn.entry_block, local);
+        }
         if (growth_exhausted) context.fallback("expression-reuse-growth-budget");
         commit();
         return {!chosen.empty(), growth_exhausted};

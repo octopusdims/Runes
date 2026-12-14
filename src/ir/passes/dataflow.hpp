@@ -445,6 +445,9 @@ class StructuredDataflow {
                            unsigned depth = 0);
     NodeId rewrite(NodeId id, Environment &env, std::unordered_map<NodeId, NodeId> &memo, unsigned depth = 0);
     void constrain(NodeId predicate, bool truth, Environment &env, unsigned depth = 0);
+    std::span<const NodeId> writebacks(const CallSite &site) const {
+        return std::span<const NodeId>{site.arguments}.subspan(f.module.functions[site.function].value_count);
+    }
     void collect_writes(BlockId block, std::unordered_set<NodeId> &written) const;
     struct ObservedColumn {
         Column column;
@@ -512,7 +515,8 @@ class StructuredDataflow {
           pure_memo(f.nodes.size(), -1), force_retain_runtime_(force_retain_runtime), retain_runtime(f.nodes.size()) {
         if (work) specialization_work = work;
         const auto reachable = runes::detail::structurally_reachable_blocks(f);
-        // Private addresses do not escape this call-free IR. Inspect all
+        // Device functions receive values or local references. Private
+        // addresses never escape the entry's frame. Inspect all
         // structurally reachable writes, including loop backedges and either
         // arm, once per pass. Unknown/nonzero writes reject the entire fact;
         // a later write of zero cannot restore it. Initial storage is zero.
@@ -546,13 +550,22 @@ class StructuredDataflow {
         std::vector<NodeId> pending;
         for (const auto &b : f.blocks)
             if (reachable[b.id])
-                for (const auto &s : b.statements)
+                for (const auto &s : b.statements) {
+                    if (s.kind == StatementKind::call) {
+                        const auto &site = f.module.calls[s.index];
+                        for (const auto id : writebacks(site)) mutable_locals[id] = true;
+                        for (const auto id : site.arguments) {
+                            demand(id, 15u);
+                            pending.push_back(id);
+                        }
+                    }
                     for (unsigned i = 0; i < s.operands.size(); ++i)
                         if (i != 0 ||
                             (s.kind != StatementKind::declare_local && s.kind != StatementKind::assign_local)) {
                             demand(s.operands[i], 15u);
                             if (s.operands[i] != invalid_node) pending.push_back(s.operands[i]);
                         }
+                }
         while (!pending.empty()) {
             const auto id = pending.back();
             pending.pop_back();

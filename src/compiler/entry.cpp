@@ -47,7 +47,10 @@ std::uint64_t identity(const PrepareRequest &request, const ir::EntryLayout &lay
             hash *= 0x100000001b3ull;
         }
     };
-    mix(12); // Shared preparation with retained immutable binding preconditions.
+    mix(13); // Include the lowering policy and target call support.
+    mix(static_cast<unsigned>(request.call_policy));
+    mix(request.device_functions);
+    mix(request.auto_preserve);
     const auto &o = request.options;
     mix(o.enabled);
     mix(o.eliminate_dead_private_writes);
@@ -125,7 +128,9 @@ std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request)
     }
     if (const auto *ast = std::get_if<std::shared_ptr<const ast::Function>>(&request.source)) {
         auto lowered = ir::lower_entry(*ast, {.specialize_calls = request.options.enabled,
-            .layout = &description->layout, .immutable_buffers = request.options.immutable_buffers});
+            .layout = &description->layout, .immutable_buffers = request.options.immutable_buffers,
+            .call_policy = request.call_policy, .device_functions = request.device_functions,
+            .auto_preserve = request.auto_preserve});
         if (!lowered) return std::unexpected(lowered.error());
         result.function = std::move(lowered->function);
         result.translation = std::move(lowered->diagnostics);

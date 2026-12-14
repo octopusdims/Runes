@@ -95,6 +95,7 @@ enum class StatementKind : std::uint8_t {
     barrier,
     expression,
     tile_dot,
+    call,
 };
 
 // for_ operands are {induction local, begin, end, step}. Begin initializes the
@@ -124,6 +125,24 @@ struct TileDot {
     bool fp16_inputs{};
 };
 
+// A module shares the entry's node, block and resource ID spaces. Parameters
+// are local IDs in value, inout and result order. Repeated aliases are folded
+// at specialization time. No function frame is visible to another invocation.
+struct DeviceFunction {
+    BlockId entry_block{invalid_block};
+    std::vector<NodeId> parameters;
+    std::uint32_t value_count{}, reference_count{};
+    std::vector<std::uint32_t> resources;
+};
+struct CallSite {
+    std::uint32_t function{};
+    std::vector<NodeId> arguments;
+};
+struct Module {
+    std::vector<DeviceFunction> functions;
+    std::vector<CallSite> calls;
+};
+
 struct Function {
     std::string name{"kernel_main"};
     EntryKind entry{EntryKind::compute};
@@ -139,6 +158,7 @@ struct Function {
     std::vector<SharedAllocation> shared_allocations;
     BlockId entry_block{0};
     std::vector<TileDot> tile_dots;
+    Module module;
 
     [[nodiscard]] const Node &node(NodeId id) const;
     [[nodiscard]] Node &node(NodeId id);

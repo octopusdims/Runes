@@ -81,7 +81,8 @@ inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsig
         });
 }
 
-inline Fixture callable_fixture(const Device &device, unsigned count, unsigned depth, bool calls) {
+inline Fixture callable_fixture(const Device &device, unsigned count, unsigned depth, bool calls,
+                                std::optional<CallPolicy> policy = {}) {
     auto input = device.create_buffer<float>(1);
     require(input.upload_at(0, 1.f));
     auto output = device.create_buffer<float>(1);
@@ -98,27 +99,38 @@ inline Fixture callable_fixture(const Device &device, unsigned count, unsigned d
         [=] {
             return Kernel1D{[=](BufferRead<float> values, BufferWrite<float> result) {
                 Var x = values.read(0u);
+                if (policy) x += dsl::cast<float>(dispatch_id().x);
                 for (unsigned i = 0; i < count; ++i) {
                     if (calls)
                         x = helper(x);
                     else
                         for (unsigned j = 0; j < depth; ++j) x += 1.f;
                 }
-                result.write(0u, x);
+                if (policy)
+                    result.write(dispatch_id().x, x);
+                else
+                    result.write(0u, x);
             }};
         },
         [=](const Device &d, const auto &k) {
-            dispatch(d, k, {1, 1, 1}, input, output);
+            dispatch(d, k, policy.value_or(CallPolicy::Auto), {1, 1, 1}, input, output);
             return verified({require(output.download_at(0))}, {double(1u + count * depth)});
         },
-        calls ? setup : 0);
+        calls ? setup : 0, policy,
+        [input](const Device &d, const auto &k, CallPolicy p, const Options &o, Result &r) {
+            measure_policy_dispatch(d, k, p, o, r, input);
+        });
 }
 
 using SixFields = Struct<float, float, float, float, float4, float2x2>;
 inline SixFields copy_fields(const SixFields &v) {
     return make_struct(v.get<0>(), v.get<1>(), v.get<2>(), v.get<3>(), v.get<4>(), v.get<5>());
 }
-inline Fixture struct_fixture(const Device &device, unsigned count, bool calls) {
+inline SixFields advance_fields(const SixFields &v) {
+    return make_struct(v.get<0>() + 1.f, v.get<1>(), v.get<2>(), v.get<3>(), v.get<4>(), v.get<5>());
+}
+inline Fixture struct_fixture(const Device &device, unsigned count, bool calls, unsigned depth = 0,
+                              std::optional<CallPolicy> policy = {}) {
     auto output = device.create_buffer<float>(12);
     float2x2 matrix{};
     matrix.columns[0] = float2{9.f, 10.f};
@@ -126,40 +138,58 @@ inline Fixture struct_fixture(const Device &device, unsigned count, bool calls) 
     auto matrices = device.create_buffer<float2x2>(1);
     require(matrices.upload_at(0, matrix));
     const auto start = Clock::now();
-    Callable<SixFields(SixFields)> identity;
-    if (calls) identity = [](SixFields value) { return value; };
+    Callable<SixFields(SixFields)> helper;
+    if (calls) {
+        helper = [depth](SixFields value) { return depth ? advance_fields(value) : value; };
+        for (unsigned i = 1; i < depth; ++i) {
+            helper = Callable<SixFields(SixFields)>{
+                [previous = helper](SixFields value) { return advance_fields(previous(value)); }};
+        }
+    }
     const auto setup = microseconds(Clock::now() - start);
     return compute_fixture(
         [=] {
             return Kernel1D{[=](BufferRead<float2x2> input, BufferWrite<float> out) {
                 std::optional<SixFields> value;
-                value.emplace(make_struct(1.f, 2.f, 3.f, 4.f, Float4{float4{5, 6, 7, 8}}, input.read(0u)));
+                const auto seed = policy ? dsl::cast<float>(dispatch_id().x) + 1.f : Float{1.f};
+                value.emplace(make_struct(seed, 2.f, 3.f, 4.f, Float4{float4{5, 6, 7, 8}}, input.read(0u)));
                 for (unsigned i = 0; i < count; ++i) {
                     if (calls)
-                        value.emplace(identity(*value));
+                        value.emplace(helper(*value));
                     else
                         value.emplace(copy_fields(*value));
                 }
-                out.write(0u, value->get<0>());
-                out.write(1u, value->get<1>());
-                out.write(2u, value->get<2>());
-                out.write(3u, value->get<3>());
+                std::optional<UInt> base;
+                if (policy) base.emplace(dispatch_id().x * 12u);
+                const auto write = [&](unsigned offset, auto field) {
+                    if (base)
+                        out.write(*base + offset, field);
+                    else
+                        out.write(offset, field);
+                };
+                write(0u, value->get<0>());
+                write(1u, value->get<1>());
+                write(2u, value->get<2>());
+                write(3u, value->get<3>());
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
-                    (out.write(static_cast<unsigned>(4 + I), dsl::extract<I>(value->get<4>())), ...);
+                    (write(static_cast<unsigned>(4 + I), dsl::extract<I>(value->get<4>())), ...);
                 }(std::make_index_sequence<4>{});
                 auto first = dsl::extract<0>(value->get<5>()), second = dsl::extract<1>(value->get<5>());
-                out.write(8u, first.x);
-                out.write(9u, first.y);
-                out.write(10u, second.x);
-                out.write(11u, second.y);
+                write(8u, first.x);
+                write(9u, first.y);
+                write(10u, second.x);
+                write(11u, second.y);
             }};
         },
         [=](const Device &d, const auto &k) {
-            dispatch(d, k, {1, 1, 1}, matrices, output);
+            dispatch(d, k, policy.value_or(CallPolicy::Auto), {1, 1, 1}, matrices, output);
             auto values = require(output.download());
-            return verified({values.begin(), values.end()}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+            return verified({values.begin(), values.end()}, {double(1u + count * depth), 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
         },
-        calls ? setup : 0);
+        calls ? setup : 0, policy,
+        [matrices](const Device &d, const auto &k, CallPolicy p, const Options &o, Result &r) {
+            measure_policy_dispatch(d, k, p, o, r, matrices);
+        });
 }
 
 inline Fixture fractal_fixture(const Device &device) {
@@ -318,6 +348,21 @@ inline std::vector<Workload> workloads(bool smoke) {
         for (bool calls : {false, true})
             result.push_back({"struct", calls ? "device_function" : "handwritten", "struct/" + std::to_string(count),
                               count, 0, [=](const Device &d) { return struct_fixture(d, count, calls); }});
+    }
+    // Identical graphs and inputs across all policies. Use Inline as the
+    // baseline, and verify each implementation against a host reference too.
+    for (auto count : (smoke ? std::vector<unsigned>{4} : std::vector<unsigned>{1, 8, 64})) {
+        for (auto depth : (smoke ? std::vector<unsigned>{2} : std::vector<unsigned>{1, 4})) {
+            const auto key = "/" + std::to_string(count) + "/" + std::to_string(depth);
+            for (auto policy : {CallPolicy::Inline, CallPolicy::Auto, CallPolicy::Preserve}) {
+                const auto variant = policy == CallPolicy::Inline ? "Inline" :
+                                     policy == CallPolicy::Auto ? "Auto" : "Preserve";
+                result.push_back({"call_policy_scalar", variant, "call_policy_scalar" + key, count, depth,
+                                  [=](const Device &d) { return callable_fixture(d, count, depth, true, policy); }});
+                result.push_back({"call_policy_struct", variant, "call_policy_struct" + key, count, depth,
+                                  [=](const Device &d) { return struct_fixture(d, count, true, depth, policy); }});
+            }
+        }
     }
     result.push_back({"fractal", "shared_example_factory", {}, 64, 0, fractal_fixture});
     result.push_back({"reduction", "shared_example_factory", {}, 137, 0, reduction_fixture});

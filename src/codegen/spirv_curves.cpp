@@ -130,11 +130,10 @@ class SpirvCurveEmitter final : public CurveEmitter {
 
 void SpirvGenerator::emit_curve_function() {
     curve_function = id();
-    const auto function_type = id(), vector_type = type({S::f32, 4}), boolean_type = type(boolean);
-    declarations << function_type << " = OpTypeFunction " << vector_type;
-    for (unsigned i = 0; i != 10; ++i)
-        declarations << ' ' << vector_type;
-    declarations << ' ' << boolean_type << '\n';
+    const auto vector_type = type({S::f32, 4}), boolean_type = type(boolean);
+    auto signature = "OpTypeFunction " + vector_type;
+    for (unsigned i = 0; i != 10; ++i) signature += ' ' + vector_type;
+    const auto function_type = helper_type(signature + ' ' + boolean_type);
     body << curve_function << " = OpFunction " << vector_type << " None " << function_type << '\n';
     std::array<std::string, 11> parameters;
     for (unsigned i = 0; i != 11; ++i) {

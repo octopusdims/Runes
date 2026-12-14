@@ -14,8 +14,8 @@ construction. The lambda declares values, resource proxies and binding groups
 in argument order. Ordinary operators record typed values and
 local declarations; assignments and control-flow builders append statements to
 structured blocks. Construction validates the recorded function graph and its
-capture layout. Device compilation specializes and expands that graph into one
-entry IR, inlining independently recorded `Callable` definitions. A kernel
+capture layout. Device compilation specializes the graph and selects which
+[Callable bodies to share](#call-policy) in the executable IR. A kernel
 without captured runtime resources can be compiled for multiple devices;
 [resource captures](#resource-captures) belong to their allocation's device.
 
@@ -622,7 +622,7 @@ Use `$return()` or `$return(value)` to exit a recorded function. Plain C++
 `Callable<R(Args...)>` records its definition once, during its own construction,
 in an independent function context. A call made from a kernel, shader, or another
 callable records a call site; it does not run the callee's host definition again.
-Entry finalization inlines that graph for all backends. A `Callable` owns its
+A `Callable` owns its
 recorded function and nested dependencies, so a temporary capturing lambda is
 valid and the original closure need not outlive construction.
 
@@ -679,6 +679,69 @@ cannot share local values across function contexts except through arguments.
 the caller's source location for expansion diagnostics. Ordinary `helper(arguments...)`
 preserves the same value/effect behavior; its location is inside the library call
 operator because a variadic operator cannot capture a trailing default source location.
+
+### Call policy
+
+`Device::compile` defaults to `CallPolicy::Auto`. Specify `CompileOptions::call_policy`
+for the whole entry or call `with_policy` to get a copy of a Callable with a
+per-site override. An override takes priority over the compile option. It
+does not change other copies or recursively override calls inside the body.
+
+```cpp
+using namespace runes;
+
+Callable<float(float)> step = [](Float x) { return x * 0.5f + 1.f; };
+auto shared_step = step.with_policy(CallPolicy::Preserve);
+Kernel1D update = [step, shared_step](BufferRead<float> src, BufferWrite<float> dst) {
+    const auto i = dispatch_id().x;
+    Var x = src.read(i);
+    record_region("iteration", [&] {
+        x = step(x);
+        x = shared_step(x);
+        x = shared_step(x);
+    });
+    dst.write(i, x);
+};
+CompilationDiagnostics report;
+auto shader = device.compile(update, {.call_policy = CallPolicy::Inline, .diagnostics = &report});
+```
+
+In this example `step` is expanded at its call site. Both `shared_step` calls
+use one retained function. To compare whole-entry policies on the same graph,
+call the original `step` at all three sites and change only the compile option.
+
+| Policy | Effect on an eligible compute call |
+| --- | --- |
+| `Auto` | Favors inlining at single sites, for small bodies with few sites, and when a known argument can simplify a branch. May retain a shared body. |
+| `Inline` | Expands the call at the caller. Use it as the baseline for comparisons. |
+| `Preserve` | Requests a device function. Compilation returns `unsupported` at the call site if retention is unavailable. |
+
+Auto only retains calls on [qualified backends](backends.md#compute-callables).
+No runtime backend has qualified yet. Explicit `Preserve` is available on all
+four compute backends for eligible calls. Offline preparation can compare
+the candidate heuristic by selecting Auto with `auto_preserve = true`.
+The current heuristic inlines a single recorded call site. With up to three
+sites it also inlines bodies estimated at 50 operations or fewer. The estimate
+counts statements and expression nodes other than constants and locals.
+When call specialization is active, a branch in the body and a known literal
+value argument favor inlining. These thresholds are tuning choices.
+
+Auto falls back to inlining in unsupported cases. Retention applies to
+compute entries without barriers, shared storage, tile operations or subgroup
+operations. A helper using private arrays, implicit dispatch or thread
+builtins, or derivative functions must be inlined, as must a helper that
+calls one of these. Pass an ID as an ordinary value when the helper needs it.
+Raster entries use inlining. See [backend behavior](backends.md#compute-callables)
+for the generated forms and limitations.
+
+For each independently recorded definition,
+`report.preparation.expansion_sources` includes `decisions` with the call site,
+body operation estimate, reason and `retained` flag. Inspect actual decisions
+when comparing policies. `record_region(name, void_lambda)` executes the lambda
+immediately and records inclusive host time and new node count. Read the
+kernel's `recording().diagnostics.regions` or `report.preparation.recording_regions`.
+Nested regions overlap. Region labels do not affect shader identity. Use
+[command profiling](runtime.md#completion-and-profiling) for GPU intervals.
 
 `Struct<T...>` is the anonymous `Value<std::tuple<T...>>` form, with fields
 accessed by `.get<I>()`. It shares aggregate IR, calls and lowering with named

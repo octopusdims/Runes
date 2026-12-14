@@ -273,7 +273,7 @@ concurrent builds during measurements.
 
 ## DSL recording and compilation
 
-`runes-dsl-benchmark` measures the current DSL and shader compilation APIs. It does not optimize IR, change backends, measure GPU throughput, or estimate native machine-code size.
+`runes-dsl-benchmark` measures the current DSL and shader compilation APIs. The call-policy workloads also compare execution batches on the selected backend.
 
 Build the optional target in Release mode. The default runtime is the Interpreter; graphics code generation is included when Graphics is enabled. SPIR-V and native backend measurements are available only when those components were built. Shared example factories are header-only, so `RUNES_BUILD_EXAMPLES=OFF` does not disable the benchmark's real workloads.
 
@@ -283,7 +283,7 @@ cmake --build build-cost --config Release --target runes-dsl-benchmark
 build-cost/benchmarks/runes-dsl-benchmark --output out/benchmarks/interpreter --cpu "CPU model"
 ```
 
-On multi-configuration generators the executable is in `build-cost/benchmarks/Release/`. Windows adds `.exe`. Enable Vulkan with `RUNES_ENABLE_VULKAN=ON` and the project's documented dependency prefix, then run with `--backend vulkan`. On macOS, a Metal build accepts `--backend metal`. Supply `--driver "version"` to preserve the driver version alongside the device name. Use `--environment "OS version; run conditions"` to record the operating system version and any known power/load settings. Each run also records its start time as Unix seconds. Missing CPU, driver or environment information is explicitly reported as unspecified/unreported.
+On multi-configuration generators the executable is in `build-cost/benchmarks/Release/`. Windows adds `.exe`. Enable Vulkan with `RUNES_ENABLE_VULKAN=ON` and the project's documented dependency prefix, then run with `--backend vulkan`. A build with the LLVM CPU backend accepts `--backend cpu` and disables persistent object caching for this benchmark. On macOS, a Metal build accepts `--backend metal`. Supply `--driver "version"` to preserve the driver version alongside the device name. Use `--environment "OS version; run conditions"` to record the operating system version and any known power/load settings. Each run also records its start time as Unix seconds. Missing CPU, driver or environment information is explicitly reported as unspecified/unreported.
 
 `--smoke` reduces workload sizes and uses one warmup, two samples, and two Runes-cache misses. It checks the harness and output format; its timings are not performance evidence. `--filter TEXT` selects workload names for diagnosis. Full runs use three warmups, thirty CPU/API samples, and seven Runes-cache misses. Progress goes to stderr, and each completed workload is flushed to JSONL.
 
@@ -296,11 +296,13 @@ On multi-configuration generators the executable is in `build-cost/benchmarks/Re
 | finalize_inclusive | Repeated `ir::lower_entry` on the same immutable source graph: source validation, expansion, and flat validation. Repeats validation and, for graphics, finalization already measured during construction; do not add these times. |
 | msl_api | Complete compute `compile_msl` or linked graphics `compile_graphics_msl`, including validation, bindings and generation. |
 | spirv_api | Complete `compile_spirv` API, including IR validation, generation, assembly, SPIR-V validation and disassembly. Graphics includes both stages with the same layout/varying map as native compilation. |
-| device_compile_uncached_api | Interpreter `Device::compile`; it has no Runes cache. Graphics has no Interpreter compiler, so this metric is unavailable there. |
+| device_compile_uncached_api | Interpreter or LLVM CPU `Device::compile` with no persistent object cache. These backends have no graphics compiler. |
+| batch_submit_wait | Wall time from `Device::submit` through successful completion of `Submission::wait` on the call-policy workloads. |
+| batch_gpu | Optional whole-batch GPU interval from `Submission::profile().gpu_ms` converted to microseconds. Recorded only when every measured submission provides a valid timestamp. |
 | runes_cache_miss_compile_api | Native public device compile on a separate, unexecuted fixture. Each returned pipeline is released before the next sample, expiring the backend's weak cache entry. |
 | runes_cache_hit_compile_api | Repeated public device compile while the first compiled pipeline remains alive. |
 
-Resources, devices, semantic verification, result destruction and report formatting are outside the relevant timed calls. Returned codegen artifacts remain alive until after the timestamp. Native timings include the complete API path, not just driver compilation. Driver caches are not cleared or controlled. No dispatch is timed; Vulkan's compile-time `{1,1,1}` pipeline is therefore not confused with first-dispatch specialization for another workgroup size.
+Resources, devices, semantic verification, result destruction and report formatting are outside the relevant timed calls. Returned codegen artifacts remain alive until after the timestamp. Native timings include the complete API path, not just driver compilation. Driver caches are not cleared or controlled. Call-policy execution uses a single compiled shader across warmup and measured batches. Kernel compilation, uploads, command encoding, profile retrieval and readback stay outside the batch timers.
 
 ### Workloads and equivalence
 
@@ -308,12 +310,35 @@ Resources, devices, semantic verification, result destruction and report formatt
 - Read-only reuse compares equivalent immutable Value handles. Copies record no IR.
 - One, eight and sixty-four Callable invocations at depths one and four compare pre-recorded device functions with the same handwritten arithmetic.
 - Six-field Struct round trips include a float4 and float2x2, comparing direct construction with value parameters and multiple Callable results.
+- `--filter call_policy` compares `Inline`, `Auto` and `Preserve` on scalar and six-field helpers. The full run uses one, eight and sixty-four call sites at depths one and four. The smoke run uses four sites at depth two. Each level increments one scalar. The struct also carries the other fields, including its vector and matrix, across each call. Each policy must match the host result and the Inline baseline.
 - Fractal, integer reduction and textured triangle use the factories in `examples/common/`. These are the same algorithms used by the real examples, not benchmark-only substitutes.
 - `multi_texture` alternates direct reads and sampling across 8, 32 and 128 distinct textures, with 16 reads per texture and an exact host sum. Use `--filter multi_texture` to examine how resource count affects `msl_api`, including the transition to argument buffers.
 
 Every compute workload executes once against a host reference before timing. Paired outputs are also compared before collecting the second variant's timing samples. Integer reduction checks all partial sums and a uint64 host total. The native graphics run checks two textured interior pixels and the untouched background. Portable graphics explicitly records `semantic_verification: null`, because Interpreter has no raster execution; linked MSL and optional SPIR-V validation still run. Compilation success is not reported as pixel correctness.
 
-Source graph counts deduplicate shared Callable objects by pointer identity. Flat counts cover all nodes and statements in every block. Local-to-local initializers and assignments are recorded as **copy candidates**: required snapshots and value parameters also appear in these counts. Generated sizes are UTF-8 MSL bytes, SPIR-V word bytes, and diagnostic SPIR-V assembly bytes. They are not resident memory or native binary size.
+Source graph counts deduplicate shared Callable objects by pointer identity. The historical `flat_ir` field covers all nodes and statements in the lowered graph, including any retained definitions. Policy workloads use the selected policy for lowering, preparation, offline code generation and device compilation. `source_graph.calls` counts recorded sites. `prepared_ir.calls` counts executable call statements, and `prepared_ir.retained_functions` counts helper bodies. The per-policy fields `inline_decisions`, `retained_decisions` and `call_reasons` report offline compiler preparation decisions. Device compilation also applies [backend qualification](backends.md#compute-callables), so runtime Auto currently inlines calls retained in the offline measurements. A nested site can produce multiple decisions when its caller is inlined. These are static counts. MSL and SPIR-V sizes use lowered IR before shared optimization. Local-to-local initializers and assignments are recorded as **copy candidates**: required snapshots and value parameters also appear in these counts. Generated sizes are UTF-8 MSL bytes, SPIR-V word bytes, and diagnostic SPIR-V assembly bytes. They are not resident memory or native binary size.
+
+### Comparing call policy execution
+
+```sh
+build-cost/benchmarks/runes-dsl-benchmark --backend vulkan --filter call_policy --output out/benchmarks/policy-vulkan
+build-cost/benchmarks/runes-dsl-benchmark --backend cpu --filter call_policy --output out/benchmarks/policy-cpu
+```
+
+Each sample uses one submission containing four dispatches of 4,096 items
+on native backends or 128 on Interpreter. Smoke uses two dispatches of
+64 items. The input includes the lane index and each lane writes a separate
+record. The final readback checks every field against the host reference.
+Each dispatch overwrites the same output buffer, so the batch includes
+ordered writes and their synchronization costs.
+
+The JSONL includes `runtime_ir` from the actual shader, `items_per_dispatch`
+and `dispatches_per_batch`. Multiply those counts and divide by the batch
+duration in microseconds for millions of items per second. Compare the same
+metric and workload on one backend. Host duration includes queueing and
+completion overhead. An unavailable GPU duration is omitted, including on CPU
+and Interpreter. Optional `artifact_bytes` measures the LLVM object, SPIR-V
+binary or MSL source reported during device compilation, depending on backend.
 
 ### Reports
 

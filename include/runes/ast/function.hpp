@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <optional>
+#include <runes/core/call_policy.hpp>
 #include <runes/core/dispatch_size.hpp>
 #include <runes/error.hpp>
 #include <runes/ast/statement.hpp>
@@ -56,6 +57,7 @@ struct Call {
     std::vector<ExprId> results;
     std::vector<std::uint32_t> capture_parameters;
     SourceLocation location;
+    std::optional<CallPolicy> policy;
 };
 struct Return {
     std::vector<ExprId> values;

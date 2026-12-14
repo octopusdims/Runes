@@ -305,10 +305,14 @@ std::string dump_diagnostics(const TranslationDiagnostics &d) {
         << "->" << d.expanded.nodes << " statements=" << d.recorded.statements << "->" << d.expanded.statements
         << " validate_ms=" << d.record_validation_ms << " expand_ms=" << d.expansion_ms
         << " final_validate_ms=" << d.expanded_validation_ms << '\n';
-    for (const auto &s : d.expansion_sources)
+    for (const auto &s : d.expansion_sources) {
         out << "source " << s.function << " hash=" << s.recorded_hash << " calls=" << s.invocations
             << " nodes=" << s.nodes << " statements=" << s.statements << " private=" << s.private_allocations
             << " at " << s.call_site.file << ':' << s.call_site.line << '\n';
+        for (const auto &call : s.decisions)
+            out << "  " << (call.retained ? "preserve" : "inline") << " ops=" << call.operations << " ("
+                << call.reason << ") at " << call.location.file << ':' << call.location.line << '\n';
+    }
     return out.str();
 }
 } // namespace runes::ir
