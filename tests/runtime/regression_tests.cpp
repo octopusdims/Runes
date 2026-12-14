@@ -95,6 +95,18 @@ void structural_hashing() {
           "diagnostic locations do not affect structural hashing");
 }
 
+void unreferenced_writes(const Device &device) {
+    ir::Function function;
+    function.blocks.push_back({.id = 0});
+    // An unreferenced block may contain unchecked parameter indices. Leave
+    // it in the compiled IR so pipeline access analysis sees the same input.
+    function.blocks.push_back({.id = 1,
+                               .statements = {{.kind = ir::StatementKind::buffer_write, .index = 0},
+                                              {.kind = ir::StatementKind::texture_write, .index = 1}}});
+    auto kernel = require(Kernel::create(std::move(function)));
+    require(device.compile(kernel, {.optimize_ir = false}));
+}
+
 void resource_ranges(Device &device) {
     auto source = device.create_buffer<std::uint32_t>(4u);
     auto target = device.create_buffer<std::uint32_t>(4u);
@@ -391,6 +403,7 @@ int main(int argc, char **argv) {
         const auto backend = device.implementation()->kind();
         const bool host = backend == rhi::BackendKind::interpreter || backend == rhi::BackendKind::cpu;
         structural_hashing();
+        unreferenced_writes(device);
         resource_ranges(device);
         aggregate_components<2u>(device);
         aggregate_components<3u>(device);

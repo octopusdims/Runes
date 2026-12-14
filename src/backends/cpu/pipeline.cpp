@@ -1,5 +1,6 @@
 #include <runes/compiler.hpp>
 #include "pipeline.hpp"
+#include "core/reachable_blocks.hpp"
 #include <runes/backends/cpu_options.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
@@ -190,9 +191,12 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
             read.at(node.index) = true;
         if (node.kind == ir::NodeKind::atomic_fetch_add) written.at(node.index) = true;
     }
-    for (const auto &block : function->blocks)
+    const auto reachable = runes::detail::structurally_reachable_blocks(*function);
+    for (const auto &block : function->blocks) {
+        if (!reachable[block.id]) continue;
         for (const auto &statement : block.statements)
             if (statement.kind == ir::StatementKind::buffer_write) written.at(statement.index) = true;
+    }
     for (unsigned i = 0; i < written.size(); ++i)
         if (written[i]) pipeline->written_bindings.push_back(i);
     // Embed only bounded, actually read-only captures. Uniforms stay dynamic,

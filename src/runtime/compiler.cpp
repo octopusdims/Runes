@@ -1,4 +1,5 @@
 #include "compiler.hpp"
+#include "core/reachable_blocks.hpp"
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture.hpp>
 #include <runes/runtime/diagnostics.hpp>
@@ -134,10 +135,15 @@ std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
         default: break;
         }
     }
-    for (const auto &block : function.blocks)
+    // Unreferenced blocks can survive with optimization disabled. Their
+    // statements have no validated parameter indices or runtime effects.
+    const auto reachable = runes::detail::structurally_reachable_blocks(function);
+    for (const auto &block : function.blocks) {
+        if (!reachable[block.id]) continue;
         for (const auto &s : block.statements)
             if (s.kind == ir::StatementKind::buffer_write || s.kind == ir::StatementKind::texture_write)
                 effects.at(s.index) |= 2u;
+    }
     std::vector<ResourceAccess> result;
     result.reserve(effects.size());
     for (std::size_t i = 0; i < effects.size(); ++i) {
