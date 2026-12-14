@@ -13,23 +13,6 @@ void check(bool ok, const char *message) {
     if (!ok)
         throw std::runtime_error{message};
 }
-float4 intersect(const CurveSpan &span, float3 origin, float3 direction, float minimum = 0.f) {
-    tests::CurveHost g;
-    CurveControls center, width;
-    CurveVector o, d;
-    for (unsigned i = 0; i != 4; ++i)
-        for (unsigned a = 0; a != 4; ++a) {
-            center[i][a] = g.real(span.center[i][a]);
-            width[i][a] = g.real(span.width[i][a]);
-        }
-    for (unsigned a = 0; a != 4; ++a) {
-        o[a] = g.real(a < 3 ? origin[a] : 0.f);
-        d[a] = g.real(a < 3 ? direction[a] : 0.f);
-    }
-    const auto value = emit_curve_intersection(g, center, width, o, d, g.real(minimum), g.real(10.f),
-                                               g.integer(span.ribbon ? 1 : 0) == g.integer(1));
-    return {g.get_real(value[0]), g.get_real(value[1]), g.get_real(value[2]), g.get_real(value[3])};
-}
 void compare(RTCDevice device, unsigned geometry_index, std::ostream *output) {
     const auto &controls = tests::curves::controls(geometry_index);
     const auto normals = tests::curves::orientation(geometry_index);
@@ -53,7 +36,7 @@ void compare(RTCDevice device, unsigned geometry_index, std::ostream *output) {
     for (unsigned sample = 0; sample != tests::curves::samples; ++sample) {
         const auto origin = tests::curves::origin(geometry_index, sample);
         const auto direction = tests::curves::direction;
-        const auto actual = intersect(*span, origin, direction);
+        const auto actual = tests::intersect_curve(*span, origin, direction);
         RTCRayHit reference{};
         reference.ray.org_x = origin[0];
         reference.ray.org_y = origin[1];
@@ -99,11 +82,11 @@ int main(int argc, char **argv) {
         const std::array controls{float4{0, -2, 0, .25f}, float4{0, -1, 0, .25f}, float4{0, 0, 0, .25f},
                                   float4{0, 1, 0, .25f}};
         const auto span = prepare_curve_span(std::span<const float4, 4>{controls});
-        auto front = intersect(*span, {0, -.5f, 3}, {0, 0, -2});
-        auto back = intersect(*span, {0, -.5f, 3}, {0, 0, -2}, 1.5f);
+        auto front = tests::intersect_curve(*span, {0, -.5f, 3}, {0, 0, -2});
+        auto back = tests::intersect_curve(*span, {0, -.5f, 3}, {0, 0, -2}, 1.5f);
         check(front[3] == 1.f && std::abs(front[0] - 1.375f) < 2e-5f, "analytic round entry failed");
         check(back[3] == 1.f && std::abs(back[0] - 1.625f) < 2e-5f, "analytic round exit failed");
-        check(intersect(*span, {1, -.5f, 3}, {0, 0, -2})[3] == 0.f, "analytic miss failed");
+        check(tests::intersect_curve(*span, {1, -.5f, 3}, {0, 0, -2})[3] == 0.f, "analytic miss failed");
         const auto device = rtcNewDevice(nullptr);
         check(device != nullptr, "Embree reference device unavailable");
         for (unsigned geometry = 0; geometry != tests::curves::geometry_count; ++geometry)

@@ -1,4 +1,5 @@
 #include "raytracing/curve_data.hpp"
+#include "../common/curve_host.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -19,10 +20,31 @@ float4 evaluate(const std::array<float4, 4> &p, double u) {
             result[a] += float(weights[i] * p[i][a]);
     return result;
 }
+void thin_tubes() {
+    for (const float r : {.001f, .0001f}) {
+        const std::array controls{float4{0, -2, 0, r}, float4{0, -1, 0, r}, float4{0, 0, 0, r}, float4{0, 1, 0, r}};
+        const auto span = prepare_curve_span(std::span<const float4, 4>{controls});
+        check(bool(span), "thin tube preparation failed");
+        for (const float z : {1.f, 3.f, 8.f}) {
+            const float3 direction{0, 0, -1};
+            const auto front = tests::intersect_curve(*span, {0, -.5f, z}, direction);
+            check(front[3] == 1.f && std::abs(front[0] - (z - r)) < 1e-6f && std::abs(front[1] - .5f) < 1e-6f,
+                  "thin tube front intersection failed");
+            const auto back = tests::intersect_curve(*span, {.6f * r, -.23f, z}, direction, z);
+            check(back[3] == 1.f && std::abs(back[0] - (z + .8f * r)) < 1e-6f && std::abs(back[1] - .77f) < 1e-6f,
+                  "thin tube clipped exit failed");
+            check(tests::intersect_curve(*span, {1.001f * r, -.5f, z}, direction)[3] == 0.f,
+                  "ray outside a thin tube was accepted");
+            check(tests::intersect_curve(*span, {0, -.5f, z}, direction, 0.f, z - 1.01f * r)[3] == 0.f,
+                  "thin tube hit beyond the ray interval");
+        }
+    }
+}
 } // namespace
 
 int main() {
     try {
+        thin_tubes();
         const std::array p{float4{-1, -2, .2f, .02f}, float4{.7f, -.3f, -.4f, .3f}, float4{-.2f, .4f, .1f, .06f},
                            float4{.9f, 1.7f, -.2f, .17f}};
         const auto span = prepare_curve_span(std::span<const float4, 4>{p});

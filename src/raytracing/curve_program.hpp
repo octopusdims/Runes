@@ -90,6 +90,30 @@ inline CurveVector curve_eval(const CurveControls &p, CurveValue u, unsigned der
     return value;
 }
 
+// Taylor coefficients of the cubic about the leaf midpoint. The solver
+// works in offsets from this midpoint, so a small Newton step isn't lost
+// to the spacing of representable values of the global parameter.
+inline CurveControls curve_polynomial(const CurveControls &p, CurveValue mid) {
+    CurveControls c{curve_eval(p, mid), curve_eval(p, mid, 1), curve_eval(p, mid, 2), {}};
+    for (unsigned a = 0; a != 4; ++a) {
+        c[2][a] = c[2][a] * .5f;
+        c[3][a] = (p[3][a] - p[0][a]) - 3.f * (p[2][a] - p[1][a]);
+    }
+    return c;
+}
+inline CurveVector curve_local_eval(const CurveControls &c, CurveValue u, unsigned derivative = 0) {
+    CurveVector value;
+    for (unsigned a = 0; a != 4; ++a) {
+        if (derivative == 0)
+            value[a] = ((c[3][a] * u + c[2][a]) * u + c[1][a]) * u + c[0][a];
+        else if (derivative == 1)
+            value[a] = (3.f * c[3][a] * u + 2.f * c[2][a]) * u + c[1][a];
+        else
+            value[a] = 6.f * c[3][a] * u + 2.f * c[2][a];
+    }
+    return value;
+}
+
 // Inputs are Bezier controls prepared by curve_data.hpp. The result is
 // (distance, longitudinal parameter, transverse parameter, hit flag).
 inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center, const CurveControls &width,
@@ -181,7 +205,17 @@ inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center
                         g.assign(count, count + g.integer(2));
                     },
                     [&] {
-                        const auto p = curve_eval(center, mid), dp = curve_eval(center, mid, 1);
+                        // Shift the ray origin into the surviving interval. In
+                        // world-distance coordinates both the discriminant and
+                        // the final residual can lose a thin tube's entire radius.
+                        const auto base = near + (far - near) * .5f;
+                        auto shifted = center;
+                        for (unsigned a = 0; a != 3; ++a) {
+                            const auto shift = direction[a] * base;
+                            for (auto &control : shifted) control[a] = control[a] - shift;
+                        }
+                        const auto local = curve_polynomial(shifted, mid);
+                        const auto &p = local[0], &dp = local[1];
                         const auto tangent2 = curve_dot(dp, dp);
                         const auto valid_tangent = g.real(1e-24f) < tangent2;
                         g.if_(valid_tangent && (g.real(1e-24f) < direction2), [&] {
@@ -198,23 +232,22 @@ inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center
                             const auto cc = curve_dot(pperp, pperp) - p[3] * p[3];
                             const auto discriminant = curve_sqrt(curve_max(zero, bb * bb - aa * cc));
                             for (unsigned root = 0; root != 2; ++root) {
-                                const auto u = g.local(mid), v = g.local(zero);
+                                const auto u = g.local(zero), v = g.local(zero);
                                 const auto t = g.local(curve_dot(p, direction) / direction2);
                                 g.if_(!ribbon && (g.real(1e-24f) < aa), [&] {
                                     g.assign(t, (-bb + (root ? discriminant : -discriminant)) / aa);
-                                    g.assign(u, curve_min(hi, curve_max(lo, mid + (curve_dot(direction, dp) * t -
-                                                                                   curve_dot(p, dp)) /
-                                                                                      tangent2)));
+                                    const auto estimate = (curve_dot(direction, dp) * t - curve_dot(p, dp)) / tangent2;
+                                    g.assign(u, curve_min(hi - mid, curve_max(lo - mid, estimate)));
                                 });
                                 const auto iteration = g.local(g.integer(0));
                                 g.loop(
                                     [&] { return iteration < g.integer(8); },
                                     [&] {
-                                        const auto point = curve_eval(center, u), tangent = curve_eval(center, u, 1);
+                                        const auto point = curve_local_eval(local, u), tangent = curve_local_eval(local, u, 1);
                                         g.if_(
                                             ribbon,
                                             [&] {
-                                                const auto offset = curve_eval(width, u), dw = curve_eval(width, u, 1);
+                                                const auto offset = curve_eval(width, mid + u), dw = curve_eval(width, mid + u, 1);
                                                 CurveVector derivative{}, delta{}, negative_direction{};
                                                 for (unsigned a = 0; a != 3; ++a) {
                                                     derivative[a] = tangent[a] + v * dw[a];
@@ -236,7 +269,7 @@ inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center
                                                 });
                                             },
                                             [&] {
-                                                const auto second = curve_eval(center, u, 2);
+                                                const auto second = curve_local_eval(local, u, 2);
                                                 CurveVector distance{};
                                                 for (unsigned a = 0; a != 3; ++a)
                                                     distance[a] = direction[a] * t - point[a];
@@ -257,12 +290,14 @@ inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center
                                             });
                                         g.assign(iteration, iteration + g.integer(1));
                                     });
-                                g.if_((lo - 2e-6f <= u) && (u <= hi + 2e-6f) && (g.real(-2e-6f) <= u) &&
-                                          (u <= 1.f + g.real(2e-6f)) && (minimum <= t) && (t <= best),
+                                const auto parameter = mid + u, distance_along_ray = base + t;
+                                g.if_((lo - 2e-6f <= parameter) && (parameter <= hi + 2e-6f) &&
+                                          (g.real(-2e-6f) <= parameter) && (parameter <= 1.f + g.real(2e-6f)) &&
+                                          (minimum <= distance_along_ray) && (distance_along_ray <= best),
                                       [&] {
-                                          g.assign(u, curve_min(one, curve_max(zero, u)));
-                                          const auto point = curve_eval(center, u), tangent = curve_eval(center, u, 1);
-                                          const auto offset = curve_eval(width, u);
+                                          g.assign(u, curve_min(one - mid, curve_max(-mid, u)));
+                                          const auto point = curve_local_eval(local, u), tangent = curve_local_eval(local, u, 1);
+                                          const auto offset = curve_eval(width, mid + u);
                                           CurveVector distance{}, residual{};
                                           for (unsigned a = 0; a != 3; ++a) {
                                               distance[a] = direction[a] * t - point[a];
@@ -279,8 +314,8 @@ inline CurveVector emit_curve_intersection(CurveEmitter &g, CurveControls center
                                               (curve_dot(residual, residual) <=
                                                1e-10f * curve_max(scale, curve_dot(offset, offset)));
                                           g.if_(curve_select(ribbon, ribbon_valid, round_valid), [&] {
-                                              g.assign(best, t);
-                                              g.assign(best_u, u);
+                                              g.assign(best, distance_along_ray);
+                                              g.assign(best_u, mid + u);
                                               g.assign(best_v, curve_select(ribbon, (v + one) * .5f, zero));
                                               g.assign(found, one);
                                           });

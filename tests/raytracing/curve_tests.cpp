@@ -116,13 +116,17 @@ void analytic_cases(Device &device, raytracing::Device &rt) {
         auto ib =
             require(device.create_buffer<std::uint32_t>(std::span{indices}, BufferUsage::acceleration_build_input));
         auto triangle = require(rt.create_mesh(vb, ib));
-        std::array<raytracing::Instance, 3> instances;
+        std::array<raytracing::Instance, 4> instances;
         instances[0].mesh = round;
         instances[0].mask = 1;
         instances[1].mesh = ribbon;
         instances[1].mask = 2;
         instances[2].mesh = triangle;
         instances[2].mask = 4;
+        auto thin = p;
+        for (auto &point : thin) point[3] = .001f;
+        instances[3].mesh = require(rt.create_bspline_curves(thin, segments));
+        instances[3].mask = 8;
         return require(rt.create_accel(instances));
     }(); // All input buffers, normals and geometry handles expire here.
     std::vector<float4> origins, directions, expected;
@@ -150,6 +154,11 @@ void analytic_cases(Device &device, raytracing::Device &rt) {
     add(0, -.5f, 0, 10, 2, true, 1, 1.5f, .5f, .5f, -3.f, 2.f);
     add(0, -.5f, 0, 1.3749f, 1, false, 0, 1.3749f, 0);
     add(0, -.5f, 0, 10, 7, true, 2, 1.f, .2625f, .475f);
+    // At distance 8 the squared radius is smaller than one ULP of the squared distance.
+    add(0, -.5f, 0, 10, 8, true, 3, 7.999f, .5f, 0.f, 8.f, -1.f);
+    add(.0006f, -.23f, 8, 10, 8, true, 3, 8.0008f, .77f, 0.f, 8.f, -1.f);
+    add(.00101f, -.5f, 0, 10, 8, false, 0, 10.f, 0.f, 0.f, 8.f, -1.f);
+    add(0, -.5f, 0, 7.9989f, 8, false, 0, 7.9989f, 0.f, 0.f, 8.f, -1.f);
     auto o = require(device.create_buffer<float4>(std::span{origins}));
     auto d = require(device.create_buffer<float4>(std::span{directions}));
     auto m = require(device.create_buffer<std::uint32_t>(std::span{masks}));

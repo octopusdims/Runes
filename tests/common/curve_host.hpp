@@ -1,4 +1,5 @@
 #pragma once
+#include "raytracing/curve_data.hpp"
 #include "raytracing/curve_program.hpp"
 #include <cmath>
 #include <stdexcept>
@@ -128,4 +129,24 @@ class CurveHost final : public raytracing::detail::CurveEmitter {
         return value(type, result);
     }
 };
+
+inline float4 intersect_curve(const raytracing::detail::CurveSpan &span, float3 origin, float3 direction,
+                              float minimum = 0.f, float maximum = 10.f) {
+    using namespace raytracing::detail;
+    CurveHost g;
+    CurveControls center, width;
+    CurveVector o, d;
+    for (unsigned i = 0; i != 4; ++i)
+        for (unsigned a = 0; a != 4; ++a) {
+            center[i][a] = g.real(span.center[i][a]);
+            width[i][a] = g.real(span.width[i][a]);
+        }
+    for (unsigned a = 0; a != 4; ++a) {
+        o[a] = g.real(a < 3 ? origin[a] : 0.f);
+        d[a] = g.real(a < 3 ? direction[a] : 0.f);
+    }
+    const auto value = emit_curve_intersection(g, center, width, o, d, g.real(minimum), g.real(maximum),
+                                               g.integer(span.ribbon ? 1 : 0) == g.integer(1));
+    return {g.get_real(value[0]), g.get_real(value[1]), g.get_real(value[2]), g.get_real(value[3])};
+}
 } // namespace runes::tests
