@@ -1,93 +1,57 @@
 # Runes developer manual
 
-This manual describes the interfaces and implementation contracts of Runes
-0.3.0. It is organized by subject for application developers, library
-maintainers, and backend implementers. The [project README](../README.md)
-contains a complete executable example.
+Documentation for **Runes 0.3.0**, organized by topic. For a runnable quickstart and CMake consumer snippet, see the [project README](../README.md).
 
-## Contents
+## Getting started
 
-| Reference | Coverage |
+| Guide | What it covers |
 | --- | --- |
-| [Build and integration](build.md) | Requirements, CMake options, exported components, installation, verification |
-| [API index](api.md) | Header entry points and major types and functions |
-| [Writing shaders](shader-writing.md) | Local state, snapshots, vector expressions, control flow and common diagnostics |
-| [Debugging](debugging.md) | Lint control flow, export compute diagnostics, trace a lane and print device values |
-| [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
-| [Typed dispatch](dispatch.md) | Reusing implementation tables and filtering generic visitors |
-| [Mipmaps and texture tables](textures.md) | Explicit LOD, mip transfers, table indexing and capabilities |
-| [Registered structures](structs.md) | Named fields, value snapshots, mutable state, calls, canonical storage and immutable publication |
-| [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
-| [Explicit batch algorithms](algorithms.md) | AoS/SoA views, host spans, prepare/encode, aliasing, gather diagnostics and fixed-tree reductions |
-| [Native buffer interoperability](native-interop.md) | Optional exact-device buffer leases, native compute, ownership and two-way synchronization |
-| [Runtime](runtime.md) | Devices, resource lifetime, commands, streams, completion, presentation, errors |
-| [Graphics](graphics.md) | Shader contracts, vertex layouts, pipeline state, drawing, shared compute resources |
-| [Architecture and IR](architecture.md) | Module boundaries, structured IR, validation, data layout, hashing, MSL lowering |
-| [Shared IR preparation](optimization.md) | Immutable facts, propagation, specialization budgets, floating-point proofs and pass diagnostics |
-| [Backends](backends.md) | Backend capabilities, implementation contracts and extension requirements |
-| [Precision](precision.md) | Strict FP16/BF16 storage conversion and unchanged scalar ABI |
-| [Subgroups](subgroups.md) | Native subgroup queries/reduction, uniformity and participation |
-| [Native compute](compute.md) | Optional capabilities, FP32 buffer atomics and retained cooperative matrix commands |
-| [Examples and benchmarks](examples.md) | Runnable examples, benchmark commands, timing definitions and interpretation |
+| [Build and integration](build.md) | Toolchains, presets, CMake options, exported components, LLVM/Embree setup, installation, test suites |
+| [Examples and benchmarks](examples.md) | 13 progressive examples, interactive Mandelbrot renderer, and cost/dispatch benchmarks |
+| [Debugging](debugging.md) | Exporting AST/IR/MSL/SPIR-V artifacts, tracing one interpreter lane, device printing, and `runes-lint` |
 
-The optional [LLVM CPU backend](backends.md#llvm-cpu-backend) provides native
-host execution; see [its build requirements](build.md#llvm-cpu-dependencies).
+## Core reference
 
-## Finding a contract
-
-| Task | Reference |
+| Reference | What it covers |
 | --- | --- |
-| Choose headers and link targets | [API entry points](api.md#header-entry-points), [components](build.md#components) |
-| Distinguish host execution from device recording | [Recording model](dsl.md#recording-model) |
-| Use math without recording or Runtime | [Standalone host math](dsl.md#standalone-host-math) |
-| Share data between commands or streams | [Resource ownership](runtime.md#resource-ownership), [ordering](runtime.md#streams-and-events) |
-| Diagnose invalid programs or execution failures | [Errors and diagnostics](runtime.md#errors-and-diagnostics) |
-| Use raster and compute together | [Shared command submission](graphics.md#shared-command-submission) |
-| Present a compute texture | [Presentation](runtime.md#presentation) |
-| Understand generated code and cache keys | [MSL lowering](architecture.md#msl-lowering), [structural hashing](architecture.md#structural-hashing) |
-| Understand shared optimization and its limits | [Shared IR preparation](optimization.md) |
-| Implement an additional backend | [Backend contracts](backends.md#backend-contracts), [integration requirements](backends.md#integration-and-validation) |
-| Interpret a performance measurement | [Timing definitions](examples.md#timing-definitions) |
+| [DSL](dsl.md) | Writing shaders, `Value` vs `Var`, `RUNES_STRUCT`, control flow, `Callable`, `DispatchTable`, `RUNES_BINDING_GROUP`, SIMT/shared memory, atomics, subgroups, FP16/BF16, ray queries, host math |
+| [Runtime](runtime.md) | `Context` and `Device`, buffers and immutable buffers, mipmaps and `TextureTable`, ray tracing, compilation and `UnboundShader` rebinding, commands, streams, profiling, swapchains and `Runes::GUI`, optional native compute |
+| [API index](api.md) | Quick map from public headers and symbols to their reference sections |
 
-## Conventions and boundaries
+## Optional modules
 
-Names in `runes` describe application-facing types; recording APIs also live in
-`runes::dsl` and are re-exported through the DSL umbrella. Raster APIs use
-`runes::graphics`. Unless a listing includes `main`, code fragments describe a
-local operation and assume the surrounding resources and error handling exist.
-The complete README program can be compiled as written.
+| Module | What it covers |
+| --- | --- |
+| [Graphics](graphics.md) | `Runes::Graphics` structured vertex/fragment shaders, `PipelineDesc`, render passes, compute/raster sharing |
+| [Automatic differentiation](autodiff.md) | `Runes::Autodiff` first-order `jvp`, `vjp`, and `grad` over pure Callables |
+| [Batch algorithms](algorithms.md) | `Runes::Algorithms` prepared `map`, `gather`, `reduce_*`, `SoAView`, and header-only `host_map` |
+| [Native buffer interop](native-interop.md) | `Runes::MetalInterop` and `Runes::VulkanInterop` buffer/signal leases, native compute hooks, two-way handoffs |
 
-File paths shown in code spans identify locations in a source checkout. Only
-manual pages and the project README/License are linked relatively, so the same
-navigation works after installation under `share/doc/Runes`.
+## Internals
 
-Backend contracts in `detail` and `runtime/rhi` are implementation interfaces;
-they do not provide a stable binary plugin ABI. Public header availability does
-not imply that every backend supports every operation. Check
-[backend capabilities](backends.md#capability-matrix) and the specific API's
-constraints. Unsupported language features are listed in
-[DSL limits](dsl.md#current-limits).
+| Reference | What it covers |
+| --- | --- |
+| [Architecture and IR](architecture.md) | Module layers, AST/IR representation, validation, shared IR preparation and optimization, data layout, structural hashing, MSL lowering |
+| [Backends](backends.md) | Capability matrix, Interpreter, LLVM CPU, Metal, and Vulkan implementation details, RHI contracts |
 
-## Maintaining this manual
+## Quick lookup
 
-Keep this manual organized by subject: build and integration, API, DSL,
-runtime, graphics, architecture, backends, and runnable examples. Each contract
-has one owning page; other pages link to it. Update that page with the feature
-or behavior it describes. The root README introduces the project and links here.
+| Task | Where to look |
+| --- | --- |
+| Pick headers and CMake targets | [API entry points](api.md#entry-headers) · [Components](build.md#components) |
+| Understand host recording vs device execution | [Writing shaders](dsl.md#writing-shaders) · [Recording model](dsl.md#recording-model) |
+| Pass C++ structs or groups of resources to a kernel | [Registered structs](dsl.md#registered-structs) · [Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups) |
+| Reuse one compiled shader across different buffer sets | [Rebinding resource banks](runtime.md#rebinding-resource-banks) |
+| Sample mipmaps or index a texture array per lane | [Textures, mipmaps, and texture tables](runtime.md#textures-mipmaps-and-texture-tables) |
+| Mix compute passes and raster draws in one submission | [Shared command submission](graphics.md#shared-command-submission) |
+| Present a compute texture in a portable window | [Presentation and portable windows](runtime.md#presentation-and-portable-windows) |
+| Trace a failing lane or dump generated MSL/SPIR-V | [Debugging](debugging.md) |
+| Add or extend a backend | [Backend contracts](backends.md#backend-contracts) |
 
-Commit public contracts, build requirements, lasting design rationale,
-reproducible example and benchmark instructions, licenses, and third-party
-notices. Keep regression tests and reusable benchmark programs in their source
-directories.
+## Conventions
 
-Keep implementation roadmaps, local investigation notes, review reports,
-acceptance tables, machine snapshots, timing samples, logs, generated IR/assembly,
-and one-off diagnostic
-scripts under the ignored `out/` directory. They are working artifacts, not
-manual pages or commit attachments. Extract an enduring contract or regression
-test before discarding a diagnostic experiment. Do not add dated reports to
-the manual; record measurements separately with their source and build context.
-
-The installed manual contains this index and its topic pages above.
-Adding a manual page requires updating this index and the explicit CMake
-install list.
+- Application-facing types live in `runes`; recording builders live in `runes::dsl` and are re-exported into `runes`; raster APIs live in `runes::graphics`.
+- Code snippets without `main` focus on the operation being described and assume surrounding device setup and error checks.
+- Relative links inside this manual only target other pages in `docs/`, `../README.md`, or `../LICENSE`, so navigation continues working when installed under `share/doc/Runes`.
+- Headers under `detail` and `runtime/rhi` are source-level implementation interfaces, not a stable binary plugin ABI.
+- When adding or removing a manual page, update both this index and the install file list in `cmake/RunesInstall.cmake`.

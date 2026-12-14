@@ -23,22 +23,14 @@ install(FILES
     docs/build.md
     docs/api.md
     docs/dsl.md
+    docs/runtime.md
+    docs/graphics.md
     docs/debugging.md
-    docs/dispatch.md
-    docs/textures.md
-    docs/shader-writing.md
-    docs/structs.md
     docs/autodiff.md
     docs/algorithms.md
     docs/native-interop.md
-    docs/runtime.md
-    docs/graphics.md
     docs/architecture.md
-    docs/optimization.md
     docs/backends.md
-    docs/precision.md
-    docs/subgroups.md
-    docs/compute.md
     docs/examples.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/Runes/docs)
 

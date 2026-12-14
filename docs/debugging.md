@@ -1,128 +1,102 @@
 # Debugging compute kernels
 
-## Run the example
+[Manual index](README.md) · [Examples](examples.md)
 
-Link `Runes::Debug` and the execution backend. The [example](../examples/12_debug.cpp)
-uses `Runes::Interpreter` and needs no GPU. From the Runes checkout, run
+`Runes::Debug` gives you three tools to diagnose a kernel without changing backend code: exporting compilation artifacts (AST, IR, MSL, SPIR-V, and pass timings), tracing a single lane on the interpreter, and printing values from any device backend into a bounded log buffer.
 
-```sh
-cmake -S . -B build/debug-tools -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/debug-tools --config Debug --target runes-debug runes-debug-tests
-ctest --test-dir build/debug-tools -C Debug -V -R '^runes[.]debug'
-```
+For DollarSyntax users, Runes also ships `runes-lint` to catch accidental C++ `return` statements inside `$if`/`$for`/`$while` blocks.
 
-Open the Runes directory in VS Code and run **Runes export diagnostics and trace**
-for the same build and tests. The example prints events for dispatch ID
-`(1,0,0)`, limits device printing to three messages and reports one dropped
-message. CTest writes its artifacts to `build/debug-tools/examples/debug-output`.
-When running `runes-debug` directly, pass an output directory as its first argument.
+## Exporting compilation artifacts
 
-## Choose artifacts
+Link `Runes::Debug` alongside your backend and pass `DebugOptions` to `compile_debug`:
 
 ```cpp
-#include <runes/debug.hpp>
 #include <runes/backends/interpreter.hpp>
+#include <runes/debug.hpp>
+
 using namespace runes;
 
-DebugOptions debug{.ast = true, .ir_before = true, .ir_after = true,
-                   .msl = debug_msl_available(), .spirv = debug_spirv_available(),
-                   .timings = true, .regions = true, .trace_id = DispatchSize{1, 0, 0}};
-auto trace = debug.make_trace();
+DebugOptions options{
+    .ast = true,
+    .ir_before = true,
+    .ir_after = true,
+    .msl = debug_msl_available(),
+    .spirv = debug_spirv_available(),
+    .timings = true,
+    .regions = true,
+    .trace_id = DispatchSize{1, 0, 0},
+};
+auto trace = options.make_trace();
 auto device = interpreter::create_debug_device(trace);
-auto pipeline = compile_debug(device, kernel, "debug/transform", debug);
+auto shader = compile_debug(device, kernel, "out/debug/transform", options);
 ```
 
-`compile_debug` returns the same typed pipeline result as `device.compile`.
-Pass ordinary `CompileOptions` as the fifth argument. Selected files are
-overwritten, so give concurrent compilations separate directories. Export
-failures propagate through the result. For an already compiled pipeline,
-pass its recording, prepared IR and original compile options to
-`export_diagnostics(directory, debug, kernel.recording(), *pipeline.prepared_ir(), options)`.
-To export timings or regions after compilation, supply `options.diagnostics`
-before compiling and keep the sink alive through export.
+`compile_debug` returns the same `std::expected<Shader, Error>` as `device.compile` and accepts `CompileOptions` as an optional fifth argument. Selected files in the target directory are overwritten, so give concurrent compilations separate directories.
 
-| Option | Output | Meaning |
+| Option | File written | Contents |
 | --- | --- | --- |
-| `ast` | `kernel.ast` | Recorded functions and call sites |
-| `ir_before` | `before.ir` | Separate lowering with the same call policy and optimization disabled |
-| `ir_after` | `after.ir` | Prepared IR of the actual pipeline |
-| `msl` | `kernel.metal` | Offline Metal source from the prepared IR |
-| `spirv` | `kernel.spv`, `kernel.spvasm` | Offline SPIR-V binary and assembly |
-| `timings` | `timings.txt` | Recording, validation, optimization passes, backend lowering and cache status |
-| `regions` | `regions.txt` | Inclusive host time and node count for each `record_region("name", [&] { ... });` |
+| `ast` | `kernel.ast` | Recorded source functions and call sites |
+| `ir_before` | `before.ir` | Lowered IR with optimization disabled (same call policy) |
+| `ir_after` | `after.ir` | Final prepared IR compiled by the backend |
+| `msl` | `kernel.metal` | Offline MSL source (requires `RUNES_ENABLE_CODEGEN_MSL=ON`) |
+| `spirv` | `kernel.spv`, `kernel.spvasm` | Offline SPIR-V binary and disassembly (requires `RUNES_ENABLE_CODEGEN_SPIRV=ON`) |
+| `timings` | `timings.txt` | Recording, validation, optimization pass, and backend timings + cache status |
+| `regions` | `regions.txt` | Host recording time and node count for each `record_region("name", ...)` |
 
-Enable generators at configure time with `RUNES_ENABLE_CODEGEN_MSL` and
-`RUNES_ENABLE_CODEGEN_SPIRV`. Requesting an unavailable generator returns
-`ErrorCode::unsupported`. Offline output uses the generators' portable
-resource limits. A native pipeline may use different binding layouts or
-device-specific specialization. Compilation timings exclude diagnostic export.
+For an already-compiled pipeline, call `export_diagnostics(directory, options, kernel.recording(), *pipeline.prepared_ir(), compile_options)`. Requesting `msl` or `spirv` when that codegen target was not built returns `ErrorCode::unsupported`.
 
-## Follow one interpreter lane
+See `examples/12_debug.cpp` (`runes-debug`) for a self-contained runnable walkthrough.
 
-Set `trace_id` to a zero-based global dispatch coordinate. Specify all three
-coordinates, using zero for inactive axes. Wait for submission completion,
-then inspect `trace->events()` or print `trace->format()`. Each event contains
-its coordinate, source location, operation, target ID, optional index and value.
-Branches record the chosen condition. Resource operations use parameter IDs.
-Locals use IR IDs, which can be looked up in `after.ir`. Optimizations may
-remove intermediate values or branches. For a closer view of the recorded
-program pass `{.optimize_ir = false}` to `compile_debug`. Generated statements
-can lack a source position and arithmetic may inherit the operand location.
-Use `variable.store(value)` when the exact assignment line matters. C++
-assignment operators cannot accept a default source location parameter.
+## Tracing a single interpreter lane
 
-The sink records successive dispatches on that device up to `trace_limit`
-(4096 events by default). Formatted output reports truncation. Call
-`trace->clear()` after waiting to isolate the next dispatch. Concurrent
-submissions can interleave. Without `trace_id`, `make_trace()` returns null.
+Set `DebugOptions::trace_id` to any zero-based 3D coordinate (use `0` for unused axes) and create the device with `interpreter::create_debug_device(trace)`. After `submission->wait()`, inspect `trace->events()` or print `trace->format()`.
 
-## Print values from a device
+Each event records the dispatch coordinate, source location, operation, target ID, optional index, and resulting value:
+- Branches record which arm was taken; resource accesses log their logical parameter ID; locals log IR IDs that match `after.ir`.
+- Because C++ `operator=` cannot take a default `std::source_location`, call `var.store(value)` when you need the exact assignment line in the trace.
+- Pass `{.optimize_ir = false}` to `compile_debug` if you want the trace to follow the unoptimized program closely.
+- The trace accumulates across dispatches up to `trace_limit` (default 4,096 events) and marks truncation in its output. Call `trace->clear()` after waiting to isolate the next dispatch.
+
+## Printing values from a device
+
+`DebugPrintBuffer` works on every compute backend (Interpreter, CPU, Metal, and Vulkan):
 
 ```cpp
 DebugPrintBuffer log{device, {.print_capacity = 128}};
 Kernel1D inspect = [log](BufferRead<float3> colors) {
     const auto i = dispatch_id().x;
-    if_(i < colors.size(), [&] { debug_print(log, colors.read(i)); });
+    if_(i < colors.size(), [&] {
+        debug_print(log, colors.read(i));
+    });
 };
-// Compile, dispatch, then wait for the submission.
-auto report = log.read();
-if (report) std::cout << report->format();
+// Compile, dispatch, and wait for completion, then read on the host:
+if (auto report = log.read()) {
+    std::cout << report->format();
+}
 ```
 
-The log captures a 32-bit atomic counter and two `uint4` rows per message.
-It supports scalar and vector float, signed integer, unsigned integer and
-boolean values. Each entry includes dispatch coordinates and the calling
-line. Ordering follows atomic reservations, which can differ across GPU runs.
-When the capacity is exhausted, later messages only increment the counter.
-`report->dropped` exposes the overflow count. Call `log.reset()` after completion
-to reuse the storage. Keep the number of attempted prints between resets below
-2³² to avoid counter wraparound.
+- Supported types: scalar and vector `float`, `int32_t`, `uint32_t`, and `bool`.
+- Each record stores dispatch coordinates and the source line. Entries are reserved with a 32-bit atomic counter, so ordering can vary across GPU runs.
+- Overflow entries increment the counter without writing past capacity and are reported in `report->dropped`. Call `log.reset()` after completion to reuse the buffer.
+- When `print_capacity == 0` (the default in `DebugOptions{}`), `DebugPrintBuffer` allocates nothing and `debug_print` records no IR. Guard expensive debug-only expressions with host `if (log.enabled())`.
 
-`DebugOptions{}` selects no exports, no trace and zero print capacity.
-With zero capacity the log allocates no resources and `debug_print` records
-no instructions. C++ still evaluates function arguments. Guard debug-only
-computations with `if (log.enabled())` at recording time.
+## Linting DollarSyntax returns (`runes-lint`)
 
-## Check plain returns in device branches
+Inside `$if`, `$elif`, `$else`, `$for`, `$while`, and `$loop`, a plain C++ `return` exits the host recording lambda instead of emitting a device return. Always write `$return()` or `$return(value)`.
 
-Inside a DollarSyntax body, C++ `return;` exits the host lambda. Write
-`$return();` to exit the device function. The optional AST check examines
-`$if`, `$elif`, `$else`, `$while`, `$for` and `$loop`. It ignores returns
-owned by a nested ordinary lambda.
+Enable the optional Clang AST check (`RUNES_ENABLE_LINT=ON`; requires Python 3.9+ and `clang-query`):
 
 ```sh
 cmake -S . -B build/lint -DRUNES_ENABLE_LINT=ON
 cmake --build build/lint --target runes-lint
 ctest --test-dir build/lint --output-on-failure -R '^runes[.]lint'
+```
+
+Or run the script directly on individual files or against a compilation database:
+
+```sh
 python3 tools/runes-lint.py examples/02_control_flow.cpp
 python3 tools/runes-lint.py -p build/with-compile-commands path/to/kernel.cpp
 ```
 
-Only the lint workflow requires Python 3.9+ and `clang-query` with C++23
-headers. Set `RUNES_CLANG_QUERY` if the executable has a version suffix.
-Configure `RUNES_LINT_SOURCES` with a semicolon-separated list of absolute
-paths to replace the example and syntax test checked by the target. The
-VS Code **Runes lint active C++ file** task uses the standalone flags.
-Use `-p` with a compilation database for application-specific include paths
-and defines. Lint checks the selected translation units and active preprocessor
-configuration. Exit codes are 0 for clean input, 1 for findings, 2 for tool errors.
+Set `RUNES_CLANG_QUERY` if your executable has a version suffix, and override `RUNES_LINT_SOURCES` with a semicolon-separated list of absolute paths to lint application files via the CMake target. Returns `0` when clean, `1` on findings, and `2` on tool errors.

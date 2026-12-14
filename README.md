@@ -1,82 +1,43 @@
 # Runes
 
-Runes is a C++23 embedded language for compute kernels, with Interpreter,
-LLVM CPU, Metal and Vulkan backends. C++ expressions record typed, structured GPU IR;
-the same kernel can run on the interpreter or compile through LLVM, MSL or
-native SPIR-V.
-An optional graphics module adds typed raster shaders and
-shares resources and command submission with compute.
+Runes is a personal toy project: a C++23 embedded language for writing portable compute and raster kernels. You write ordinary C++ expressions that record typed, structured IR once on the host, then run the same program on the built-in interpreter or compile it through LLVM (CPU), Metal (MSL), or Vulkan (SPIR-V).
 
-## Capabilities
+Built as a learning and experimentation playground for compiler and GPU internals, so expect APIs to evolve without stability guarantees. The current version is **0.3.0**, licensed under the [MIT License](LICENSE).
 
-- Explicit 1D, 2D, and 3D SIMT dispatch, structured control flow, and reusable
-  independently recorded callables with value/reference parameters and scoped returns.
-- Immutable `Value` snapshots for expressions and resource reads; explicit
-  mutable `Var` positions with value assignment, compound updates and `load/store`.
-- Registered [C++ structs](docs/structs.md) with named fields, nested records and
-  fixed arrays across values, callables, buffers, uniforms and private storage.
-  Runes owns device layout, upload/download conversion and immutable resource facts.
-- 32-bit integer and floating-point values, booleans, vectors, square float
-  matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
-  Compute kernels also support FP32 buffer atomic add with host reference and
-  capability-gated native GPU execution.
-- Device buffers, uniforms, RGBA32F mip chains, dynamic explicit LOD, read-only texture tables, ordered
-  streams, events, and asynchronous readback.
-- Header-only [host math](docs/dsl.md#standalone-host-math), optional
-  [explicit batch algorithms](docs/algorithms.md), and pure Callable
-  [first-order differentiation](docs/autodiff.md).
-- Portable strict FP16/BF16 storage conversions, queried native subgroup
-  primitives and optional prepared FP16 matrix commands. See
-  [precision](docs/precision.md), [subgroups](docs/subgroups.md) and
-  [native compute contracts](docs/compute.md).
-- Deterministic interpreter execution with source-located diagnostics; runtime
-  MSL compilation and device-local pipeline caching on Metal.
-- Optional indexed raster drawing, typed stage I/O, named resource contracts,
-  compute/render resource sharing, and runtime swapchain presentation.
+## What Runes gives you
 
-See [writing shaders](docs/shader-writing.md) for value operations,
-[typed dispatch](docs/dispatch.md), [texture tables](docs/textures.md) and
-[shader debugging](docs/debugging.md).
+- **One kernel, four backends:** deterministic CPU interpreter for testing and debugging, LLVM 22 JIT for native CPU execution, Metal on macOS, and Vulkan 1.3 on Windows and Linux.
+- **Explicit value semantics:** immutable `Value<T>` snapshots for expressions and loads, noncopyable mutable `Var<T>` locals with writable vector lanes and swizzles, plus `if_value` and guarded `read_or`.
+- **Structured data and modularity:** `RUNES_STRUCT` for plain C++ records with canonical device layouts, `RUNES_BINDING_GROUP` for bundled pass arguments, reusable `Callable`s, and tag-based `DispatchTable` polymorphism.
+- **SIMT and GPU resources:** 1D/2D/3D dispatches with fixed block shapes, threadgroup shared memory and uniform barriers, integer and FP32 buffer atomics, RGBA32F mip chains, read-only texture tables, ordered streams, events, and async readback.
+- **Optional modules:** structured raster shaders sharing resources with compute (`Runes::Graphics`), static triangle and B-spline curve ray queries (`Runes::RayTracing`), portable swapchain windows (`Runes::GUI`), first-order Callable autodiff (`Runes::Autodiff`), batch algorithms (`Runes::Algorithms`), debug artifact exports and lane tracing (`Runes::Debug`), and native Metal/Vulkan buffer interop (`Runes::MetalInterop` / `Runes::VulkanInterop`).
 
-The current version is **0.3.0**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
-Language and backend limits are documented in the [developer manual](docs/README.md).
+## Quick start
 
-## Build and test
+Requirements: CMake 3.25+ and a C++23 compiler **and standard library** with `std::expected` and `std::source_location`.
 
-Requires CMake 3.25+ and a compiler **and standard library** with C++23 support,
-including `std::expected`. Metal requires an Apple platform with the native
-frameworks and a usable Metal device. The macOS window examples also require
-AppKit. The interpreter can be built without Metal or Graphics.
+Configure, build, and run host tests from a checkout using the preset for your platform (`windows-native`, `linux-native`, `macos-native`, or `*-portable` for an interpreter-only build):
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --preset linux-native
+cmake --build --preset linux-native
+ctest --preset linux-native
+```
+
+Or configure manually (for example, interpreter-only with no GPU dependencies):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DRUNES_ENABLE_METAL=OFF -DRUNES_ENABLE_VULKAN=OFF -DRUNES_ENABLE_GRAPHICS=OFF
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Metal is enabled by default on Apple platforms. Graphics, tests, and examples
-are enabled by default; window examples and microbenchmarks are opt-in.
-For an interpreter-only build, add
-`-DRUNES_ENABLE_METAL=OFF -DRUNES_ENABLE_GRAPHICS=OFF` when configuring.
-See [build and integration](docs/build.md) for all options and components.
+Missing optional dependencies (Vulkan headers, volk, VMA, SPIRV-Tools, GLFW) are downloaded from pinned, SHA-256-verified revisions by default; pass `-DRUNES_FETCH_DEPENDENCIES=OFF` for offline builds. See [Build and integration](docs/build.md) for all options, LLVM/Embree CPU setup, and validation layers.
 
-On Windows or Linux, enable Vulkan 1.3 with `-DRUNES_ENABLE_VULKAN=ON`.
-Installed dependencies are preferred; missing packages use pinned, SHA256-verified
-sources by default. Set `-DRUNES_FETCH_DEPENDENCIES=OFF` for installed/cached sources
-only. Platform `*-native` and `*-portable` presets are described in [the build guide](docs/build.md#reproducible-standalone-builds).
-Add `-DRUNES_BUILD_WINDOW_EXAMPLE=ON` for GLFW windows. See [build dependencies](docs/build.md#vulkan-dependencies),
-[backend contracts](docs/backends.md#vulkan-implementation), and
-[validation setup](docs/build.md#vulkan-validation).
+## Minimal example
 
-Enable `RUNES_ENABLE_CPU=ON` with LLVM 22 to use the native
-[CPU backend](docs/backends.md#llvm-cpu-backend); see its
-[build requirements](docs/build.md#llvm-cpu-dependencies).
-
-## Example
-
-This complete program doubles four values on the CPU and checks the result.
-Save it as `main.cpp` in a separate application directory, such as
-`../runes-app` relative to the Runes source directory.
+This standalone program doubles four floats on the CPU interpreter and checks the result:
 
 ```cpp
 #include <runes/backends/interpreter.hpp>
@@ -90,11 +51,12 @@ Save it as `main.cpp` in a separate application directory, such as
 int main() {
     using namespace runes;
 
-    Kernel1D double_values = [](BufferRead<float> input,
-                                BufferWrite<float> output) {
+    // `if_` records device control flow; plain C++ `if`/`for` execute on the host
+    // while recording. `scale` is passed directly per dispatch without a uniform buffer.
+    Kernel1D scale_values = [](BufferRead<float> input, BufferWrite<float> output, Float scale) {
         const auto i = dispatch_id().x;
         if_(i < output.size(), [&] {
-            output.write(i, input.read(i) * 2.0f);
+            output.write(i, input.read(i) * scale);
         });
     };
 
@@ -104,76 +66,53 @@ int main() {
     if (!input) { return 1; }
     auto output = device.create_buffer<float>(values.size());
 
-    auto pipeline = device.compile(double_values);
-    if (!pipeline) {
-        std::cerr << pipeline.error().describe() << '\n';
+    auto shader = device.compile(scale_values);
+    if (!shader) {
+        std::cerr << shader.error().describe() << '\n';
         return 2;
     }
+
     CommandEncoder commands;
-    if (!commands.dispatch((*pipeline)(*input, output), 4u)) { return 3; }
+    if (!commands.dispatch((*shader)(*input, output, 2.0f), 4u)) { return 3; }
     auto submission = device.submit(std::move(commands));
     if (!submission || !submission->wait()) { return 4; }
 
     auto result = output.download();
     if (!result) { return 5; }
-    for (float value : *result) { std::cout << value << ' '; }
+    for (float v : *result) { std::cout << v << ' '; }
     std::cout << '\n';
     return *result == std::vector<float>{2.0f, 4.0f, 6.0f, 8.0f} ? 0 : 6;
 }
 ```
 
-`if_` records device control flow. Ordinary C++ `if` and `for` execute while
-recording the kernel. Optional `$if`, `$for`, and related macros require both
-`<runes/dsl/sugar.hpp>` and `Runes::DollarSyntax`; this example needs neither.
-See [DSL reference](docs/dsl.md) for their semantics and compiler requirements.
+Want `$if`, `$for`, and `$return` instead of `if_`/`for_`/`return_`? Include `<runes/dsl/sugar.hpp>` and link `Runes::DollarSyntax`. See [the DSL guide](docs/dsl.md#optional-dollarsyntax).
 
-## Install and integrate
+## Install and use with CMake
 
-From the Runes source directory, install the build:
+Install from a build directory:
 
 ```sh
 cmake --install build --prefix "$PWD/build/install"
 ```
 
-Place this `CMakeLists.txt` beside the example's `main.cpp`:
+Then find only the components you need in a downstream `CMakeLists.txt`:
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
-project(RunesExample LANGUAGES CXX)
+project(RunesApp LANGUAGES CXX)
 
 find_package(Runes 0.3 REQUIRED COMPONENTS Interpreter)
-add_executable(runes-example main.cpp)
-target_link_libraries(runes-example PRIVATE Runes::Interpreter)
+add_executable(runes-app main.cpp)
+target_link_libraries(runes-app PRIVATE Runes::Interpreter)
 ```
 
-Then, from the Runes source directory:
-
-```sh
-cmake -S ../runes-app -B ../runes-app/build \
-  -DCMAKE_PREFIX_PATH="$PWD/build/install"
-cmake --build ../runes-app/build --parallel
-../runes-app/build/runes-example
-```
-
-The program prints `2 4 6 8` and exits successfully. Exported targets carry the
-C++23 requirement and their dependencies. Other targets include `Runes::DSL`,
-`Runes::Core`, `Runes::IR`, `Runes::Runtime`, `Runes::CodegenMSL`, `Runes::CodegenSPIRV`, `Runes::Metal`,
-`Runes::CPU`, `Runes::Vulkan`, `Runes::Graphics`, `Runes::CodegenMSLGraphics`, `Runes::Autodiff`, and
-`Runes::DollarSyntax`; optional targets must be enabled in the installed build.
+Build the consumer with `-DCMAKE_PREFIX_PATH="$PWD/build/install"`. Exported targets carry their C++23 requirements and transitive dependencies automatically. The complete list of exported `Runes::*` components is in [Build and integration](docs/build.md#components).
 
 ## Documentation
 
-The [developer manual](docs/README.md) covers the [API index](docs/api.md),
-[DSL](docs/dsl.md), [runtime](docs/runtime.md), [graphics](docs/graphics.md),
-[architecture and IR](docs/architecture.md), and
-[backend implementation](docs/backends.md).
-Optional [Callable automatic differentiation](docs/autodiff.md) provides host-side
-JVP, VJP and gradient transforms whose generated DSL executes on the existing backends.
-[Examples and benchmarks](docs/examples.md) describes the existing executables,
-including the live fractal window and its headless benchmark.
+Start with the [developer manual](docs/README.md):
 
-The optional [GUI component](docs/runtime.md#portable-windows) provides a portable C++ window
-and event interface for Runtime swapchains. Enable `RUNES_ENABLE_GUI=ON` and
-link `Runes::GUI`; public headers expose neither GLFW nor Objective-C types.
-
-Runes is distributed under the [MIT License](LICENSE).
+- **Getting started:** [Build and integration](docs/build.md) · [Examples and benchmarks](docs/examples.md) · [Debugging](docs/debugging.md)
+- **Core language & runtime:** [DSL reference](docs/dsl.md) · [Runtime reference](docs/runtime.md) · [API index](docs/api.md)
+- **Optional modules:** [Graphics](docs/graphics.md) · [Automatic differentiation](docs/autodiff.md) · [Batch algorithms](docs/algorithms.md) · [Native buffer interop](docs/native-interop.md)
+- **Internals:** [Architecture and IR](docs/architecture.md) · [Backends](docs/backends.md)
