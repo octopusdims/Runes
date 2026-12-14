@@ -129,8 +129,8 @@ hit skips both lowering and optimization. Older or corrupt entries are rebuilt.
 Validated Runes IR is lowered to LLVM IR, optimized at O3, and compiled with
 ORC for the host CPU. Fast math is off unless explicitly requested in
 `CompileOptions`. Buffers, uniforms, vectors, matrices, integer and FP32 buffer atomics,
-private and shared arrays, structured control flow, and level-zero texture
-reads/writes/sampling are supported. Graphics remains unsupported.
+private and shared arrays, structured control flow, base-level texture reads/writes and
+dynamic explicit-LOD sampling are supported. Graphics remains unsupported.
 SIMD kernels retain the detected host ISA features. Scalar
 kernels retain the scalar policy of disabling AVX-512 foundation/vector-length
 extensions to avoid mask-register traffic. Features are part of the cache key.
@@ -265,6 +265,16 @@ retain their direct ABI. Aliased textures combine access modes, and stores to
 read/write textures emit `fence()` so the same thread can observe its writes.
 The pipeline retains variants across submissions, and a per-pipeline mutex
 protects first compilation. See [MSL sections 5.2 and 6.13.17](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
+
+Metal exposes texture tables on devices with Tier 2 argument buffers. Each
+table occupies a consecutive range of argument IDs, one per image. Compute
+places all resources in its argument buffer when a table is present. Each
+raster stage with tables reserves an additional buffer slot for them and
+keeps ordinary resources in their direct slots. The encoder declares sampled
+resource usage for every image and creates independent argument storage for
+each dispatch or draw. The [Metal feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
+give a per-stage limit of one million textures accessed through argument
+buffers. This limit includes ordinary compute textures in the same buffer.
 
 A stream has its own command queue, shared-event timeline and submit mutex.
 Enqueue records event waits, builds fence waits/updates from command
@@ -401,7 +411,9 @@ on ordinary floating-point arithmetic.
 Static triangle and instance acceleration structures support compute ray queries
 when the device exposes the required features; see
 [ray-tracing contracts](runtime.md#native-ray-tracing).
-There is no bindless API or on-disk Vulkan shader cache.
+Read-only [texture tables](textures.md) use fixed-size arrays of sampled image descriptors.
+Device creation enables non-uniform sampled-image array indexing when available.
+The Vulkan backend has no on-disk shader cache.
 
 Buffer and texture parameters may bind the same resource through different
 arguments. Their SPIR-V declarations carry `Aliased`; a read-only parameter

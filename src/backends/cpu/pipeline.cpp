@@ -28,8 +28,13 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     const bool specialized = pipeline->captures_unchanged(command);
     const auto &entries = specialized ? program.specialized_segments : program.segments;
     std::vector<void *> pointers;
+    std::vector<std::uint32_t> mip_counts;
     std::vector<std::uint64_t> counts, strides;
     for (const auto &binding : command.bindings) {
+        if (binding.texture && binding.texture->mip_count > 1u) {
+            if (mip_counts.empty()) mip_counts.resize(command.bindings.size(), 1u);
+            mip_counts[pointers.size()] = binding.texture->mip_count;
+        }
         if (binding.kind == ParameterKind::value) {
             // Invocation uses one pointer table for both writable buffers and
             // read-only arguments. Only uniform_read can address these bytes.
@@ -48,7 +53,8 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
             pointers.push_back(nullptr);
             counts.push_back(binding.sampler->filter == rhi::Filter::linear ? 1 : 0);
             strides.push_back((binding.sampler->address_u == rhi::AddressMode::repeat ? 1 : 0) |
-                              (binding.sampler->address_v == rhi::AddressMode::repeat ? 2 : 0));
+                              (binding.sampler->address_v == rhi::AddressMode::repeat ? 2 : 0) |
+                              (binding.sampler->mip_filter == rhi::Filter::linear ? 4 : 0));
         }
 #ifdef RUNES_BACKEND_RAYTRACING
         else if (binding.acceleration_structure) {
@@ -86,7 +92,7 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
             pointers.data(), counts.data(),
             strides.data(),  {0, 0, 0, size.x, size.y, size.z, 0, 0, 0, gid.x, gid.y, gid.z, group.x, group.y, group.z},
             nullptr,         nullptr,
-            shared.data(),   &status};
+            shared.data(),   &status, mip_counts.empty() ? nullptr : mip_counts.data()};
         if (vector_entry) {
             for (std::size_t first = 0; first < lanes; first += width) {
                 std::uint32_t ids[96]{};

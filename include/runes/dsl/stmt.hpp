@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <runes/dsl/operators.hpp>
+#include <runes/dsl/resource_argument.hpp>
 
 namespace runes::dsl {
 
@@ -195,31 +196,27 @@ class ForBuilder {
     }
 };
 
-template <typename T> [[nodiscard]] Value<std::uint32_t> as_u32(T &&value) {
-    if constexpr (is_dsl_value_v<T>) {
-        static_assert(std::same_as<dsl_value_type_t<T>, std::uint32_t>, "$for bounds must be UInt expressions");
-        return as_value<std::uint32_t>(std::forward<T>(value));
-    } else {
-        return literal_value<std::uint32_t>(static_cast<std::uint32_t>(value));
-    }
-}
-
-template <typename End> [[nodiscard]] ForBuilder make_for(SourceLocation location, End &&end) {
-    return ForBuilder{literal_value<std::uint32_t>(0u), as_u32(std::forward<End>(end)),
-                      literal_value<std::uint32_t>(1u), std::move(location)};
-}
-
-template <typename Begin, typename End>
-[[nodiscard]] ForBuilder make_for(SourceLocation location, Begin &&begin, End &&end) {
-    return ForBuilder{as_u32(std::forward<Begin>(begin)), as_u32(std::forward<End>(end)),
-                      literal_value<std::uint32_t>(1u), std::move(location)};
-}
-
-template <typename Begin, typename End, typename Step>
+template <ResourceIndexArgument Begin, ResourceIndexArgument End, ResourceIndexArgument Step>
 [[nodiscard]] ForBuilder make_for(SourceLocation location, Begin &&begin, End &&end, Step &&step) {
-    return ForBuilder{as_u32(std::forward<Begin>(begin)), as_u32(std::forward<End>(end)),
-                      as_u32(std::forward<Step>(step)), std::move(location)};
+    const auto first = checked_index(std::forward<Begin>(begin), location, true);
+    const auto limit = checked_index(std::forward<End>(end), location, true);
+    const auto stride = checked_index(std::forward<Step>(step), location, true);
+    return ForBuilder{first, limit, stride, std::move(location)};
 }
+
+template <ResourceIndexArgument Begin, ResourceIndexArgument End>
+[[nodiscard]] ForBuilder make_for(SourceLocation location, Begin &&begin, End &&end) {
+    return make_for(std::move(location), std::forward<Begin>(begin), std::forward<End>(end), 1u);
+}
+
+template <ResourceIndexArgument End> [[nodiscard]] ForBuilder make_for(SourceLocation location, End &&end) {
+    return make_for(std::move(location), 0u, std::forward<End>(end), 1u);
+}
+
+template <typename F>
+concept ValueBranch = std::invocable<F &> && !std::is_reference_v<std::invoke_result_t<F &>> &&
+                      (is_value_v<std::invoke_result_t<F &>> || DataType<std::remove_cv_t<std::invoke_result_t<F &>>>);
+template <typename F> using branch_value_t = operand_t<std::invoke_result_t<F &>>;
 
 } // namespace detail
 
@@ -237,6 +234,19 @@ void if_else(const Value<bool> &condition, ThenBody &&then_body, ElseBody &&else
              const std::source_location &where = std::source_location::current()) {
     auto chain = detail::IfBuilder{condition, SourceLocation::current(where)} % std::forward<ThenBody>(then_body);
     chain / std::forward<ElseBody>(else_body);
+}
+
+// Record both bodies, but evaluate only the selected device path. Keep the
+// merge local private so callers always receive an immutable result.
+template <detail::Predicate P, detail::ValueBranch Then, detail::ValueBranch Else>
+    requires std::same_as<detail::branch_value_t<Then>, detail::branch_value_t<Else>>
+[[nodiscard]] auto if_value(const P &condition, Then &&yes, Else &&no,
+                            const std::source_location &where = std::source_location::current()) {
+    const auto test = detail::predicate_value(condition, where);
+    Var<detail::branch_value_t<Then>> result{where};
+    if_else(test, [&] { result.store(std::invoke(yes), where); },
+            [&] { result.store(std::invoke(no), where); }, where);
+    return result.load(where);
 }
 
 // Both candidates are evaluated and snapshotted before the branch. For
@@ -265,18 +275,19 @@ template <typename Body> void loop_(Body &&body, const std::source_location &whe
     detail::LoopBuilder{SourceLocation::current(where)} % std::forward<Body>(body);
 }
 
-template <typename End, typename Body>
+template <detail::ResourceIndexArgument End, typename Body>
 void for_(End &&end, Body &&body, const std::source_location &where = std::source_location::current()) {
     detail::make_for(SourceLocation::current(where), std::forward<End>(end)) % std::forward<Body>(body);
 }
 
-template <typename Begin, typename End, typename Body>
+template <detail::ResourceIndexArgument Begin, detail::ResourceIndexArgument End, typename Body>
 void for_(Begin &&begin, End &&end, Body &&body, const std::source_location &where = std::source_location::current()) {
     detail::make_for(SourceLocation::current(where), std::forward<Begin>(begin), std::forward<End>(end)) %
         std::forward<Body>(body);
 }
 
-template <typename Begin, typename End, typename Step, typename Body>
+template <detail::ResourceIndexArgument Begin, detail::ResourceIndexArgument End,
+          detail::ResourceIndexArgument Step, typename Body>
 void for_(Begin &&begin, End &&end, Step &&step, Body &&body,
           const std::source_location &where = std::source_location::current()) {
     detail::make_for(SourceLocation::current(where), std::forward<Begin>(begin), std::forward<End>(end),

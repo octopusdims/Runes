@@ -66,7 +66,7 @@ std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast:
     for (std::size_t i = 0; i < callee.ast->captures.size(); ++i) {
         const auto &slot = callee.ast->captures[i];
         captures.push_back(capture_resource(slot.descriptor.kind, slot.descriptor.element_type, slot.descriptor.access,
-                                            callee.bindings->captures[i], location));
+                                            callee.bindings->captures[i], location, slot.descriptor.texture_count));
     }
     auto results = ast::FunctionBuilder::call(callee.ast, std::move(arguments), std::move(captures), std::move(location), policy);
     _bindings->calls.push_back(callee.bindings);
@@ -74,7 +74,7 @@ std::vector<ast::ExprId> Recorder::call(const Function &callee, std::vector<ast:
 }
 
 std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, ResourceAccess access, ResourceLease lease,
-                                         SourceLocation location) {
+                                         SourceLocation location, std::uint32_t texture_count) {
     if (!lease)
         throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
                                  .message = "cannot capture an empty runtime resource",
@@ -83,7 +83,8 @@ std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, Resource
     for (std::size_t i = 0; i < _bindings->captures.size(); ++i) {
         const auto &bound = _bindings->captures[i];
         auto &slot = source.captures[i];
-        if (bound.owner() != lease.owner() || slot.descriptor.kind != kind || slot.descriptor.element_type != type)
+        if (bound.owner() != lease.owner() || slot.descriptor.kind != kind ||
+            slot.descriptor.texture_count != texture_count || slot.descriptor.element_type != type)
             continue;
         if (bound.device_id() != lease.device_id())
             throw BuildFailure{Error{.code = ErrorCode::invalid_binding,
@@ -96,7 +97,7 @@ std::uint32_t Recorder::capture_resource(ParameterKind kind, Type type, Resource
     const auto index = add_capture({.name = "capture" + std::to_string(_bindings->captures.size()),
                                     .kind = kind,
                                     .element_type = type,
-                                    .access = access});
+                                    .access = access, .texture_count = texture_count});
     _bindings->captures.push_back(std::move(lease));
     return index;
 }

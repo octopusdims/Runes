@@ -26,9 +26,9 @@ template <StorageKind Kind, runes::ResourceAccess Mode> class StorageAccess {
     std::uint32_t _slot;
     ast::ExprId _index;
 
-    [[nodiscard]] Recorder &builder() const {
+    [[nodiscard]] Recorder &builder(const std::source_location &where) const {
         return require_recorder(_builder, _context,
-                                "storage reference belongs to a different or expired recording context");
+                                "storage reference belongs to a different or expired recording context", where);
     }
 
   public:
@@ -38,10 +38,11 @@ template <StorageKind Kind, runes::ResourceAccess Mode> class StorageAccess {
         : _builder{&builder}, _context{builder.function_ptr()}, _slot{slot}, _index{index} {}
 
     template <DataType T>
-    Value<T> read(std::uint32_t offset, SourceLocation location) const
+    Value<T> read(std::uint32_t offset, const std::source_location &where) const
         requires(readable)
     {
-        auto &b = builder();
+        auto &b = builder(where);
+        auto location = SourceLocation::current(where);
         const auto node = [&] {
             if constexpr (Kind == StorageKind::buffer)
                 return b.buffer_read(_slot, _index, runes::type_of<T>(), location, offset);
@@ -53,14 +54,15 @@ template <StorageKind Kind, runes::ResourceAccess Mode> class StorageAccess {
         return materialize<T>(b, node, std::move(location));
     }
     template <DataType T>
-    void write(std::uint32_t offset, const Value<T> &value, SourceLocation location) const
+    void write(std::uint32_t offset, const Value<T> &value, const std::source_location &where) const
         requires(writable)
     {
-        auto &b = builder();
+        auto &b = builder(where);
+        auto location = SourceLocation::current(where);
         if constexpr (Kind == StorageKind::buffer)
-            b.buffer_write(_slot, _index, value.node(), std::move(location), offset);
+            b.buffer_write(_slot, _index, value.node(where), std::move(location), offset);
         else
-            b.private_write(_slot, _index, value.node(), std::move(location), offset);
+            b.private_write(_slot, _index, value.node(where), std::move(location), offset);
     }
 };
 } // namespace detail
@@ -87,12 +89,12 @@ class StorageRef : public detail::named_fields<T, detail::storage_handles<Access
     [[nodiscard]] Value<T> load(const std::source_location &where = std::source_location::current()) const
         requires(Access::readable)
     {
-        return _access.template read<T>(_offset, SourceLocation::current(where));
+        return _access.template read<T>(_offset, where);
     }
     template <typename V>
         requires(Access::writable && detail::field_initializable<T, V>())
     void store(V &&value, const std::source_location &where = std::source_location::current()) const {
-        _access.template write<T>(_offset, detail::as_value<T>(std::forward<V>(value)), SourceLocation::current(where));
+        _access.template write<T>(_offset, detail::as_value<T>(std::forward<V>(value)), where);
     }
     [[nodiscard]] auto operator[](std::size_t index) const
         requires(runes::detail::fixed_array<T>::value)
@@ -105,6 +107,18 @@ class StorageRef : public detail::named_fields<T, detail::storage_handles<Access
                                            _offset + static_cast<std::uint32_t>(data_layout<T>().member_offset(index))};
     }
 };
+template <DataType T, typename Access>
+    requires Access::readable
+[[nodiscard]] Value<T> snapshot(const StorageRef<T, Access> &ref,
+                                const std::source_location &where = std::source_location::current()) {
+    return ref.load(where);
+}
+template <DataType T, typename Access>
+    requires Access::readable
+[[nodiscard]] Var<T> clone(const StorageRef<T, Access> &ref,
+                           const std::source_location &where = std::source_location::current()) {
+    return Var<T>{ref.load(where), where};
+}
 template <auto Member, RegisteredStruct T, typename Access>
 [[nodiscard]] auto field(const StorageRef<T, Access> &value) {
     return value.template get<Member>();

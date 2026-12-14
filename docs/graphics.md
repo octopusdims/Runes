@@ -34,6 +34,51 @@ or initialization failures can throw. `VertexBuffer` and `IndexBuffer` expose
 owning default stream, with the [runtime ordering rules](runtime.md#readback-and-synchronous-access).
 `DepthTarget` exposes its extent but has no public download operation.
 
+## Writing stages with records
+
+Register the vertex and varying records at global scope. The vertex shader
+reads named fields and writes clip-space `position` plus interpolated fields.
+The fragment shader returns the `float4` color for attachment zero.
+
+```cpp
+#include <runes/graphics.hpp>
+using namespace runes;
+
+struct Vertex { float3 position; float2 uv; };
+struct Varyings { float2 uv; };
+RUNES_STRUCT(Vertex, position, uv);
+RUNES_STRUCT(Varyings, uv);
+
+auto textured_pipeline(graphics::Device &device, Texture2D<float4> image, Sampler sampler) {
+    auto vs = graphics::vertex_shader<Vertex, Varyings>([](auto input, auto output) {
+        output.position = make_float4(input.position, 1.f);
+        output.uv = input.uv;
+    });
+    auto fs = graphics::fragment_shader<Varyings>([image, sampler](auto input) {
+        return image->sample_level(sampler, input.uv, 0.f);
+    });
+    return device.compile(vs, fs);
+}
+```
+
+Use the same varying record in both stages. Each field must be a primitive
+scalar, vector or matrix supported by the backend. Nested records and arrays
+are rejected. The name `position` is reserved in the varying record. Every
+assignment records a stage write at its control-flow position.
+
+`device.compile(vs, fs, descriptor, options)` infers the vertex type and
+generates `graphics::vertex_layout<Vertex>()`. Registration order assigns
+logical locations starting at zero for each record. Vertex buffers carry
+the original C++ bytes, so the derived layout uses `sizeof(Vertex)` and the
+host `offsetof` of each registered field, including any alignment padding.
+Compute buffer packing remains independent.
+
+For explicit resource slots, use `vertex_shader<Vertex, Varyings, Contract>`
+or `fragment_shader<Varyings, Contract>` and accept `Resources<Contract>`
+as the final lambda argument. The same [resource contracts](#resource-contracts)
+and capture rules apply to both stage APIs. Use the explicit interfaces below
+for arbitrary locations, custom vertex layouts or empty stage inputs.
+
 ## Stage interfaces
 
 `StageIO<Fields...>` declares stage inputs and outputs. Semantic/location pairs
@@ -222,7 +267,10 @@ or geometry stage.
 Varying and attribute types must be accepted by the selected backend generator.
 Vulkan uses host byte layouts and assigns matrix-aware physical varying locations;
 Metal retains its MSL-specific limits.
-Texture sampling uses explicit constant LOD zero. Within a shader stage, a
+Texture sampling takes an explicit level of detail. On devices advertising
+`texture_table_features().enabled`, both stages can capture a texture table
+and sample it with a per-lane index. Use `table->sample_level_or(index, sampler,
+uv, lod, fallback)` when the index can exceed the table size. Within a shader stage, a
 sampled texture parameter cannot also use direct read/write access; sampled
 textures must have read-only access. Compute threadgroup memory/barriers and
 compute dispatch builtins are not raster-stage operations.

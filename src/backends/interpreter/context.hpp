@@ -3,6 +3,7 @@
 #include "value.hpp"
 #include "ir/evaluation_cache.hpp"
 #include "bindings.hpp"
+#include <runes/debug/trace.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 #include <optional>
 
@@ -26,6 +27,7 @@ struct LaneContext {
     std::vector<std::optional<Value>> effects;
     ir::detail::EvaluationCache<std::expected<Value, Error>> expressions;
     std::uint64_t loop_iterations{0};
+    DebugTrace *trace{};
 };
 
 [[nodiscard]] inline std::uint32_t component(const DispatchSize &size, std::uint32_t index) {

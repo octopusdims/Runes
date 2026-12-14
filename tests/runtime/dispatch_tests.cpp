@@ -26,6 +26,19 @@ template <typename Function> auto candidates(Function &function) {
 }
 
 enum class Algorithm : unsigned { First = 3u, Second = 9u };
+struct First {
+    static constexpr auto tag = Algorithm::First;
+    static UInt evaluate() { return UInt{30u}; }
+};
+struct Second {
+    static constexpr unsigned tag = 9u;
+};
+struct Excluded {
+    static constexpr unsigned tag = 17u;
+    static UInt evaluate() { throw std::runtime_error("excluded DispatchTable body recorded"); }
+};
+template <typename M> concept Evaluable = requires { M::evaluate(); };
+using Algorithms = DispatchTable<First, Second, Excluded>;
 void check(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -246,6 +259,51 @@ void tagged_execution(Device &device) {
                   "compile-time dispatch changed record results, side effects or unknown-tag fallback");
     }
 }
+void implementation_table(Device &device) {
+    constexpr std::array tags{3u, 9u, 17u, 23u};
+    const auto input = require(device.create_buffer<unsigned>(tags));
+    const DispatchCandidates admitted{std::array{3u, 9u}};
+    unsigned recorded = 0, fallbacks = 0;
+    Callable<unsigned(unsigned)> step = [](UInt value) { return value + 1u; };
+    Kernel1D kernel = [&](BufferRead<unsigned> in, BufferWrite<uint4> out) {
+        const auto i = dispatch_id().x, tag = in.read(i);
+        Var visits = 0u;
+        const auto result = Algorithms::dispatch(
+            tag, admitted,
+            [&] {
+                ++fallbacks;
+                visits += 1u;
+                return Value<DispatchResult>{100u, visits};
+            },
+            [&]<Evaluable M> {
+                ++recorded;
+                visits += 1u;
+                return Value<DispatchResult>{step(M::evaluate()), visits};
+            });
+        Var selected = 0u;
+        Algorithms::dispatch(tag, [&] { selected = 7u; }, [&]<class M> {
+            selected = static_cast<unsigned>(M::tag);
+        });
+        const DispatchCandidates empty{std::span<const unsigned>{}};
+        const auto skipped = Algorithms::dispatch(tag, empty, [] { return UInt{3u}; },
+            []<class>() -> UInt { throw std::runtime_error("empty registry recorded a table body"); });
+        const auto none = DispatchTable<>::dispatch(tag, [] { return UInt{4u}; }, []<class>() {});
+        out.write(i, make_uint4(result.value, result.visits, selected, skipped + none));
+    };
+    check(!kernel.build_error() && recorded == 1 && fallbacks == 1, "table did not respect both filters");
+    check(candidates(kernel.ast_function()).size() == 4u, "table dropped or invented a dispatch branch");
+    for (const auto policy : {CallPolicy::Inline, CallPolicy::Preserve}) {
+        const auto pipeline = require(device.compile(kernel, {.call_policy = policy}));
+        auto output = device.create_buffer<uint4>(tags.size());
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(input, output), unsigned(tags.size())));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto actual = require(output.download());
+        for (unsigned i = 0; i < tags.size(); ++i)
+            check(actual[i] == uint4{i == 0 ? 31u : 100u, 1u, i == 3 ? 7u : tags[i], 7u},
+                  "DispatchTable changed selection, fallback, side effects or callable policy");
+    }
+}
 } // namespace
 int main(int argc, char **argv) {
     try {
@@ -258,6 +316,7 @@ int main(int argc, char **argv) {
         execution(*device);
         registered_execution(*device);
         tagged_execution(*device);
+        implementation_table(*device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

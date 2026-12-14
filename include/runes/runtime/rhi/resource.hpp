@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <bit>
+#include <stdexcept>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -42,6 +45,25 @@ struct TextureDesc {
     std::uint32_t width{0};
     std::uint32_t height{0};
     TextureFormat format{TextureFormat::rgba32float};
+    std::uint32_t mip_count{1};
+
+    [[nodiscard]] std::size_t storage_bytes() const {
+        const auto max_levels = width && height ? std::bit_width(std::max(width, height)) : 1u;
+        if (!mip_count || mip_count > max_levels || (format == TextureFormat::depth32float && mip_count != 1))
+            throw std::invalid_argument{"invalid mip count for texture dimensions or format"};
+        const auto stride = format == TextureFormat::rgba32float ? sizeof(float4) : sizeof(float);
+        std::size_t total = 0;
+        for (std::uint32_t level = 0; level < mip_count; ++level) {
+            const auto pixels = std::size_t(level_extent(width, level)) * level_extent(height, level);
+            if (pixels > (std::vector<std::byte>{}.max_size() - total) / stride)
+                throw std::length_error{"texture mip chain exceeds the storage limit"};
+            total += pixels * stride;
+        }
+        return total;
+    }
+    static constexpr std::uint32_t level_extent(std::uint32_t size, std::uint32_t level) noexcept {
+        return !size ? 0u : std::max(1u, size >> std::min(level, 31u));
+    }
 };
 
 struct BufferState : ResourceState {
@@ -65,12 +87,26 @@ struct BufferState : ResourceState {
 };
 
 struct TextureState : ResourceState {
+    // Only table bindings contain children, retained until all commands complete.
+    std::vector<std::shared_ptr<TextureState>> table;
     runes::Type type{};
     std::uint32_t width{0};
     std::uint32_t height{0};
     TextureFormat format{TextureFormat::rgba32float};
-    [[nodiscard]] std::size_t size_bytes() const noexcept {
-        return static_cast<std::size_t>(width) * height *
+    std::uint32_t mip_count{1};
+    [[nodiscard]] std::uint32_t level_width(std::uint32_t level) const noexcept {
+        return TextureDesc::level_extent(width, level);
+    }
+    [[nodiscard]] std::uint32_t level_height(std::uint32_t level) const noexcept {
+        return TextureDesc::level_extent(height, level);
+    }
+    [[nodiscard]] std::size_t level_offset(std::uint32_t level) const noexcept {
+        std::size_t offset = 0;
+        for (std::uint32_t i = 0; i < level; ++i) offset += size_bytes(i);
+        return offset;
+    }
+    [[nodiscard]] std::size_t size_bytes(std::uint32_t level = 0) const noexcept {
+        return static_cast<std::size_t>(level_width(level)) * level_height(level) *
                (format == TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
     }
 };
@@ -79,7 +115,7 @@ enum class Filter : std::uint8_t { nearest, linear };
 enum class AddressMode : std::uint8_t { clamp_to_edge, repeat };
 
 struct SamplerState : ResourceState {
-    Filter filter{Filter::nearest};
+    Filter filter{Filter::nearest}, mip_filter{Filter::nearest};
     AddressMode address_u{AddressMode::clamp_to_edge};
     AddressMode address_v{AddressMode::clamp_to_edge};
 };
@@ -117,8 +153,9 @@ struct ResourceBinding {
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_ptr<BufferState> &,
                                                                            std::size_t offset, std::size_t size);
 [[nodiscard]] std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &,
-                                                        std::span<const std::byte>);
-[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &);
+                                                        std::span<const std::byte>, std::uint32_t level = 0);
+[[nodiscard]] std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &,
+                                                                            std::uint32_t level = 0);
 
 } // namespace rhi
 

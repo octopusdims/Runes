@@ -72,13 +72,14 @@ std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command
                       .message = "buffer/uniform type does not match kernel parameter " + std::to_string(i)});
         }
         if (parameter.kind == runes::ParameterKind::texture &&
-            (!binding.texture || binding.texture->type != parameter.element_type)) {
+            (!binding.texture || binding.texture->type != parameter.element_type ||
+             binding.texture->table.size() != parameter.texture_count)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding,
                       .message = "texture type does not match kernel parameter " + std::to_string(i)});
         }
         if (parameter.kind == runes::ParameterKind::texture &&
-            (binding.texture->width == 0u || binding.texture->height == 0u)) {
+            !parameter.texture_count && (binding.texture->width == 0u || binding.texture->height == 0u)) {
             return std::unexpected(Error{
                 .code = ErrorCode::invalid_binding,
                 .message = "texture parameter " + std::to_string(i) + " has a zero-sized extent",
@@ -94,6 +95,17 @@ std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "kernel parameter " + std::to_string(i) +
                                                     " requires a nonempty instance acceleration structure"});
+        }
+        if (binding.texture && parameter.texture_count) {
+            for (std::size_t other = 0; other < command.bindings.size(); ++other) {
+                const auto &slot = command.bindings[other].texture;
+                const auto access = other < command.pipeline->parameter_access.size()
+                                      ? command.pipeline->parameter_access[other] : function.parameters[other].access;
+                if (slot && access != ResourceAccess::read &&
+                    std::ranges::find(binding.texture->table, slot) != binding.texture->table.end())
+                    return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                        .message = "texture table aliases a writable texture in the same dispatch"});
+            }
         }
     }
     return {};
@@ -127,7 +139,8 @@ std::vector<ResourceUsage> command_usages(const RecordedCommand &recorded) {
                         add(b.buffer, access, PipelineStage::compute);
                     }
                     if (b.texture) {
-                        add(b.texture, access, PipelineStage::compute);
+                        if (b.texture->table.empty()) add(b.texture, access, PipelineStage::compute);
+                        for (const auto &image : b.texture->table) add(image, ResourceAccess::read, PipelineStage::compute);
                     }
                     if (b.sampler) {
                         add(b.sampler, runes::ResourceAccess::read, PipelineStage::compute);
@@ -318,13 +331,15 @@ std::expected<void, Error> validate_commands(const CommandList &list, DeviceId d
                         return std::unexpected(invalid("buffer download range is out of bounds"));
                     }
                 } else if constexpr (std::same_as<T, TextureUploadCommand>) {
-                    if (!command.target || command.data.size() != command.target->size_bytes() ||
+                    if (!command.target || command.level >= command.target->mip_count ||
+                        command.data.size() != command.target->size_bytes(command.level) ||
                         command.target->format != TextureFormat::rgba32float) {
                         return std::unexpected(invalid("texture upload does not match storage"));
                     }
                 } else if constexpr (std::same_as<T, TextureDownloadCommand>) {
                     if (!command.source || !command.result ||
-                        command.result->bytes.size() != command.source->size_bytes() ||
+                        command.level >= command.source->mip_count ||
+                        command.result->bytes.size() != command.source->size_bytes(command.level) ||
                         command.source->format != TextureFormat::rgba32float) {
                         return std::unexpected(invalid("texture download does not match storage"));
                     }

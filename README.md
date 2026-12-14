@@ -20,7 +20,7 @@ shares resources and command submission with compute.
   matrices, private arrays, threadgroup memory, barriers, and integer atomic add.
   Compute kernels also support FP32 buffer atomic add with host reference and
   capability-gated native GPU execution.
-- Device buffers, uniforms, RGBA32F textures, explicit-LOD sampling, ordered
+- Device buffers, uniforms, RGBA32F mip chains, dynamic explicit LOD, read-only texture tables, ordered
   streams, events, and asynchronous readback.
 - Header-only [host math](docs/dsl.md#standalone-host-math), optional
   [explicit batch algorithms](docs/algorithms.md), and pure Callable
@@ -34,7 +34,11 @@ shares resources and command submission with compute.
 - Optional indexed raster drawing, typed stage I/O, named resource contracts,
   compute/render resource sharing, and runtime swapchain presentation.
 
-The current version is **0.2.0**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
+See [writing shaders](docs/shader-writing.md) for value operations,
+[typed dispatch](docs/dispatch.md), [texture tables](docs/textures.md) and
+[shader debugging](docs/debugging.md).
+
+The current version is **0.3.0**. Supported backends are Interpreter, LLVM CPU, Metal and Vulkan.
 Language and backend limits are documented in the [developer manual](docs/README.md).
 
 ## Build and test
@@ -137,7 +141,7 @@ Place this `CMakeLists.txt` beside the example's `main.cpp`:
 cmake_minimum_required(VERSION 3.25)
 project(RunesExample LANGUAGES CXX)
 
-find_package(Runes 0.2 REQUIRED COMPONENTS Interpreter)
+find_package(Runes 0.3 REQUIRED COMPONENTS Interpreter)
 add_executable(runes-example main.cpp)
 target_link_libraries(runes-example PRIVATE Runes::Interpreter)
 ```

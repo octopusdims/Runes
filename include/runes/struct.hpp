@@ -283,6 +283,7 @@ template <DataType T> [[nodiscard]] consteval const DataLayout &data_layout() {
     macro(first) __VA_OPT__(RUNES_DETAIL_MAP_AGAIN RUNES_DETAIL_PARENS(macro, __VA_ARGS__))
 #define RUNES_DETAIL_MAP(macro, ...) __VA_OPT__(RUNES_DETAIL_EXPAND(RUNES_DETAIL_MAP_HELPER(macro, __VA_ARGS__)))
 #define RUNES_DETAIL_MEMBER(m) ::runes::StructMember{std::string_view{#m}, &this_type::m},
+#define RUNES_DETAIL_HOST_OFFSET(m) offsetof(this_type, m),
 #define RUNES_DETAIL_MEMBER_VIEW(m) Field<decltype(this_type::m)> m;
 #define RUNES_DETAIL_MEMBER_INIT(m) , m(factory.template get<&this_type::m>())
 #define RUNES_STRUCT(T, ...)                                                                                           \
@@ -290,6 +291,7 @@ template <DataType T> [[nodiscard]] consteval const DataLayout &data_layout() {
         using this_type = T;                                                                                           \
         static constexpr std::string_view name{#T};                                                                    \
         static constexpr auto members = std::tuple{RUNES_DETAIL_MAP(RUNES_DETAIL_MEMBER, __VA_ARGS__)};                \
+        static constexpr auto host_offsets = std::array{RUNES_DETAIL_MAP(RUNES_DETAIL_HOST_OFFSET, __VA_ARGS__)};     \
         template <template <typename> typename Field> struct member_views : private std::tuple<> {                     \
             RUNES_DETAIL_MAP(RUNES_DETAIL_MEMBER_VIEW, __VA_ARGS__)                                                    \
             template <typename Factory> explicit member_views(Factory factory) : member_views(factory, 0) {}           \

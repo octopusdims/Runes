@@ -1,7 +1,7 @@
 # Runes developer manual
 
 This manual describes the interfaces and implementation contracts of Runes
-0.2.0. It is organized by subject for application developers, library
+0.3.0. It is organized by subject for application developers, library
 maintainers, and backend implementers. The [project README](../README.md)
 contains a complete executable example.
 
@@ -12,7 +12,10 @@ contains a complete executable example.
 | [Build and integration](build.md) | Requirements, CMake options, exported components, installation, verification |
 | [API index](api.md) | Header entry points and major types and functions |
 | [Writing shaders](shader-writing.md) | Local state, snapshots, vector expressions, control flow and common diagnostics |
+| [Debugging](debugging.md) | Lint control flow, export compute diagnostics, trace a lane and print device values |
 | [DSL](dsl.md) | Recording, types, expressions, resources, control flow, callables, SIMT |
+| [Typed dispatch](dispatch.md) | Reusing implementation tables and filtering generic visitors |
+| [Mipmaps and texture tables](textures.md) | Explicit LOD, mip transfers, table indexing and capabilities |
 | [Registered structures](structs.md) | Named fields, value snapshots, mutable state, calls, canonical storage and immutable publication |
 | [Callable automatic differentiation](autodiff.md) | Optional first-order JVP/VJP, activity, value versions, structured control and limits |
 | [Explicit batch algorithms](algorithms.md) | AoS/SoA views, host spans, prepare/encode, aliasing, gather diagnostics and fixed-tree reductions |

@@ -22,6 +22,7 @@ struct Invocation {
     std::uint32_t *private_memory;
     std::uint32_t *shared_memory;
     std::uint32_t *status;
+    const std::uint32_t *mip_counts;
 };
 using Entry = void (*)(Invocation *);
 // Six SoA vectors contain the global and local IDs, followed by an active count.

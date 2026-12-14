@@ -36,6 +36,7 @@ std::shared_ptr<rhi::TextureState> MetalDevice::create_texture(rhi::TextureDesc 
                                                                width:desc.width
                                                               height:desc.height
                                                            mipmapped:NO];
+        descriptor.mipmapLevelCount = desc.mip_count;
         descriptor.storageMode = MTLStorageModePrivate;
         descriptor.usage = desc.format == rhi::TextureFormat::rgba32float
                                ? MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget
@@ -45,9 +46,11 @@ std::shared_ptr<rhi::TextureState> MetalDevice::create_texture(rhi::TextureDesc 
             throw std::runtime_error{"Metal texture allocation failed"};
         }
         if (desc.format == rhi::TextureFormat::rgba32float) {
-            std::vector<std::byte> zero(state->size_bytes());
-            if (auto result = rhi::upload_texture(state, zero); !result) {
-                throw std::runtime_error{result.error().describe()};
+            std::vector<std::byte> zero;
+            for (std::uint32_t level = 0; level < desc.mip_count; ++level) {
+                zero.resize(state->size_bytes(level));
+                if (auto result = rhi::upload_texture(state, zero, level); !result)
+                    throw std::runtime_error{result.error().describe()};
             }
         }
         return state;
@@ -56,13 +59,18 @@ std::shared_ptr<rhi::TextureState> MetalDevice::create_texture(rhi::TextureDesc 
 
 std::shared_ptr<rhi::SamplerState> MetalDevice::create_sampler(rhi::Filter filter, rhi::AddressMode u,
                                                                rhi::AddressMode v) {
+    return create_mip_sampler(filter, u, v, rhi::Filter::nearest);
+}
+std::shared_ptr<rhi::SamplerState> MetalDevice::create_mip_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                               rhi::AddressMode v, rhi::Filter mip) {
     @autoreleasepool {
         auto state = std::make_shared<MetalSampler>();
         rhi::initialize_resource(*state, filter, u, v, shared_from_this());
         auto desc = [[MTLSamplerDescriptor alloc] init];
         desc.minFilter = desc.magFilter =
             filter == rhi::Filter::linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-        desc.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        state->mip_filter = mip;
+        desc.mipFilter = mip == rhi::Filter::linear ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
         desc.supportArgumentBuffers = YES;
         desc.sAddressMode =
             u == rhi::AddressMode::repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;

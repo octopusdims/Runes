@@ -35,6 +35,7 @@ struct CaptureCollector {
             fail("capture lease does not identify a live Runtime resource");
         for (auto &capture : captures) {
             if (capture.resource != resource || capture.descriptor.kind != slot.descriptor.kind ||
+                capture.descriptor.texture_count != slot.descriptor.texture_count ||
                 capture.descriptor.element_type != slot.descriptor.element_type)
                 continue;
             if (capture.device_id != lease.device_id()) fail("captured resource has inconsistent device identity");

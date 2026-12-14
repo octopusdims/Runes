@@ -228,8 +228,33 @@ class StageGenerator {
     }
 };
 
+const char *table_type(const ir::Function &function) {
+    return function.entry == EntryKind::vertex ? "RunesVertexTextures" : "RunesFragmentTextures";
+}
+
+void emit_tables(std::ostringstream &out, const ir::Function &function, const codegen::BindingLayout &bindings) {
+    if (!bindings.uses_argument_buffer) return;
+    out << "struct " << table_type(function) << " {\n";
+    for (std::size_t i = 0; i < function.parameters.size(); ++i) {
+        const auto count = function.parameters[i].texture_count;
+        if (count)
+            out << "    " << codegen::detail::msl_texture_table_type(count) << " arg" << i
+                << " [[id(" << bindings.parameters[i].slot << ")]];\n";
+    }
+    out << "};\n\n";
+}
+
+void emit_table_references(std::ostringstream &out, const ir::Function &function) {
+    for (std::size_t i = 0; i < function.parameters.size(); ++i)
+        if (function.parameters[i].texture_count)
+            out << "    constant auto &arg" << i << " = runes_args.arg" << i << ";\n";
+}
+
 void emit_parameters(std::ostringstream &out, const ir::Function &function, const codegen::BindingLayout &bindings,
                      std::span<const codegen::detail::TextureUsage> textures) {
+    if (bindings.uses_argument_buffer)
+        out << "    constant " << table_type(function) << " &runes_args [[buffer("
+            << bindings.argument_buffer_slot << ")]],\n";
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         const auto &parameter = function.parameters[i];
         switch (parameter.kind) {
@@ -247,6 +272,7 @@ void emit_parameters(std::ostringstream &out, const ir::Function &function, cons
                 << bindings.parameters[i].slot << ")]],\n";
             break;
         case runes::ParameterKind::texture: {
+            if (parameter.texture_count) break;
             out << "    texture2d<float, access::" << msl_texture_access_name(parameter.access, textures[i].sampled)
                 << "> arg" << i << " [[texture(" << bindings.parameters[i].slot << ")]],\n";
             break;
@@ -293,7 +319,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
             const auto &argument = function.parameters[parameter];
             buffer_count +=
                 argument.kind == runes::ParameterKind::buffer || argument.kind == runes::ParameterKind::uniform;
-            texture_count += argument.kind == runes::ParameterKind::texture;
+            texture_count += argument.kind == runes::ParameterKind::texture && !argument.texture_count;
             sampler_count += argument.kind == runes::ParameterKind::sampler;
             if (argument.kind != runes::ParameterKind::texture) {
                 continue;
@@ -333,7 +359,10 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     for (const auto &[location, type] : varyings) {
         out << "    " << msl_type(type) << " varying" << location << " [[user(locn" << location << ")]];\n";
     }
-    out << "};\n\nvertex RunesRasterOut runes_vertex_main(\n"
+    out << "};\n\n";
+    emit_tables(out, vertex, *vertex_bindings);
+    emit_tables(out, fragment, *fragment_bindings);
+    out << "vertex RunesRasterOut runes_vertex_main(\n"
            "    const device uchar *runes_vertices [[buffer(0)]],\n";
     emit_parameters(out, vertex, *vertex_bindings, vertex_textures);
     out << "    constant RunesGraphicsParams &runes_params [[buffer(" << vertex_bindings->metadata_buffer_slot
@@ -344,6 +373,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
     std::optional<Error> error;
     std::ostringstream vertex_body;
     StageGenerator vertex_generator{vertex, layout, vertex_body, error};
+    emit_table_references(out, vertex);
     out << codegen::detail::msl_private_declarations(vertex, 1u);
     vertex_generator.emit_block(vertex.entry_block, 1u);
     out << vertex_generator.declarations(1u) << codegen::detail::msl_private_initialization(vertex, 1u)
@@ -357,6 +387,7 @@ std::expected<GraphicsMslArtifact, Error> compile_graphics_msl(const ir::Functio
         << "    float4 runes_color{};\n";
     std::ostringstream fragment_body;
     StageGenerator fragment_generator{fragment, layout, fragment_body, error};
+    emit_table_references(out, fragment);
     out << codegen::detail::msl_private_declarations(fragment, 1u);
     fragment_generator.emit_block(fragment.entry_block, 1u);
     out << fragment_generator.declarations(1u) << codegen::detail::msl_private_initialization(fragment, 1u)

@@ -135,7 +135,7 @@ void unselected_branch_merge(Device &device) {
         Callable<float(float)> source = [=](Float x) {
             Var<float> root = 0.f;
             if_else(zero_in_then ? x >= 0.f : x > 0.f, [&] { root = sqrt(x); }, [&] { root = sqrt(-x); });
-            return runes::max(def(root), 1.f);
+            return runes::max(snapshot(root), 1.f);
         };
         scalar_case(
             device, "unselected-branch-merge", source, {-4.f, 0.f, 4.f},

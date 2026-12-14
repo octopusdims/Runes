@@ -30,6 +30,7 @@ std::expected<void, Error> execute(const rhi::RecordedCommand &recorded, ThreadP
                 auto target = storage(*command.target);
                 std::size_t offset = 0;
                 if constexpr (std::same_as<T, rhi::BufferUploadCommand>) offset = command.offset;
+                else offset = command.target->level_offset(command.level);
                 std::scoped_lock lock{command.target->mutex};
                 if (!command.data.empty())
                     std::memcpy(target.data() + offset, command.data.data(), command.data.size());
@@ -38,6 +39,7 @@ std::expected<void, Error> execute(const rhi::RecordedCommand &recorded, ThreadP
                 auto source = storage(*command.source);
                 std::size_t offset = 0;
                 if constexpr (std::same_as<T, rhi::BufferDownloadCommand>) offset = command.offset;
+                else offset = command.source->level_offset(command.level);
                 std::scoped_lock lock{command.source->mutex};
                 if (!command.result->bytes.empty())
                     std::memcpy(command.result->bytes.data(), source.data() + offset, command.result->bytes.size());

@@ -339,7 +339,7 @@ class GraphValidator {
             }
             const auto &p = body.parameters[capture.parameter_index];
             if (p.kind == ParameterKind::value || p.kind != capture.descriptor.kind ||
-                p.element_type != capture.descriptor.element_type ||
+                p.element_type != capture.descriptor.element_type || p.texture_count != capture.descriptor.texture_count ||
                 p.access != capture.descriptor.access || resource_parameters[capture.parameter_index]) {
                 fail("recorded capture descriptor disagrees with its parameter");
             }

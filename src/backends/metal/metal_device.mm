@@ -101,6 +101,7 @@ bool MetalDevice::supports_ray_queries() const noexcept {
 
 DeviceCapabilities MetalDevice::capabilities() const noexcept {
     auto sizes = _device.maxThreadsPerThreadgroup;
+    const bool tables = _device.argumentBuffersSupport == MTLArgumentBuffersTier2;
     return {.max_threadgroup_size_x = static_cast<std::uint32_t>(sizes.width),
             .max_threadgroup_size_y = static_cast<std::uint32_t>(sizes.height),
             .max_threadgroup_size_z = static_cast<std::uint32_t>(sizes.depth),
@@ -111,7 +112,8 @@ DeviceCapabilities MetalDevice::capabilities() const noexcept {
             .native_graphics = true,
             .presentation = true,
             .gpu_timing = true,
-            .ray_tracing = supports_ray_queries()};
+            .ray_tracing = supports_ray_queries(),
+            .texture_tables = {tables, tables, tables ? 1'000'000u : 0u}};
 }
 
 std::expected<std::shared_ptr<rhi::StreamImpl>, Error> MetalDevice::create_stream() {

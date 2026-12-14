@@ -16,11 +16,12 @@ struct ParameterBinding {
 struct BindingLayout {
     std::vector<ParameterBinding> parameters;
     std::uint32_t metadata_buffer_slot{0};
-    // Compute overflow or alias specialization uses [[id(slot)]] fields in an
-    // argument buffer at buffer(0).
-    // Otherwise slots name the stage's direct buffer/texture/sampler tables.
+    // Compute indirect bindings use [[id(slot)]] for all resources. Raster
+    // stages put only texture tables in their argument buffer, keeping the
+    // direct buffer, texture and sampler slots of the remaining parameters.
     bool uses_argument_buffer{false};
     std::uint32_t value_words{};
+    std::uint32_t argument_buffer_slot{};
 };
 
 // Target lowering: the semantic IR has no physical binding slots.

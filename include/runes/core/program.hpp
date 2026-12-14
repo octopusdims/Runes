@@ -12,6 +12,8 @@ struct Parameter {
     ParameterKind kind{ParameterKind::buffer};
     Type element_type{};
     ResourceAccess access{ResourceAccess::read};
+    // Zero means an ordinary resource. A table has a fixed layout and a varying per-lane index.
+    std::uint32_t texture_count{};
 };
 
 enum class UnaryOp : std::uint8_t { negate, logical_not, bit_not };

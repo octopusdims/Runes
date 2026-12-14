@@ -257,7 +257,7 @@ SpirvArtifact SpirvGenerator::generate() {
         const auto scalar_bytes = p.element_type.is_void() ? 0u : p.element_type.is_bool() ? 1u : 4u;
         artifact.parameters.push_back({k, kind, p.element_type, p.access,
                                        p.element_type.storage_scalar_count() * scalar_bytes,
-                                       p.element_type.column_stride() * scalar_bytes, p.element_type.is_bool()});
+                                       p.element_type.column_stride() * scalar_bytes, p.element_type.is_bool(), p.texture_count});
         // NonWritable describes the backing memory for the whole module,
         // not just stores through this parameter. A write via an alias
         // invalidates it. Uniforms and metadata have separate allocations.
@@ -375,6 +375,8 @@ SpirvArtifact SpirvGenerator::generate() {
     body << "OpFunctionEnd\n";
     std::ostringstream module;
     module << "OpCapability Shader\nOpCapability ImageQuery\n";
+    if (std::any_of(f.parameters.begin(), f.parameters.end(), [](const auto &p) { return p.texture_count != 0; }))
+        module << "OpCapability ShaderNonUniform\nOpCapability SampledImageArrayNonUniformIndexing\n";
     artifact.uses_strict_float32 =
         !options.fast_math &&
         std::any_of(f.nodes.begin(), f.nodes.end(), [](const auto &node) { return node.type.scalar == S::f32; });

@@ -19,20 +19,21 @@ using namespace runes;
 Kernel1D expose = [](BufferRead<float3> input, BufferWrite<float3> output,
                      Float exposure) {
     const auto i = dispatch_id().x;
-    $if (!all(i < input.size(), i < output.size())) { $return(); };
+    $if (i >= output.size()) { $return(); };
 
-    Var color = input.read(i);
+    auto color = clone(input.read_or(i, float3{}));
     color *= exposure;
     $if (all(isfinite(color))) {
-        output.write(i, clamp(color, 0.f, 1.f));
+        output.write(i, saturate(color));
     } $else {
         output.write(i, Float3{0.f});
     };
 };
 ```
 
-The first `all` combines two conditions. The second reduces a three-lane
-boolean vector. Both return a single `Bool`. See the [complete Interpreter
+`read_or` supplies black for a missing input pixel. The output guard keeps
+padded lanes from writing. `all` reduces a three-lane boolean vector to a
+single `Bool`. See the [complete Interpreter
 example](../examples/02_control_flow.cpp) for compilation, dispatch and readback.
 
 ## Keep snapshots where you need them
@@ -54,11 +55,15 @@ color.b += red;
 // color now holds (0.5, 0.5, 2). All three snapshots retain their original values.
 ```
 
-Use `Var copy = def(color)` for an independent mutable copy of the full
-vector. Use `Var channel = color.b` for a mutable copy of one lane.
+Use `def(1.f)` to turn a host constant into a device value.
+Use `const auto saved = snapshot(color)` for the current immutable value.
+Use `auto copy = clone(color)` for an independent mutable copy or
+`auto channel = clone(color.b)` for a mutable copy of one lane.
+Both operations also accept readable storage fields, such as
+`snapshot(particles[i].position)`. Each reads the field once.
 Single-lane updates also work on vector fields in mutable records.
-Swizzles such as `color.zyx()` return values. To exchange lanes, save the
-old values first, or replace the vector with `color = color.yxz()`.
+Swizzles such as `color.zyx()` return values. Exchange red and green with
+`color.set_swizzle<0, 1>(color.yx())`. Each destination must be unique.
 
 Numeric vectors support both `color * 0.5f` and `0.5f * color`. Match the
 element type exactly, including host literal suffixes. Use `UInt3{1u}`
@@ -66,21 +71,25 @@ for three unsigned ones and `Float3{1.f}` for three floating-point ones.
 
 ## Choose the execution point
 
-Combine safe predicates with `all`, `any` or `none`. Choose between two
-already valid values with `select(test, yes, no)`. All arguments are
-evaluated. Put an access or calculation inside the branch that makes it safe.
+Combine safe predicates with `all`, `any` or `none`, for example
+`any(color > 1.f)`. Choose between two already valid values with
+`select(test, yes, no)`. All arguments are evaluated. Use `if_value` for a
+conditional read or division. The host records both lambdas once. A device
+lane executes only its selected branch.
 
 ```cpp
 Callable<float(float, float)> ratio = [](Float value, Float weight) -> Float {
-    Var result = 0.f;
-    $if (weight > 0.f) {
-        result = value / weight;
-    };
-    return result;
+    return if_value(weight > 0.f, [&] { return value / weight; }, [] { return 0.f; });
 };
 ```
 
-A typed C++ return reads the final value of `result`. To leave a device
+Both callbacks produce floats. The same pattern works with vectors,
+matrices and records. Return `snapshot(local)` for a mutable local.
+For a simple guarded buffer access, `input.read_or(i, 0.f)` is shorthand for
+`if_value(i < input.size(), [&] { return input.read(i); }, [] { return 0.f; })`.
+The fallback argument to `read_or` is evaluated before the call.
+
+To leave a device
 function early, use `$return(value)` in a Callable or `$return()` in a kernel.
 End the complete branch or loop expression with a semicolon.
 
@@ -101,9 +110,12 @@ result. Use `$for (i, count) { ... };` for a fixed iteration range.
 
 | Symptom | What to change |
 | --- | --- |
-| Copying a `Var` in `auto previous = value` fails | Use a typed snapshot such as `Float previous = value`, or `def(value)`. |
+| Copying a `Var` in `auto previous = value` fails | Use `snapshot(value)` for a saved value and `clone(value)` for a mutable copy. |
+| An assignment to a `Value` fails | Declare mutable state with `Var` or initialize it with `clone`. |
+| Reading or writing a buffer fails to compile | Check the access mode. Use `BufferReadWrite<T>` for both operations and match the element type or cast explicitly. |
+| A loop or buffer index is rejected | Pass a nonnegative host integer in the 32-bit unsigned range or a device `UInt`. |
 | A copied component rejects assignment during recording | Assign the original lane directly, or declare a mutable copy with `Var`. |
-| An assignment to a swizzle fails | Reconstruct the vector or assign individual lanes. |
+| An assignment to a swizzle fails | Use `set_swizzle` with distinct destination indices. |
 | A scalar DSL `&&` or `\|\|` is rejected | Combine safe predicates with `all` or `any`. Use nested device branches when the second operation requires a guard. |
 | A recording context expires | Pass values and resources as arguments to the new kernel or Callable. Recreate local variables inside its body. |
 

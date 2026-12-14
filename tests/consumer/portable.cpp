@@ -9,9 +9,9 @@ int main() {
     Kernel1D classify = [](BufferRead<std::uint32_t> input,
                            BufferWrite<std::uint32_t> output) {
         const auto i = dispatch_id().x;
-        if_else(input.read(i) > 3u,
-                [&] { output.write(i, 1u); },
-                [&] { output.write(i, 0u); });
+        auto value = clone(input.read_or(i, 0u));
+        const auto initial = snapshot(value);
+        output.write(i, if_value(initial > 3u, [] { return 1u; }, [] { return 0u; }));
     };
     Context context;
     if (!context.register_backend("cpu", interpreter::create_device)) { return 1; }

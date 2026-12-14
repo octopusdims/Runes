@@ -22,6 +22,8 @@ inline std::vector<TextureUsage> texture_usage(const ir::Function &function) {
                      [](const auto &p) { return p.kind == runes::ParameterKind::texture; }))
         return {};
     std::vector<TextureUsage> result(function.parameters.size());
+    for (std::size_t i = 0; i < function.parameters.size(); ++i)
+        result[i].sampled = function.parameters[i].texture_count != 0;
     for (const auto &node : function.nodes) {
         if (node.kind == ir::NodeKind::texture_sample_level) result[node.index].sampled = true;
         if (node.kind == ir::NodeKind::texture_read) result[node.index].directly_read = true;

@@ -409,9 +409,12 @@ std::string MslExpressions::emit_node(ir::NodeId id) {
         return "arg" + std::to_string(node.index) + (node.immediate[0] == 0u ? ".get_width()" : ".get_height()");
     case ir::NodeKind::texture_read:
         return "arg" + std::to_string(node.index) + ".read(" + reference(node.operands[0]) + ')';
-    case ir::NodeKind::texture_sample_level:
-        return "arg" + std::to_string(node.index) + ".sample(arg" + std::to_string(node.immediate[0]) + ", " +
+    case ir::NodeKind::texture_sample_level: {
+        auto texture = "arg" + std::to_string(node.index);
+        if (node.operands[2] != ir::invalid_node) texture += "[" + reference(node.operands[2]) + "]";
+        return texture + ".sample(arg" + std::to_string(node.immediate[0]) + ", " +
                reference(node.operands[0]) + ", level(" + reference(node.operands[1]) + "))";
+    }
     case ir::NodeKind::private_read:
         return "private" + std::to_string(node.index) + '[' + reference(node.operands[0]) + ']';
     case ir::NodeKind::shared_read: {

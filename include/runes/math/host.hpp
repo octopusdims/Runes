@@ -94,6 +94,69 @@ constexpr float clamp(float x, float lo, float hi) { return min(max(x, lo), hi);
 template <std::size_t N> constexpr auto clamp(FloatVec<N> x, FloatVec<N> lo, FloatVec<N> hi) {
     return min(max(x, lo), hi);
 }
+
+namespace detail {
+template <class T> constexpr float point_lane(T v, std::size_t i) {
+    if constexpr (is_vec_v<T>) return v[i];
+    else return v;
+}
+template <class F, class... T>
+constexpr auto map_float_lanes(F f, T... values) {
+    using R = point_shape_t<T...>;
+    if constexpr (is_vec_v<R>) {
+        R result;
+        for (std::size_t i = 0; i < is_vec<R>::size; ++i) result[i] = f(point_lane(values, i)...);
+        return result;
+    } else {
+        return f(values...);
+    }
+}
+} // namespace detail
+
+template <typename A, typename B, typename T>
+    requires detail::FloatPointOperands<A, B, T>
+[[nodiscard]] constexpr auto lerp(A a, B b, T t) {
+    return detail::map_float_lanes(detail::interpolate<float>, a, b, t);
+}
+template <typename T>
+    requires detail::FloatPointOperands<T>
+[[nodiscard]] constexpr auto saturate(T value) {
+    return detail::map_float_lanes([](float x) { return runes::clamp(x, 0.f, 1.f); }, value);
+}
+template <typename E, typename X>
+    requires detail::FloatPointOperands<E, X>
+[[nodiscard]] constexpr auto step(E edge, X value) {
+    return detail::map_float_lanes([](float e, float x) { return x < e ? 0.f : 1.f; }, edge, value);
+}
+template <typename A, typename B, typename X>
+    requires detail::FloatPointOperands<A, B, X>
+[[nodiscard]] constexpr auto smoothstep(A edge0, B edge1, X value) {
+    return detail::map_float_lanes([](float a, float b, float x) {
+        if (a == b) return runes::step(a, x);
+        return detail::smooth_curve(runes::saturate((x - a) / (b - a)));
+    }, edge0, edge1, value);
+}
+template <std::size_t N>
+[[nodiscard]] constexpr FloatVec<N> reflect(FloatVec<N> incident, FloatVec<N> normal) {
+    return incident - (2.f * runes::dot(normal, incident)) * normal;
+}
+template <std::size_t N>
+[[nodiscard]] FloatVec<N> refract(FloatVec<N> incident, FloatVec<N> normal, float eta) {
+    const float d = runes::dot(normal, incident);
+    const float k = 1.f - eta * eta * (1.f - d * d);
+    if (k < 0.f) return {};
+    return eta * incident - (eta * d + std::sqrt(k)) * normal;
+}
+template <std::size_t N> [[nodiscard]] constexpr float min_component(FloatVec<N> v) {
+    float result = v[N - 1];
+    for (std::size_t i = N - 1; i > 0; --i) result = runes::min(v[i - 1], result);
+    return result;
+}
+template <std::size_t N> [[nodiscard]] constexpr float max_component(FloatVec<N> v) {
+    float result = v[N - 1];
+    for (std::size_t i = N - 1; i > 0; --i) result = runes::max(v[i - 1], result);
+    return result;
+}
 template <std::size_t N> auto normalize_safe(FloatVec<N> v, float minimum) {
     return v / std::sqrt(max(length_squared(v), minimum));
 }

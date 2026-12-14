@@ -54,6 +54,8 @@ class MetalRenderPipeline final : public graphics::RenderPipelineImpl {
     using graphics::RenderPipelineImpl::RenderPipelineImpl;
     codegen::BindingLayout vertex_bindings;
     codegen::BindingLayout fragment_bindings;
+    __strong id<MTLFunction> vertex_arguments{nil};
+    __strong id<MTLFunction> fragment_arguments{nil};
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLRenderPipelineState> state{nil};
     __strong id<MTLRenderPipelineState> state_with_depth{nil};
@@ -91,8 +93,23 @@ class MetalRenderPassCommand final : public runes::rhi::ExtensionCommand {
             auto depth_texture = [&](graphics::DepthTargetState &state) { return texture(*state.storage); };
             auto bind_stage_resources = [&](id<MTLRenderCommandEncoder> encoder, const ir::Function &function,
                                             const std::vector<runes::rhi::ResourceBinding> &bindings, bool vertex_stage,
-                                            const codegen::BindingLayout &layout) -> std::expected<void, Error> {
+                                            const codegen::BindingLayout &layout,
+                                            id<MTLFunction> stage) -> std::expected<void, Error> {
                 std::array<std::uint32_t, 32> sizes{};
+                id<MTLArgumentEncoder> arguments = nil;
+                if (layout.uses_argument_buffer) {
+                    const auto slot = layout.argument_buffer_slot;
+                    arguments = [stage newArgumentEncoderWithBufferIndex:slot];
+                    id<MTLBuffer> storage = arguments == nil ? nil :
+                        [device newBufferWithLength:arguments.encodedLength options:MTLResourceStorageModeShared];
+                    if (storage == nil)
+                        return std::unexpected(Error{.code = ErrorCode::execution_failed,
+                                                     .message = "Metal could not allocate raster texture table storage"});
+                    std::memset(storage.contents, 0, storage.length);
+                    [arguments setArgumentBuffer:storage offset:0];
+                    if (vertex_stage) [encoder setVertexBuffer:storage offset:0 atIndex:slot];
+                    else [encoder setFragmentBuffer:storage offset:0 atIndex:slot];
+                }
                 for (std::size_t i = 0; i < bindings.size(); ++i) {
                     const auto &parameter = function.parameters[i];
                     const auto &binding = bindings[i];
@@ -114,6 +131,15 @@ class MetalRenderPassCommand final : public runes::rhi::ExtensionCommand {
                         break;
                     }
                     case runes::ParameterKind::texture: {
+                        if (parameter.texture_count) {
+                            const auto stages = vertex_stage ? MTLRenderStageVertex : MTLRenderStageFragment;
+                            auto result = encode_texture_table(arguments, layout.parameters[i].slot,
+                                parameter.texture_count, *binding.texture, [&](id<MTLTexture> image, MTLResourceUsage read) {
+                                    [encoder useResource:image usage:read stages:stages];
+                                });
+                            if (!result) return result;
+                            break;
+                        }
                         auto value = texture(*binding.texture);
                         if (value == nil) {
                             return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -233,13 +259,13 @@ class MetalRenderPassCommand final : public runes::rhi::ExtensionCommand {
                     }
                     [encoder setVertexBuffer:vb offset:0 atIndex:0];
                     if (auto result = bind_stage_resources(encoder, *pipeline->vertex, command.vertex_resources, true,
-                                                           pipeline->vertex_bindings);
+                                                           pipeline->vertex_bindings, pipeline->vertex_arguments);
                         !result) {
                         [encoder endEncoding];
                         return result;
                     }
                     if (auto result = bind_stage_resources(encoder, *pipeline->fragment, command.fragment_resources, false,
-                                                           pipeline->fragment_bindings);
+                                                           pipeline->fragment_bindings, pipeline->fragment_arguments);
                         !result) {
                         [encoder endEncoding];
                         return result;
@@ -284,6 +310,9 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
     [[nodiscard]] std::expected<std::shared_ptr<graphics::RenderPipelineImpl>, Error>
     compile(const graphics::RasterCompileRequest &request) override {
         auto vertex = request.vertex->function, fragment = request.fragment->function;
+        const auto features = _owner->capabilities().texture_tables;
+        if (auto valid = validate_texture_tables(*vertex, features); !valid) return std::unexpected(valid.error());
+        if (auto valid = validate_texture_tables(*fragment, features); !valid) return std::unexpected(valid.error());
         auto layout = request.layout;
         auto descriptor = request.descriptor;
         auto *diagnostics = request.options.diagnostics;
@@ -397,6 +426,8 @@ class MetalGraphicsDevice final : public graphics::GraphicsDeviceImpl {
             pipeline->device_id = _owner->device_id();
             pipeline->vertex_bindings = std::move(artifact->vertex_bindings);
             pipeline->fragment_bindings = std::move(artifact->fragment_bindings);
+            if (pipeline->vertex_bindings.uses_argument_buffer) pipeline->vertex_arguments = vertex_function;
+            if (pipeline->fragment_bindings.uses_argument_buffer) pipeline->fragment_arguments = fragment_function;
             pipeline->layout = std::move(layout);
             pipeline->descriptor = descriptor;
             pipeline->generated_source = std::move(*source);

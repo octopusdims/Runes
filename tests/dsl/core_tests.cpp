@@ -559,14 +559,12 @@ void diagnostics() {
               !hidden_reference.build_error()->location.file.empty(),
           "host resource content reads are rejected during recording");
 
-    Kernel1D unsupported_lod = [](TextureRead<float4> image, SamplerRef sampler,
+    Kernel1D explicit_lod = [](TextureRead<float4> image, SamplerRef sampler,
                                   BufferWrite<float4> values) {
         values.write(def(0u), image.sample_level(
             sampler, dsl::make_float2(0.5f, 0.5f), 1.0f));
     };
-    check(unsupported_lod.build_error().has_value() &&
-              unsupported_lod.build_error()->code == ErrorCode::unsupported,
-          "nonzero texture LOD is rejected consistently before either backend");
+    check(!explicit_lod.build_error(), "nonzero explicit LOD should record");
 
 #ifndef NDEBUG
     Kernel1D divide_by_zero = [](BufferRead<std::uint32_t> input,

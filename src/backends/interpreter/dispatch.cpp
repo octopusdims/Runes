@@ -38,6 +38,7 @@ namespace runes::interpreter::detail {
                 lane.dispatch = command.dispatch;
                 lane.group_size = command.threadgroup;
                 lane.global_id = global;
+                lane.trace = command.trace && global == command.trace->id() ? command.trace : nullptr;
                 lane.local_id = {x, y, z};
                 lane.group_id = group_id;
                 lane.shared = &shared;

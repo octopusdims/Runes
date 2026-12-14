@@ -53,9 +53,7 @@ inline constexpr std::uint32_t reduction_group_size = 64u;
 // full groups: tail lanes contribute zero but still reach every barrier.
 [[nodiscard]] inline auto make_reduction_kernel(Buffer<std::uint32_t> input) {
     Callable<std::uint32_t(std::uint32_t)> load_or_zero = [input](UInt index) -> UInt {
-        Var value = 0u;
-        if_(index < input->size(), [&] { value = input->read(index); });
-        return value;
+        return input->read_or(index, 0u);
     };
     return Kernel1D{[load_or_zero](BufferWrite<std::uint32_t> partials) {
         set_block_size(reduction_group_size);

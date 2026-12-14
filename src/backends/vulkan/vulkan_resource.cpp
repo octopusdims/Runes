@@ -14,6 +14,7 @@ VulkanBuffer::~VulkanBuffer() {
         vmaDestroyBuffer(native->allocator, buffer, allocation);
 }
 VulkanTexture::~VulkanTexture() {
+    if (sampled_view) native->vk.vkDestroyImageView(native->device, sampled_view, nullptr);
     if (view)
         native->vk.vkDestroyImageView(native->device, view, nullptr);
     if (allocation)
@@ -74,7 +75,8 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
     create.imageType = VK_IMAGE_TYPE_2D;
     create.format = t->vk_format;
     create.extent = {desc.width, desc.height, 1};
-    create.mipLevels = create.arrayLayers = 1;
+    create.mipLevels = desc.mip_count;
+    create.arrayLayers = 1;
     create.samples = VK_SAMPLE_COUNT_1_BIT;
     create.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                    (desc.format == rhi::TextureFormat::rgba32float
@@ -90,6 +92,11 @@ std::shared_ptr<VulkanTexture> allocate_texture(std::shared_ptr<NativeDevice> na
     view.format = t->vk_format;
     view.subresourceRange = {t->aspect, 0, 1, 0, 1};
     check(t->native->vk.vkCreateImageView(t->native->device, &view, nullptr, &t->view), "create image view");
+    if (desc.mip_count > 1) {
+        view.subresourceRange.levelCount = desc.mip_count;
+        check(t->native->vk.vkCreateImageView(t->native->device, &view, nullptr, &t->sampled_view),
+              "create sampled mip chain view");
+    }
     return t;
 }
 std::shared_ptr<rhi::BufferState> VulkanDevice::create_buffer(rhi::BufferDesc d) {
@@ -112,18 +119,27 @@ std::shared_ptr<rhi::TextureState> VulkanDevice::create_texture(rhi::TextureDesc
     auto t = allocate_texture(native, d);
     rhi::initialize_resource(*t, d, shared_from_this());
     if (d.width && d.height && d.format == rhi::TextureFormat::rgba32float) {
-        std::vector<std::byte> zeros(t->size_bytes());
-        if (auto r = rhi::upload_texture(t, zeros); !r) throw Failure{r.error()};
+        std::vector<std::byte> zeros;
+        for (std::uint32_t level = 0; level < d.mip_count; ++level) {
+            zeros.resize(t->size_bytes(level));
+            if (auto r = rhi::upload_texture(t, zeros, level); !r) throw Failure{r.error()};
+        }
     }
     return t;
 }
 std::shared_ptr<rhi::SamplerState> VulkanDevice::create_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v) {
-    if (f == rhi::Filter::linear && !native->linear_filter)
+    return create_mip_sampler(f, u, v, rhi::Filter::nearest);
+}
+std::shared_ptr<rhi::SamplerState> VulkanDevice::create_mip_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v, rhi::Filter mip) {
+    if ((f == rhi::Filter::linear || mip == rhi::Filter::linear) && !native->linear_filter)
         throw Failure{error("RGBA32F linear filtering is unsupported", ErrorCode::unsupported)};
     auto s = std::make_shared<VulkanSampler>();
     s->native = native;
     rhi::initialize_resource(*s, f, u, v, shared_from_this());
     VkSamplerCreateInfo create{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    s->mip_filter = mip;
+    create.mipmapMode = mip == rhi::Filter::linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    create.maxLod = VK_LOD_CLAMP_NONE;
     create.magFilter = create.minFilter = f == rhi::Filter::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     create.addressModeU =
         u == rhi::AddressMode::repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;

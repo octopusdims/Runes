@@ -20,6 +20,7 @@
 #include <runes/runtime/uniform.hpp>
 #include <runes/runtime/command_encoder.hpp>
 #include <runes/runtime/texture.hpp>
+#include <runes/runtime/texture_table.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <runes/runtime/sampler.hpp>
 #include <runes/runtime/pipeline.hpp>
@@ -98,14 +99,37 @@ class Device {
     }
 
     template <typename T = float4>
-    [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width, std::uint32_t height) const {
+    [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width, std::uint32_t height, std::uint32_t mip_count = 1) const {
         static_assert(std::same_as<T, float4>, "Runes v0.1 textures currently expose float4 pixels");
         auto &impl = require_impl();
         if (width != 0u && height > std::vector<std::byte>{}.max_size() / detail::storage_stride<T> / width) {
             throw std::length_error{"texture allocation size exceeds the storage limit"};
         }
-        auto state = impl.create_texture({width, height});
+        const rhi::TextureDesc desc{width, height, rhi::TextureFormat::rgba32float, mip_count};
+        (void)desc.storage_bytes();
+        auto state = impl.create_texture(desc);
+        if (!state || state->mip_count != mip_count) throw std::runtime_error{"backend failed to allocate mip chain"};
         return Texture2D<T>{std::move(state)};
+    }
+
+    [[nodiscard]] TextureTableFeatures texture_table_features() const { return capabilities().texture_tables; }
+    [[nodiscard]] std::expected<TextureTable<float4>, Error>
+    create_texture_table(std::span<const Texture2D<float4>> images) const {
+        const auto features = texture_table_features();
+        if (!features.supported || !features.enabled)
+            return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "texture tables unavailable on this device"});
+        if (images.empty() || images.size() > features.max_count)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "invalid texture table length"});
+        auto state = std::make_shared<rhi::TextureState>();
+        rhi::initialize_resource(*state, rhi::TextureDesc{}, _impl);
+        state->table.reserve(images.size());
+        for (const auto &image : images) {
+            if (!image.width() || !image.height() || image._state->device_id != id())
+                return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                              .message = "texture table entries must be nonempty images on this device"});
+            state->table.push_back(image._state);
+        }
+        return TextureTable<float4>{std::move(state)};
     }
 
     template <DataType T> [[nodiscard]] UniformValue<T> create_uniform(const T &value) const {
@@ -120,10 +144,11 @@ class Device {
     }
 
     [[nodiscard]] Sampler create_sampler(SamplerDesc desc = {}) const {
-        auto state = require_impl().create_sampler(
+        auto state = require_impl().create_mip_sampler(
             desc.filter == TextureFilter::linear ? rhi::Filter::linear : rhi::Filter::nearest,
             desc.address_u == TextureAddressMode::repeat ? rhi::AddressMode::repeat : rhi::AddressMode::clamp_to_edge,
-            desc.address_v == TextureAddressMode::repeat ? rhi::AddressMode::repeat : rhi::AddressMode::clamp_to_edge);
+            desc.address_v == TextureAddressMode::repeat ? rhi::AddressMode::repeat : rhi::AddressMode::clamp_to_edge,
+            desc.mip_filter == TextureFilter::linear ? rhi::Filter::linear : rhi::Filter::nearest);
         return Sampler{std::move(state)};
     }
 

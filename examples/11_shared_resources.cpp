@@ -41,16 +41,16 @@ int main(int argc, char **argv) {
         auto paint = make_kernel<1, Destination>([&](Resources<Destination> resources) {
             resources.get<"image">().write(dsl::make_uint2(0u, 0u), shade(float4{0.8f, 0.4f, 0.2f, 1.f}));
         });
-        auto fragment = graphics::make_fragment_shader<TexturedFragmentInputs, TexturedFragmentOutputs, Image>(
-            [&](auto, auto output, Resources<Image> resources) {
-                output.color(shade(resources.get<"image">().read(dsl::make_uint2(0u, 0u))));
+        auto fragment = graphics::fragment_shader<TexturedVaryings, Image>(
+            [&](auto, Resources<Image> resources) {
+                return shade(resources.get<"image">().read(dsl::make_uint2(0u, 0u)));
             });
         auto output = compute.create_buffer<float4>(1);
         auto inspect = make_kernel<1, Image>([&](Resources<Image> resources) {
             output->write(0u, resources.get<"image">().read(dsl::make_uint2(16u, 16u)));
         });
         auto producer = require(compute.compile(paint));
-        auto raster = require(graphics.compile<TexturedVertex>(make_textured_vertex_shader(), fragment, textured_vertex_layout()));
+        auto raster = require(graphics.compile(make_textured_vertex_shader(), fragment));
         auto consumer = require(compute.compile(inspect));
         auto image = compute.create_texture2d<float4>(1, 1);
         auto target = graphics.create_render_target(32, 32);

@@ -14,7 +14,8 @@ void validate_pipeline_resources(const NativeDevice &native,
     std::map<VkDescriptorType, std::size_t> counts;
     for (const auto *stage : stages) {
         for (const auto &binding : stage->parameters)
-            if (binding.kind != codegen::SpirvResourceKind::value) ++counts[descriptor_type(binding.kind)];
+            if (binding.kind != codegen::SpirvResourceKind::value)
+                counts[descriptor_type(binding.kind)] += std::max(1u, binding.texture_count);
         counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] += 1 + stage->vertices_binding.has_value();
     }
     const auto &limits = native.properties.limits;
@@ -157,15 +158,22 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     const auto stage = m->artifact.entry == runes::EntryKind::compute  ? VK_SHADER_STAGE_COMPUTE_BIT
                        : m->artifact.entry == runes::EntryKind::vertex ? VK_SHADER_STAGE_VERTEX_BIT
                                                                        : VK_SHADER_STAGE_FRAGMENT_BIT;
-    auto append = [&](std::uint32_t slot, VkDescriptorType type) {
-        bindings.push_back({slot, type, 1, static_cast<VkShaderStageFlags>(stage), nullptr});
+    std::size_t descriptor_count = 0;
+    auto append = [&](std::uint32_t slot, VkDescriptorType type, std::uint32_t count = 1) {
+        bindings.push_back({slot, type, count, static_cast<VkShaderStageFlags>(stage), nullptr});
+        descriptor_count += count;
     };
-    for (auto &b : m->artifact.parameters)
-        if (b.kind != codegen::SpirvResourceKind::value) append(b.binding, descriptor_type(b.kind));
+    for (auto &b : m->artifact.parameters) {
+        if (b.texture_count && (!m->native->capabilities.texture_tables.enabled ||
+                                b.texture_count > m->native->capabilities.texture_tables.max_count))
+            throw Failure{error("non-uniform texture indexing unavailable or capacity exceeded", ErrorCode::unsupported)};
+        if (b.kind != codegen::SpirvResourceKind::value)
+            append(b.binding, descriptor_type(b.kind), std::max(1u, b.texture_count));
+    }
     append(m->artifact.metadata_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     if (m->artifact.vertices_binding) append(*m->artifact.vertices_binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     std::map<VkDescriptorType, unsigned> counts;
-    for (const auto &b : bindings) ++counts[b.descriptorType];
+    for (const auto &b : bindings) counts[b.descriptorType] += b.descriptorCount;
     m->descriptor_sizes.reserve(counts.size());
     for (const auto &[type, count] : counts) m->descriptor_sizes.push_back({type, count});
     const auto &limits = m->native->properties.limits;
@@ -186,7 +194,7 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
         counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] > limits.maxPerStageDescriptorStorageImages ||
         counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] > limits.maxPerStageDescriptorSampledImages ||
         counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits.maxPerStageDescriptorSamplers ||
-        bindings.size() - counts[VK_DESCRIPTOR_TYPE_SAMPLER] +
+        descriptor_count - counts[VK_DESCRIPTOR_TYPE_SAMPLER] +
                 (m->artifact.entry == runes::EntryKind::fragment ? 1u : 0u) >
             limits.maxPerStageResources)
         throw Failure{error("shader resources exceed Vulkan per-stage descriptor limits", ErrorCode::unsupported)};

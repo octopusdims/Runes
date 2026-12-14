@@ -38,6 +38,7 @@ void call_site_locations() {
         requested = std::source_location::current();
         (void)helper.call_at(requested, def(2.0f));
     };
+    const auto ordinary_line = __LINE__ + 1;
     Kernel1D ordinary = [&] { (void)helper(def(2.0f)); };
     check(!explicit_site.build_error() && !ordinary.build_error(), "explicit Callable call site failed recording");
     const auto &calls = explicit_site.ast_function().calls;
@@ -45,6 +46,28 @@ void call_site_locations() {
               calls[0].location.line == requested.line() && calls[0].location.column == requested.column() &&
               calls[0].location.function == requested.function_name(),
           "call_at lost the supplied caller location");
+    const auto &site = ordinary.ast_function().calls.at(0).location;
+    check(site.line == ordinary_line && site.file == __FILE__, "operator() lost its caller location");
+    Callable<void()> no_args = [] {};
+    Callable<void(float &, float)> update = [](Var<float> &v, Float x) { v += x; };
+    unsigned first{}, second{};
+    Kernel1D more = [&] {
+        Var v = 1.f;
+        first = __LINE__ + 1;
+        no_args();
+        second = __LINE__ + 1;
+        update(v, 2.f);
+    };
+    check(!more.build_error() && more.ast_function().calls.at(0).location.line == first &&
+              more.ast_function().calls.at(1).location.line == second,
+          "zero and multiple argument calls must report their call sites");
+    std::optional<Float> expired;
+    Kernel1D owner = [&] { expired.emplace(2.f); };
+    const auto invalid_line = __LINE__ + 1;
+    Kernel1D invalid = [&] { (void)helper(*expired); };
+    check(!owner.build_error() && invalid.build_error() && invalid.build_error()->location.line == invalid_line &&
+              invalid.build_error()->location.file == __FILE__,
+          "a foreign Callable argument should point to its use in the caller");
     check(runes::tests::executable(explicit_site).nodes.size() == runes::tests::executable(ordinary).nodes.size() &&
               runes::tests::executable(explicit_site).blocks.size() == runes::tests::executable(ordinary).blocks.size(),
           "call_at changed expanded code instead of only source diagnostics");
@@ -786,11 +809,10 @@ void diagnostics() {
     check(zero_step.build_error() && zero_step.build_error()->code == ErrorCode::invalid_control_flow &&
               !zero_step.build_error()->location.file.empty(),
           "invalid loop step was not diagnosed during Callable construction");
-    Callable<float4(TextureRead<float4>, SamplerRef)> invalid_lod = [](TextureRead<float4> image, SamplerRef sampler) {
+    Callable<float4(TextureRead<float4>, SamplerRef)> explicit_lod = [](TextureRead<float4> image, SamplerRef sampler) {
         return image.sample_level(sampler, dsl::make_float2(0.f, 0.f), 1.f);
     };
-    check(invalid_lod.build_error() && invalid_lod.build_error()->code == ErrorCode::unsupported,
-          "invalid LOD was not diagnosed during Callable construction");
+    check(!explicit_lod.build_error(), "Callable rejected a nonzero LOD");
     Callable<float(float)> missing = [](Float value) { if_(value > 0.0f, [&] { return_(value); }); };
     check(missing.build_error().has_value(), "non-void Callable accepted a missing return path");
     Callable<void()> wrong = [] { return_(def(1.0f)); };

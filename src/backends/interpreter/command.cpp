@@ -18,7 +18,8 @@ std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded)
             auto bindings = resolve_bindings(command.bindings);
             if (!bindings) return std::unexpected(bindings.error());
             return execute_dispatch({*pipeline->function, pipeline->lane_state, pipeline->segments, *bindings,
-                                     command.dispatch, command.pipeline->block_size, pipeline->resumable});
+                                     command.dispatch, command.pipeline->block_size, pipeline->resumable,
+                                     pipeline->trace.get()});
         } else if constexpr (std::same_as<T, rhi::BufferCopyCommand>) {
             auto target = storage(*command.target), source = storage(*command.source);
             if (!target) return std::unexpected(target.error());
@@ -40,6 +41,8 @@ std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded)
             std::size_t offset = 0;
             if constexpr (std::same_as<T, rhi::BufferUploadCommand>) {
                 offset = command.offset;
+            } else {
+                offset = command.target->level_offset(command.level);
             }
             auto target = storage(*command.target);
             if (!target) return std::unexpected(target.error());
@@ -53,6 +56,8 @@ std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded)
             std::size_t offset = 0;
             if constexpr (std::same_as<T, rhi::BufferDownloadCommand>) {
                 offset = command.offset;
+            } else {
+                offset = command.source->level_offset(command.level);
             }
             auto source = storage(*command.source);
             if (!source) return std::unexpected(source.error());

@@ -469,9 +469,19 @@ std::string SpirvGenerator::emit_expression(ir::NodeId id_) {
         return extract(u32, size, n.immediate[0]);
     }
     case N::texture_sample_level: {
-        auto img = result("OpLoad", image_types[n.index], args[n.index]);
+        auto source = args[n.index];
+        const bool table = f.parameters[n.index].texture_count != 0;
+        if (table) {
+            // Decorate the descriptor access and the final sampled image, not just
+            // the source index, which can be a shared constant or another expression.
+            source = result("OpAccessChain", pointer("%texture_sampled", "UniformConstant"),
+                            source + ' ' + expression(n.operands[2]));
+            annotations << "OpDecorate " << source << " NonUniform\n";
+        }
+        auto img = result("OpLoad", image_types[n.index], source);
         auto sampler = result("OpLoad", "%sampler_type", args.at(n.immediate[0]));
         auto sampled = result("OpSampledImage", "%sampled_image", img + ' ' + sampler);
+        if (table) annotations << "OpDecorate " << img << " NonUniform\nOpDecorate " << sampled << " NonUniform\n";
         return value("OpImageSampleExplicitLod", n.type,
                      sampled + ' ' + expression(n.operands[0]) + " Lod " + expression(n.operands[1]));
     }

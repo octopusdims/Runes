@@ -23,6 +23,8 @@ created under the build directory's `examples` subdirectory.
 | `runes-fractal` | `examples/08_fractal.cpp` | Headless Interpreter/Metal/Vulkan; optional Cocoa or GLFW window |
 | `runes-reduction` | `examples/09_reduction.cpp` | Interpreter/Metal/Vulkan; exact integer group partials with host aggregation |
 | `runes-callable-math` | `examples/10_callable_math.cpp` | Autodiff and Algorithms enabled; explicit batch evaluation of a pure vector-math gradient |
+| `runes-shared-resources` | `examples/11_shared_resources.cpp` | Graphics and Metal/Vulkan. Share resources between compute and a structured raster pipeline |
+| `runes-debug` | `examples/12_debug.cpp` | [Export diagnostics](debugging.md), trace one interpreter lane and read a bounded device print log |
 | `runes-algorithms-benchmark` | `benchmarks/algorithms.cpp` | Algorithms and benchmarks enabled; two rounds of seven alternating separate/fused map pairs on CPU or Vulkan |
 | `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; Release cost measurements and JSONL/Markdown reports under `benchmarks` |
 | `runes-interpreter-benchmark` | `benchmarks/interpreter_dispatch.cpp` | `RUNES_BUILD_BENCHMARKS=ON`; dispatch latency, built at build root |

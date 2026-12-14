@@ -22,6 +22,7 @@ void initialize_resource(TextureState &state, TextureDesc desc, std::shared_ptr<
     state.width = desc.width;
     state.height = desc.height;
     state.format = desc.format;
+    state.mip_count = desc.mip_count;
 }
 void initialize_resource(SamplerState &state, Filter filter, AddressMode u, AddressMode v,
                          std::shared_ptr<DeviceImpl> owner) {
@@ -74,17 +75,17 @@ std::expected<std::vector<std::byte>, Error> download_buffer(const std::shared_p
     return std::move(result->bytes);
 }
 
-std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &state, std::span<const std::byte> data) {
-    return transfer(state, TextureUploadCommand{state, {data.begin(), data.end()}});
+std::expected<void, Error> upload_texture(const std::shared_ptr<TextureState> &state, std::span<const std::byte> data, std::uint32_t level) {
+    return transfer(state, TextureUploadCommand{state, {data.begin(), data.end()}, level});
 }
 
-std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &state) {
-    if (!state) {
+std::expected<std::vector<std::byte>, Error> download_texture(const std::shared_ptr<TextureState> &state, std::uint32_t level) {
+    if (!state || level >= state->mip_count) {
         return std::unexpected(invalid("empty texture"));
     }
     auto result = std::make_shared<ReadbackState>();
-    result->bytes.resize(state->size_bytes());
-    if (auto status = transfer(state, TextureDownloadCommand{state, result}); !status) {
+    result->bytes.resize(state->size_bytes(level));
+    if (auto status = transfer(state, TextureDownloadCommand{state, result, level}); !status) {
         return std::unexpected(status.error());
     }
     return std::move(result->bytes);

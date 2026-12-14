@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(Runes VERSION 0.2.0 LANGUAGES C CXX)
+project(Runes VERSION 0.3.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -8,6 +8,7 @@ include(CheckCXXSourceCompiles)
 find_package(Threads REQUIRED)
 
 option(RUNES_BUILD_TESTS "Build Runes tests" ON)
+option(RUNES_ENABLE_LINT "Enable the optional clang-query runes-lint target" OFF)
 option(RUNES_BUILD_EXAMPLES "Build Runes examples" ON)
 option(RUNES_BUILD_BENCHMARKS "Build Runes microbenchmarks" OFF)
 option(RUNES_BUILD_WINDOW_EXAMPLE "Build real-time fractal and native window examples" OFF)
@@ -61,6 +62,10 @@ endif()
 
 if(RUNES_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if(RUNES_ENABLE_LINT)
+    include(cmake/RunesLint.cmake)
 endif()
 
 if(RUNES_BUILD_BENCHMARKS)

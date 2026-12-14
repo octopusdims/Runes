@@ -153,6 +153,49 @@ void fractal_semantics(const Device &device) {
 }
 
 #ifdef RUNES_TEST_GRAPHICS
+void raster_table(const Device &compute, bool native) {
+    const auto features = compute.texture_table_features();
+    if (!features.enabled || features.max_count < 2) return;
+    auto red = compute.create_texture2d(1, 1);
+    auto green = compute.create_texture2d(1, 1);
+    require(red.upload(std::array{float4{1, 0, 0, 1}}));
+    require(green.upload(std::array{float4{0, 1, 0, 1}}));
+    const auto images = require(compute.create_texture_table(std::array{red, green}));
+    const auto sampler = compute.create_sampler();
+    auto vs = graphics::vertex_shader<TexturedVertex, TexturedVaryings>([=](auto in, auto out) {
+        const auto color = images->sample_level(0u, sampler, in.uv, 0.f);
+        out.position = dsl::make_float4(in.position.x, in.position.y, 0.f, color.x);
+        out.uv = in.uv;
+    });
+    auto fs = graphics::fragment_shader<TexturedVaryings>([=](auto in) {
+        const auto index = select(in.uv.x < .5f, 0u, 1u);
+        return images->sample_level(index, sampler, in.uv, 0.f);
+    });
+    check(!vs.build_error() && !fs.build_error(), "raster texture table recording failed");
+#ifdef RUNES_TEST_MSL_GRAPHICS
+    const auto msl = require(codegen::compile_graphics_msl(vs.ir_function(), fs.ir_function(),
+                                                           graphics::vertex_layout<TexturedVertex>()));
+    check(msl.vertex_bindings.uses_argument_buffer && msl.vertex_bindings.argument_buffer_slot == 1 &&
+              msl.fragment_bindings.uses_argument_buffer && msl.fragment_bindings.argument_buffer_slot == 0 &&
+              msl.source.contains("RunesVertexTextures") && msl.source.contains("RunesFragmentTextures") &&
+              msl.source.contains("].sample(arg"), "raster argument buffers collide with direct Metal bindings");
+#endif
+    if (!native) return;
+    auto device = require(graphics::create_device(compute));
+    auto pipeline = require(device.compile(vs, fs));
+    auto vertices = device.create_vertex_buffer<TexturedVertex>(textured_vertices);
+    auto indices = device.create_index_buffer<std::uint16_t>(triangle_indices);
+    auto target = device.create_render_target(32u, 32u);
+    graphics::RenderEncoder render;
+    require(render.begin_pass(target));
+    require(render.draw_indexed(pipeline.bind(vertices, indices), 3u));
+    require(render.end_pass());
+    require(require(device.submit(std::move(render))).wait());
+    const auto pixels = require(target.download());
+    check(pixels[16u * 32u + 12u] == float4{1, 0, 0, 1} && pixels[16u * 32u + 20u] == float4{0, 1, 0, 1},
+          "raster texture table interpolation or indexing failed");
+}
+
 void texture_semantics(const Device &compute, bool native) {
     auto image = compute.create_texture2d(2u, 1u);
     const std::array<float4, 2> texels{{{.8f,.15f,.05f,1.f}, {.1f,.7f,.3f,1.f}}};
@@ -166,7 +209,7 @@ void texture_semantics(const Device &compute, bool native) {
           "textured example did not capture image, sampler, and tint through Callable");
     require(ir::validate(runes::tests::executable(vertex)));
     require(ir::validate(runes::tests::executable(fragment)));
-    const auto layout = textured_vertex_layout();
+    const auto layout = graphics::vertex_layout<TexturedVertex>();
     require(graphics::validate_graphics_pipeline(
         runes::tests::executable(vertex), runes::tests::executable(fragment), layout));
 #ifdef RUNES_TEST_MSL_GRAPHICS
@@ -190,7 +233,7 @@ void texture_semantics(const Device &compute, bool native) {
 #endif
     if (!native) { return; }
     auto device = require(graphics::create_device(compute));
-    auto pipeline = require(device.compile<TexturedVertex>(vertex, fragment, textured_vertex_layout()));
+    auto pipeline = require(device.compile(vertex, fragment));
     auto vertices = device.create_vertex_buffer<TexturedVertex>(textured_vertices);
     auto indices = device.create_index_buffer<std::uint16_t>(triangle_indices);
     auto target = device.create_render_target(32u,32u);
@@ -226,6 +269,7 @@ int main(int argc, char **argv) {
         fractal_semantics(device);
 #ifdef RUNES_TEST_GRAPHICS
         texture_semantics(device, backend == "--metal" || backend == "--vulkan");
+        raster_table(device, backend == "--metal" || backend == "--vulkan");
         if (backend == "--cpu") {
             auto raster = graphics::create_device(device);
             check(!raster && raster.error().code == ErrorCode::unsupported,

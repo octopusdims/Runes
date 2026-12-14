@@ -200,6 +200,7 @@ with `find_package`. The matching build option controls optional components.
 | `Graphics` | `runes/graphics.hpp` | Runtime; portable raster recording, validation and extension discovery |
 | `CodegenMSLGraphics` | `runes/codegen/msl_graphics.hpp` | Compiler and CodegenMSL; offline graphics MSL |
 | `Interpreter` | `runes/backends/interpreter.hpp` | Runtime; deterministic execution |
+| `Debug` | `runes/debug.hpp` | Runtime and enabled offline generators for [diagnostics and device printing](debugging.md) |
 | `CPU` | `runes/backends/cpu.hpp` | Runtime and LLVM 22; optional Embree ray tracing |
 | `Metal` | `runes/backends/metal.hpp` | Runtime, CodegenMSL, Apple frameworks; optional Graphics/CodegenMSLGraphics and RayTracing |
 | `Vulkan` | `runes/backends/vulkan.hpp` | Runtime, CodegenSPIRV, volk and VMA; optional Graphics and RayTracing |
@@ -259,7 +260,7 @@ The [project README](../README.md#install-and-integrate) provides a complete
 Interpreter consumer. A Metal consumer uses:
 
 ```cmake
-find_package(Runes 0.2 REQUIRED COMPONENTS Metal)
+find_package(Runes 0.3 REQUIRED COMPONENTS Metal)
 target_link_libraries(app PRIVATE Runes::Metal)
 ```
 
@@ -280,7 +281,7 @@ For a custom graphics backend, request Graphics and the backend's own target,
 then call `graphics::create_device(compute_device)`. Graphics never chooses or links
 a native backend implicitly.
 
-Version compatibility follows CMake's `SameMinorVersion` rule for version 0.2.0.
+Version compatibility follows CMake's `SameMinorVersion` rule for version 0.3.0.
 The package rejects requests for older minor versions.
 
 ## Verification

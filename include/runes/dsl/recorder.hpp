@@ -19,6 +19,15 @@
 #include <runes/ast/function_builder.hpp>
 #include <runes/dsl/function.hpp>
 
+// Keep overload resolution (including requires expressions) identical across
+// language modes. In C++23 the parameter names also suggest the repair.
+#if defined(__cpp_deleted_function) && __cpp_deleted_function >= 202403L && \
+    (__cplusplus > 202302L || (defined(_MSVC_LANG) && _MSVC_LANG > 202302L))
+#define RUNES_DETAIL_DELETED(reason) = delete(reason)
+#else
+#define RUNES_DETAIL_DELETED(reason) = delete
+#endif
+
 namespace runes::tile {
 class Builder;
 }
@@ -136,7 +145,8 @@ class Recorder : private ast::FunctionBuilder {
     [[nodiscard]] std::vector<ast::ExprId> call(const Function &callee, std::vector<ast::CallArgument> arguments,
                                                 SourceLocation location = {}, std::optional<CallPolicy> policy = {});
     [[nodiscard]] std::uint32_t capture_resource(ParameterKind kind, Type type, ResourceAccess access,
-                                                 ResourceLease resource, SourceLocation location = {});
+                                                 ResourceLease resource, SourceLocation location = {},
+                                                 std::uint32_t texture_count = 0);
     [[nodiscard]] static Recorder &current();
     [[nodiscard]] static Recorder *try_current() noexcept;
     static void set_current(Recorder *builder) noexcept;
@@ -149,19 +159,23 @@ struct NodeRef {
     bool position{};      // A writable lane of a local vector until copied as a snapshot.
 };
 
-[[nodiscard]] inline Recorder &require_recorder(NodeRef ref, const char *message) {
+[[nodiscard]] inline Recorder &require_recorder(NodeRef ref, const char *message,
+                                                const std::source_location &where = std::source_location::current()) {
     auto *current = Recorder::try_current();
     if (!current || current->id() != ref.recording_id || ref.node == ast::invalid_expr)
-        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message}};
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message,
+                                 .location = SourceLocation::current(where)}};
     return *current;
 }
 
 [[nodiscard]] inline Recorder &require_recorder(Recorder *owner, const std::weak_ptr<const ast::Function> &recording,
-                                                const char *message) {
+                                                const char *message,
+                                                const std::source_location &where = std::source_location::current()) {
     auto *current = Recorder::try_current();
     const auto context = recording.lock();
     if (!current || current != owner || !context || context.get() != &current->function())
-        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message}};
+        throw BuildFailure{Error{.code = ErrorCode::invalid_program, .message = message,
+                                 .location = SourceLocation::current(where)}};
     return *current;
 }
 

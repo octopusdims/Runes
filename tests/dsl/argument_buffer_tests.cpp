@@ -80,6 +80,16 @@ void codegen_boundaries() {
     check(!codegen::msl_binding_layout(graphics), "graphics overflow unexpectedly changed its ABI");
     check(!codegen::msl_binding_layout(graphics, true),
           "compute alias specialization changed the graphics binding ABI");
+
+    auto mixed = resources(ParameterKind::texture, 4u);
+    mixed.parameters[0].texture_count = 4u;
+    mixed.parameters[2].texture_count = 7u;
+    const auto table_layout = require(codegen::msl_binding_layout(mixed));
+    check(table_layout.uses_argument_buffer && table_layout.parameters[0].slot == 0 &&
+              table_layout.parameters[1].slot == 4 && table_layout.parameters[2].slot == 5 &&
+              table_layout.parameters[3].slot == 12, "texture array argument IDs overlap");
+    mixed.parameters[0].texture_count = 0xffffffffu;
+    check(!codegen::msl_binding_layout(mixed), "argument descriptor ID overflow was accepted");
 }
 #endif
 
@@ -524,6 +534,40 @@ void buffers_and_uniforms(Device &device) {
           "explicit read alias and captured read/write binding lost their shared buffer state");
 }
 
+void texture_tables(Device &device) {
+    if (!device.texture_table_features().enabled || device.texture_table_features().max_count < 4) return;
+    auto a = device.create_texture2d(1, 1);
+    auto b = device.create_texture2d(1, 1);
+    require(a.upload(std::array{float4{1, 0, 0, 1}}));
+    require(b.upload(std::array{float4{0, 1, 0, 1}}));
+    const auto table = require(device.create_texture_table(std::array{a, b, a}));
+    const auto sampler = device.create_sampler();
+    // The scalar sampler, table, and ordinary texture must have disjoint IDs.
+    Callable<float4(unsigned)> fetch = [table, sampler](UInt index) {
+        return table->sample_level_or(index, sampler, float2{.5f, .5f}, 0.f, float4{});
+    };
+    Kernel1D sample = [fetch, b](BufferWrite<float4> output) {
+        const auto i = dispatch_id().x;
+        output.write(i, fetch(i) + b->read(uint2{}));
+    };
+#ifdef RUNES_TEST_MSL
+    const auto msl = require(codegen::compile_msl(runes::tests::executable(sample)));
+    check(msl.bindings.uses_argument_buffer &&
+              msl.source.contains("array<texture2d<float, access::sample>, 3>") &&
+              msl.source.contains("].sample(arg"), "missing indexed MSL texture sampling");
+#endif
+    for (const auto policy : {CallPolicy::Inline, CallPolicy::Preserve}) {
+        auto output = device.create_buffer<float4>(4u);
+        auto pipeline = require(device.compile(sample, {.call_policy = policy}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), 4u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto pixels = require(output.download());
+        check(pixels[0] == float4{1, 1, 0, 2} && pixels[1] == float4{0, 2, 0, 2} && pixels[2] == pixels[0] &&
+                  pixels[3] == float4{0, 1, 0, 1}, "table indexing, repeated textures or guarded sample changed");
+    }
+}
+
 void textures_and_samplers(Device &device) {
     std::vector<Texture2D<float4>> textures;
     for (U32 i = 0; i < 32u; ++i) {
@@ -591,6 +635,7 @@ int main(int argc, char **argv) {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         dispatch_values(*selected);
+        texture_tables(*selected);
         buffer_alias_snapshots(*selected);
         texture_alias_snapshots(*selected);
         concurrent_alias_bindings(*selected);

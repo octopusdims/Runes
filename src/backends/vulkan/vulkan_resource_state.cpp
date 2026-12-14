@@ -84,7 +84,7 @@ void VulkanResourceTracker::flush(NativeDevice &device, VkCommandBuffer command_
             barrier.newLayout = use.layout;
             barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.image = resource->image;
-            barrier.subresourceRange = {resource->aspect, 0, 1, 0, 1};
+            barrier.subresourceRange = {resource->aspect, 0, resource->mip_count, 0, 1};
             images.push_back(barrier);
         }
         state.layout = use.layout;

@@ -29,6 +29,7 @@ struct SpirvBinding {
     std::size_t element_stride{0};
     std::size_t column_stride{0};
     bool byte_boolean{false};
+    std::uint32_t texture_count{};
 };
 struct SpirvAttribute {
     std::uint32_t location{0};

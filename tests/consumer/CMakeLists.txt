@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(RunesConsumer LANGUAGES CXX)
 
-find_package(Runes 0.2 REQUIRED COMPONENTS Core IR DSL Runtime Interpreter DollarSyntax
+find_package(Runes 0.3 REQUIRED COMPONENTS Core IR DSL Runtime Interpreter Debug DollarSyntax
     OPTIONAL_COMPONENTS CodegenMSL Metal Vulkan Graphics CodegenSPIRV RayTracing Autodiff Algorithms MetalInterop VulkanInterop)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/RunesTests.cmake")
@@ -12,7 +12,7 @@ if(TARGET Runes::Algorithms)
     runes_add_test(NAME external.algorithms_consumer LABEL host COMMAND runes-algorithms-consumer)
 endif()
 if(RUNES_TEST_CPU)
-    find_package(Runes 0.2 REQUIRED COMPONENTS CPU)
+    find_package(Runes 0.3 REQUIRED COMPONENTS CPU)
     add_executable(runes-cpu-consumer cpu.cpp)
     target_link_libraries(runes-cpu-consumer PRIVATE Runes::CPU)
     runes_add_test(NAME external.cpu_consumer LABEL host COMMAND runes-cpu-consumer)
@@ -29,6 +29,11 @@ endif()
 add_executable(runes-portable-consumer portable.cpp)
 target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
 runes_add_test(NAME external.portable_consumer LABEL host COMMAND runes-portable-consumer)
+
+add_executable(runes-debug-consumer ../../examples/12_debug.cpp)
+target_link_libraries(runes-debug-consumer PRIVATE Runes::Interpreter Runes::Debug)
+runes_add_test(NAME external.debug_consumer LABEL host COMMAND runes-debug-consumer
+    "${CMAKE_CURRENT_BINARY_DIR}/debug-output")
 
 if(TARGET Runes::Autodiff)
     add_executable(runes-autodiff-consumer autodiff.cpp)

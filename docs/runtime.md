@@ -73,9 +73,10 @@ the same ordering requirements as explicitly bound resources. See
 | `create_buffer<T>(span<const T>)` | `expected<Buffer<T>, Error>` | Allocate and synchronously upload initial elements |
 | `create_immutable_buffer<T>(span<const T>)` | `expected<ImmutableBuffer<T>, Error>` | Initialize and seal primitive non-bool or aggregate storage |
 | `create_uniform<T>(value)` | `UniformValue<T>` | Allocate and initialize one primitive or aggregate value |
-| `create_texture2d<float4>(width, height)` | `Texture2D<float4>` | Allocate RGBA32F pixels |
+| `create_texture2d<float4>(width, height, mip_count = 1)` | `Texture2D<float4>` | Allocate RGBA32F pixels |
 | `create_sampler(SamplerDesc)` | `Sampler` | Nearest/linear filter; clamp-to-edge/repeat addressing |
 
+See [Mipmaps and texture tables](textures.md) for per-level transfers, dynamic LOD and descriptor arrays.
 Counts and offsets for public buffer operations are in elements. Bound buffer
 counts must fit the 32-bit DSL address space. Texture upload/download uses a
 flat row-major array with exactly `width * height` pixels. A nonempty texture

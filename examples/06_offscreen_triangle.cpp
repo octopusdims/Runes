@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     auto vertex = make_textured_vertex_shader();
     auto tint = device.create_uniform(float4{1.f, 1.f, 1.f, 1.f});
     auto fragment = make_textured_fragment_shader(texture, sampler, tint);
-    auto pipeline = device.compile<TexturedVertex>(vertex, fragment, textured_vertex_layout());
+    auto pipeline = device.compile(vertex, fragment);
     if (!pipeline) {
         std::cerr << pipeline.error().describe() << '\n'; return 1;
     }

@@ -225,6 +225,28 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
     std::optional<CallPolicy> _policy;
     std::optional<Error> _error;
 
+    // A fixed parameter list permits a trailing default source_location even
+    // for generic callables. Borrow each actual just for this full-expression.
+    // Defer conversion until the call so references, group expansion, argument
+    // order and the checks in callable_argument stay identical to call_at.
+    template <typename Formal> class Argument {
+        const void *_value;
+        void (*_append)(detail::Recorder &, std::vector<ast::CallArgument> &, const void *);
+
+      public:
+        template <typename Actual>
+        Argument(Actual &&value)
+            : _value{std::addressof(value)},
+              _append{[](detail::Recorder &builder, std::vector<ast::CallArgument> &arguments, const void *ptr) {
+                  // Restore exactly the cv/ref type that supplied the address.
+                  auto *actual = static_cast<std::remove_reference_t<Actual> *>(const_cast<void *>(ptr));
+                  detail::callable_argument<Formal>(builder, arguments, std::forward<Actual>(*actual));
+              }} {}
+        void append(detail::Recorder &builder, std::vector<ast::CallArgument> &arguments) const {
+            _append(builder, arguments, _value);
+        }
+    };
+
     template <typename Definition, std::size_t... I>
     void record(Definition &definition, detail::Recorder &builder, std::index_sequence<I...>) {
         using declared = typename detail::callable_definition_parameters<Definition, std::tuple<Args...>>::type;
@@ -280,25 +302,27 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         }
     }
 
-    template <typename... Actual>
-        requires(sizeof...(Actual) == sizeof...(Args))
-    [[nodiscard]] auto operator()(Actual &&...actual) const {
-        return call_at(std::source_location::current(), std::forward<Actual>(actual)...);
-    }
-
-    template <typename... Actual>
-        requires(sizeof...(Actual) == sizeof...(Args))
-    [[nodiscard]] auto call_at(std::source_location where, Actual &&...actual) const {
+    [[nodiscard]] auto operator()(Argument<Args>... actual,
+                                  std::source_location where = std::source_location::current()) const {
         if (_error) {
             throw detail::BuildFailure{*_error};
         }
         if (!_recording.ast) {
-            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "empty Callable"}};
+            throw detail::BuildFailure{Error{.code = ErrorCode::invalid_program, .message = "empty Callable",
+                                             .location = SourceLocation::current(where)}};
         }
         auto &builder = detail::Recorder::current();
         std::vector<ast::CallArgument> arguments;
         arguments.reserve(sizeof...(Args));
-        (detail::callable_argument<Args>(builder, arguments, std::forward<Actual>(actual)), ...);
+        try {
+            (actual.append(builder, arguments), ...);
+        } catch (const detail::BuildFailure &failure) {
+            // Report argument validation at the call rather than inside a
+            // proxy helper. Errors from recording the callee stay untouched.
+            auto error = failure.error();
+            error.location = SourceLocation::current(where);
+            throw detail::BuildFailure{std::move(error)};
+        }
         auto results = builder.call(_recording, std::move(arguments), SourceLocation::current(where), _policy);
         using T = detail::native_callable_type_t<R>;
         if constexpr (std::is_void_v<T>) {
@@ -306,6 +330,12 @@ template <typename R, typename... Args> class Callable<R(Args...)> {
         } else {
             return detail::adopt_value<T>(builder, results[0]);
         }
+    }
+
+    template <typename... Actual>
+        requires(sizeof...(Actual) == sizeof...(Args))
+    [[nodiscard]] auto call_at(std::source_location where, Actual &&...actual) const {
+        return (*this)(std::forward<Actual>(actual)..., where);
     }
 
     [[nodiscard]] const std::optional<Error> &build_error() const noexcept { return _error; }

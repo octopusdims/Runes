@@ -10,6 +10,7 @@
 #include <runes/dsl/var.hpp>
 #include <runes/dsl/resource_argument.hpp>
 #include <runes/dsl/storage_ref.hpp>
+#include <runes/dsl/stmt.hpp>
 
 namespace runes::dsl {
 
@@ -27,9 +28,9 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
 
     BufferArg() = delete;
 
-    [[nodiscard]] detail::Recorder &builder() const {
+    [[nodiscard]] detail::Recorder &builder(const std::source_location &where = std::source_location::current()) const {
         return detail::require_recorder(_builder, _context,
-                                        "resource proxy belongs to a different or expired recording context");
+                                        "resource proxy belongs to a different or expired recording context", where);
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -39,29 +40,39 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
 
     template <detail::ResourceIndexArgument I>
     [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
-        auto &owner = builder();
+        auto &owner = builder(where);
         auto value = detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
         using View = detail::StorageAccess<detail::StorageKind::buffer, Access>;
-        return StorageRef<T, View>{View{owner, _parameter, value.node()}};
+        return StorageRef<T, View>{View{owner, _parameter, value.node(where)}};
     }
-    template <detail::ResourceIndexArgument I> [[nodiscard]] auto operator[](I &&index) const {
-        return at(std::forward<I>(index));
+    template <detail::ResourceIndexArgument I>
+    [[nodiscard]] auto operator[](I &&index, const std::source_location &where = std::source_location::current()) const {
+        return at(std::forward<I>(index), where);
     }
 
     [[nodiscard]] Value<std::uint32_t> size(const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        auto &owner = builder();
+        auto &owner = builder(where);
         return detail::materialize<std::uint32_t>(owner, owner.buffer_size(_parameter, location), location);
     }
 
     template <detail::ResourceIndexArgument I>
-        requires(Access != runes::ResourceAccess::write)
+        requires detail::UseBufferReadOrReadWrite<Access>
     [[nodiscard]] Value<T> read(I &&index, const std::source_location &where = std::source_location::current()) const {
         return at(std::forward<I>(index), where).load(where);
     }
 
+    template <detail::ResourceIndexArgument I, detail::ResourceValueArgument<T> F>
+        requires detail::UseBufferReadOrReadWrite<Access>
+    [[nodiscard]] Value<T> read_or(I &&index, F &&fallback,
+                                   const std::source_location &where = std::source_location::current()) const {
+        const auto i = detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
+        const auto otherwise = detail::as_value<T>(std::forward<F>(fallback));
+        return if_value(i < size(where), [&] { return read(i, where); }, [&] { return otherwise; }, where);
+    }
+
     template <detail::ResourceIndexArgument I, typename V>
-        requires(Access != runes::ResourceAccess::read && detail::field_initializable<T, V>())
+        requires detail::UseBufferWriteOrReadWrite<Access> && detail::UseMatchingElementTypeOrExplicitCast<T, V>
     void write(I &&index, V &&value, const std::source_location &where = std::source_location::current()) const {
         at(std::forward<I>(index), where).store(std::forward<V>(value), where);
     }
@@ -72,11 +83,11 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
     [[nodiscard]] Value<T> atomic_fetch_add(I &&index, V &&value,
                                             const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
-        auto &owner = builder();
+        auto &owner = builder(where);
         auto offset = detail::resource_index(std::forward<I>(index), location);
         auto expression = detail::as_value<T>(std::forward<V>(value));
         return detail::materialize<T>(
-            owner, owner.atomic_fetch_add(_parameter, offset.node(), expression.node(), runes::type_of<T>(), location),
+            owner, owner.atomic_fetch_add(_parameter, offset.node(where), expression.node(where), runes::type_of<T>(), location),
             location);
     }
 
@@ -101,9 +112,9 @@ template <DataType T> class Uniform {
 
     Uniform() = delete;
 
-    [[nodiscard]] detail::Recorder &builder() const {
+    [[nodiscard]] detail::Recorder &builder(const std::source_location &where = std::source_location::current()) const {
         return detail::require_recorder(_builder, _context,
-                                        "resource proxy belongs to a different or expired recording context");
+                                        "resource proxy belongs to a different or expired recording context", where);
     }
     [[nodiscard]] std::uint32_t parameter() const {
         (void)builder();
@@ -114,13 +125,13 @@ template <DataType T> class Uniform {
     Uniform(detail::Recorder &builder, std::uint32_t parameter, std::in_place_t) noexcept
         : _builder{&builder}, _parameter{parameter}, _context{builder.function_ptr()} {}
 
-    [[nodiscard]] auto ref() const {
+    [[nodiscard]] auto ref(const std::source_location &where = std::source_location::current()) const {
         using View = detail::StorageAccess<detail::StorageKind::uniform, runes::ResourceAccess::read>;
-        return StorageRef<T, View>{View{builder(), _parameter}};
+        return StorageRef<T, View>{View{builder(where), _parameter}};
     }
 
     [[nodiscard]] Value<T> value(const std::source_location &where = std::source_location::current()) const {
-        return ref().load(where);
+        return ref(where).load(where);
     }
 
     [[nodiscard]] operator Value<T>() const { return value(); }

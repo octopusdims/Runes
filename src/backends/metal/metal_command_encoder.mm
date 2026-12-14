@@ -75,6 +75,18 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
                     use_resource(resource, usage);
                 } else { [encoder setBuffer:resource offset:0 atIndex:slot]; }
             } else if (binding.texture) {
+                const auto count = pipeline->function->parameters[i].texture_count;
+                if (count) {
+                    // Tables are read-only. Declare their children directly so a
+                    // large array avoids the per-dispatch linear alias search.
+                    auto result = encode_texture_table(arguments, slot, count, *binding.texture,
+                        [&](id<MTLTexture> image, MTLResourceUsage read) { [encoder useResource:image usage:read]; });
+                    if (!result) {
+                        [encoder endEncoding];
+                        return result;
+                    }
+                    continue;
+                }
                 auto resource = native_texture(*binding.texture);
                 if (arguments != nil) {
                     [arguments setTexture:resource atIndex:slot];
@@ -265,42 +277,43 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
                         return command.source;
                     }
                 }();
-                const auto tight = static_cast<std::size_t>(texture->width) * sizeof(float4);
-                if (!tight || !texture->height) {
+                const auto width = texture->level_width(command.level), height = texture->level_height(command.level);
+                const auto tight = static_cast<std::size_t>(width) * sizeof(float4);
+                if (!tight || !height) {
                     return {};
                 }
                 const auto row = (tight + 255u) & ~std::size_t{255u};
-                auto staging = [_device newBufferWithLength:row * texture->height
+                auto staging = [_device newBufferWithLength:row * height
                                                     options:MTLResourceStorageModeShared];
                 if (staging == nil) {
                     return allocation_error();
                 }
-                const auto extent = MTLSizeMake(texture->width, texture->height, 1);
+                const auto extent = MTLSizeMake(width, height, 1);
                 if constexpr (std::same_as<T, rhi::TextureUploadCommand>) {
-                    for (std::size_t y = 0; y < texture->height; ++y) {
+                    for (std::size_t y = 0; y < height; ++y) {
                         std::memcpy(static_cast<std::byte *>(staging.contents) + y * row,
                                     command.data.data() + y * tight, tight);
                     }
                     [encoder copyFromBuffer:staging
                                sourceOffset:0
                           sourceBytesPerRow:row
-                        sourceBytesPerImage:row * texture->height
+                        sourceBytesPerImage:row * height
                                  sourceSize:extent
                                   toTexture:native_texture(*texture)
                            destinationSlice:0
-                           destinationLevel:0
+                           destinationLevel:command.level
                           destinationOrigin:MTLOriginMake(0, 0, 0)];
                 } else {
                     [encoder copyFromTexture:native_texture(*texture)
                                      sourceSlice:0
-                                     sourceLevel:0
+                                     sourceLevel:command.level
                                     sourceOrigin:MTLOriginMake(0, 0, 0)
                                       sourceSize:extent
                                         toBuffer:staging
                                destinationOffset:0
                           destinationBytesPerRow:row
-                        destinationBytesPerImage:row * texture->height];
-                    readbacks.push_back({command.result, staging, row, tight, texture->height});
+                        destinationBytesPerImage:row * height];
+                    readbacks.push_back({command.result, staging, row, tight, height});
                 }
             }
             return {};

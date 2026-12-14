@@ -1,5 +1,7 @@
 #include "memory.hpp"
+#include "../texture_sampling.hpp"
 #include "evaluation.hpp"
+#include "trace.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -242,6 +244,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         std::scoped_lock lock{*buffer.mutex};
         std::memcpy(result.words.data(), buffer.storage.data() + *index * buffer.element_size + node.immediate[0],
                     node.type.size_bytes());
+        if (context.trace) trace_value(context, node.location, "buffer.read", node.index, result, &*index_value);
         return result;
     }
     case ir::NodeKind::uniform_read: {
@@ -249,6 +252,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         auto result = zero(node.type);
         if (!binding.value.empty()) {
             std::memcpy(result.words.data(), binding.value.data() + node.immediate[0], node.type.size_bytes());
+            if (context.trace) trace_value(context, node.location, "uniform.read", node.index, result);
             return result;
         }
         auto &uniform = *binding.buffer;
@@ -261,6 +265,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         } else {
             std::memcpy(result.words.data(), uniform.storage.data() + node.immediate[0], node.type.size_bytes());
         }
+        if (context.trace) trace_value(context, node.location, "uniform.read", node.index, result);
         return result;
     }
     case ir::NodeKind::texture_size: {
@@ -283,6 +288,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         const auto offset = (static_cast<std::size_t>(y) * texture.width + x) * sizeof(float4);
         std::scoped_lock lock{*texture.mutex};
         std::memcpy(result.words.data(), texture.storage.data() + offset, sizeof(float4));
+        if (context.trace) trace_value(context, node.location, "texture.read", node.index, result, &*coordinate);
         return result;
     }
     case ir::NodeKind::texture_sample_level: {
@@ -294,72 +300,32 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
         if (!lod) {
             return std::unexpected(lod.error());
         }
-        if (std::bit_cast<float>(lod->words[0]) != 0.0f) {
-            return std::unexpected(
-                node_error(ErrorCode::unsupported, "the v0.1 interpreter only stores mip level zero", node));
+        const auto &binding = context.bindings->at(node.index);
+        std::uint32_t slot = 0;
+        if (!binding.table.empty()) {
+            auto index = evaluate(node.operands[2], context);
+            if (!index) return std::unexpected(index.error());
+            slot = as_u32(*index);
+            if (slot >= binding.table.size())
+                return std::unexpected(node_error(ErrorCode::out_of_bounds, "texture table index out of bounds", node));
         }
-        auto &texture = *context.bindings->at(node.index).texture;
+        const auto &texture = binding.table.empty() ? *binding.texture : binding.table[slot];
         const auto &sampler = *context.bindings->at(node.immediate[0]).sampler;
-        const auto input_u = std::bit_cast<float>(uv->words[0]);
-        const auto input_v = std::bit_cast<float>(uv->words[1]);
-#ifndef NDEBUG
-        if (!std::isfinite(input_u) || !std::isfinite(input_v)) {
-            return std::unexpected(
-                node_error(ErrorCode::execution_failed, "texture sample coordinates must be finite", node));
-        }
-#endif
-        auto address = [](float value, rhi::AddressMode mode) {
-            if (mode == rhi::AddressMode::repeat) {
-                return value - std::floor(value);
-            }
-            return std::clamp(value, 0.0f, 1.0f);
-        };
-        const auto u = address(input_u, sampler.address_u);
-        const auto v = address(input_v, sampler.address_v);
-        const auto texel_index = [](std::int64_t index, std::uint32_t extent, rhi::AddressMode mode) {
-            const auto size = static_cast<std::int64_t>(extent);
-            if (mode == rhi::AddressMode::repeat) {
-                index %= size;
-                if (index < 0) {
-                    index += size;
-                }
-            } else {
-                index = std::clamp(index, std::int64_t{0}, size - 1);
-            }
-            return static_cast<std::uint32_t>(index);
-        };
-        auto load = [&](std::int64_t x, std::int64_t y) {
-            Value value{.type = node.type};
-            const auto ix = texel_index(x, texture.width, sampler.address_u);
-            const auto iy = texel_index(y, texture.height, sampler.address_v);
-            const auto offset = (static_cast<std::size_t>(iy) * texture.width + ix) * sizeof(float4);
-            std::memcpy(value.words.data(), texture.storage.data() + offset, sizeof(float4));
-            return value;
-        };
+        const auto u = std::bit_cast<float>(uv->words[0]);
+        const auto v = std::bit_cast<float>(uv->words[1]);
+        const auto level = std::bit_cast<float>(lod->words[0]);
+        if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(level))
+            return std::unexpected(node_error(ErrorCode::execution_failed,
+                                              "texture sample coordinates must be finite, including LOD", node));
         std::scoped_lock lock{*texture.mutex};
-        if (sampler.filter == rhi::Filter::nearest) {
-            return load(static_cast<std::int64_t>(static_cast<double>(u) * texture.width),
-                        static_cast<std::int64_t>(static_cast<double>(v) * texture.height));
-        }
-        // Address each contributing texel so repeat filtering crosses the seam.
-        const auto fx = static_cast<double>(u) * texture.width - 0.5;
-        const auto fy = static_cast<double>(v) * texture.height - 0.5;
-        const auto x0 = static_cast<std::int64_t>(std::floor(fx));
-        const auto y0 = static_cast<std::int64_t>(std::floor(fy));
-        const auto x1 = x0 + 1;
-        const auto y1 = y0 + 1;
-        const auto tx = static_cast<float>(fx - static_cast<double>(x0));
-        const auto ty = static_cast<float>(fy - static_cast<double>(y0));
-        const auto p00 = load(x0, y0);
-        const auto p10 = load(x1, y0);
-        const auto p01 = load(x0, y1);
-        const auto p11 = load(x1, y1);
+        float lanes[4];
+        runes::detail::sample_rgba(texture.storage.data(), texture.width, texture.height, texture.mip_count,
+                                   u, v, level, sampler.address_u == rhi::AddressMode::repeat,
+                                   sampler.address_v == rhi::AddressMode::repeat, sampler.filter == rhi::Filter::linear,
+                                   sampler.mip_filter == rhi::Filter::linear, lanes);
         auto result = zero(node.type);
-        for (std::size_t lane = 0; lane < 4u; ++lane) {
-            const auto a = std::lerp(std::bit_cast<float>(p00.words[lane]), std::bit_cast<float>(p10.words[lane]), tx);
-            const auto b = std::lerp(std::bit_cast<float>(p01.words[lane]), std::bit_cast<float>(p11.words[lane]), tx);
-            result.words[lane] = std::bit_cast<std::uint32_t>(std::lerp(a, b, ty));
-        }
+        std::memcpy(result.words.data(), lanes, sizeof(lanes));
+        if (context.trace) trace_value(context, node.location, "texture.sample", node.index, result, &*uv);
         return result;
     }
     case ir::NodeKind::private_read:
@@ -377,6 +343,8 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
                 node_error(ErrorCode::out_of_bounds, shared ? "threadgroup array read is out of bounds"
                                                           : "private array read is out of bounds", node));
         }
+        if (context.trace) trace_value(context, node.location, shared ? "shared.read" : "private.read",
+                                       node.index, allocation[index], &*index_value);
         return allocation[index];
     }
     case ir::NodeKind::atomic_fetch_add: {
@@ -406,6 +374,7 @@ std::expected<Value, Error> evaluate_node(const ir::Node &node, LaneContext &con
                               : previous.words[0] + increment->words[0];
         std::memcpy(address, &next, sizeof(next));
         context.effects[id] = previous;
+        if (context.trace) trace_value(context, node.location, "atomic.fetch_add", node.index, previous, &*index_value);
         return previous;
     }
     case ir::NodeKind::cast: {

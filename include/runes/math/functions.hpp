@@ -234,4 +234,90 @@ template <detail::FloatMathValue X, class S>
     return dsl::scale(x, 1.f / dsl::sqrt(dsl::max(dsl::length_squared(x), std::forward<S>(minimum))));
 }
 
+namespace detail {
+template <class... X>
+concept FloatPointInputs = (is_dsl_value_v<X> || ...) && runes::detail::FloatPointOperands<operand_t<X>...>;
+template <class... X> using point_result_t = runes::detail::point_shape_t<operand_t<X>...>;
+
+template <typename L, typename R>
+concept FloatDirections = (is_dsl_value_v<L> || is_dsl_value_v<R>) &&
+                          runes::detail::FloatVector<operand_t<L>> && std::same_as<operand_t<L>, operand_t<R>>;
+
+template <bool Minimum, std::size_t I = 0, typename V>
+[[nodiscard]] Float component_extreme(const Value<V> &v) {
+    const auto current = v.template get<I>();
+    if constexpr (I + 1 == is_vec<V>::size) return current;
+    else if constexpr (Minimum) return dsl::min(current, component_extreme<true, I + 1>(v));
+    else return dsl::max(current, component_extreme<false, I + 1>(v));
+}
+} // namespace detail
+
+template <typename A, typename B, typename S>
+    requires detail::FloatPointInputs<A, B, S>
+[[nodiscard]] auto lerp(const A &a, const B &b, const S &t) {
+    using T = detail::point_result_t<A, B, S>;
+    return runes::detail::interpolate(detail::arithmetic_operand<T>(a), detail::arithmetic_operand<T>(b),
+                                      detail::arithmetic_operand<T>(t));
+}
+template <detail::FloatMathValue X> [[nodiscard]] auto saturate(const X &x) {
+    return dsl::clamp(x, 0.f, 1.f);
+}
+template <typename E, typename X>
+    requires detail::FloatPointInputs<E, X>
+[[nodiscard]] auto step(const E &edge, const X &value) {
+    using T = detail::point_result_t<E, X>;
+    return 1.f - dsl::cast<T>(value < edge);
+}
+template <typename A, typename B, typename X>
+    requires detail::FloatPointInputs<A, B, X>
+[[nodiscard]] auto smoothstep(const A &edge0, const B &edge1, const X &value) {
+    using T = detail::point_result_t<A, B, X>;
+    const auto a = detail::arithmetic_operand<T>(edge0);
+    const auto b = detail::arithmetic_operand<T>(edge1);
+    const auto x = detail::arithmetic_operand<T>(value);
+    auto curve = [](Float lo, Float hi, Float v) {
+        return if_value(lo == hi, [&] { return dsl::step(lo, v); },
+                        [&] { return runes::detail::smooth_curve(dsl::saturate((v - lo) / (hi - lo))); });
+    };
+    if constexpr (is_vec_v<T>) {
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return detail::make_vector<float, sizeof...(I)>(
+                curve(a.template get<I>(), b.template get<I>(), x.template get<I>())...);
+        }(std::make_index_sequence<is_vec<T>::size>{});
+    } else {
+        return curve(a, b, x);
+    }
+}
+template <typename I, typename N>
+    requires detail::FloatDirections<I, N>
+[[nodiscard]] auto reflect(const I &incident, const N &normal) {
+    using T = detail::operand_t<I>;
+    const auto i = detail::as_value<T>(incident);
+    const auto n = detail::as_value<T>(normal);
+    return i - (2.f * dsl::dot(n, i)) * n;
+}
+template <typename I, typename N, typename Eta>
+    requires detail::FloatPointInputs<I, N, Eta> && runes::detail::FloatVector<detail::operand_t<I>> &&
+             std::same_as<detail::operand_t<I>, detail::operand_t<N>> && std::same_as<detail::operand_t<Eta>, float>
+[[nodiscard]] auto refract(const I &incident, const N &normal, const Eta &ratio) {
+    using T = detail::operand_t<I>;
+    const auto i = detail::as_value<T>(incident);
+    const auto n = detail::as_value<T>(normal);
+    const auto eta = detail::as_value<float>(ratio);
+    const auto d = dsl::dot(n, i);
+    const auto k = 1.f - eta * eta * (1.f - d * d);
+    return if_value(k < 0.f, [] { return T{}; },
+                    [&] { return eta * i - (eta * d + dsl::sqrt(k)) * n; });
+}
+template <detail::FloatMathValue X>
+    requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] Float min_component(const X &v) {
+    return detail::component_extreme<true>(detail::as_value<detail::dsl_value_type_t<X>>(v));
+}
+template <detail::FloatMathValue X>
+    requires is_vec_v<detail::dsl_value_type_t<X>>
+[[nodiscard]] Float max_component(const X &v) {
+    return detail::component_extreme<false>(detail::as_value<detail::dsl_value_type_t<X>>(v));
+}
+
 } // namespace runes::dsl

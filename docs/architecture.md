@@ -418,8 +418,7 @@ dereferencing and graph traversal, preserving the first reported error. It
 rejects cycles in both block traversal and expression operands,
 illegal loop exits, duplicate local/effect declarations, and use before declaration
 or outside lexical scope. Loop induction values belong to their loop; branch-local
-variables and atomic results cannot escape. Unsupported operations such as matrix
-division or nonzero/dynamic sample LOD are rejected before target lowering.
+variables and atomic results cannot escape. Matrix division is rejected before target lowering.
 
 Barriers require compute entry. Nested barriers are accepted when uniformity
 analysis proves converged control flow, including after Callable expansion;
@@ -465,7 +464,8 @@ not be summed into a second total. They report completed calls: killing a
 process inside a call produces no completed-stage timing. Later dispatch-only
 specializations are not measurements of this initial compile request.
 Diagnostics do not change shader IR, compilation options or cache identity.
-`call_at(std::source_location::current(), ...)` provides explicit caller locations.
+Ordinary Callable invocations record the caller's location. Use `call_at(where, ...)`
+to forward a location through a wrapper.
 
 Each Callable contribution lists individual policy decisions and their
 reasons. To measure an ordinary C++ recording helper, wrap its invocation
@@ -584,9 +584,10 @@ Graphics binding limits remain stage-specific.
 Compute lowering emits typed operations, structured statements, explicit
 resource parameters and metadata use. Sampled textures use an MSL sampling
 access declaration. A sampled parameter cannot simultaneously be directly read
-or use write/read-write access in the same entry. Constant LOD zero is checked
-before native compilation; device support for argument buffers is checked by
-the Metal compiler.
+or use write/read-write access in the same entry. Sampling takes a scalar floating-point LOD. Indexed sampling has
+a third operand carrying the unsigned table index. The table length is part of
+the parameter ABI and semantic program identity. Images and mip extents are
+retained separately in runtime bindings.
 
 Graphics lowering in `src/codegen/msl_graphics.cpp` emits one source with vertex and
 fragment entry points and independent binding layouts for each stage. Its

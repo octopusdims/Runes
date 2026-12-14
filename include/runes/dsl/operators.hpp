@@ -170,50 +170,79 @@ RUNES_DETAIL_COMPOUND_ASSIGN(>>=, >>, std::same_as<detail::dsl_value_type_t<L>, 
 [[nodiscard]] inline Value<bool> logical_or(const Value<bool> &lhs, const Value<bool> &rhs) {
     return detail::arithmetic(runes::BinaryOp::logical_or, lhs, rhs);
 }
-bool operator&&(const Value<bool> &, const Value<bool> &) = delete;
-bool operator||(const Value<bool> &, const Value<bool> &) = delete;
+bool operator&&(const Value<bool> &use_all_or_if_value, const Value<bool> &)
+    RUNES_DETAIL_DELETED("Use all(a, b) for safe conditions or if_value / nested if_ to guard the second operand.");
+bool operator||(const Value<bool> &use_any_or_if_value, const Value<bool> &)
+    RUNES_DETAIL_DELETED("Use any(a, b) for safe conditions or if_value / nested if_ to guard the second operand.");
+
+namespace detail {
+template <typename S, typename V>
+concept ComparisonBroadcast = is_vec_v<operand_t<V>> &&
+                              std::same_as<operand_t<S>, typename is_vec<operand_t<V>>::scalar_type>;
+template <typename L, typename R>
+concept Comparable =
+    (is_dsl_value_v<L> || is_dsl_value_v<R>) &&
+    (ComparisonBroadcast<L, R> || ComparisonBroadcast<R, L> ||
+     (BinaryOperands<L, R> && !is_float_matrix_v<binary_value_t<L, R>> &&
+      (!is_dsl_value_v<L> || !is_dsl_value_v<R> || std::same_as<operand_t<L>, operand_t<R>>)));
+template <typename L, typename R>
+concept OrderedComparable = Comparable<L, R> && (!type_of<arithmetic_type_t<L, R>>().is_bool());
 
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+[[nodiscard]] auto compare(BinaryOp op, L &&lhs, R &&rhs) {
+    using T = arithmetic_type_t<L, R>;
+    if constexpr (!is_vec_v<T>) {
+        return comparison(op, std::forward<L>(lhs), std::forward<R>(rhs));
+    } else {
+        // The IR compares scalars. Snapshot each input once and reuse its
+        // scalar node for a broadcast, including a mutable vector component.
+        const auto a = as_value<operand_t<L>>(std::forward<L>(lhs));
+        const auto b = as_value<operand_t<R>>(std::forward<R>(rhs));
+        auto &builder = a.builder();
+        const auto x = a.node(), y = b.node();
+        const auto scalar = type_of<typename is_vec<T>::scalar_type>();
+        constexpr auto width = is_vec<T>::size;
+        using Mask = BoolVec<width>;
+        std::array<ast::ExprId, 4> mask{ast::invalid_expr, ast::invalid_expr, ast::invalid_expr, ast::invalid_expr};
+        for (unsigned i = 0; i < width; ++i) {
+            const auto l = is_vec_v<operand_t<L>> ? builder.component(x, i, scalar) : x;
+            const auto r = is_vec_v<operand_t<R>> ? builder.component(y, i, scalar) : y;
+            mask[i] = builder.binary(op, l, r, type_of<bool>());
+        }
+        return materialize<Mask>(builder, builder.construct(type_of<Mask>(), mask, width));
+    }
+}
+} // namespace detail
+
+template <typename L, typename R>
+    requires detail::Comparable<L, R>
 [[nodiscard]] auto operator==(L &&lhs, R &&rhs) {
-    return detail::comparison(runes::BinaryOp::equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::Comparable<L, R>
 [[nodiscard]] auto operator!=(L &&lhs, R &&rhs) {
-    return detail::comparison(runes::BinaryOp::not_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::not_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::OrderedComparable<L, R>
 [[nodiscard]] auto operator<(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(runes::BinaryOp::less, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::less, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::OrderedComparable<L, R>
 [[nodiscard]] auto operator<=(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(runes::BinaryOp::less_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::less_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::OrderedComparable<L, R>
 [[nodiscard]] auto operator>(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(runes::BinaryOp::greater, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::greater, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 template <typename L, typename R>
-    requires detail::BinaryOperands<L, R>
+    requires detail::OrderedComparable<L, R>
 [[nodiscard]] auto operator>=(L &&lhs, R &&rhs) {
-    using T = detail::binary_value_t<L, R>;
-    static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
-                  "Runes ordered comparisons do not accept bool values");
-    return detail::comparison(runes::BinaryOp::greater_equal, std::forward<L>(lhs), std::forward<R>(rhs));
+    return detail::compare(runes::BinaryOp::greater_equal, std::forward<L>(lhs), std::forward<R>(rhs));
 }
 
 template <DslPrimitive T> [[nodiscard]] Value<T> operator-(const Value<T> &value) {
@@ -342,6 +371,12 @@ template <typename X, typename Y, typename Z, typename W>
 [[nodiscard]] Value<float4> make_float4(X &&x, Y &&y, Z &&z, W &&w) {
     return detail::make_vector<float, 4>(std::forward<X>(x), std::forward<Y>(y), std::forward<Z>(z),
                                          std::forward<W>(w));
+}
+template <typename XYZ, typename W>
+    requires(std::same_as<detail::operand_t<XYZ>, float3> && std::same_as<detail::operand_t<W>, float>)
+[[nodiscard]] Float4 make_float4(XYZ &&xyz, W &&w) {
+    const auto v = detail::as_value<float3>(std::forward<XYZ>(xyz));
+    return make_float4(v.x, v.y, v.z, std::forward<W>(w));
 }
 template <typename X, typename Y> [[nodiscard]] Value<uint2> make_uint2(X &&x, Y &&y) {
     return detail::make_vector<std::uint32_t, 2>(std::forward<X>(x), std::forward<Y>(y));

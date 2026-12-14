@@ -21,6 +21,18 @@
 using namespace runes;
 using namespace runes::graphics;
 
+struct alignas(64) PaddedVertex {
+    float2 uv;
+    float4 position;
+    float weight;
+};
+struct Interpolated {
+    float2 uv;
+    float weight;
+};
+RUNES_STRUCT(PaddedVertex, position, weight, uv);
+RUNES_STRUCT(Interpolated, uv, weight);
+
 namespace {
 
 class RecordedPass final : public rhi::ExtensionCommand {
@@ -37,6 +49,7 @@ class RecordingDevice final : public graphics::GraphicsDeviceImpl {
 
   public:
     std::shared_ptr<const compiler::PreparedEntry> last_vertex, last_fragment;
+    VertexLayout last_layout{0};
     std::vector<RenderPassCommand> passes;
     explicit RecordingDevice(const runes::Device &device) : _device{device.implementation()} {}
     std::string name() const override { return "recording validation device"; }
@@ -45,6 +58,7 @@ class RecordingDevice final : public graphics::GraphicsDeviceImpl {
     compile(const graphics::RasterCompileRequest &request) override {
         last_vertex = request.vertex;
         last_fragment = request.fragment;
+        last_layout = request.layout;
         auto vertex = request.vertex->function, fragment = request.fragment->function;
         auto layout = request.layout;
         auto descriptor = request.descriptor;
@@ -73,6 +87,33 @@ void require(std::expected<void, Error> result) {
 
 void require_error(std::expected<void, Error> result, ErrorCode code, const char *message) {
     if (result || result.error().code != code) { throw std::runtime_error{message}; }
+}
+
+void structured_stages(const graphics::Device &device, const RecordingDevice &recorder) {
+    using Tint = ResourceContract<Resource<"tint", Uniform<float4>>>;
+    auto vs = vertex_shader<PaddedVertex, Interpolated>([](auto input, auto output) {
+        output.position = input.position;
+        output.uv = input.uv;
+        output.weight = input.weight;
+    });
+    auto fs = fragment_shader<Interpolated, Tint>([](auto input, Resources<Tint> resources) {
+        return dsl::make_float4(input.uv.x, input.uv.y, input.weight, 1.f) * resources.get<"tint">().value();
+    });
+    using Expected = StageIO<Attribute<"position", float4, 0>, Attribute<"weight", float, 1>, Attribute<"uv", float2, 2>>;
+    static_assert(std::same_as<typename decltype(vs)::input_contract, Expected>);
+    static_assert(std::same_as<typename decltype(fs)::input_contract,
+                               StageIO<Varying<"uv", float2, 0>, Varying<"weight", float, 1>>>);
+    auto pipeline = require(device.compile(vs, fs));
+    static_assert(std::same_as<decltype(pipeline), RenderPipeline<PaddedVertex, EmptyResources, Tint>>);
+    const auto &layout = recorder.last_layout;
+    const auto attributes = layout.attributes();
+    if (layout.stride() != sizeof(PaddedVertex) || attributes.size() != 3 ||
+        attributes[0].offset != offsetof(PaddedVertex, position) ||
+        attributes[1].offset != offsetof(PaddedVertex, weight) || attributes[2].offset != offsetof(PaddedVertex, uv))
+        throw std::runtime_error{"derived layout ignored host padding or registration order"};
+    require(graphics::validate_graphics_pipeline(vs.ir_function(), fs.ir_function(), layout));
+    // The explicit layout overload remains usable with generated stage contracts.
+    (void)require(device.compile<PaddedVertex>(vs, fs, vertex_layout<PaddedVertex>()));
 }
 
 void inspection_and_diagnostics() {
@@ -316,6 +357,7 @@ int main(int argc, char **argv) {
         tests::check_immutable_raster_bindings(compute, std::make_shared<RecordingDevice>(compute));
         auto recorder = std::make_shared<RecordingDevice>(compute);
         graphics::Device device{recorder};
+        structured_stages(device, *recorder);
         using Inputs = StageIO<Attribute<"position", float4, 0>>;
         using Outputs = StageIO<Position>;
         using Colors = StageIO<Color<0, float4>>;

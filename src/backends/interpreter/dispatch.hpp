@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bindings.hpp"
+#include <runes/debug/trace.hpp>
 #include "program.hpp"
 #include <runes/runtime/rhi/pipeline.hpp>
 
@@ -14,6 +15,7 @@ struct ExecutionRequest {
     DispatchSize dispatch;
     ThreadgroupSize threadgroup;
     bool resumable{false};
+    DebugTrace *trace{};
 };
 [[nodiscard]] std::expected<void, Error> execute_dispatch(const ExecutionRequest &command);
 

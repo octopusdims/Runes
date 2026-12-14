@@ -228,7 +228,8 @@ void SpirvGenerator::trace(const ir::Node &node) {
 void SpirvGenerator::resource(const std::string &n, SpirvResourceKind kind, unsigned binding, bool float_buffer) {
     std::string t = float_buffer ? "%floats_block" : "%words_block", storage = "StorageBuffer";
     if (kind == SpirvResourceKind::sampled_image) {
-        t = "%texture_sampled";
+        const auto count = f.parameters.at(binding).texture_count;
+        t = count ? array_type("%texture_sampled", count) : "%texture_sampled";
         storage = "UniformConstant";
     }
     if (kind == SpirvResourceKind::storage_image) {

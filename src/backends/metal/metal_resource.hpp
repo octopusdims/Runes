@@ -2,6 +2,7 @@
 
 #include "metal_common.hpp"
 #include <runes/codegen/binding_layout.hpp>
+#include <runes/runtime/device_info.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
 #include <runes/runtime/rhi/resource.hpp>
 #include <runes/runtime/rhi/completion.hpp>
@@ -74,6 +75,48 @@ inline id<MTLBuffer> native_buffer(const rhi::BufferState &state) {
 }
 inline id<MTLTexture> native_texture(const rhi::TextureState &state) {
     return (__bridge id<MTLTexture>)state.native_handle();
+}
+
+// A descriptor array consumes one ID per texture in the stage argument buffer.
+// Compute additionally packs its ordinary textures into that same buffer.
+inline std::expected<void, Error> validate_texture_tables(const ir::Function &function, TextureTableFeatures features) {
+    std::uint64_t entries = 0;
+    std::uint32_t ordinary = 0;
+    for (const auto &parameter : function.parameters) {
+        entries += parameter.texture_count;
+        if (parameter.kind == ParameterKind::texture && !parameter.texture_count) ++ordinary;
+    }
+    if (!entries) return {};
+    if (!features.enabled)
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Metal texture tables require Tier 2 argument buffers"});
+    if (function.entry == EntryKind::compute) entries += ordinary;
+    if (entries > features.max_count)
+        return std::unexpected(Error{.code = ErrorCode::unsupported, .message = "Metal stage texture table limit exceeded"});
+    return {};
+}
+
+template <typename Use>
+std::expected<void, Error> encode_texture_table(id<MTLArgumentEncoder> arguments, std::uint32_t slot,
+                                               std::uint32_t count, const rhi::TextureState &state, Use use) {
+    if (arguments == nil || state.table.size() != count)
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "Metal texture table length mismatch"});
+    MTLResourceUsage usage = MTLResourceUsageRead;
+    if (@available(macOS 13.0, *)) {
+        // Sampling is covered by read usage.
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        usage |= MTLResourceUsageSample;
+#pragma clang diagnostic pop
+    }
+    for (const auto &entry : state.table) {
+        id<MTLTexture> image = entry ? native_texture(*entry) : nil;
+        if (image == nil)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "Invalid Metal texture table entry"});
+        [arguments setTexture:image atIndex:slot++];
+        use(image, usage);
+    }
+    return {};
 }
 
 } // namespace runes::metal::detail

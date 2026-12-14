@@ -15,6 +15,7 @@ struct SamplerDesc {
     TextureFilter filter{TextureFilter::nearest};
     TextureAddressMode address_u{TextureAddressMode::clamp_to_edge};
     TextureAddressMode address_v{TextureAddressMode::clamp_to_edge};
+    TextureFilter mip_filter{TextureFilter::nearest};
 };
 
 class Sampler {

@@ -80,7 +80,8 @@ class FunctionBuilder {
     [[nodiscard]] ExprId texture_read(std::uint32_t parameter, ExprId coordinate, runes::Type type,
                                       SourceLocation location);
     [[nodiscard]] ExprId texture_sample_level(std::uint32_t texture_parameter, std::uint32_t sampler_parameter,
-                                              ExprId uv, ExprId lod, runes::Type type, SourceLocation location);
+                                              ExprId uv, ExprId lod, runes::Type type, SourceLocation location,
+                                              ExprId texture_index = invalid_expr);
     void texture_write(std::uint32_t parameter, ExprId coordinate, ExprId value, SourceLocation location);
     [[nodiscard]] std::uint32_t add_private(runes::Type type, std::uint32_t count, std::string name);
     [[nodiscard]] ExprId private_read(std::uint32_t allocation, ExprId index, runes::Type type, SourceLocation location,

@@ -61,6 +61,7 @@ template <typename ByteSink> struct ProgramEncoder {
             byte(static_cast<std::uint8_t>(parameter.kind));
             type(parameter.element_type);
             byte(static_cast<std::uint8_t>(parameter.access));
+            if (parameter.kind == ParameterKind::texture) integer(parameter.texture_count);
         }
         const auto allocations = [&](const auto &values) {
             integer(static_cast<std::uint64_t>(values.size()));

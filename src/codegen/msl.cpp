@@ -51,6 +51,10 @@ class Generator {
             return "constant " + msl_storage_type(p.element_type) +
                    (indirect || p.element_type.is_aggregate() ? " *" : " &") + name;
         case ParameterKind::texture:
+            if (p.texture_count) {
+                const auto table = detail::msl_texture_table_type(p.texture_count);
+                return indirect ? table + " " + name : "constant " + table + " &" + name;
+            }
             return std::string{"texture2d<float, access::"} + msl_texture_access_name(p.access, _textures[i].sampled) +
                    "> " + name;
         case ParameterKind::sampler:
@@ -502,7 +506,9 @@ class Generator {
             for (std::size_t i = 0; i < _function.parameters.size(); ++i) {
                 const auto &parameter = _function.parameters[i];
                 if (parameter.kind == ParameterKind::value) continue;
-                if (parameter.kind == runes::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
+                if (parameter.texture_count) {
+                    _out << "    constant auto &arg" << i << " = runes_args.arg" << i << ";\n";
+                } else if (parameter.kind == runes::ParameterKind::uniform && !parameter.element_type.is_aggregate()) {
                     _out << "    constant " << msl_type(parameter.element_type) << " &arg" << i << " = *runes_args.arg"
                          << i << ";\n";
                 } else {
@@ -596,7 +602,16 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
     std::uint32_t buffer = function.entry == runes::EntryKind::vertex ? 1u : 0u;
     std::uint32_t texture = 0;
     std::uint32_t sampler = 0;
+    std::uint64_t table_ids = 0;
     for (const auto &parameter : function.parameters) {
+        if (parameter.texture_count) {
+            layout.parameters.push_back({parameter.kind, static_cast<std::uint32_t>(table_ids)});
+            table_ids += parameter.texture_count;
+            if (table_ids > UINT32_MAX)
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                             .message = "Metal texture table descriptor IDs overflow"});
+            continue;
+        }
         if (parameter.kind == ParameterKind::value) {
             layout.parameters.push_back({parameter.kind, value_offset});
             value_offset += static_cast<std::uint32_t>(parameter.element_type.storage_scalar_count());
@@ -614,15 +629,27 @@ std::expected<BindingLayout, Error> msl_binding_layout(const ir::Function &funct
         layout.parameters.push_back({parameter.kind, slot++});
     }
     layout.metadata_buffer_slot = function.entry == runes::EntryKind::compute ? buffer : 30;
-    if ((force_argument_buffer && (buffer || texture || sampler)) ||
+    if (table_ids && function.entry != runes::EntryKind::compute) {
+        layout.uses_argument_buffer = true;
+        layout.argument_buffer_slot = buffer++;
+    }
+    if ((table_ids && function.entry == runes::EntryKind::compute) ||
+        (force_argument_buffer && (buffer || texture || sampler)) ||
         buffer > (function.entry == runes::EntryKind::compute ? 29u : 30u) || texture > 31u ||
         sampler > 16u || (function.entry != runes::EntryKind::compute && function.parameters.size() > 32u)) {
         if (function.entry == runes::EntryKind::compute) {
             layout.uses_argument_buffer = true;
             layout.metadata_buffer_slot = 1;
-            std::uint32_t id{};
-            for (auto &p : layout.parameters)
-                if (p.kind != ParameterKind::value) p.slot = id++;
+            std::uint64_t id{};
+            for (std::size_t i = 0; i < layout.parameters.size(); ++i) {
+                auto &p = layout.parameters[i];
+                if (p.kind == ParameterKind::value) continue;
+                p.slot = static_cast<std::uint32_t>(id);
+                id += std::max(1u, function.parameters[i].texture_count);
+                if (id > UINT32_MAX)
+                    return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                                 .message = "Metal argument descriptor IDs overflow"});
+            }
             return layout;
         }
         return std::unexpected(

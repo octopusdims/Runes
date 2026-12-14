@@ -175,9 +175,22 @@ variables. Mutable Callable parameters still require explicit `Var<T>&` lvalues.
 An early `return_(variable)` returns a value snapshot. Use an explicit `Value<T>`
 return type for a C++ helper that reads local mutable state.
 
-Ordinary C++ copying of a Var is still rejected: `auto saved = variable` does not
-mean snapshot. Write `Value saved{variable}`, a domain value alias, or
-`auto saved = def(variable)`. Initialize an independent Var from that snapshot.
+Choose the operation according to the source and the intended lifetime.
+
+| Expression | Result |
+| --- | --- |
+| `def(host)` | A device constant from host data such as `0.f`, a vector or a registered record |
+| `snapshot(x)` | The current immutable `Value<T>` |
+| `clone(x)` | An independent mutable `Var<T>` initialized from the current value |
+
+`snapshot` and `clone` accept values, variables, vector components, record fields
+and readable storage views. They read a location once and leave the source
+usable, even when passed an rvalue. Snapshotting an immutable value reuses
+that value. Copying a storage view by itself keeps the location.
+The compiler rejects `auto saved = variable` for a `Var`. Use `snapshot(variable)`
+or `clone(variable)` as appropriate. Existing typed snapshots such as
+`Float saved = variable` remain valid.
+
 Move **construction** transfers the position handle without recording a device
 read/write and makes the source unusable. Move **assignment**, like all Var
 assignment, copies the device value and leaves both handles bound to their
@@ -188,8 +201,8 @@ value snapshots and assignment, without `std::move(variable)`.
 
 ```cpp
 Var value = 1u;
-const Value before{value};         // Immutable snapshot, initially 1.
-Var copied{before};               // Independent mutable position.
+const auto before = snapshot(value);
+auto copied = clone(value);
 value += 2u;
 const auto expression = value * 3u;
 if_(value > 2u, [&] { copied = value; });
@@ -203,7 +216,11 @@ The scalar is read once and broadcast to every lane. At least one operand
 must be a DSL expression. Mutable vectors accept the same scalar with `+=`,
 `-=`, `*=` and `/=`. Use `Float3{1.f}` or `UInt2{0u}` to fill a vector
 explicitly. Arithmetic excludes booleans. Modulo requires scalar integers.
-Comparisons produce a scalar boolean and reject vectors and matrices.
+Scalar comparisons produce `Bool`. Vector comparisons produce a lane mask
+(`Bool2`, `Bool3` or `Bool4`). Match vector types or broadcast their exact
+scalar element type on either side, as in `all(color >= 0.f)` or
+`any(1.f < color)`. Boolean lanes support equality and inequality. Matrices
+and records do not support comparisons.
 
 ### Conditions and selection
 
@@ -224,6 +241,18 @@ condition. Runes rejects scalar DSL `&&` and `||`. The older scalar boolean
 operators `&`, `|` and `!` remain available. Integer `&` and `|` perform
 bitwise operations.
 
+`if_value(test, yes, no)` returns an immutable value from one device branch.
+The two zero-argument callbacks return matching host data or `Value<T>`.
+The host and device spelling may differ when the underlying type matches.
+Vectors, matrices, fixed arrays and registered records work here. Return
+`snapshot(x)` for a mutable local or a storage view. Each callback runs once
+on the host during recording. Only the selected branch executes per lane.
+
+```cpp
+const auto x = if_value(i < input.size(), [&] { return input.read(i); }, [] { return 0.f; });
+const auto ratio = if_value(weight > 0.f, [&] { return x / weight; }, [] { return 0.f; });
+```
+
 ### Vectors and matrices
 
 Matrices support addition, subtraction and matrix multiplication. Matrix
@@ -233,7 +262,8 @@ between signed and unsigned 32-bit integers preserve the bit pattern.
 
 Vector and matrix helpers are in `runes::dsl`:
 
-- `make_vector<Scalar, N>`, `make_float2/3/4`, `make_uint2/3/4` construct vectors.
+- `make_float2/3/4` and `make_uint2/3/4` construct vectors.
+  `make_float4(rgb, 1.f)` appends alpha to a three-component color.
 - `make_float2x2/3x3/4x4` construct matrices from column vectors.
 - Use `v.x`, `v.y`, `v.z`, `v.w` or their color aliases `r`, `g`, `b`, `a`.
   On a `Value`, each field is an immutable scalar projection.
@@ -248,14 +278,30 @@ Vector and matrix helpers are in `runes::dsl`:
   original recording, including when it comes from a field or array element.
 - Use `v.xy()`, `v.xyz()`, `v.zyx()`, `v.rgb()` or `v.swizzle<2, 0, 0>()`.
   The compiler checks lane indices. Swizzles of both `Value` and `Var` return
-  immutable snapshots with two to four components. Assign individual lanes
-  or replace the entire vector to update a variable.
+  immutable snapshots with two to four components. On a mutable vector,
+  `v.set_swizzle<0, 1>(v.yx())` swaps the first two lanes. The source is read
+  before the write. Each destination must appear once at most and the source
+  vector must match the number and type of the selected lanes.
 - `extract<I>(vector)` extracts a scalar and `extract<I>(matrix)` a column.
 
 See [data layout](architecture.md#data-layout) before sharing host memory with a
 backend. In particular, `float3` occupies 16 bytes in host storage.
 
 ## Device math
+
+The following functions are available for immediate host math and recorded
+device math. The first four accept floats and matching float vectors, with
+scalar arguments broadcast across the vector.
+
+| Expression | Result |
+| --- | --- |
+| `lerp(a, b, t)` | `a + (b - a) * t`, with no clamping |
+| `saturate(x)` | Clamp to [0, 1] |
+| `step(edge, x)` | Zero when `x < edge`, otherwise one |
+| `smoothstep(lo, hi, x)` | Cubic interpolation on the clamped interval, or `step(lo, x)` for equal edges |
+| `reflect(i, n)` | Reflection of an incident vector about a unit normal |
+| `refract(i, n, eta)` | Refraction of a normalized incident vector with a unit normal and incident/transmitted index ratio. Total internal reflection returns the zero vector |
+| `min_component(v)`, `max_component(v)` | Reduce a float vector to a scalar using ordered min or max from right to left |
 
 `UInt` supports `<<` and `>>` with the shift count masked by `31u`, including
 counts of 32 or greater. Right shift is logical. `bitcast<To>(value)` preserves
@@ -449,7 +495,7 @@ and captured runtime handles (`->`):
 | Private/shared array `read`, `write` index | Same checked integers as buffers | `UInt`, `Value<std::uint32_t>` |
 | Texture `read`, `write` coordinate | `uint2` | `Value<uint2>`, `Value<uint2>` |
 | Texture `sample_level` UV | `float2` | `Value<float2>`, `Value<float2>` |
-| Texture `sample_level` LOD | Literal zero (normally `0.0f`) | Only an expression referring directly to literal zero |
+| Texture `sample_level` LOD | `float` | `Float` or a matching mutable local |
 
 Floating-point indices, `bool`, enums, and other DSL integer types are rejected
 at compile time; use an explicit DSL `cast<std::uint32_t>` when required.
@@ -459,6 +505,14 @@ the allocation's extent: callers must still ensure every executed access is in
 bounds. Host indices and vector coordinates become constant nodes without extra
 local declarations. Write values retain the existing DSL type and host value
 conversion rules.
+
+For readable buffers, `input.read_or(i, fallback)` guards the load against
+`input.size()`. Use `input->read_or(i, fallback)` on a captured `Buffer` or
+`ImmutableBuffer`. A representable index outside the allocation returns
+the fallback, including every index into a valid zero-length buffer.
+Invalid handles and invalid host indices still fail. The fallback is an
+already evaluated host value, device value or variable of the element type.
+Use `if_value` if evaluating the fallback also needs a guard.
 
 ```cpp
 buffer.write(0, value);
@@ -476,8 +530,7 @@ support. The public texture format is RGBA32F with `float4` pixels.
 Texture `size()` returns x/y extent snapshots and z equal to one.
 
 `texture.sample_level(sampler, uv, lod)` takes normalized coordinates and a float
-LOD. IR validation requires the LOD to be a literal
-constant equal to `0.0f`; there are no mip chains. Samplers select nearest or
+LOD. Fractional LOD can interpolate adjacent mip levels. See [Mipmaps and texture tables](textures.md). Samplers select nearest or
 linear filtering and clamp-to-edge or repeat addressing independently in u/v.
 The backend's texture access rules also apply; see
 [MSL lowering](architecture.md#msl-lowering).
@@ -546,6 +599,7 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 | --- | --- |
 | `if_(condition, body)` | Record one branch; condition is a scalar DSL boolean, body is a zero-argument callable |
 | `if_else(condition, then_body, else_body)` | Record both branches, selecting one at execution |
+| `if_value(condition, then_body, else_body)` | Return the value of the selected branch |
 | `for_(end, body)` | Unsigned induction from zero to exclusive end, step one |
 | `for_(begin, end, body)` | Explicit begin, exclusive end, step one |
 | `for_(begin, end, step, body)` | Unsigned bounds, positive compile-time constant step; body receives an immutable `UInt` snapshot |
@@ -554,8 +608,10 @@ All portable builders are in `runes::dsl` and re-exported in `runes`.
 | `break_()`, `continue_()` | Apply to an enclosing device loop; invalid outside one |
 | `return_()`, `return_(value)` | Exit the current recorded function; compute entries return void, callables follow their declared result type |
 
-DSL loop bounds use `u32`; converted host bounds must be nonnegative and in
-range. Choose bounds and steps that avoid unsigned induction overflow. A
+Loop bounds and steps use the same integer types as resource indices.
+Host integers outside [0, UINT32_MAX] report `invalid_control_flow` while
+recording. Floating-point values, booleans, enums and signed device integers
+fail compilation. Choose bounds and steps that avoid unsigned induction overflow. A
 zero/dynamic step is rejected during validation. Begin and end are captured as
 device value snapshots once on each entry to a `for_` loop; changing the original
 bound variables in the body does not change that loop's range. Interpreter and
@@ -675,10 +731,8 @@ its resource leases separately from the AST.
 Recursive call graphs are rejected. Calls must occur during recording and
 cannot share local values across function contexts except through arguments.
 
-`helper.call_at(std::source_location::current(), arguments...)` explicitly records
-the caller's source location for expansion diagnostics. Ordinary `helper(arguments...)`
-preserves the same value/effect behavior; its location is inside the library call
-operator because a variadic operator cannot capture a trailing default source location.
+Ordinary `helper(arguments...)` records the calling line for expansion diagnostics.
+Wrappers can forward an earlier source location with `helper.call_at(where, arguments...)`.
 
 ### Call policy
 
@@ -827,9 +881,8 @@ unsynchronized GPU program race-free.
 
 The language has no f16/f64/i64 types, aggregate comparisons, matrix division,
 primitive bool buffers, dynamic device allocation, general subgroup operations,
-bindless resources, procedural ray geometry, kernel-level automatic differentiation,
-device function pointers, or GPU coroutines. Texture sampling is limited to explicit constant
-LOD zero. Raster stages have additional [graphics limits](graphics.md#limits).
+writable bindless tables, procedural ray geometry, kernel-level automatic differentiation,
+device function pointers, or GPU coroutines. Texture sampling uses explicit LOD. Raster stages have additional [graphics limits](graphics.md#limits).
 Pure scalar/vector Callables support [first-order automatic differentiation](autodiff.md).
 
 The interpreter diagnoses out-of-bounds accesses in every configuration. Debug

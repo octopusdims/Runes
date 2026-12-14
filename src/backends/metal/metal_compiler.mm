@@ -16,6 +16,8 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
                        const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
     const auto &function = request.prepared->function;
     const auto &options = request.options;
+    if (auto valid = validate_texture_tables(*function, owner->capabilities().texture_tables); !valid)
+        return std::unexpected(valid.error());
     @autoreleasepool {
         const auto validate_threadgroup = [&](id<MTLComputePipelineState> state) -> std::expected<void, Error> {
             if (function->effective_block_size().volume() > state.maxTotalThreadsPerThreadgroup) {
@@ -204,6 +206,8 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
             Error{.code = ErrorCode::invalid_binding, .message = "Metal alias bindings do not match the pipeline"});
     const auto same_resource = [&](std::size_t i, std::size_t j) {
         if (parameters[i].kind != parameters[j].kind) return false;
+        // Tables have no scalar native texture. Shared validation checks their children.
+        if (parameters[i].texture_count || parameters[j].texture_count) return false;
         if (parameters[i].kind == runes::ParameterKind::buffer)
             return native_buffer(*bindings[i].buffer) == native_buffer(*bindings[j].buffer);
         if (parameters[i].kind == runes::ParameterKind::texture)

@@ -1,6 +1,7 @@
 #include "memory.hpp"
 #include "control_flow.hpp"
 #include "evaluation.hpp"
+#include "trace.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -19,6 +20,7 @@ namespace runes::interpreter::detail {
             value = *initial;
         }
         context.locals[statement.operands[0]] = value;
+        if (context.trace) trace_value(context, statement.location, "declare", statement.operands[0], value);
         return Signal::none;
     }
     case ir::StatementKind::assign_local: {
@@ -27,6 +29,7 @@ namespace runes::interpreter::detail {
             return std::unexpected(value.error());
         }
         context.locals[statement.operands[0]] = *value;
+        if (context.trace) trace_value(context, statement.location, "assign", statement.operands[0], *value);
         return Signal::none;
     }
     case ir::StatementKind::buffer_write: {
@@ -44,6 +47,7 @@ namespace runes::interpreter::detail {
         if (!index) {
             return std::unexpected(index.error());
         }
+        if (context.trace) trace_value(context, statement.location, "buffer.write", statement.index, *value, &*index_value);
         std::scoped_lock lock{*buffer.mutex};
         std::memcpy(buffer.storage.data() + *index * buffer.element_size + statement.byte_offset, value->words.data(),
                     value->type.size_bytes());
@@ -67,6 +71,7 @@ namespace runes::interpreter::detail {
                                          .location = statement.location});
         }
         const auto offset = (static_cast<std::size_t>(y) * texture.width + x) * sizeof(float4);
+        if (context.trace) trace_value(context, statement.location, "texture.write", statement.index, *value, &*coordinate);
         std::scoped_lock lock{*texture.mutex};
         std::memcpy(texture.storage.data() + offset, value->words.data(), sizeof(float4));
         return Signal::none;
@@ -92,6 +97,8 @@ namespace runes::interpreter::detail {
                                          .location = statement.location});
         }
         allocation[index] = *value;
+        if (context.trace) trace_value(context, statement.location, shared ? "shared.write" : "private.write",
+                                       statement.index, *value, &*index_value);
         return Signal::none;
     }
     case ir::StatementKind::set_position:
@@ -105,6 +112,7 @@ namespace runes::interpreter::detail {
         if (!condition) {
             return std::unexpected(condition.error());
         }
+        if (context.trace) trace_branch(context, statement, as_bool(*condition));
         if (as_bool(*condition)) {
             return execute_block(statement.body, context);
         }
@@ -122,6 +130,7 @@ namespace runes::interpreter::detail {
             auto end = evaluate(statement.operands[2], context);
             if (!counter) return std::unexpected(counter.error());
             if (!end) return std::unexpected(end.error());
+            if (context.trace) trace_branch(context, statement, as_u32(*counter) < as_u32(*end));
             if (as_u32(*counter) >= as_u32(*end)) break;
             if (++context.loop_iterations > 1'000'000u) {
                 return std::unexpected(Error{.code = ErrorCode::execution_failed,
@@ -155,6 +164,7 @@ namespace runes::interpreter::detail {
                 if (!condition) {
                     return std::unexpected(condition.error());
                 }
+                if (context.trace) trace_branch(context, statement, as_bool(*condition));
                 if (!as_bool(*condition)) {
                     break;
                 }
@@ -261,6 +271,7 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
                 if (!condition) return std::unexpected(condition.error());
                 active = as_bool(*condition);
             }
+            if (context.trace && loop.kind != ir::StatementKind::loop) trace_branch(context, loop, active);
             if (!active) {
                 frames.pop_back();
                 continue;
@@ -286,6 +297,7 @@ std::expected<const ir::Statement *, Error> resume_lane(LaneContext &context, La
         case S::if_: {
             auto condition = evaluate(statement.operands[0], context);
             if (!condition) return std::unexpected(condition.error());
+            if (context.trace) trace_branch(context, statement, as_bool(*condition));
             const auto body = as_bool(*condition) ? statement.body : statement.else_body;
             if (body != ir::invalid_block) frames.push_back({.block = body});
             break;

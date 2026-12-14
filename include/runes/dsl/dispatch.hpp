@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -201,4 +202,57 @@ auto dispatch(const UInt &tag, Fallback &&fallback, std::span<const DispatchCase
     return dispatch(tag, DispatchCandidates{}, std::forward<Fallback>(fallback), candidates);
 }
 
+// The types describe host implementations. No instance, function pointer or
+// type identity is stored in the device program.
+template <typename... Implementations> struct DispatchTable {
+  private:
+    template <typename M> static consteval std::uint32_t tag_of() {
+        if constexpr (requires { typename std::integral_constant<decltype(M::tag), M::tag>; }) {
+            return detail::dispatch_tag<M::tag>();
+        } else {
+            static_assert(sizeof(M) == 0, "DispatchTable members require a static constant integer or enum tag");
+            return 0u;
+        }
+    }
+    static consteval bool unique_tags() {
+        constexpr std::array<std::uint32_t, sizeof...(Implementations)> tags{tag_of<Implementations>()...};
+        for (std::size_t i = 0; i < tags.size(); ++i)
+            for (std::size_t j = 0; j < i; ++j)
+                if (tags[i] == tags[j]) return false;
+        return true;
+    }
+    static_assert(unique_tags(), "DispatchTable tags must be unique");
+
+    // A constrained generic lambda selects the implementations of this operation
+    // before the runtime candidate registry further restricts recording.
+    template <typename M, typename Match> static auto make_case(Match &match) {
+        if constexpr (requires { match.template operator()<M>(); }) {
+            return std::tuple{dispatch_case(tag_of<M>(), [&]() -> decltype(auto) {
+                return match.template operator()<M>();
+            })};
+        } else {
+            return std::tuple{};
+        }
+    }
+
+  public:
+    template <typename Fallback, typename Match>
+    static auto dispatch(const UInt &selector, const DispatchCandidates &candidates, Fallback &&fallback, Match &&match) {
+        return std::apply(
+            [&](auto... cases) {
+                return dsl::dispatch(selector, candidates, std::forward<Fallback>(fallback), std::move(cases)...);
+            },
+            std::tuple_cat(make_case<Implementations>(match)...));
+    }
+
+    template <typename Fallback, typename Match>
+    static auto dispatch(const UInt &selector, Fallback &&fallback, Match &&match) {
+        return dispatch(selector, DispatchCandidates{}, std::forward<Fallback>(fallback), std::forward<Match>(match));
+    }
+};
+
 } // namespace runes::dsl
+
+namespace runes {
+using dsl::DispatchTable;
+} // namespace runes

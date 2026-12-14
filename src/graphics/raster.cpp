@@ -26,7 +26,8 @@ std::vector<runes::rhi::ResourceUsage> draw_resource_usages(const DrawCommand &c
                 add(b.buffer, access);
             }
             if (b.texture) {
-                add(b.texture, access);
+                if (b.texture->table.empty()) add(b.texture, access);
+                for (const auto &image : b.texture->table) add(image, ResourceAccess::read);
             }
             if (b.sampler) {
                 add(b.sampler, runes::ResourceAccess::read);
@@ -81,7 +82,8 @@ namespace {
                 Error{.code = ErrorCode::invalid_binding, .message = std::string{stage} + " buffer type mismatch"});
         }
         if (parameter.kind == runes::ParameterKind::texture &&
-            (!binding.texture || binding.texture->type != parameter.element_type)) {
+            (!binding.texture || binding.texture->type != parameter.element_type ||
+             binding.texture->table.size() != parameter.texture_count)) {
             return std::unexpected(
                 Error{.code = ErrorCode::invalid_binding, .message = std::string{stage} + " texture type mismatch"});
         }
@@ -232,10 +234,31 @@ std::expected<void, Error> RenderEncoder::draw_indexed(BoundDraw draw, std::uint
     if (auto valid = validate_resources(*draw._pipeline->fragment, draw._fragment_resources, "fragment"); !valid) {
         return valid;
     }
+    const auto table_alias = [&](const auto &stage) {
+        for (const auto &binding : stage) {
+            if (!binding.texture || binding.texture->table.empty()) continue;
+            const auto writes = [&](const auto &bindings, const ir::Function &function) {
+                for (std::size_t i = 0; i < bindings.size(); ++i)
+                    if (bindings[i].texture && function.parameters[i].access != ResourceAccess::read &&
+                        std::ranges::find(binding.texture->table, bindings[i].texture) != binding.texture->table.end())
+                        return true;
+                return false;
+            };
+            if (writes(draw._vertex_resources, *draw._pipeline->vertex) ||
+                writes(draw._fragment_resources, *draw._pipeline->fragment)) return true;
+        }
+        return false;
+    };
+    if (table_alias(draw._vertex_resources) || table_alias(draw._fragment_resources))
+        return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                     .message = "texture table aliases a writable texture in the same draw"});
     const auto aliases_color_target = [&](const auto &bindings) {
         return std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
-            return binding.texture != nullptr && (binding.texture == _active->color ||
-                (_active->depth && binding.texture == _active->depth->storage));
+            const auto aliases = [&](const auto &t) {
+                return t == _active->color || (_active->depth && t == _active->depth->storage);
+            };
+            return binding.texture && (aliases(binding.texture) ||
+                std::any_of(binding.texture->table.begin(), binding.texture->table.end(), aliases));
         });
     };
     if (aliases_color_target(draw._vertex_resources) || aliases_color_target(draw._fragment_resources)) {

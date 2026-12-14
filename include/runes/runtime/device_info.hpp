@@ -5,6 +5,10 @@
 namespace runes {
 using DeviceId = std::uint64_t;
 
+struct TextureTableFeatures {
+    bool supported{}, enabled{};
+    std::uint32_t max_count{};
+};
 struct DeviceCapabilities {
     std::uint32_t max_threadgroup_size_x{1024};
     std::uint32_t max_threadgroup_size_y{1024};
@@ -16,6 +20,7 @@ struct DeviceCapabilities {
     bool presentation{false};
     bool gpu_timing{false};
     bool ray_tracing{false};
+    TextureTableFeatures texture_tables{};
 };
 
 } // namespace runes

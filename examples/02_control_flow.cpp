@@ -11,18 +11,13 @@ using namespace runes;
 int main() {
     Kernel1D classify = [](BufferRead<float> input, BufferWrite<float3> output, Float gain) {
         const auto i = dispatch_id().x;
-        // Both size checks are safe for every lane. Only valid lanes read input.
-        $if (!all(i < input.size(), i < output.size())) { $return(); };
-
-        const auto value = input.read(i);
-        Var color = Float3{0.f};
-        $if (value < 0.f) {
-            color.b = -value;
-        } $elif (value > 0.f) {
-            color.r = value;
-        } $else {
-            color.g = 1.f;
-        };
+        $if (i >= output.size()) { $return(); };
+        const auto value = input.read_or(i, 0.f);
+        const auto signed_color = if_value(value < 0.f,
+            [&] { return dsl::make_float3(0.f, 0.f, -value); },
+            [&] { return dsl::make_float3(value, 0.f, 0.f); });
+        auto color = clone(signed_color);
+        $if (value == 0.f) { color.g = 1.f; };
         color *= gain;
         output.write(i, color);
     };

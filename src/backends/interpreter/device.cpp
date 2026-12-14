@@ -11,14 +11,17 @@ namespace runes::interpreter::detail {
 
 namespace {
 class InterpreterDevice final : public rhi::DeviceImpl {
+    std::shared_ptr<DebugTrace> _trace;
   public:
+    explicit InterpreterDevice(std::shared_ptr<DebugTrace> trace) : _trace{std::move(trace)} {}
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::interpreter; }
     std::string name() const override { return "Runes CPU interpreter"; }
     DeviceCapabilities capabilities() const noexcept override {
         // The interpreter materializes only active lanes in partial groups.
         constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
         return {.max_threadgroup_size_x = limit, .max_threadgroup_size_y = limit,
-                .max_threadgroup_size_z = limit, .max_threads_per_threadgroup = limit};
+                .max_threadgroup_size_z = limit, .max_threads_per_threadgroup = limit,
+                .texture_tables = {true, true, limit}};
     }
 
     std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc desc) override {
@@ -27,8 +30,7 @@ class InterpreterDevice final : public rhi::DeviceImpl {
         return state;
     }
     std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override {
-        auto size = static_cast<std::size_t>(desc.width) * desc.height *
-                    (desc.format == rhi::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float));
+        const auto size = desc.storage_bytes();
         auto state = std::make_shared<CpuTexture>(size);
         rhi::initialize_resource(*state, desc, shared_from_this());
         return state;
@@ -37,6 +39,12 @@ class InterpreterDevice final : public rhi::DeviceImpl {
                                                       rhi::AddressMode v) override {
         auto state = std::make_shared<rhi::SamplerState>();
         rhi::initialize_resource(*state, filter, u, v, shared_from_this());
+        return state;
+    }
+    std::shared_ptr<rhi::SamplerState> create_mip_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                         rhi::AddressMode v, rhi::Filter mip) override {
+        auto state = create_sampler(filter, u, v);
+        state->mip_filter = mip;
         return state;
     }
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
@@ -59,6 +67,7 @@ protected:
           }
       }
       auto pipeline = std::make_shared<InterpreterPipeline>(request);
+      pipeline->trace = _trace;
       pipeline->owner = shared_from_this();
       pipeline->device_id = device_id();
       pipeline->backend = kind();
@@ -74,5 +83,8 @@ protected:
 } // namespace runes::interpreter::detail
 
 namespace runes::interpreter {
-Device create_device() { return Device{std::make_shared<detail::InterpreterDevice>()}; }
+Device create_device() { return create_debug_device(nullptr); }
+Device create_debug_device(std::shared_ptr<DebugTrace> trace) {
+    return Device{std::make_shared<detail::InterpreterDevice>(std::move(trace))};
+}
 } // namespace runes::interpreter

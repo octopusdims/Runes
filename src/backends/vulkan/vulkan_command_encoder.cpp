@@ -203,7 +203,10 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
     std::vector<VkDescriptorBufferInfo> buffers;
     buffers.reserve(count);
     std::vector<VkDescriptorImageInfo> images;
-    images.reserve(count);
+    // VkWriteDescriptorSet stores pointers into this vector until vkUpdateDescriptorSets.
+    std::size_t image_count = count;
+    for (const auto &b : shader.artifact.parameters) image_count += b.texture_count;
+    images.reserve(image_count);
     std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelerations;
     accelerations.reserve(count);
     // Keep the push range and metadata in a single temporary allocation.
@@ -291,21 +294,29 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
             w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
             writes.push_back(w);
         } else {
-            VkDescriptorImageInfo info{};
-            if (r.texture) {
-                auto &t = dynamic_cast<VulkanTexture &>(*r.texture);
+            const auto first = images.size();
+            auto append_image = [&](rhi::TextureState &state) {
+                auto &t = dynamic_cast<VulkanTexture &>(state);
                 texture(t, VK_IMAGE_LAYOUT_GENERAL, stage, shader_access(access));
-                info.imageView = t.view;
-                info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-            } else
-                info.sampler = dynamic_cast<VulkanSampler &>(*r.sampler).sampler;
-            images.push_back(info);
+                const auto view = b.kind == codegen::SpirvResourceKind::sampled_image && t.sampled_view
+                                      ? t.sampled_view : t.view;
+                images.push_back({VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL});
+            };
+            if (b.texture_count) {
+                if (!r.texture || r.texture->table.size() != b.texture_count)
+                    throw Failure{error("invalid texture table length", ErrorCode::invalid_binding)};
+                for (const auto &image : r.texture->table) append_image(*image);
+            } else if (r.texture) {
+                append_image(*r.texture);
+            } else {
+                images.push_back({dynamic_cast<VulkanSampler &>(*r.sampler).sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED});
+            }
             VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             w.dstSet = set;
             w.dstBinding = b.binding;
-            w.descriptorCount = 1;
+            w.descriptorCount = static_cast<std::uint32_t>(images.size() - first);
             w.descriptorType = descriptor_type(b.kind);
-            w.pImageInfo = &images.back();
+            w.pImageInfo = images.data() + first;
             writes.push_back(w);
         }
     }
@@ -408,8 +419,8 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
                 texture(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                         VK_ACCESS_2_TRANSFER_WRITE_BIT);
                 VkBufferImageCopy copy{};
-                copy.imageSubresource = {t.aspect, 0, 0, 1};
-                copy.imageExtent = {t.width, t.height, 1};
+                copy.imageSubresource = {t.aspect, command.level, 0, 1};
+                copy.imageExtent = {t.level_width(command.level), t.level_height(command.level), 1};
                 flush();
                 native().vk.vkCmdCopyBufferToImage(cb(), source->buffer, t.image,
                                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
@@ -422,8 +433,8 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
                         VK_ACCESS_2_TRANSFER_READ_BIT);
                 buffer(*target, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
                 VkBufferImageCopy copy{};
-                copy.imageSubresource = {t.aspect, 0, 0, 1};
-                copy.imageExtent = {t.width, t.height, 1};
+                copy.imageSubresource = {t.aspect, command.level, 0, 1};
+                copy.imageExtent = {t.level_width(command.level), t.level_height(command.level), 1};
                 flush();
                 native().vk.vkCmdCopyImageToBuffer(cb(), t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                                    target->buffer, 1, &copy);

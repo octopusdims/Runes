@@ -10,6 +10,7 @@
 #include <runes/graphics/render_pass.hpp>
 #include <runes/graphics/resource.hpp>
 #include <runes/graphics/stage_io.hpp>
+#include <runes/graphics/structured.hpp>
 #include <runes/graphics/submission.hpp>
 #include <runes/graphics/vertex_attribute.hpp>
 #include <runes/graphics/viewport.hpp>

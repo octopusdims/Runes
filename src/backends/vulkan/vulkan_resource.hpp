@@ -23,7 +23,7 @@ struct VulkanBuffer final : rhi::BufferState {
 struct VulkanTexture final : rhi::TextureState {
     std::shared_ptr<NativeDevice> native;
     VkImage image{};
-    VkImageView view{};
+    VkImageView view{}, sampled_view{};
     VmaAllocation allocation{};
     VkFormat vk_format{VK_FORMAT_UNDEFINED};
     VkImageAspectFlags aspect{VK_IMAGE_ASPECT_COLOR_BIT};

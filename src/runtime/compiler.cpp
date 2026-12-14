@@ -19,6 +19,12 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
     const auto group = std::visit([](const auto &entry) { return entry->effective_block_size(); }, source);
     if (signature.entry == EntryKind::compute) {
         const auto limits = device.capabilities();
+        for (const auto &parameter : signature.parameters) {
+            if (parameter.texture_count &&
+                (!limits.texture_tables.enabled || parameter.texture_count > limits.texture_tables.max_count))
+                return std::unexpected(Error{.code = ErrorCode::unsupported,
+                                             .message = "texture table exceeds device capabilities"});
+        }
         if (!valid_block_size(group, signature.dimensions) || group.x > limits.max_threadgroup_size_x ||
             group.y > limits.max_threadgroup_size_y || group.z > limits.max_threadgroup_size_z ||
             static_cast<std::uint64_t>(group.x) * group.y > limits.max_threads_per_threadgroup / group.z)

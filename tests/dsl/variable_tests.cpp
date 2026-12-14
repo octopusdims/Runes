@@ -222,7 +222,7 @@ void lifetime() {
                   foreign_copy.build_error(),
               "natural syntax bypassed foreign recording-context checks");
     }
-    Kernel1D expired = [&] { (void)def(escaped->pair); };
+    Kernel1D expired = [&] { (void)snapshot(escaped->pair); };
     check(expired.build_error().has_value(), "expired context accepted a field snapshot");
     Kernel1D moved = [] {
         Var<Pair> source{1.f, 2.f};
@@ -381,7 +381,7 @@ void records(Device &device) {
         auto &alias = state.pair;
         state.pair = alias;
         state.pair = std::move(alias); // Assignment writes values; it does not transfer the handle.
-        const auto swapped = def(state.pair);
+        const auto swapped = snapshot(state.pair);
         state.history[0] = state.pair.x;
         state.history[1] = state.pair.y;
         state.history[0] = state.history[1];

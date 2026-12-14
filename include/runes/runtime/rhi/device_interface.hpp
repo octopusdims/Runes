@@ -40,6 +40,10 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
     [[nodiscard]] virtual std::shared_ptr<BufferState> create_buffer(BufferDesc descriptor) = 0;
     [[nodiscard]] virtual std::shared_ptr<TextureState> create_texture(TextureDesc descriptor) = 0;
     [[nodiscard]] virtual std::shared_ptr<SamplerState> create_sampler(Filter filter, AddressMode u, AddressMode v) = 0;
+    [[nodiscard]] virtual std::shared_ptr<SamplerState> create_mip_sampler(Filter f, AddressMode u, AddressMode v, Filter mip) {
+        if (mip != Filter::nearest) throw std::invalid_argument{"backend does not support linear mip filtering"};
+        return create_sampler(f, u, v);
+    }
     [[nodiscard]] virtual std::expected<std::shared_ptr<StreamImpl>, Error> create_stream() = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<Completion>, Error> create_completion_source() {
         auto completion = std::make_shared<Completion>();

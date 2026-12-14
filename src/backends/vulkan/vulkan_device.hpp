@@ -67,6 +67,8 @@ class VulkanDevice final : public rhi::DeviceImpl {
     std::shared_ptr<rhi::BufferState> create_buffer(rhi::BufferDesc desc) override;
     std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override;
     std::shared_ptr<rhi::SamplerState> create_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v) override;
+    std::shared_ptr<rhi::SamplerState> create_mip_sampler(rhi::Filter f, rhi::AddressMode u, rhi::AddressMode v,
+                                                         rhi::Filter mip) override;
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override;
     std::expected<std::shared_ptr<rhi::Completion>, Error> create_completion_source() override;
 

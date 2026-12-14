@@ -16,6 +16,10 @@ namespace runes::codegen::detail {
 [[nodiscard]] std::string msl_private_declarations(const ir::Function &function, std::size_t depth);
 [[nodiscard]] std::string msl_private_initialization(const ir::Function &function, std::size_t depth);
 
+inline std::string msl_texture_table_type(std::uint32_t count) {
+    return "array<texture2d<float, access::sample>, " + std::to_string(count) + ">";
+}
+
 // Declare ordinary numeric locals at function entry to avoid a suspected Metal
 // compiler miscompilation of loop exits across declarations. Register only locals
 // encountered during emission: unreachable statement operands may be unvalidated.

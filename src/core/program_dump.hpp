@@ -152,6 +152,7 @@ template <typename Function> std::string dump_program(const Function &f) {
                             : f.parameters[i].access == ResourceAccess::write ? "write"
                                                                               : "read_write";
         out << '%' << i << ": " << kind << '<' << f.parameters[i].element_type.to_string() << "," << access << '>';
+        if (f.parameters[i].texture_count) out << '[' << f.parameters[i].texture_count << ']';
     }
     out << ") {\n";
     for (std::size_t i = 0; i < f.tile_dots.size(); ++i) {

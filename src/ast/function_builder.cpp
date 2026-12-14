@@ -335,10 +335,11 @@ ExprId FunctionBuilder::texture_read(std::uint32_t parameter, ExprId coordinate,
 }
 
 ExprId FunctionBuilder::texture_sample_level(std::uint32_t texture_parameter, std::uint32_t sampler_parameter,
-                                             ExprId uv, ExprId lod, runes::Type type, SourceLocation location) {
+                                             ExprId uv, ExprId lod, runes::Type type, SourceLocation location,
+                                             ExprId texture_index) {
     Expression node{.kind = ExpressionKind::texture_sample_level,
                     .type = type,
-                    .operands = {uv, lod, invalid_expr, invalid_expr},
+                    .operands = {uv, lod, texture_index, invalid_expr},
                     .index = texture_parameter,
                     .location = std::move(location)};
     node.immediate[0] = sampler_parameter;

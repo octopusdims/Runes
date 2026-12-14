@@ -42,11 +42,13 @@ template <DataType S> class VarLane;
 
 // Copying a member such as "auto saved = v.x" must freeze its value at this
 // statement. Never cache an extract of a mutable location across writes.
-template <DataType T> [[nodiscard]] NodeRef snapshot_lane(NodeRef ref) {
+template <DataType T>
+[[nodiscard]] NodeRef snapshot_lane(NodeRef ref, const std::source_location &where = std::source_location::current()) {
     if (!ref.position) return ref;
-    auto &b = require_recorder(ref, "vector component belongs to a different or expired recording context");
+    auto &b = require_recorder(ref, "vector component belongs to a different or expired recording context", where);
     const auto type = type_of<T>();
-    return {b.id(), b.definition(type, b.extract(ref.node, ref.lane, type))};
+    const auto location = SourceLocation::current(where);
+    return {b.id(), b.definition(type, b.extract(ref.node, ref.lane, type, location), location)};
 }
 
 template <DataType T> struct ValueStorage {
@@ -218,18 +220,20 @@ template <DataType T> class Value : public detail::named_fields<T, Value>, publi
         : Value{detail::filled_vector<T>(std::forward<U>(scalar), SourceLocation::current(where))} {}
     Value(const Value &) = default;
     Value(Value &&) = default;
-    Value &operator=(const Value &) = delete;
-    Value &operator=(Value &&) = delete;
-    [[nodiscard]] detail::Recorder &builder() const {
+    Value &operator=(const Value &use_Var_for_mutable_state)
+        RUNES_DETAIL_DELETED("Value is immutable. Use Var to assign a new value or clone(x) to make a mutable copy.");
+    Value &operator=(Value &&use_Var_for_mutable_state)
+        RUNES_DETAIL_DELETED("Value is immutable. Use Var to assign a new value or clone(x) to make a mutable copy.");
+    [[nodiscard]] detail::Recorder &builder(const std::source_location &where = std::source_location::current()) const {
         return detail::require_recorder(this->_runes_ref,
-                                        "value is invalid or belongs to a different recording context");
+                                        "value is invalid or belongs to a different recording context", where);
     }
-    [[nodiscard]] ast::ExprId node() const {
-        auto &owner = builder();
+    [[nodiscard]] ast::ExprId node(const std::source_location &where = std::source_location::current()) const {
+        auto &owner = builder(where);
         const auto ref = this->_runes_ref;
         if constexpr (DslPrimitive<T> && !is_vec_v<T> && !is_float_matrix_v<T>) {
-            if (ref.position) return detail::snapshot_lane<T>(ref).node;
-            if (ref.lane < 4) return owner.component(ref.node, ref.lane, type_of<T>());
+            if (ref.position) return detail::snapshot_lane<T>(ref, where).node;
+            if (ref.lane < 4) return owner.component(ref.node, ref.lane, type_of<T>(), SourceLocation::current(where));
         }
         return ref.node;
     }

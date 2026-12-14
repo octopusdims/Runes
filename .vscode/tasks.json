@@ -1,0 +1,39 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Runes configure debug tools",
+            "type": "process",
+            "command": "cmake",
+            "args": ["-S", ".", "-B", "build/debug-tools", "-DCMAKE_BUILD_TYPE=Debug",
+                     "-DRUNES_BUILD_TESTS=ON", "-DRUNES_BUILD_EXAMPLES=ON"],
+            "problemMatcher": []
+        },
+        {
+            "label": "Runes build debug tools",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "build/debug-tools", "--config", "Debug", "--target",
+                     "runes-debug", "runes-debug-tests"],
+            "dependsOn": "Runes configure debug tools",
+            "problemMatcher": ["$gcc", "$msCompile"]
+        },
+        {
+            "label": "Runes export diagnostics and trace",
+            "type": "process",
+            "command": "ctest",
+            "args": ["--test-dir", "build/debug-tools", "-C", "Debug", "-V", "--no-tests=error",
+                     "-R", "^runes[.]debug([.]example)?$"],
+            "dependsOn": "Runes build debug tools",
+            "problemMatcher": []
+        },
+        {
+            "label": "Runes lint active C++ file",
+            "type": "process",
+            "command": "python3",
+            "windows": { "command": "python" },
+            "args": ["tools/runes-lint.py", "${file}"],
+            "problemMatcher": "$gcc"
+        }
+    ]
+}

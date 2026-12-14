@@ -52,7 +52,7 @@ headers can be included independently; standard umbrellas do not include the sug
 | --- | --- | --- |
 | `runes/math/types.hpp` | `Vec`, `FloatMatrix`, named scalar/vector/matrix types, `DslPrimitive` | [DSL types](dsl.md#types-and-expressions), [data layout](architecture.md#data-layout) |
 | `runes/error.hpp` | `ErrorCode`, `SourceLocation`, `Error::describe` | [Errors](runtime.md#errors-and-diagnostics) |
-| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.2.0 |
+| `runes/version.hpp` | `RUNES_VERSION_MAJOR/MINOR/PATCH/STRING` | Library version macros; current version 0.3.0 |
 
 ## DSL
 
@@ -63,15 +63,16 @@ and extraction helpers can be qualified with `runes::dsl`.
 | Header | Symbols | Contract |
 | --- | --- | --- |
 | `runes/dsl/kernel.hpp` | `Kernel1D/2D/3D`, `record_region`, `build_error`, `ast_function/ast_ptr/dump_ast`, `recording` | [Recording model](dsl.md#recording-model) |
-| `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>` with assignment, expression reads and writable vector lanes, `load/store`, `Bool/Int/UInt/Float` and vector value aliases, `def` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/dsl/value.hpp`, `runes/dsl/var.hpp` | Immutable `Value<T>`, noncopyable `Var<T>`, `load/store`, `set_swizzle`, `Bool/Int/UInt/Float` and vector aliases, `def`, `snapshot`, `clone` | [Types and expressions](dsl.md#types-and-expressions) |
 | `runes/struct.hpp` | `RUNES_STRUCT`, `DataType`, `data_layout`, named `Value<T>/Var<T>`, `field<&T::member>` | [Registered structures](structs.md) |
+| `runes/dsl/dispatch.hpp` | `DispatchTable`, `DispatchCandidates`, `dispatch`, `dispatch_case` | [Dispatching implementations](dispatch.md) |
 | `runes/dsl/binding_group.hpp`, `runes/runtime/binding.hpp` | `RUNES_BINDING_GROUP`, `BindingGroup<T>`, `ReadBuffer<T>`, `WriteBuffer<T>` | [Dispatch values and binding groups](dsl.md#dispatch-values-and-binding-groups) |
-| `runes/dsl/operators.hpp` | Arithmetic with scalar broadcasts, comparisons, `all`, `any`, `none`, compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, `make_vector`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
-| `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter` | [Device math](dsl.md#device-math) |
+| `runes/dsl/operators.hpp` | Arithmetic and vector comparisons with scalar broadcasts, `all`, `any`, `none`, compound assignment on `Var`, u32 masked shifts, `cast`, `bitcast`, named vector/matrix constructors, `extract<I>` | [Types and expressions](dsl.md#types-and-expressions) |
+| `runes/math/functions.hpp`, `runes/math/floating_point.hpp` | `sqrt`, `sin`, `cos`, `floor`, `atan2`, `acos`, `exp`, `isfinite`, `next_float_up/down`, `nextafter`, `lerp`, `saturate`, `step`, `smoothstep`, `reflect`, `refract`, `min_component`, `max_component` | [Device math](dsl.md#device-math) |
 | `runes/raytracing/trace.hpp` | `Ray`, `Hit`, `AccelRef`, `trace_closest`, `occluded` | [Ray queries](dsl.md#ray-queries) |
-| `runes/dsl/stmt.hpp` | `select`, `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
+| `runes/dsl/stmt.hpp` | `select`, `if_value`, `if_`, `if_else`, `for_`, `while_`, `loop_`, `break_`, `continue_`, `return_` | [Control flow](dsl.md#control-flow) |
 | `runes/dsl/sugar.hpp` | `$if/$elif/$else/$for/$while/$loop/$break/$continue/$return` | [DollarSyntax](dsl.md#optional-dollarsyntax) |
-| `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef`; recording argument support | [Resource parameters](dsl.md#resource-parameters) |
+| `runes/dsl/buffer.hpp`, `runes/dsl/texture.hpp`, `runes/dsl/resource_parameter.hpp` | `BufferRead/Write/ReadWrite`, guarded `read_or`, `Uniform`, `TextureRead/Write/ReadWrite`, `SamplerRef` | [Resource parameters](dsl.md#resource-parameters) |
 | `runes/dsl/builtin.hpp` | `BuiltinUInt3`, dispatch/thread/group ID and size functions | [SIMT](dsl.md#simt-and-memory) |
 | `runes/dsl/local.hpp`, `runes/dsl/shared.hpp` | `Array`, `ThreadgroupArray`, `threadgroup_barrier` | [Memory](dsl.md#simt-and-memory) |
 | `runes/dsl/buffer.hpp` | Read-write buffer `atomic_fetch_add` via resource proxies | [Atomic operations](dsl.md#simt-and-memory) |
@@ -85,7 +86,9 @@ and extraction helpers can be qualified with `runes::dsl`.
 | `runes/runtime/context.hpp` | `Context`, `DeviceFactory`, `register_backend`, `create_device`, `registered_backends` | [Devices and backends](runtime.md#devices-and-backends) |
 | `runes/runtime/device.hpp` | `Device`, validity/identity/capabilities, resource factories, `compile`, stream factories, `submit`, `create_swapchain` | [Device operations](runtime.md#devices-and-backends) |
 | `runes/runtime/buffer.hpp`, `runes/runtime/uniform.hpp` | `Buffer<T>`, readonly `ImmutableBuffer<T>`, `UniformValue<T>`, synchronous access according to handle permissions, device access through `->` | [Creation](runtime.md#resource-creation), [synchronous access](runtime.md#readback-and-synchronous-access), [captures](dsl.md#resource-captures) |
-| `runes/runtime/texture.hpp`, `runes/runtime/sampler.hpp` | `Texture2D`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
+| `runes/runtime/texture_table.hpp` | `TextureTable<float4>`, `Device::texture_table_features`, `create_texture_table`, `sample_level_or` | [Texture tables](textures.md) |
+| `runes/debug.hpp` | `DebugOptions`, `debug_print`, diagnostics export and Interpreter trace | [Debugging](debugging.md) |
+| `runes/runtime/texture.hpp`, `runes/runtime/sampler.hpp` | `Texture2D`, `generate_mip_chain`, `upload_level`, `download_level`, `Sampler`, `SamplerDesc`, `TextureFilter`, `TextureAddressMode`, recording capture conversions | [Resources](runtime.md#resource-creation), [captures](dsl.md#resource-captures) |
 | `runes/runtime/pipeline.hpp` | `Shader1D/2D/3D`, `ComputePipeline`, typed call operator, `BoundKernel`, `generated_source` | [Compilation and binding](runtime.md#compilation-and-binding) |
 | `runes/runtime/binding_table.hpp` | `BindingTable`, `UnboundShader<Shader>` | [Rebinding resource banks](runtime.md#rebinding-resource-banks) |
 | `runes/runtime/command_encoder.hpp` | `CommandEncoder`, dispatch/copy/upload/update/download/present, `empty`, `dependency_count` | [Command recording](runtime.md#command-recording) |
@@ -106,6 +109,7 @@ All entries below live in `runes::graphics`.
 | Header under `runes/graphics/` | Symbols | Contract |
 | --- | --- | --- |
 | `stage_io.hpp` | `FixedString`, `Attribute`, `Varying`, `Position`, `Color`, `StageIO`, `EmptyIO`, stage input/output proxies | [Stage interfaces](graphics.md#stage-interfaces) |
+| `structured.hpp` | `vertex_shader`, `fragment_shader`, `vertex_layout` | [Writing stages with records](graphics.md#writing-stages-with-records) |
 | `resource.hpp` | `Resource`, `ResourceContract`, `EmptyResources`, `bind`, `bind_resources`, `ResourceSet` | [Resource contracts](graphics.md#resource-contracts) |
 | `raster_shader.hpp` | `VertexShader`, `FragmentShader`, `make_vertex_shader`, `make_fragment_shader`, recording diagnostics/IR | [Stage interfaces](graphics.md#stage-interfaces) |
 | `vertex_attribute.hpp` | `VertexAttributeDesc`, `VertexLayout::attribute/stride/attributes` | [Vertex layouts](graphics.md#vertex-layouts-and-pipelines) |

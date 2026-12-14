@@ -13,6 +13,7 @@
 
 #include <runes/graphics/command_encoder.hpp>
 #include <runes/graphics/raster_shader.hpp>
+#include <runes/graphics/structured.hpp>
 #include <runes/graphics/submission.hpp>
 #include <runes/runtime.hpp>
 
@@ -108,9 +109,9 @@ class Device {
     }
 
     template <typename T = float4>
-    [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width, std::uint32_t height) const {
+    [[nodiscard]] Texture2D<T> create_texture2d(std::uint32_t width, std::uint32_t height, std::uint32_t mip_count = 1) const {
         auto allocator = compute_device();
-        return allocator.create_texture2d<T>(width, height);
+        return allocator.create_texture2d<T>(width, height, mip_count);
     }
 
     [[nodiscard]] Sampler create_sampler(SamplerDesc descriptor = {}) const {
@@ -144,6 +145,17 @@ class Device {
             return std::unexpected(compiled.error());
         }
         return RenderPipeline<Vertex, VR, FR>{std::move(*compiled), vertex.captures(), fragment.captures()};
+    }
+
+    template <typename Vertex, typename Varyings, typename FragmentVaryings, typename VI, typename VO, typename VR,
+              typename VF, typename FI, typename FO, typename FR, typename FF>
+    [[nodiscard]] auto compile(
+        const VertexShader<VI, VO, VR, detail::VertexDefinition<Vertex, Varyings, VF>> &vertex,
+        const FragmentShader<FI, FO, FR, detail::FragmentDefinition<FragmentVaryings, FF>> &fragment,
+        PipelineDesc descriptor = {}, CompileOptions options = {}) const {
+        static_assert(std::same_as<Varyings, FragmentVaryings>,
+                      "Structured raster stages must share the same varying record");
+        return compile<Vertex>(vertex, fragment, vertex_layout<Vertex>(), descriptor, options);
     }
 
     [[nodiscard]] std::expected<Submission, Error> submit(RenderEncoder encoder) const;

@@ -47,9 +47,7 @@ class Device final : public rhi::DeviceImpl {
         return buffer;
     }
     std::shared_ptr<rhi::TextureState> create_texture(rhi::TextureDesc desc) override {
-        auto texture = std::make_shared<Texture>(
-            std::size_t(desc.width) * desc.height *
-            (desc.format == rhi::TextureFormat::rgba32float ? sizeof(float4) : sizeof(float)));
+        auto texture = std::make_shared<Texture>(desc.storage_bytes());
         rhi::initialize_resource(*texture, desc, shared_from_this());
         return texture;
     }
@@ -58,6 +56,12 @@ class Device final : public rhi::DeviceImpl {
         auto sampler = std::make_shared<rhi::SamplerState>();
         rhi::initialize_resource(*sampler, filter, u, v, shared_from_this());
         return sampler;
+    }
+    std::shared_ptr<rhi::SamplerState> create_mip_sampler(rhi::Filter filter, rhi::AddressMode u,
+                                                         rhi::AddressMode v, rhi::Filter mip) override {
+        auto state = create_sampler(filter, u, v);
+        state->mip_filter = mip;
+        return state;
     }
     std::expected<std::shared_ptr<rhi::StreamImpl>, Error> create_stream() override {
         return std::make_shared<Stream>(device_id(), _pool);

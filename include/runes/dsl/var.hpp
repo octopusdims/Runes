@@ -30,7 +30,7 @@ template <DataType S> class VarLane final : public Value<S> {
         : Value<S>{std::in_place, std::exchange(other._runes_ref, NodeRef{0, ast::invalid_expr})} {}
 
     VarLane &write(Value<S> rhs, const std::source_location &where = std::source_location::current()) {
-        auto &b = this->builder();
+        auto &b = this->builder(where);
         const auto ref = this->_runes_ref;
         const auto location = SourceLocation::current(where);
         if (!ref.position)
@@ -50,7 +50,8 @@ template <DataType S> class VarLane final : public Value<S> {
     }
 
   public:
-    VarLane(const VarLane &) = default;
+    VarLane(const VarLane &other, const std::source_location &where = std::source_location::current())
+        : Value<S>{std::in_place, snapshot_lane<S>(other._runes_ref, where)} {}
     VarLane &operator=(const VarLane &rhs) { return write(rhs); }
     template <typename U>
         requires(field_initializable<S, U>() && !std::same_as<std::remove_cvref_t<U>, VarLane>)
@@ -97,6 +98,15 @@ template <DataType T, typename U> ast::ExprId initialized_variable(U &&initial, 
     auto value = as_value<T>(std::forward<U>(initial));
     return value.builder().local(runes::type_of<T>(), value.node(), where);
 }
+template <std::size_t Width, std::size_t... I> consteval bool unique_swizzle_destinations() {
+    if constexpr (sizeof...(I) < 2 || sizeof...(I) > Width || ((I >= Width) || ...)) return false;
+    std::array<bool, Width> seen{};
+    for (const auto i : std::array<std::size_t, sizeof...(I)>{I...}) {
+        if (seen[i]) return false;
+        seen[i] = true;
+    }
+    return true;
+}
 } // namespace detail
 // Noncopyable position handle. Move construction transfers the handle;
 // assignment writes device state and reading it as a Value records a snapshot.
@@ -116,7 +126,8 @@ template <DataType T> class Var : public detail::named_fields<T, Var>, public de
     explicit Var(const std::source_location &where = std::source_location::current())
         : Var{detail::Recorder::current(),
               detail::default_variable<T>(detail::Recorder::current(), SourceLocation::current(where))} {}
-    Var(const Var &) = delete;
+    Var(const Var &use_snapshot_or_clone)
+        RUNES_DETAIL_DELETED("Use snapshot(x) for an immutable value or clone(x) for an independent mutable copy.");
     Var &operator=(const Var &value) {
         store(value);
         return *this;
@@ -141,28 +152,49 @@ template <DataType T> class Var : public detail::named_fields<T, Var>, public de
     template <typename... U>
         requires(detail::aggregate_initializable<T, U...>())
     explicit Var(U &&...fields) : Var{Value<T>{std::forward<U>(fields)...}} {}
-    [[nodiscard]] detail::Recorder &builder() const {
+    [[nodiscard]] detail::Recorder &builder(const std::source_location &where = std::source_location::current()) const {
         return detail::require_recorder(_node == ast::invalid_expr ? nullptr : _builder, _context,
-                                        "variable belongs to a different or expired recording context");
+                                        "variable belongs to a different or expired recording context", where);
     }
     [[nodiscard]] ast::ExprId node() const {
         (void)builder();
         return _node;
     }
     [[nodiscard]] Value<T> load(const std::source_location &where = std::source_location::current()) const {
-        return detail::materialize<T>(builder(), _node, SourceLocation::current(where));
+        return detail::materialize<T>(builder(where), _node, SourceLocation::current(where));
     }
     template <typename U>
         requires(detail::field_initializable<T, U>())
     void store(U &&v, const std::source_location &where = std::source_location::current()) {
         auto value = detail::as_value<T>(std::forward<U>(v));
-        auto &b = builder();
-        b.assign(_node, value.node(), SourceLocation::current(where));
+        auto &b = builder(where);
+        b.assign(_node, value.node(where), SourceLocation::current(where));
     }
     template <std::size_t... I>
         requires(is_vec_v<T> && sizeof...(I) >= 2u && sizeof...(I) <= 4u && ((I < is_vec<T>::size) && ...))
     [[nodiscard]] auto swizzle(const std::source_location &where = std::source_location::current()) const {
         return load(where).template swizzle<I...>(where);
+    }
+    template <std::size_t... I, typename V>
+        requires(is_vec_v<T> && detail::unique_swizzle_destinations<is_vec<T>::size, I...>() &&
+                 detail::field_initializable<Vec<typename is_vec<T>::scalar_type, sizeof...(I)>, V>())
+    void set_swizzle(V &&rhs, const std::source_location &where = std::source_location::current()) {
+        using S = typename is_vec<T>::scalar_type;
+        constexpr std::array<std::size_t, sizeof...(I)> destinations{I...};
+        // Freeze all source lanes before changing any destination, including on self-alias.
+        const auto value = detail::as_value<Vec<S, sizeof...(I)>>(std::forward<V>(rhs));
+        const auto source = value.node(where);
+        auto &b = builder(where);
+        const auto location = SourceLocation::current(where);
+        std::array<ast::ExprId, 4> lanes{ast::invalid_expr, ast::invalid_expr, ast::invalid_expr, ast::invalid_expr};
+        for (unsigned j = 0; j < destinations.size(); ++j)
+            lanes[destinations[j]] = b.component(source, j, type_of<S>(), location);
+        if constexpr (sizeof...(I) < is_vec<T>::size) {
+            const auto old = b.definition(type_of<T>(), _node, location);
+            for (unsigned j = 0; j < is_vec<T>::size; ++j)
+                if (lanes[j] == ast::invalid_expr) lanes[j] = b.component(old, j, type_of<S>(), location);
+        }
+        b.assign(_node, b.construct(type_of<T>(), lanes, is_vec<T>::size, location), location);
     }
     [[nodiscard]] auto operator[](std::size_t index)
         requires(runes::detail::fixed_array<T>::value)
@@ -249,15 +281,32 @@ template <DataType T, typename U>
 void store(Var<T> &v, U &&value, const std::source_location &where = std::source_location::current()) {
     v.store(std::forward<U>(value), where);
 }
-template <typename U> [[nodiscard]] auto def(U &&v) {
-    if constexpr (detail::is_value_v<U>) {
-        return std::remove_cvref_t<U>{std::forward<U>(v)};
-    } else if constexpr (detail::is_var_v<U>) {
-        return v.load();
+template <DataType T>
+[[nodiscard]] Value<T> def(const T &host_value, const std::source_location &where = std::source_location::current()) {
+    return detail::literal_value<T>(host_value, SourceLocation::current(where));
+}
+template <typename X>
+    requires detail::is_dsl_value_v<X>
+void def(const X &use_snapshot_for_device_values)
+    RUNES_DETAIL_DELETED("def takes host data. Use snapshot(x) for a device value or clone(x) for a mutable copy.");
+
+template <typename X>
+    requires detail::is_dsl_value_v<X>
+[[nodiscard]] auto snapshot(const X &x, const std::source_location &where = std::source_location::current()) {
+    using T = detail::dsl_value_type_t<X>;
+    if constexpr (detail::is_var_v<X>) {
+        return x.load(where);
     } else {
-        using T = std::conditional_t<std::same_as<std::remove_cvref_t<U>, int>, std::int32_t, std::remove_cvref_t<U>>;
-        return detail::literal_value<T>(std::forward<U>(v));
+        auto &b = x.builder(where);
+        if constexpr (detail::is_lane_v<X>) return detail::adopt_value<T>(b, x.node(where));
+        else return Value<T>{x};
     }
+}
+
+template <typename X>
+    requires detail::is_dsl_value_v<X>
+[[nodiscard]] auto clone(const X &x, const std::source_location &where = std::source_location::current()) {
+    return Var<detail::dsl_value_type_t<X>>{snapshot(x, where), where};
 }
 using Bool = Value<bool>;
 using Int = Value<std::int32_t>;

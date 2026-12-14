@@ -23,6 +23,10 @@ install(FILES
     docs/build.md
     docs/api.md
     docs/dsl.md
+    docs/debugging.md
+    docs/dispatch.md
+    docs/textures.md
+    docs/shader-writing.md
     docs/structs.md
     docs/autodiff.md
     docs/algorithms.md

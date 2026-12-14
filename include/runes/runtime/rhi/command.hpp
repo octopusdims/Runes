@@ -43,11 +43,13 @@ struct BufferDownloadCommand {
 struct TextureUploadCommand {
     std::shared_ptr<TextureState> target;
     std::vector<std::byte> data;
+    std::uint32_t level{};
 };
 
 struct TextureDownloadCommand {
     std::shared_ptr<TextureState> source;
     std::shared_ptr<ReadbackState> result;
+    std::uint32_t level{};
 };
 
 enum class PipelineStage : std::uint8_t { transfer, compute, graphics, acceleration_build };

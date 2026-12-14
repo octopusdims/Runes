@@ -15,6 +15,20 @@ runes_add_compile_fail_test(runes.compile_fail.dispatch_negative_tag
     dispatch_negative_tag.cpp "dispatch tags must fit uint32_t")
 runes_add_compile_fail_test(runes.compile_fail.dispatch_wide_tag
     dispatch_wide_tag.cpp "dispatch tags must fit uint32_t")
+runes_add_compile_fail_test(runes.compile_fail.dispatch_table_duplicate
+    dispatch_table_duplicate.cpp "DispatchTable tags must be unique")
+runes_add_compile_fail_test(runes.compile_fail.dispatch_table_invalid
+    dispatch_table_invalid.cpp "dispatch tags must fit uint32_t")
+runes_add_compile_fail_test(runes.compile_fail.dispatch_table_result
+    dispatch_table_result.cpp "dispatch callbacks must return the same Value<T> or void")
+foreach(kind IN ITEMS nested_record array)
+    runes_add_compile_fail_test(runes.compile_fail.graphics_${kind}
+        graphics_${kind}.cpp "Raster records require flat primitive fields")
+endforeach()
+runes_add_compile_fail_test(runes.compile_fail.graphics_position
+    graphics_position.cpp "Raster varyings reserve position for clip-space output")
+runes_add_compile_fail_test(runes.compile_fail.graphics_link
+    graphics_link.cpp "Structured raster stages must share the same varying record")
 foreach(extent IN ITEMS zero overflow)
     runes_add_compile_fail_test(runes.compile_fail.shared_array_${extent}
         shared_array_${extent}.cpp "Runes threadgroup array count must be in [1, UINT32_MAX]")
@@ -75,3 +89,12 @@ foreach(kind IN ITEMS type access)
     runes_add_compile_fail_test(runes.compile_fail.named_resource_${kind}
         named_resource_${kind}.cpp "resource type or access mode does not match its contract")
 endforeach()
+
+runes_add_compile_fail_test(runes.compile_fail.def_device_value
+    def_device_value.cpp "deleted")
+runes_add_compile_fail_test(runes.compile_fail.write_only_read_or
+    write_only_read_or.cpp "UseBufferReadOrReadWrite")
+runes_add_compile_fail_test(runes.compile_fail.write_wrong_element
+    write_wrong_element.cpp "UseMatchingElementTypeOrExplicitCast")
+runes_add_compile_fail_test(runes.compile_fail.loop_float_bound
+    loop_float_bound.cpp "ResourceIndexArgument")

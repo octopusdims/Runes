@@ -4,7 +4,7 @@ foreach(dependency Threads VulkanHeaders volk VulkanMemoryAllocator glfw3 LLVM e
     set(CMAKE_DISABLE_FIND_PACKAGE_${dependency} TRUE)
 endforeach()
 
-find_package(Runes 0.2 REQUIRED COMPONENTS IR OPTIONAL_COMPONENTS CodegenMSL CodegenSPIRV)
+find_package(Runes 0.3 REQUIRED COMPONENTS IR OPTIONAL_COMPONENTS CodegenMSL CodegenSPIRV)
 foreach(component DSL Runtime Interpreter CPU Metal Vulkan Graphics RayTracing GUI)
     if(TARGET Runes::${component})
         message(FATAL_ERROR "Offline generation imported ${component}")
@@ -22,7 +22,7 @@ foreach(generator MSL SPIRV)
 endforeach()
 
 # Graphics generation also works without Runtime or a thread dependency.
-find_package(Runes 0.2 REQUIRED COMPONENTS IR OPTIONAL_COMPONENTS CodegenMSLGraphics)
+find_package(Runes 0.3 REQUIRED COMPONENTS IR OPTIONAL_COMPONENTS CodegenMSLGraphics)
 foreach(component DSL Runtime Graphics Interpreter CPU Metal Vulkan GUI)
     if(TARGET Runes::${component})
         message(FATAL_ERROR "Graphics MSL generation imported ${component}")

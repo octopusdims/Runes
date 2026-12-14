@@ -449,7 +449,7 @@ void textures(Device &device) {
     check_pixels(require(samples.download()), pixels);
 
     for (bool dynamic : {false, true}) {
-        Kernel1D invalid = [dynamic](TextureRead<float4> texture, SamplerRef sampler) {
+        Kernel1D sample_lod = [dynamic](TextureRead<float4> texture, SamplerRef sampler) {
             Var<float> level = 0.0f;
             if (dynamic) {
                 (void)texture.sample_level(sampler, float2{0, 0}, level.load());
@@ -457,9 +457,8 @@ void textures(Device &device) {
                 (void)texture.sample_level(sampler, float2{0, 0}, 1.0f);
             }
         };
-        check(invalid.build_error() && invalid.build_error()->code == ErrorCode::unsupported,
-              "texture UV overload weakened the constant-zero LOD requirement");
-        Kernel1D captured_invalid = [source, sampler, dynamic] {
+        check(!sample_lod.build_error(), "explicit and dynamic LODs should record");
+        Kernel1D captured_sample_lod = [source, sampler, dynamic] {
             Var<float> level = 0.0f;
             if (dynamic) {
                 (void)source->sample_level(sampler, float2{0, 0}, level.load());
@@ -467,8 +466,7 @@ void textures(Device &device) {
                 (void)source->sample_level(sampler, float2{0, 0}, 1.0f);
             }
         };
-        check(captured_invalid.build_error() && captured_invalid.build_error()->code == ErrorCode::unsupported,
-              "captured texture UV overload weakened the constant-zero LOD requirement");
+        check(!captured_sample_lod.build_error(), "explicit and dynamic LODs should record");
     }
 }
 

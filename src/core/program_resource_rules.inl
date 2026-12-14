@@ -27,6 +27,9 @@ ProgramRules<Function, Node, Statement>::validate_resource_metadata(const Functi
         if (!opaque && !storage_has_fields(parameter.element_type))
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "device storage cannot contain empty tuple fields"});
+        if (parameter.texture_count && (parameter.kind != ParameterKind::texture || parameter.access != ResourceAccess::read))
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding,
+                                         .message = "a texture table must be a read-only texture parameter"});
         if (opaque && parameter.access != ResourceAccess::read) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = parameter.kind == ParameterKind::sampler
@@ -124,7 +127,8 @@ ProgramRules<Function, Node, Statement>::validate_node_resources(const Function 
         }
         break;
     case NodeKind::texture_size:
-        if (node.index >= f.parameters.size() || f.parameters[node.index].kind != ParameterKind::texture) {
+        if (node.index >= f.parameters.size() || f.parameters[node.index].kind != ParameterKind::texture ||
+            f.parameters[node.index].texture_count) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "texture size uses a non-texture parameter",
                                          .location = node.location,
@@ -137,6 +141,9 @@ ProgramRules<Function, Node, Statement>::validate_node_resources(const Function 
             !result) {
             return result;
         }
+        if (node.kind == NodeKind::texture_read && f.parameters[node.index].texture_count)
+            return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = "use sample_level on a texture table",
+                                         .location = node.location, .node_id = node.id});
         if (node.kind == NodeKind::texture_sample_level &&
             (node.immediate[0] >= f.parameters.size() ||
              f.parameters[node.immediate[0]].kind != ParameterKind::sampler)) {

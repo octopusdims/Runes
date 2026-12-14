@@ -14,17 +14,18 @@ struct BufferView {
 };
 struct TextureView {
     std::span<std::byte> storage;
-    std::uint32_t width, height;
+    std::uint32_t width, height, mip_count;
     std::mutex *mutex;
 };
 struct SamplerView {
-    rhi::Filter filter;
+    rhi::Filter filter, mip_filter;
     rhi::AddressMode address_u, address_v;
 };
 struct BindingView {
     std::span<const std::byte> value;
     std::optional<BufferView> buffer;
     std::optional<TextureView> texture;
+    std::vector<TextureView> table;
     std::optional<SamplerView> sampler;
 };
 

@@ -66,9 +66,11 @@ ProgramRules<Function, Node, Statement>::validate_node_types(const Function &f, 
         break;
     case NodeKind::binary:
     case NodeKind::aggregate_insert:
-    case NodeKind::texture_sample_level:
     case NodeKind::atomic_fetch_add:
         required_operands = 2u;
+        break;
+    case NodeKind::texture_sample_level:
+        required_operands = node.index < f.parameters.size() && f.parameters[node.index].texture_count ? 3u : 2u;
         break;
     case NodeKind::construct:
         required_operands = node.immediate[0];
@@ -338,15 +340,10 @@ ProgramRules<Function, Node, Statement>::validate_node_types(const Function &f, 
              !is_scalar(type_of_operand(1u), ScalarKind::f32))) {
             return fail("texture sampling requires float2 UV, float LOD, and a matching result");
         }
-        if (f.node(node.operands[1]).kind != NodeKind::constant ||
-            std::bit_cast<float>(f.node(node.operands[1]).immediate[0]) != 0.0f) {
-            return std::unexpected(Error{
-                .code = ErrorCode::unsupported,
-                .message = "v0.1 textures only expose explicit constant LOD 0",
-                .location = node.location,
-                .node_id = node.id,
-            });
-        }
+        if (parameter() && parameter()->texture_count && !is_scalar(type_of_operand(2u), ScalarKind::u32))
+            return fail("a texture table requires a UInt index");
+        if (parameter() && !parameter()->texture_count && node.operands[2] != invalid_node)
+            return fail("an ordinary texture cannot take a table index");
         break;
     case NodeKind::private_read:
         if (node.index < f.private_allocations.size()) {

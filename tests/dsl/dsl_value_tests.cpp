@@ -95,7 +95,7 @@ void values(Device &device) {
         out.write(def(5u), a.load());
 
         Value<std::uint32_t> view = x.load();
-        auto saved = def(view);
+        auto saved = snapshot(view);
         x.store(7u);
         out.write(def(6u), view);
         out.write(def(7u), saved);

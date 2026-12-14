@@ -283,11 +283,11 @@ inline Fixture graphics_fixture(const Device &device) {
         p.recorded = {vertex.ast_ptr(), fragment.ast_ptr()};
         p.flat = {vertex.ir_ptr(), fragment.ir_ptr()};
         p.capture_count = vertex.captures().size() + fragment.captures().size();
-        p.layout = textured_vertex_layout();
+        p.layout = graphics::vertex_layout<TexturedVertex>();
         p.compile = [vertex, fragment, native_graphics](const Device &) {
             if (!native_graphics) throw std::runtime_error{"native graphics compiler is unavailable"};
             const auto &graphics = *native_graphics;
-            auto layout = textured_vertex_layout();
+            auto layout = graphics::vertex_layout<TexturedVertex>();
             const auto start = Clock::now();
             auto result = graphics.compile<TexturedVertex>(vertex, fragment, std::move(layout));
             const auto elapsed = microseconds(Clock::now() - start);
@@ -299,7 +299,7 @@ inline Fixture graphics_fixture(const Device &device) {
                 return {
                     std::nullopt, "no raster execution on Interpreter; linked offline codegen is validated", {}, {}};
             auto graphics = require(graphics::create_device(d));
-            auto pipeline = require(graphics.compile<TexturedVertex>(vertex, fragment, textured_vertex_layout()));
+            auto pipeline = require(graphics.compile(vertex, fragment));
             auto vertices = graphics.create_vertex_buffer<TexturedVertex>(textured_vertices);
             auto indices = graphics.create_index_buffer<std::uint16_t>(triangle_indices);
             auto target = graphics.create_render_target(32, 32);

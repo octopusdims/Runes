@@ -230,6 +230,7 @@ EntryLayout entry_layout(const ast::Function &source, const EntryLayout *request
             ast::detail::fail("AST entry parameter mapping is out of range", {}, ErrorCode::invalid_binding);
         const auto &required = source.parameters[i], &actual = result.parameters[index];
         if (required.kind != actual.kind || required.element_type != actual.element_type ||
+            required.texture_count != actual.texture_count ||
             (actual.access != ResourceAccess::read_write && actual.access != required.access))
             ast::detail::fail("AST entry parameter mapping violates a resource contract", {},
                               ErrorCode::invalid_binding);

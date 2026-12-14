@@ -402,6 +402,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                                            (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT);
             });
             if (family == families.end()) continue;
+            n->capabilities.texture_tables.supported = f12.shaderSampledImageArrayNonUniformIndexing;
             n->physical = devices[index];
             n->properties = properties;
             n->family = static_cast<std::uint32_t>(family - families.begin());
@@ -463,6 +464,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         f12.pNext = &f13;
         f12.timelineSemaphore = VK_TRUE;
+        const bool texture_tables = n->capabilities.texture_tables.supported;
+        f12.shaderSampledImageArrayNonUniformIndexing = texture_tables;
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         f11.pNext = &f12;
         if (n->ray_tracing) {
@@ -523,7 +526,10 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                            .native_graphics = true,
                            .presentation = n->swapchain_supported,
                            .gpu_timing = n->families[n->family].timestampValidBits != 0,
-                           .ray_tracing = n->ray_tracing};
+                           .ray_tracing = n->ray_tracing,
+                           .texture_tables = {texture_tables, texture_tables,
+                              texture_tables ? std::min({l.maxPerStageDescriptorSampledImages,
+                                                         l.maxDescriptorSetSampledImages, l.maxPerStageResources - 1u}) : 0u}};
         VkFormatProperties formats{};
         n->instance_api.vkGetPhysicalDeviceFormatProperties(n->physical, VK_FORMAT_R32G32B32A32_SFLOAT, &formats);
         n->linear_filter = (formats.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;

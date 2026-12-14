@@ -24,6 +24,7 @@ runes_add_dsl_suite(nested_barrier nested_barrier_tests.cpp)
 runes_add_dsl_suite(callable callable_tests.cpp)
 runes_add_dsl_suite(capture capture_tests.cpp)
 runes_add_dsl_suite(resource_arguments resource_arguments_tests.cpp)
+runes_add_dsl_suite(texture_levels texture_level_tests.cpp)
 runes_add_dsl_suite(argument_buffer argument_buffer_tests.cpp)
 runes_add_dsl_suite(example_workloads example_workloads_tests.cpp)
 
@@ -46,3 +47,5 @@ if(RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
         Runes::DollarSyntax)
     runes_add_test(NAME runes.dollar_syntax LABEL host COMMAND runes-dollar-syntax-tests)
 endif()
+
+runes_add_dsl_suite(shader_expressions shader_expressions_tests.cpp)
