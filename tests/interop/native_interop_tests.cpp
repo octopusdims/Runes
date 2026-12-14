@@ -207,6 +207,12 @@ void acquire_contracts() {
     check(!Access::publish_acquire(encoder, device.id(), marker(device.id()), wrong) && encoder.empty(),
           "wrong device signal mutated encoder");
     auto good = marker(device.id()); good->signals = {a, b};
+    CommandEncoder profiling;
+    require(profiling.begin_interval("work"));
+    check(!Access::publish_acquire(profiling, device.id(), good, waits),
+          "acquire discarded an open profiling interval");
+    require(profiling.append_extension(marker(device.id())));
+    require(profiling.end_interval());
     require(Access::publish_acquire(encoder, device.id(), good, waits));
     check(!encoder.empty() && encoder.dependency_count() == 0, "wait-only marker not retained");
     check(!Access::publish_acquire(encoder, device.id(), good, waits), "second acquire accepted");

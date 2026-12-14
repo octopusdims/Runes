@@ -77,7 +77,8 @@ std::expected<void, Error> InteropAccess::validate_completion(const std::shared_
 }
 
 bool InteropAccess::can_acquire(const CommandEncoder &encoder) noexcept {
-    return !encoder._finished && encoder._list.commands.empty() && encoder._list.waits.empty();
+    return !encoder._finished && encoder._list.commands.empty() && encoder._list.waits.empty() &&
+           encoder._list.profile_ranges.empty();
 }
 
 std::expected<void, Error> InteropAccess::publish_acquire(CommandEncoder &encoder, DeviceId device,
