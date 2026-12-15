@@ -151,7 +151,7 @@ Include `<runes/dsl/sugar.hpp>` and link `Runes::DollarSyntax` for `$if`, `$elif
 Var remaining = 4u;
 $while (remaining > 0u) {
     remaining -= 1u;
-    $if (remaining == 1u) { $break(); };
+    $if (remaining == 1u) { $break; };
 };
 ```
 

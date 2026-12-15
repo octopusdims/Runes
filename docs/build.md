@@ -6,6 +6,7 @@
 
 - **CMake 3.25+** and **Threads** support.
 - **C++23 compiler and standard library** supporting `std::expected`, concepts, and `std::source_location`.
+- **Ninja** for all Linux and macOS presets.
 - **macOS / Metal:** Xcode 26+ (older Apple SDKs gate `std::jthread` behind experimental flags), Objective-C++, and the Foundation, Metal, AppKit, and QuartzCore frameworks.
 - **Windows / MSVC:** run CTest from a Visual Studio Developer shell so compile-fail and public-header tests inherit MSVC and Windows SDK include paths.
 - **Linux (Vulkan / GUI):** X11 and Wayland client headers (`pkg-config`, `xrandr`, `xinerama`, `xcursor`, `xi`, `xkbcommon`, `wayland-protocols`, `wayland-scanner`).
@@ -75,16 +76,17 @@ For offline builds, pass `-DRUNES_FETCH_DEPENDENCIES=OFF` and point to local che
 
 ### LLVM CPU dependencies
 
-Enable the native CPU JIT backend with LLVM 22.x:
+This example enables the LLVM 22.x CPU JIT and disables ray tracing so you can build without Embree.
 
 ```sh
 cmake -S . -B build-cpu -DCMAKE_BUILD_TYPE=Release \
   -DRUNES_ENABLE_CPU=ON \
+  -DRUNES_ENABLE_RAYTRACING=OFF \
   -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm
 ```
 
 - **Windows MSVC CRT:** match your LLVM build's runtime library. Official LLVM 22.1.8 Windows archives use the static release CRT, so configure Release with `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`. If LLVM's CMake config points to a stale DIA SDK path, Runes relocates it from the active Visual Studio installation; with Ninja you can pass `-DRUNES_DIAGUIDS_LIBRARY=/path/to/diaguids.lib`.
-- **CPU ray tracing (Embree 4.4+):** when both `RUNES_ENABLE_CPU=ON` and `RUNES_ENABLE_RAYTRACING=ON`, pass `-DCMAKE_PREFIX_PATH=/path/to/embree`. Build Embree with triangle geometry, instances, curves, and ray masks enabled, backface culling off, and the same MSVC CRT as LLVM (`EMBREE_STATIC_LIB=ON`, `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, `EMBREE_TASKING_SYSTEM=INTERNAL` avoids TBB). Neither LLVM nor Embree is downloaded by `RUNES_FETCH_DEPENDENCIES`. With `RUNES_ENABLE_RAYTRACING=OFF`, compute-only CPU builds do not need Embree.
+- **CPU ray tracing** is enabled by default for the LLVM backend and requires Embree 4.4+. To use it, change the example to `-DRUNES_ENABLE_RAYTRACING=ON` and add `-DCMAKE_PREFIX_PATH=/path/to/embree`. Build Embree with triangle geometry, instances, curves, and ray masks enabled, backface culling off, and the same MSVC CRT as LLVM (`EMBREE_STATIC_LIB=ON`, `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, `EMBREE_TASKING_SYSTEM=INTERNAL` avoids TBB). Neither LLVM nor Embree is downloaded by `RUNES_FETCH_DEPENDENCIES`.
 
 ### GUI component
 
@@ -129,8 +131,10 @@ Linking one backend never pulls in another (for instance, `Runes::Metal` does no
 
 ## Installation and consumers
 
-```sh
-cmake --install build --prefix "$PWD/build/install"
+Pass `build/<preset>` to `cmake --install` for a preset build, or the directory you passed to `-B` for a manual build. The following PowerShell command installs the `windows-native` build from the quick start.
+
+```powershell
+cmake --install build/windows-native --config Release --prefix "$PWD/build/install"
 ```
 
 Using `GNUInstallDirs`, installation lays out:

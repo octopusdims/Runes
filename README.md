@@ -14,7 +14,7 @@ Built as a learning and experimentation playground for compiler and GPU internal
 
 ## Quick start
 
-Requirements: CMake 3.25+ and a C++23 compiler **and standard library** with `std::expected` and `std::source_location`.
+Runes requires CMake 3.25+ and a C++23 compiler **and standard library** with `std::expected` and `std::source_location`. The Linux and macOS presets also require Ninja.
 
 Configure, build, and run host tests from a checkout using the preset for your platform (`windows-native`, `linux-native`, `macos-native`, or `*-portable` for an interpreter-only build):
 
@@ -89,10 +89,10 @@ Want `$if`, `$for`, and `$return` instead of `if_`/`for_`/`return_`? Include `<r
 
 ## Install and use with CMake
 
-Install from a build directory:
+The following command installs the `linux-native` build from the quick start. For other presets, use `build/<preset>`. For a manual build, use the directory you passed to `-B` (`build` above).
 
 ```sh
-cmake --install build --prefix "$PWD/build/install"
+cmake --install build/linux-native --prefix "$PWD/build/install"
 ```
 
 Then find only the components you need in a downstream `CMakeLists.txt`:
@@ -106,7 +106,7 @@ add_executable(runes-app main.cpp)
 target_link_libraries(runes-app PRIVATE Runes::Interpreter)
 ```
 
-Build the consumer with `-DCMAKE_PREFIX_PATH="$PWD/build/install"`. Exported targets carry their C++23 requirements and transitive dependencies automatically. The complete list of exported `Runes::*` components is in [Build and integration](docs/build.md#components).
+Set `CMAKE_PREFIX_PATH` to the absolute path you passed to `--prefix` when configuring the consumer. Exported targets carry their C++23 requirements and transitive dependencies automatically. The complete list of exported `Runes::*` components is in [Build and integration](docs/build.md#components).
 
 ## Documentation
 
