@@ -267,7 +267,7 @@ void ordered_values(Device &device, bool fast_math = false) {
 }
 
 template <typename V> void composed_vectors(Device &device) {
-    constexpr auto n = runes::type_of<V>().lanes;
+    static constexpr auto n = runes::type_of<V>().lanes;
     V a{}, b{}, low{}, high{};
     for (unsigned c = 0; c < n; ++c) {
         a[c] = float(c) - 2.f;

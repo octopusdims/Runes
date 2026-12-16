@@ -186,7 +186,8 @@ template <DataType T> struct DataLayoutStorage {
     }
     static constexpr auto fields = make_fields();
 
-    static constexpr DataLayout value = [] {
+    // MSVC 19.44 can ICE on the recursive data_layout calls in a lambda initializer.
+    static consteval DataLayout make_layout() {
         if constexpr (RegisteredStruct<T> || tuple_data<T>::value) {
             std::size_t size = 0, alignment = 4, scalars = 0;
             for (const auto &field : fields) {
@@ -194,12 +195,8 @@ template <DataType T> struct DataLayoutStorage {
                 size = field.offset + field.type->size;
                 scalars += field.type->scalar_count;
             }
-            constexpr std::string_view name = [] {
-                if constexpr (RegisteredStruct<T>)
-                    return struct_traits<T>::name;
-                else
-                    return std::string_view{"runes::Tuple"};
-            }();
+            std::string_view name = "runes::Tuple";
+            if constexpr (RegisteredStruct<T>) name = struct_traits<T>::name;
             return DataLayout{.kind = DataKind::structure,
                               .size = size == 0 ? 4 : aligned_size(size, alignment),
                               .alignment = alignment,
@@ -236,7 +233,8 @@ template <DataType T> struct DataLayoutStorage {
                                                                    : DataKind::f32;
             return DataLayout{.kind = kind, .size = 4, .alignment = 4, .scalar_count = 1};
         }
-    }();
+    }
+    static constexpr DataLayout value = make_layout();
     static_assert(value.size <= std::numeric_limits<std::uint32_t>::max(),
                   "Runes data layout exceeds the 32-bit byte-offset limit");
 };
