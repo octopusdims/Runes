@@ -45,21 +45,20 @@ template<typename Contract, typename... Bindings>
     std::vector<runes::rhi::ResourceBinding> ordered;
     ordered.reserve(Contract::size);
     [&]<typename... Slots>(std::type_identity<ResourceContract<Slots...>>) {
-        ([&] {
-            constexpr auto index = detail::find_resource_slot<
-                Slots::name, std::remove_cvref_t<Bindings>...>::index;
-            static_assert(index != static_cast<std::size_t>(-1),
-                          "a named resource is missing");
-            auto &&named = std::get<index>(tuple);
-            using runtime_type = typename std::remove_cvref_t<decltype(named)>::resource_type;
-            static_assert(runes::detail::binding_compatible_v<
-                              typename Slots::proxy_type, runtime_type>,
-                          "resource type or access mode does not match its contract");
-            if constexpr (RegisteredBindingGroup<runtime_type>)
-                ordered.insert(ordered.end(), named.resource.begin(), named.resource.end());
-            else
-                ordered.emplace_back(named.resource);
-        }(), ...);
+        (
+            [&] {
+                using match = detail::find_resource_slot<Slots::name, std::remove_cvref_t<Bindings>...>;
+                static_assert(match::index != static_cast<std::size_t>(-1), "a named resource is missing");
+                using runtime_type = typename match::type::resource_type;
+                static_assert(runes::detail::binding_compatible_v<typename Slots::proxy_type, runtime_type>,
+                              "resource type or access mode does not match its contract");
+                auto &&named = std::get<match::index>(tuple);
+                if constexpr (RegisteredBindingGroup<runtime_type>)
+                    ordered.insert(ordered.end(), named.resource.begin(), named.resource.end());
+                else
+                    ordered.emplace_back(named.resource);
+            }(),
+            ...);
     }(std::type_identity<Contract>{});
     return ResourceSet<Contract>{std::move(ordered)};
 }
