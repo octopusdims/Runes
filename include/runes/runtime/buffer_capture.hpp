@@ -64,16 +64,20 @@ template <typename T, bool Writable = true> class CapturedBuffer {
     explicit CapturedBuffer(rhi::ResourceBinding binding) : _binding{std::move(binding)} {}
     [[nodiscard]] const CapturedBuffer *operator->() const noexcept { return this; }
 
+    [[nodiscard]] auto operator[](dsl::detail::BufferIndex index) const {
+        using View = CapturedStorageAccess<T, dsl::detail::StorageKind::buffer, Writable>;
+        return dsl::StorageRef<T, View>{View{_binding, index.value.node(index.where)}};
+    }
     template <dsl::detail::ResourceIndexArgument I>
     [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
-        auto value = dsl::detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
-        using View = CapturedStorageAccess<T, dsl::detail::StorageKind::buffer, Writable>;
-        return dsl::StorageRef<T, View>{View{_binding, value.node(where)}};
+        return (*this)[dsl::detail::BufferIndex{std::forward<I>(index), where}];
     }
+#if defined(__cpp_multidimensional_subscript)
     template <dsl::detail::ResourceIndexArgument I>
-    [[nodiscard]] auto operator[](I &&index, const std::source_location &where = std::source_location::current()) const {
+    [[nodiscard]] auto operator[](I &&index, const std::source_location &where) const {
         return at(std::forward<I>(index), where);
     }
+#endif
 
     template <dsl::detail::ResourceIndexArgument I>
     [[nodiscard]] auto read(I &&index, const std::source_location &where = std::source_location::current()) const {

@@ -151,7 +151,7 @@ void check_location(const Error &error, std::uint_least32_t line) {
 }
 
 template <typename I> void host_index(I index, bool valid) {
-    for (unsigned operation = 0; operation < 7; ++operation) {
+    for (unsigned operation = 0; operation < 8; ++operation) {
         std::uint_least32_t line = 0;
         Kernel1D kernel = [&](BufferProxy buffer) {
             PrivateArray local;
@@ -184,6 +184,10 @@ template <typename I> void host_index(I index, bool valid) {
             case 6:
                 line = __LINE__ + 1;
                 shared.write(index, 1u);
+                break;
+            case 7:
+                line = __LINE__ + 1;
+                (void)buffer[index].load();
                 break;
             }
         };
@@ -346,7 +350,7 @@ void captured_buffers(Device &device) {
     check(require(memory.download()) == std::vector<U32>{19, 34, 14, 22},
           "captured Var/Value index forwarding changed reads or atomic effects");
 
-    for (unsigned operation = 0; operation < 3; ++operation) {
+    for (unsigned operation = 0; operation < 4; ++operation) {
         std::uint_least32_t line = 0;
         Kernel1D invalid = [&, memory] {
             switch (operation) {
@@ -361,6 +365,10 @@ void captured_buffers(Device &device) {
             case 2:
                 line = __LINE__ + 1;
                 (void)memory->atomic_fetch_add(-1ll, 1u);
+                break;
+            case 3:
+                line = __LINE__ + 1;
+                (void)memory->operator[](-1);
                 break;
             }
         };

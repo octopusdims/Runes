@@ -14,6 +14,19 @@
 
 namespace runes::dsl {
 
+namespace detail {
+// MSVC 19.44 rejects default arguments on operator[]. Capture the caller's
+// location in the implicit conversion of the index instead.
+struct BufferIndex {
+    Value<std::uint32_t> value;
+    std::source_location where;
+
+    template <ResourceIndexArgument I>
+    BufferIndex(I &&index, std::source_location location = std::source_location::current())
+        : value{resource_index(std::forward<I>(index), SourceLocation::current(location))}, where{location} {}
+};
+} // namespace detail
+
 template <typename T, runes::ResourceAccess Access> class BufferArg {
   private:
     static_assert(runes::type_of<T>().scalar != runes::ScalarKind::bool_,
@@ -38,17 +51,20 @@ template <typename T, runes::ResourceAccess Access> class BufferArg {
     }
     [[nodiscard]] const BufferArg *operator->() const noexcept { return this; }
 
+    [[nodiscard]] auto operator[](detail::BufferIndex index) const {
+        using View = detail::StorageAccess<detail::StorageKind::buffer, Access>;
+        return StorageRef<T, View>{View{builder(index.where), _parameter, index.value.node(index.where)}};
+    }
     template <detail::ResourceIndexArgument I>
     [[nodiscard]] auto at(I &&index, const std::source_location &where = std::source_location::current()) const {
-        auto &owner = builder(where);
-        auto value = detail::resource_index(std::forward<I>(index), SourceLocation::current(where));
-        using View = detail::StorageAccess<detail::StorageKind::buffer, Access>;
-        return StorageRef<T, View>{View{owner, _parameter, value.node(where)}};
+        return (*this)[detail::BufferIndex{std::forward<I>(index), where}];
     }
+#if defined(__cpp_multidimensional_subscript)
     template <detail::ResourceIndexArgument I>
-    [[nodiscard]] auto operator[](I &&index, const std::source_location &where = std::source_location::current()) const {
+    [[nodiscard]] auto operator[](I &&index, const std::source_location &where) const {
         return at(std::forward<I>(index), where);
     }
+#endif
 
     [[nodiscard]] Value<std::uint32_t> size(const std::source_location &where = std::source_location::current()) const {
         const auto location = SourceLocation::current(where);
