@@ -35,6 +35,22 @@ public:
     [[nodiscard]] std::vector<rhi::ResourceBinding> take_bindings() && { return std::move(_bindings); }
 };
 
+namespace detail {
+template <typename Slot, typename... Bindings>
+void append_resource_slot(std::vector<rhi::ResourceBinding> &ordered, const std::tuple<Bindings...> &bindings) {
+    using match = find_resource_slot<Slot::name, std::remove_cvref_t<Bindings>...>;
+    static_assert(match::index != static_cast<std::size_t>(-1), "a named resource is missing");
+    using runtime_type = typename match::type::resource_type;
+    static_assert(binding_compatible_v<typename Slot::proxy_type, runtime_type>,
+                  "resource type or access mode does not match its contract");
+    const auto &resource = std::get<match::index>(bindings).resource;
+    if constexpr (RegisteredBindingGroup<runtime_type>)
+        ordered.insert(ordered.end(), resource.begin(), resource.end());
+    else
+        ordered.emplace_back(resource);
+}
+} // namespace detail
+
 template<typename Contract, typename... Bindings>
 [[nodiscard]] auto bind_resources(Bindings &&...bindings) {
     static_assert(sizeof...(Bindings) == Contract::size,
@@ -45,20 +61,7 @@ template<typename Contract, typename... Bindings>
     std::vector<runes::rhi::ResourceBinding> ordered;
     ordered.reserve(Contract::size);
     [&]<typename... Slots>(std::type_identity<ResourceContract<Slots...>>) {
-        (
-            [&] {
-                using match = detail::find_resource_slot<Slots::name, std::remove_cvref_t<Bindings>...>;
-                static_assert(match::index != static_cast<std::size_t>(-1), "a named resource is missing");
-                using runtime_type = typename match::type::resource_type;
-                static_assert(runes::detail::binding_compatible_v<typename Slots::proxy_type, runtime_type>,
-                              "resource type or access mode does not match its contract");
-                auto &&named = std::get<match::index>(tuple);
-                if constexpr (RegisteredBindingGroup<runtime_type>)
-                    ordered.insert(ordered.end(), named.resource.begin(), named.resource.end());
-                else
-                    ordered.emplace_back(named.resource);
-            }(),
-            ...);
+        (detail::append_resource_slot<Slots>(ordered, tuple), ...);
     }(std::type_identity<Contract>{});
     return ResourceSet<Contract>{std::move(ordered)};
 }
