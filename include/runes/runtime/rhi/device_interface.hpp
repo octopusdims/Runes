@@ -21,6 +21,9 @@ class Kernel;
 namespace runes::rhi {
 
 class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
+    struct CachedPreparation;
+    std::mutex _preparation_mutex;
+    std::vector<std::shared_ptr<const CachedPreparation>> _preparations;
     DeviceId _id;
     std::mutex _stream_mutex;
     std::shared_ptr<StreamImpl> _default_stream;

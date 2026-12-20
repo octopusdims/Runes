@@ -55,6 +55,8 @@ struct CompilationDiagnostics {
     std::optional<bool> cpu_object_cache_hit;
     // Selected packet width and effective width after scalar fallback.
     std::optional<unsigned> cpu_selected_vector_width, cpu_effective_vector_width;
+    // Same recorded entry and options on this device. A hit skips IR preparation.
+    bool preparation_cache_hit{};
     bool backend_cache_hit{};
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};

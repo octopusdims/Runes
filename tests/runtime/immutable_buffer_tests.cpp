@@ -161,6 +161,11 @@ void captures_and_cache(const Device &device) {
     auto repeat = require(device.compile(ka, {.diagnostics = &repeated}));
     auto pb = require(device.compile(kb, {.diagnostics = &changed}));
     auto different_policy = require(device.compile(ka, {.max_growth_percent = 49, .diagnostics = &policy}));
+    check(!first.preparation_cache_hit && repeated.preparation_cache_hit &&
+              !changed.preparation_cache_hit && !policy.preparation_cache_hit,
+          "recording identity or options missing from preparation key");
+    check(repeated.preparation.expansion_ms == 0 && repeated.preparation.optimization_ms == 0,
+          "preparation cache hit replayed old stage timings");
     if (repeated.backend_cache_lookup)
         check(repeated.backend_cache_hit, "identical immutable compilation missed cache");
     if (changed.backend_cache_lookup) check(!changed.backend_cache_hit, "different immutable content reused cache");

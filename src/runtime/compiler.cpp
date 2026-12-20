@@ -4,6 +4,7 @@
 #include <runes/runtime/capture.hpp>
 #include <runes/runtime/diagnostics.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
+#include <algorithm>
 #include <chrono>
 
 namespace runes::detail {
@@ -178,13 +179,61 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     return result;
 }
+// A recording is immutable. Different instantiations may share the AST but
+// capture different resources. Keep both identities weak, and only own data
+// from preparation (no device, resource lease, borrowed span or diagnostics).
+struct DeviceImpl::CachedPreparation {
+    std::weak_ptr<const ast::Function> ast;
+    std::weak_ptr<const dsl::FunctionBindings> bindings;
+    CompileOptions options;
+    std::shared_ptr<const compiler::PreparedEntry> prepared;
+    std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
+};
+
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(const Kernel &kernel, CompileOptions options) {
-    auto request = runes::detail::prepare_entry(*this, kernel.source(),
-        kernel.recording().ast ? &kernel.entry_layout() : nullptr, kernel.captures(), kernel.parameter_count(),
-        options, kernel.recording().diagnostics);
-    if (!request) return std::unexpected(request.error());
+    const auto &recording = kernel.recording();
+    auto key = options;
+    key.diagnostics = nullptr;
+    ComputeCompileRequest request{.options = options, .captures = kernel.captures()};
+    if (recording.ast) {
+        std::scoped_lock lock{_preparation_mutex};
+        auto it = std::find_if(_preparations.begin(), _preparations.end(), [&](const auto &entry) {
+            return entry->options == key && entry->ast.lock() == recording.ast &&
+                   !entry->bindings.owner_before(recording.bindings) &&
+                   !recording.bindings.owner_before(entry->bindings) &&
+                   entry->bindings.lock() == recording.bindings;
+        });
+        if (it != _preparations.end()) {
+            request.prepared = (*it)->prepared;
+            request.immutable_bindings = (*it)->immutable_bindings;
+            std::rotate(it, it + 1, _preparations.end());
+        }
+    }
+    if (request.prepared) {
+        if (options.diagnostics) {
+            *options.diagnostics = {};
+            options.diagnostics->preparation_cache_hit = true;
+        }
+        if (auto valid = runes::detail::validate_captures(kernel.captures(), kernel.signature().parameters,
+                                                           kernel.parameter_count(), device_id()); !valid)
+            return std::unexpected(valid.error());
+    } else {
+        auto result = runes::detail::prepare_entry(*this, kernel.source(),
+            recording.ast ? &kernel.entry_layout() : nullptr, kernel.captures(), kernel.parameter_count(),
+            options, recording.diagnostics);
+        if (!result) return std::unexpected(result.error());
+        request = std::move(*result);
+        if (recording.ast) {
+            auto entry = std::make_shared<CachedPreparation>(recording.ast, recording.bindings, key,
+                                                              request.prepared, request.immutable_bindings);
+            std::scoped_lock lock{_preparation_mutex};
+            std::erase_if(_preparations, [](const auto &e) { return e->ast.expired(); });
+            if (_preparations.size() >= 8) _preparations.erase(_preparations.begin());
+            _preparations.push_back(std::move(entry));
+        }
+    }
     const auto begin = std::chrono::steady_clock::now();
-    auto result = compile_impl(*request);
+    auto result = compile_impl(request);
     if (options.diagnostics) options.diagnostics->backend_lowering_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     return result;
