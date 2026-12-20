@@ -17,8 +17,8 @@ std::expected<Value, Error> evaluate_node(const ir::Node &, LaneContext &);
 std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context) {
     const auto &node = context.function->node(id);
     switch (node.kind) {
-    // These leaves are cheaper to read directly than to cache. Mutable resource
-    // reads still use expression-scoped memoization, including uniform reads.
+    // Read cheap leaves directly. Shared resource reads are memoized only
+    // for the duration of the current expression.
     case ir::NodeKind::constant:
     case ir::NodeKind::local:
     case ir::NodeKind::dispatch_id:
@@ -30,7 +30,8 @@ std::expected<Value, Error> evaluate(ir::NodeId id, LaneContext &context) {
     case ir::NodeKind::texture_size:
         return evaluate_node(node, context);
     default:
-        return context.expressions.evaluate(id, [&] { return evaluate_node(node, context); });
+        return context.expressions.evaluate(id, [&] { return evaluate_node(node, context); },
+                                            context.expression_uses.empty() || context.expression_uses[id] > 1);
     }
 }
 

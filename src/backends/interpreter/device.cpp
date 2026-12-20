@@ -5,6 +5,7 @@
 #include "stream.hpp"
 #include "value.hpp"
 #include "ir/uniformity.hpp"
+#include "core/recent_programs.hpp"
 #include <limits>
 
 namespace runes::interpreter::detail {
@@ -12,6 +13,9 @@ namespace runes::interpreter::detail {
 namespace {
 class InterpreterDevice final : public rhi::DeviceImpl {
     std::shared_ptr<DebugTrace> _trace;
+    std::mutex _program_mutex;
+    runes::detail::RecentPrograms<std::shared_ptr<const ir::Function>,
+                                  std::shared_ptr<const InterpreterProgram>> _programs;
   public:
     explicit InterpreterDevice(std::shared_ptr<DebugTrace> trace) : _trace{std::move(trace)} {}
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::interpreter; }
@@ -71,10 +75,17 @@ protected:
       pipeline->owner = shared_from_this();
       pipeline->device_id = device_id();
       pipeline->backend = kind();
-      pipeline->generated_source = ir::dump(*pipeline->function);
-      pipeline->segments = execution_segments(*pipeline->function);
-      pipeline->lane_state = LaneStateLayout{*pipeline->function};
-      pipeline->resumable = ir::detail::has_nested_barriers(*pipeline->function);
+      {
+          std::scoped_lock lock{_program_mutex};
+          if (auto hit = _programs.find(function)) pipeline->program = *hit;
+      }
+      if (!pipeline->program) {
+          pipeline->program = std::make_shared<InterpreterProgram>(LaneStateLayout{*function},
+              execution_segments(*function), ir::detail::has_nested_barriers(*function), ir::dump(*function));
+          std::scoped_lock lock{_program_mutex};
+          _programs.insert(function, pipeline->program);
+      }
+      pipeline->generated_source = pipeline->program->source;
       return pipeline;
   }
 };

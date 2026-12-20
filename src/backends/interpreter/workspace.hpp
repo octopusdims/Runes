@@ -26,6 +26,7 @@ struct DispatchWorkspace {
         lanes.reserve(active_lanes);
         for (std::size_t i = 0; i < active_lanes; ++i) {
             LaneContext lane;
+            lane.expression_uses = state.expression_uses;
             lane.locals.resize(local_count);
             lane.effects.resize(effect_count);
             for (const auto &a : function.private_allocations)

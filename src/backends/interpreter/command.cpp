@@ -17,8 +17,8 @@ std::expected<void, Error> execute_command(const rhi::RecordedCommand &recorded)
             }
             auto bindings = resolve_bindings(command.bindings);
             if (!bindings) return std::unexpected(bindings.error());
-            return execute_dispatch({*pipeline->function, pipeline->lane_state, pipeline->segments, *bindings,
-                                     command.dispatch, command.pipeline->block_size, pipeline->resumable,
+            return execute_dispatch({*pipeline->function, pipeline->program->lane_state, pipeline->program->segments, *bindings,
+                                     command.dispatch, command.pipeline->block_size, pipeline->program->resumable,
                                      pipeline->trace.get()});
         } else if constexpr (std::same_as<T, rhi::BufferCopyCommand>) {
             auto target = storage(*command.target), source = storage(*command.source);

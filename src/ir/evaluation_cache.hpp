@@ -20,13 +20,16 @@ class EvaluationCache {
 
 public:
     template<typename Evaluate>
-    T evaluate(NodeId id, Evaluate &&evaluate_node) {
+    T evaluate(NodeId id, Evaluate &&evaluate_node, bool shared = true) {
         if (_depth == 0) { _values.clear(); }
         ++_depth;
         struct Scope {
             unsigned &depth;
             ~Scope() { --depth; }
         } scope{_depth};
+        // Root results go straight to the caller. Keep the scope even for
+        // single-use nodes so their children still share one evaluation.
+        if (_depth == 1 || !shared) return std::forward<Evaluate>(evaluate_node)();
         if (id < _indices.size()) {
             const auto index = _indices[id];
             // Indices from earlier expressions are harmless: an entry must be

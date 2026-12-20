@@ -7,10 +7,15 @@ namespace runes::interpreter::detail {
 struct LaneStateLayout {
     std::vector<ir::NodeId> local_nodes;
     std::vector<ir::NodeId> effect_nodes;
+    std::vector<std::uint8_t> expression_uses;
 
     LaneStateLayout() = default;
-    explicit LaneStateLayout(const ir::Function &function) {
+    explicit LaneStateLayout(const ir::Function &function) : expression_uses(function.nodes.size()) {
         for (const auto &node : function.nodes) {
+            // Statement operands start separate evaluations. Only edges within
+            // an expression can cause a repeated read of the same DAG node.
+            for (const auto id : node.operands)
+                if (id != ir::invalid_node && expression_uses.at(id) < 2) ++expression_uses[id];
             if (node.kind == ir::NodeKind::local) local_nodes.push_back(node.id);
             if (node.kind == ir::NodeKind::atomic_fetch_add) effect_nodes.push_back(node.id);
         }

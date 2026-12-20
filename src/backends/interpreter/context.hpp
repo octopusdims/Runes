@@ -1,4 +1,5 @@
 #pragma once
+#include <span>
 
 #include "value.hpp"
 #include "ir/evaluation_cache.hpp"
@@ -26,6 +27,7 @@ struct LaneContext {
     std::vector<std::optional<Value>> locals;
     std::vector<std::optional<Value>> effects;
     ir::detail::EvaluationCache<std::expected<Value, Error>> expressions;
+    std::span<const std::uint8_t> expression_uses;
     std::uint64_t loop_iterations{0};
     DebugTrace *trace{};
 };
