@@ -188,8 +188,8 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
                   : "Measured costs only; this run does not change or optimize the implementation.\n\n")
         << metadata << "\n\n"
         << "Factory construction includes recording and source-graph validation for compute and graphics. Generic inspection expansion is outside construction. Finalization measures source validation, lowering and IR validation. Compiler preparation measures the resource-free API with default optimization and no Runtime immutable facts; it includes finalization. These overlapping columns must not be added. Codegen timings cover the complete MSL/SPIR-V APIs. Device compile timings include validation, lookup, codegen and native work as applicable. They are not pure driver compilation times.\n\n"
-        << "Runes-cache misses use an unexecuted fixture on a separate device, releasing every pipeline between samples. Hits keep the first pipeline alive. Driver caches remain uncontrolled. Interpreter compilation has no Runes cache. CPU uses an empty object cache path. Only call_policy measures execution separately.\n\n"
-        << "Timing cells below show median / P95 in microseconds. Native Runes-cache misses instead show median [min, max].\n\n"
+        << "First compile uses a new device per sample. Released and retained measurements repeat one recording on another device, dropping or keeping a live pipeline respectively. Device creation is excluded. Driver caches remain uncontrolled. CPU uses an empty object cache path. Only call_policy measures execution separately.\n\n"
+        << "Timing cells below show median / P95 in microseconds. First compile shows median [min, max].\n\n"
         << "| Workload / variant | Size / depth | Source / lowered / prepared nodes | Copy-init / copy-store candidates | MSL bytes | SPIR-V bytes | Construct us | Finalize us | Prepare us | MSL us | SPIR-V us |\n"
         << "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
     const auto timing = [](const Result &r, const std::string &key) {
@@ -197,7 +197,7 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
         return i == r.timings.end() ? std::string{"N/A"} : [&] {
             std::ostringstream s;
             s << std::fixed << std::setprecision(2) << i->second.median();
-            if (key == "runes_cache_miss_compile_api") {
+            if (key == "device_first_compile_api") {
                 s << " [" << i->second.minimum() << ", " << i->second.maximum() << ']';
             } else {
                 s << " / " << i->second.percentile(.95);
@@ -213,12 +213,12 @@ inline void write_report(const std::string &path, const std::vector<Result> &res
             << " | " << timing(r, "finalize_inclusive") << " | " << timing(r, "compiler_prepare_api") << " | " << timing(r, "msl_api") << " | "
             << timing(r, "spirv_api") << " |\n";
     }
-    out << "\n| Workload / variant | Size / depth | Device compile us | Runes miss us | Runes hit us | Semantic execution |\n"
+    out << "\n| Workload / variant | Size / depth | First compile us | Released us | Retained us | Semantic execution |\n"
         << "|---|---:|---:|---:|---:|---|\n";
     for (const auto &r : results) {
         out << "| " << r.name << " / " << r.variant << " | " << r.size << " / " << r.depth << " | "
-            << timing(r, "device_compile_uncached_api") << " | " << timing(r, "runes_cache_miss_compile_api") << " | "
-            << timing(r, "runes_cache_hit_compile_api") << " | "
+            << timing(r, "device_first_compile_api") << " | " << timing(r, "released_compile_api") << " | "
+            << timing(r, "retained_compile_api") << " | "
             << (r.verification.passed ? (*r.verification.passed ? "passed" : "FAILED") : "not available") << " |\n";
     }
     bool first_policy = true;

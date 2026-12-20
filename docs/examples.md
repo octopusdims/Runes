@@ -88,7 +88,7 @@ Build in **Release** mode and write output logs under the ignored `out/` directo
 
 | Executable | Source | What it measures | Key flags |
 | --- | --- | --- | --- |
-| `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | Recording, AST→IR lowering, MSL/SPIR-V codegen, device compile (cache miss & hit), and `CallPolicy` batch execution | `--backend`, `--filter TEXT`, `--output PREFIX` (writes `.jsonl` + `.md`), `--smoke`, `--cpu`, `--driver`, `--environment` |
+| `runes-dsl-benchmark` | `benchmarks/dsl_cost.cpp` | Recording, AST→IR lowering, MSL/SPIR-V codegen, device compile (fresh device, released and retained pipelines), and `CallPolicy` batch execution | `--backend`, `--filter TEXT`, `--output PREFIX` (writes `.jsonl` + `.md`), `--smoke`, `--cpu`, `--driver`, `--environment` |
 | `runes-interpreter-benchmark` | `benchmarks/interpreter_dispatch.cpp` | Interpreter dispatch latency (`submit` → `wait`) across arithmetic, fractal, reduction, barriers, and texture sampling | `--filter TEXT`, `--warmup N`, `--samples N`, `--smoke` (outputs JSONL to stdout) |
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | Structural `ir::stable_hash` vs textual IR hashing (µs/hash) | None |
 | `runes-algorithms-benchmark` | `benchmarks/algorithms.cpp` | Separate vs fused `Runes::Algorithms` maps (requires `RUNES_ENABLE_ALGORITHMS=ON`) | `--backend cpu\|vulkan` |

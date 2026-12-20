@@ -88,37 +88,34 @@ Result run(const Workload &workload, const Options &options, const Device &devic
 #endif
     row.codegen_validation = true;
     if (program.measure_dispatch) program.measure_dispatch(device, options, row);
-    if (options.backend == "interpreter" || options.backend == "cpu") {
-        row.cache_status = options.backend == "cpu" ? "CPU persistent object cache disabled"
-                                                   : "not_applicable: Interpreter::compile has no Runes cache";
 #ifdef RUNES_BENCH_GRAPHICS
-        if (program.layout) {
-            row.cache_status = "not_applicable: host backend has no graphics pipeline compiler";
-            return row;
-        }
+    if ((options.backend == "interpreter" || options.backend == "cpu") && program.layout) {
+        row.cache_status = "not_applicable: host backend has no graphics pipeline compiler";
+        return row;
+    }
 #endif
-        for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
-            auto compiled = program.compile(device);
-            if (i >= options.warmups) row.timings["device_compile_uncached_api"].us.push_back(compiled.us);
-        }
-    } else {
-        // No commands execute on this device. Each miss pipeline is released
-        // before the next compile. Backends retain only weak cache pointers;
-        // Program and Fixture own IR/resources, never pipelines.
-        auto fresh_device = create_device(options.backend);
-        auto fresh_fixture = workload.prepare(fresh_device);
-        auto fresh_program = fresh_fixture.construct();
-        row.cache_status =
-            "weak-cache misses with released pipelines; hits retain first pipeline; driver cache uncontrolled";
-        for (unsigned i = 0; i < options.misses; ++i) {
-            auto compiled = fresh_program.compile(fresh_device);
-            row.timings["runes_cache_miss_compile_api"].us.push_back(compiled.us);
-        }
-        auto first = fresh_program.compile(fresh_device);
-        for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
-            auto compiled = fresh_program.compile(fresh_device);
-            if (i >= options.warmups) row.timings["runes_cache_hit_compile_api"].us.push_back(compiled.us);
-        }
+    // A released wrapper no longer implies a compiler miss. Time the first
+    // compile on a new device, then the two common reuse lifetimes separately.
+    // Device creation, fixture allocation and recording are outside the timer.
+    row.cache_status = "fresh device / released wrapper / retained wrapper, driver caches uncontrolled";
+    for (unsigned i = 0; i < options.misses; ++i) {
+        auto fresh = create_device(options.backend);
+        auto fixture = workload.prepare(fresh);
+        auto cold = fixture.construct();
+        auto compiled = cold.compile(fresh);
+        row.timings["device_first_compile_api"].us.push_back(compiled.us);
+    }
+    auto warm = create_device(options.backend);
+    auto fixture_for_reuse = workload.prepare(warm);
+    auto reuse = fixture_for_reuse.construct();
+    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+        auto compiled = reuse.compile(warm);
+        if (i >= options.warmups) row.timings["released_compile_api"].us.push_back(compiled.us);
+    }
+    auto retained = reuse.compile(warm);
+    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+        auto compiled = reuse.compile(warm);
+        if (i >= options.warmups) row.timings["retained_compile_api"].us.push_back(compiled.us);
     }
     return row;
 }
@@ -152,8 +149,8 @@ Options arguments(int argc, char **argv) {
                          "  --cpu TEXT       Record CPU model; defaults to unspecified\n"
                          "  --driver TEXT    Record driver version; defaults to unreported\n"
                          "  --environment TEXT  Record OS version and run conditions\n"
-                         "Default: 3 warmups, 30 samples, 7 Runes-cache misses.\n"
-                         "Smoke: reduced sizes, 1 warmup, 2 samples and 2 misses. Only call_policy times dispatch batches.\n";
+                         "Default: 3 warmups, 30 samples, 7 fresh-device measurements.\n"
+                         "Smoke: reduced sizes, 1 warmup, 2 samples and 2 fresh devices. Only call_policy times dispatch batches.\n";
             std::exit(0);
         } else
             throw std::runtime_error{"unknown argument: " + arg};
