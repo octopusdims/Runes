@@ -101,6 +101,7 @@ auto accel = rt->create_accel(std::array{runes::raytracing::Instance{.mesh = *me
 - Invoke `shader(args...)` to get a `BoundKernel`. Value arguments and `BindingGroup` fields are snapshotted immediately into canonical `data_layout<T>()` storage (Vulkan uses push constants when they fit; Metal uses `setBytes` up to 4 KiB).
 - `shader.generated_source()` exposes generated IR (Interpreter), MSL (Metal), or SPIR-V disassembly (Vulkan).
 - Metal and Vulkan keep weak, device-local pipeline caches keyed by structural IR hash + options (independent of concrete handle identities).
+- To reuse Vulkan compute pipelines across device lifetimes, set `runes::vulkan::DeviceOptions::pipeline_cache_directory` to an application-owned, trusted directory. This is opt-in and requires `VK_KHR_pipeline_binary` and `VK_KHR_maintenance5`. The driver supplies both the global compatibility key and the pipeline key. Entries have an integrity checksum and a 32 MiB limit. Writes stop at a soft 256 MiB budget. Delete unused cache files to reclaim space. Unreadable or damaged entries fall back to compilation. `CompilationDiagnostics::pipeline_binary_cache_hit` records disk reuse separately from the device-local specialization lookup.
 
 ### Rebinding resource banks
 

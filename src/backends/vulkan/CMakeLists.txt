@@ -6,6 +6,7 @@ if(RUNES_ENABLE_VULKAN)
         vulkan_resource.cpp
         vulkan_resource_state.cpp
         vulkan_compiler.cpp
+        vulkan_pipeline_cache.cpp
         vulkan_command_encoder.cpp
         vulkan_stream.cpp
         vulkan_swapchain.cpp)

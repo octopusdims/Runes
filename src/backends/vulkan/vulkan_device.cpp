@@ -493,6 +493,24 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
         enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
         if (compute_features) compute_features->enable(f11, f12, f13, enabled, device_extensions, n->compute_features);
+#ifdef VK_KHR_pipeline_binary
+        VkPhysicalDeviceMaintenance5FeaturesKHR maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
+        VkPhysicalDevicePipelineBinaryFeaturesKHR binary{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR};
+        if (!options.pipeline_cache_directory.empty() && has(available, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
+            has(available, VK_KHR_PIPELINE_BINARY_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            features.pNext = &maintenance;
+            maintenance.pNext = &binary;
+            n->instance_api.vkGetPhysicalDeviceFeatures2(n->physical, &features);
+            if (maintenance.maintenance5 && binary.pipelineBinaries) {
+                device_extensions.push_back(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+                device_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+                binary.pNext = f13.pNext;
+                f13.pNext = &maintenance;
+                n->pipeline_cache_directory = std::move(options.pipeline_cache_directory);
+            }
+        }
+#endif
         n->vertex_stores = enabled.vertexPipelineStoresAndAtomics;
         n->fragment_stores = enabled.fragmentStoresAndAtomics;
         create.pEnabledFeatures = &enabled;

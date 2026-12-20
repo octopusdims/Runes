@@ -4,6 +4,7 @@
 #include "vulkan_device.hpp"
 #include "core/program_encoding.hpp"
 #include "vulkan_compiler.hpp"
+#include "vulkan_pipeline_cache.hpp"
 #include <algorithm>
 #include <chrono>
 
@@ -233,13 +234,7 @@ void VulkanPipeline::specialize(CompilationDiagnostics *diagnostics) {
         create.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
     if (diagnostics) diagnostics->specialization_cache_hit = false;
-    const auto native_begin = diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto status = shader->native->vk.vkCreateComputePipelines(shader->native->device, VK_NULL_HANDLE, 1, &create,
-                                                              nullptr, &pipeline);
-    if (diagnostics)
-        diagnostics->native_pipeline_creation_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - native_begin).count();
-    check(status, "create compute pipeline");
+    check(create_compute_pipeline(*shader->native, create, pipeline, diagnostics), "create compute pipeline");
 }
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {

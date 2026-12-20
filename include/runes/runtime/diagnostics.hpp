@@ -46,6 +46,8 @@ struct CompilationDiagnostics {
     std::optional<double> native_pipeline_creation_ms;
     // Runes's in-process threadgroup variant lookup; not a driver cache hit.
     std::optional<bool> specialization_cache_hit;
+    // Persistent Vulkan compute binary lookup. Absent when unsupported or disabled.
+    std::optional<bool> pipeline_binary_cache_hit;
     // CPU LLVM stages. Lowering and optimization are absent when a verified
     // native object is reused; lookup includes the semantic key and checksums.
     std::optional<double> llvm_lowering_ms, llvm_optimization_ms, native_codegen_and_link_ms;

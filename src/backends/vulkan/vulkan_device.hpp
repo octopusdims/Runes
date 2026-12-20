@@ -36,6 +36,7 @@ struct NativeDevice {
     bool linear_filter{false};
     bool vertex_stores{false}, fragment_stores{false};
     bool ray_tracing{false};
+    std::filesystem::path pipeline_cache_directory;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     std::atomic<bool> lost{false};
