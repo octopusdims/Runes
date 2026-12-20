@@ -55,7 +55,7 @@ auto make_pipeline(graphics::Device &device, Texture2D<float4> image, Sampler sa
 - Fields must be primitive scalars, vectors, or matrices (no nested structs or arrays).
 - `device.compile(vs, fs, desc, options)` derives `graphics::vertex_layout<Vertex>()` automatically from `sizeof(Vertex)` and each registered member's host `offsetof` (assigning locations `0, 1, ...` in registration order).
 - `vertex_id()` and `instance_id()` are available inside vertex shaders.
-- See `examples/07_offscreen_raster.cpp` for a complete depth-tested textured draw.
+- See `examples/triangle/main.cpp` for a complete depth-tested triangle draw.
 
 ## Explicit stage interfaces
 
@@ -142,7 +142,7 @@ commands.dispatch(compute_consumer(target.texture(), ...), count);
 auto sub = compute.submit(std::move(commands));
 ```
 
-Runes tracks whole-resource dependencies across compute, raster, and transfer commands in one submission with no CPU round-trip. See `examples/11_shared_resources.cpp` for a runnable compute → raster → compute pipeline.
+Runes tracks whole-resource dependencies across compute, raster, and transfer commands in one submission with no CPU round-trip. See `examples/compute-interop/main.cpp` for a runnable compute → raster → compute pipeline.
 
 ## Current limits
 

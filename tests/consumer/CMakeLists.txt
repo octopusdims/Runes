@@ -30,7 +30,7 @@ add_executable(runes-portable-consumer portable.cpp)
 target_link_libraries(runes-portable-consumer PRIVATE Runes::Interpreter)
 runes_add_test(NAME external.portable_consumer LABEL host COMMAND runes-portable-consumer)
 
-add_executable(runes-debug-consumer ../../examples/12_debug.cpp)
+add_executable(runes-debug-consumer ../../examples/gpu-printing/main.cpp)
 target_link_libraries(runes-debug-consumer PRIVATE Runes::Interpreter Runes::Debug)
 runes_add_test(NAME external.debug_consumer LABEL host COMMAND runes-debug-consumer
     "${CMAKE_CURRENT_BINARY_DIR}/debug-output")

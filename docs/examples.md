@@ -2,40 +2,60 @@
 
 [Manual index](README.md) · [Build options](build.md#cmake-options)
 
-Runes ships 13 progressive examples under `examples/` (built by default when `RUNES_BUILD_EXAMPLES=ON`) and four opt-in benchmark executables under `benchmarks/` (`RUNES_BUILD_BENCHMARKS=ON`). Examples are checkout targets and are not installed.
+Runes ships 13 topic-based example directories under `examples/` (built by default when `RUNES_BUILD_EXAMPLES=ON`) and four opt-in benchmark executables under `benchmarks/` (`RUNES_BUILD_BENCHMARKS=ON`). Each example directory includes its own `README.md`. Examples are checkout targets and are not installed.
 
-## Example progression
+## Example directory
 
-Most compute examples accept `--backend interpreter|cpu|vulkan|metal` (or a bare backend name) and verify their own output against a host reference. Requesting an unavailable GPU backend exits with code `77` (CTest skip).
+Most compute examples accept `--backend interpreter|cpu|vulkan|metal` (or a bare backend name), and visual examples write PPM images when given `--out <path.ppm>`. Requesting an unavailable GPU backend exits with code `77` (CTest skip).
+
+### Core compute & debugging
 
 | Target | Source | Requirements | What it demonstrates |
 | --- | --- | --- | --- |
-| `runes-hello-compute` | `examples/01_hello_compute.cpp` | Always | Self-contained first kernel: `Kernel1D`, `set_block_size`, typed `Float` dispatch arg, `Shader1D`, `--dump` for AST/generated code |
-| `runes-control-flow` | `examples/02_control_flow.cpp` | `$` identifiers | `Runes::DollarSyntax` (`$if`, `$for`, `$return`), `read_or`, `if_value`, `snapshot`/`clone`, writable lanes, `set_swizzle`, linted by `runes-lint` |
-| `runes-structs-dispatch` | `examples/03_structs_and_dispatch.cpp` | Always | `RUNES_STRUCT`, `RUNES_BINDING_GROUP`, `create_immutable_buffer`, `Callable` with `Var<T>&`, tag-based `DispatchTable` + `DispatchCandidates` |
-| `runes-shared-memory` | `examples/04_shared_memory_and_reduction.cpp` | Always | 64-lane `ThreadgroupArray` parallel tree reduction with `threadgroup_barrier()` + workgroup-staged histogram with `atomic_fetch_add` |
-| `runes-streams-profiling` | `examples/05_streams_and_profiling.cpp` | Always | Two `Stream`s synchronized via `Event`, `UnboundShader` + `BindingTable` rebinding, `begin_interval`/`end_interval`, `Submission::profile()`, async `Readback` |
-| `runes-textures-mipmaps` | `examples/06_textures_and_mipmaps.cpp` | Always | `generate_mip_chain`, `upload_level`, linear mip `SamplerDesc`, explicit dynamic LOD `sample_level`, capability-gated `TextureTable` + `sample_level_or`, optional `--out` |
-| `runes-offscreen-raster` | `examples/07_offscreen_raster.cpp` | `Graphics` + Metal/Vulkan | Structured `RUNES_STRUCT` vertex/fragment shaders, `DepthTarget` + `PipelineDesc` depth testing, textured sampling, optional `--out` |
-| `runes-fractal` | `examples/08_fractal.cpp` | Always (+ window opt) | Full Mandelbrot renderer: headless `--benchmark` on Interpreter/CPU/Vulkan/Metal or interactive Cocoa/GLFW window |
-| `runes-reduction` | `examples/09_reduction.cpp` | Always | Reusable `common/reduction.hpp` integer sum (64-lane group partials + exact `uint64_t` host sum) |
-| `runes-callable-autodiff` | `examples/10_callable_autodiff.cpp` | `Autodiff` + `Algorithms` | `ad::grad` and `ad::jvp` on a pure vector-math `Callable`, batched with `algorithms::prepare_map`, checked against central finite differences |
-| `runes-shared-resources` | `examples/11_shared_resources.cpp` | `Graphics` + Metal/Vulkan | Compute → raster → compute pipeline in one `CommandEncoder` sharing a `Callable` and `ResourceContract`s |
-| `runes-debug` | `examples/12_debug.cpp` | Always | Self-contained `Runes::Debug`: `compile_debug` artifact export, `record_region`, single-lane interpreter trace, `DebugPrintBuffer` |
-| `runes-portable-window` | `examples/13_portable_window.cpp` | `RUNES_ENABLE_GUI=ON` | Real-time animated compute shader presented via `runes::Window` + `Swapchain` with zero platform-specific code (`--frames N` for bounded runs) |
+| `runes-hello-world` | `examples/hello-world/main.cpp` | Always | Minimal single-source `Kernel1D` vector add, typed `Float` dispatch arg, `--dump` for AST/generated code |
+| `runes-shader-dispatch` | `examples/shader-dispatch/main.cpp` | Always | Three-sphere studio (`Matte`, `Metal`, `Ceramic`) using `RUNES_STRUCT`, `RUNES_BINDING_GROUP`, `Callable`, and tag-based `DispatchTable` (`--out`) |
+| `runes-shared-memory` | `examples/shared-memory/main.cpp` | Always | 64-lane `ThreadgroupArray` parallel tree reduction with `threadgroup_barrier()` + workgroup-staged histogram with `atomic_fetch_add` |
+| `runes-gpu-printing` | `examples/gpu-printing/main.cpp` | Always | Self-contained `Runes::Debug`: `compile_debug` artifact export, `record_region`, single-lane interpreter trace, `DebugPrintBuffer` |
 
-Quick runs from a `windows-native` or `linux-native` build:
+### Graphics, interop & ray tracing
+
+| Target | Source | Requirements | What it demonstrates |
+| --- | --- | --- | --- |
+| `runes-triangle` | `examples/triangle/main.cpp` | `Graphics` + Metal/Vulkan | Smooth RGB triangle with `RUNES_STRUCT` vertex/fragment shaders and `DepthTarget` (`--out`) |
+| `runes-compute-interop` | `examples/compute-interop/main.cpp` | `Graphics` + Metal/Vulkan | Single-submission compute (procedural marble texture) → raster (3D card) → compute (vignette + ACES tone map) (`--out`) |
+| `runes-shader-toy` | `examples/shader-toy/main.cpp` | `RUNES_ENABLE_GUI=ON` | Real-time animated procedural shader presented via `runes::Window` + `Swapchain` (`--frames N` for bounded runs) |
+| `runes-ray-queries` | `examples/ray-tracing/ray_queries.cpp` | `RayTracing` + Metal/Vulkan/CPU (Embree) | Fluted bronze trefoil on a reflective slate floor with ray queries (reflections, soft shadows, AO) (`--out`) |
+| `runes-raster-knot` | `examples/ray-tracing/raster.cpp` | `Graphics` + Metal/Vulkan | Same trefoil scene rendered with depth-tested vertex/fragment shaders for side-by-side comparison (`--out`) |
+
+### Differentiable programming
+
+| Target | Source | Requirements | What it demonstrates |
+| --- | --- | --- | --- |
+| `runes-autodiff-relief` | `examples/autodiff-relief/main.cpp` | `Autodiff` | Analytic surface normals by differentiating a procedural height field with reverse-mode `ad::grad` (`--out`) |
+| `runes-autodiff-inverse` | `examples/autodiff-inverse/main.cpp` | `Autodiff` | Reverse-mode `ad::grad` through a 3-bounce differentiable Cornell box path tracer recovering albedos and light radiance (`--out`, `--steps`, `--grid`) |
+
+### Standalone renderers & fractals
+
+| Target | Source | Requirements | What it demonstrates |
+| --- | --- | --- | --- |
+| `runes-smallpt` | `examples/smallpt/smallpt.cpp` | `$` identifiers | 99-line path tracer with mirror/glass caustics, Russian roulette, and progressive film (`--spp`, `--out`) |
+| `runes-nebula` | `examples/nebula/nebula.cpp` | `$` identifiers | 96-line volumetric gas emission with RGB residual ratio tracking (`--spp`, `--out`) |
+| `runes-fractal` | `examples/fractal/main.cpp` | Always (+ window opt) | Full Mandelbrot renderer: headless `--benchmark` on Interpreter/CPU/Vulkan/Metal or interactive Cocoa/GLFW window |
+| `runes-seahorse` | `examples/fractal/seahorse.cpp` | Always | Smooth escape-time Mandelbrot deep zoom rendered into a PPM image (`--out`) |
+
+Quick runs from a `macos-native`, `linux-native`, or `windows-native` build (omit `--backend` to auto-select Metal on macOS or Vulkan on Linux/Windows, or pass `metal`, `vulkan`, `cpu`, or `interpreter` explicitly):
 
 ```sh
-./build/linux-native/examples/runes-hello-compute --backend vulkan --dump
-./build/linux-native/examples/runes-structs-dispatch --backend vulkan
-./build/linux-native/examples/runes-streams-profiling --backend vulkan
-./build/linux-native/examples/runes-textures-mipmaps --backend vulkan --out mips.ppm
-./build/linux-native/examples/runes-offscreen-raster --backend vulkan --out raster.ppm
-./build/linux-native/examples/runes-portable-window --backend vulkan --frames 60
+./build/<preset>/examples/runes-hello-world --dump
+./build/<preset>/examples/runes-shader-dispatch --backend metal --out materials.ppm
+./build/<preset>/examples/runes-triangle --backend vulkan --out triangle.ppm
+./build/<preset>/examples/runes-compute-interop --out interop.ppm
+./build/<preset>/examples/runes-ray-queries --backend cpu --out trefoil.ppm
+./build/<preset>/examples/runes-autodiff-inverse --out inverse.ppm
+./build/<preset>/examples/runes-shader-toy --frames 60
 ```
 
-`examples/common/compute_workloads.hpp`, `graphics_workloads.hpp`, and `reduction.hpp` are shared internal factories reused by `runes-fractal`, `runes-reduction`, `runes.example_workloads`, and the DSL/interpreter benchmarks.
+`examples/common/compute_workloads.hpp`, `graphics_workloads.hpp`, and `reduction.hpp` are shared internal factories reused by `runes-fractal`, `runes.example_workloads`, and the DSL/interpreter benchmarks.
 
 ## Interactive fractal renderer (`runes-fractal`)
 

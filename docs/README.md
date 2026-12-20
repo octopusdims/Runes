@@ -7,7 +7,7 @@ Documentation for **Runes 0.3.0**, organized by topic. For a runnable quickstart
 | Guide | What it covers |
 | --- | --- |
 | [Build and integration](build.md) | Toolchains, presets, CMake options, exported components, LLVM/Embree setup, installation, test suites |
-| [Examples and benchmarks](examples.md) | 13 progressive examples, interactive Mandelbrot renderer, and cost/dispatch benchmarks |
+| [Examples and benchmarks](examples.md) | 13 topic-based example directories, interactive Mandelbrot renderer, and cost/dispatch benchmarks |
 | [Debugging](debugging.md) | Exporting AST/IR/MSL/SPIR-V artifacts, tracing one interpreter lane, device printing, and `runes-lint` |
 
 ## Core reference

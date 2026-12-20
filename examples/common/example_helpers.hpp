@@ -111,7 +111,9 @@ inline void register_backends(Context &context, bool include_interpreter = true)
     }
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
-        if (arg == "--backend" || arg == "--out" || arg == "--count" || arg == "--frames") {
+        if (arg == "--backend" || arg == "--out" || arg == "--count" || arg == "--frames" ||
+            arg == "--width" || arg == "--height" || arg == "--steps" || arg == "--view" ||
+            arg == "--grid" || arg == "--spp" || arg == "--debug") {
             ++i;
             continue;
         }

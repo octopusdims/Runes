@@ -15,75 +15,117 @@ endfunction()
 
 function(runes_add_compute_example name source)
     add_executable(${name} ${source})
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE Runes::Interpreter)
     runes_link_compute_backends(${name})
 endfunction()
 
-# 01: First self-contained compute program
-runes_add_compute_example(runes-hello-compute 01_hello_compute.cpp)
+# ---------------------------------------------------------------------------
+# Core compute & debugging
+# ---------------------------------------------------------------------------
+
+runes_add_compute_example(runes-hello-world hello-world/main.cpp)
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.example.hello_compute LABEL host COMMAND runes-hello-compute --backend interpreter)
+    runes_add_test(NAME runes.example.hello_world LABEL host COMMAND runes-hello-world --backend interpreter)
 endif()
 
-# 02: Device control flow & optional DollarSyntax (checked by runes-lint)
-if(RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
-    add_executable(runes-control-flow 02_control_flow.cpp)
-    target_link_libraries(runes-control-flow PRIVATE
-        Runes::Interpreter
-        Runes::DollarSyntax)
-    if(RUNES_BUILD_TESTS)
-        runes_add_test(NAME runes.control_flow.example LABEL host COMMAND runes-control-flow)
-    endif()
-endif()
-
-# 03: Registered structs, binding groups, immutable buffers, Callables, DispatchTable
-runes_add_compute_example(runes-structs-dispatch 03_structs_and_dispatch.cpp)
+runes_add_compute_example(runes-shader-dispatch shader-dispatch/main.cpp)
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.example.structs_dispatch LABEL host COMMAND runes-structs-dispatch --backend interpreter)
+    runes_add_test(NAME runes.example.shader_dispatch LABEL host
+        COMMAND runes-shader-dispatch --backend interpreter --width 32 --height 20)
 endif()
 
-# 04: Threadgroup shared memory tree reduction & workgroup histogram
-runes_add_compute_example(runes-shared-memory 04_shared_memory_and_reduction.cpp)
+runes_add_compute_example(runes-shared-memory shared-memory/main.cpp)
 if(RUNES_BUILD_TESTS)
     runes_add_test(NAME runes.example.shared_memory LABEL host COMMAND runes-shared-memory --backend interpreter)
 endif()
 
-# 05: Multi-stream events, UnboundShader rebinding, profiling intervals, async readback
-runes_add_compute_example(runes-streams-profiling 05_streams_and_profiling.cpp)
+add_executable(runes-gpu-printing gpu-printing/main.cpp)
+target_link_libraries(runes-gpu-printing PRIVATE Runes::Interpreter Runes::Debug)
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.example.streams_profiling LABEL host COMMAND runes-streams-profiling --backend interpreter)
+    runes_add_test(NAME runes.example.gpu_printing LABEL host
+        COMMAND runes-gpu-printing "${CMAKE_CURRENT_BINARY_DIR}/debug-output")
 endif()
 
-# 06: Mipmaps, explicit dynamic LOD, and TextureTable guarded indexing
-runes_add_compute_example(runes-textures-mipmaps 06_textures_and_mipmaps.cpp)
-if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.example.textures_mipmaps LABEL host COMMAND runes-textures-mipmaps --backend interpreter)
-endif()
+# ---------------------------------------------------------------------------
+# Graphics, interop & ray tracing
+# ---------------------------------------------------------------------------
 
-# 07: Structured raster pipeline with depth testing
 if(TARGET Runes::Graphics)
-    add_executable(runes-offscreen-raster 07_offscreen_raster.cpp)
-    target_link_libraries(runes-offscreen-raster PRIVATE Runes::Graphics Runes::Interpreter)
+    add_executable(runes-triangle triangle/main.cpp)
+    target_include_directories(runes-triangle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(runes-triangle PRIVATE Runes::Graphics Runes::Interpreter)
+
+    add_executable(runes-compute-interop compute-interop/main.cpp)
+    target_include_directories(runes-compute-interop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(runes-compute-interop PRIVATE Runes::Graphics Runes::Interpreter)
+
     foreach(backend IN ITEMS Vulkan Metal)
         if(TARGET Runes::${backend})
             string(TOUPPER "${backend}" upper)
             string(TOLOWER "${backend}" lower)
-            target_link_libraries(runes-offscreen-raster PRIVATE Runes::${backend})
-            target_compile_definitions(runes-offscreen-raster PRIVATE RUNES_EXAMPLE_${upper}=1)
+            foreach(target IN ITEMS runes-triangle runes-compute-interop)
+                target_link_libraries(${target} PRIVATE Runes::${backend})
+                target_compile_definitions(${target} PRIVATE RUNES_EXAMPLE_${upper}=1)
+            endforeach()
             if(RUNES_BUILD_TESTS)
-                runes_add_test(NAME runes.example.offscreen_raster.${lower} LABEL gpu
-                    COMMAND runes-offscreen-raster --backend ${lower})
-                set_tests_properties(runes.example.offscreen_raster.${lower}
+                runes_add_test(NAME runes.example.triangle.${lower} LABEL gpu
+                    COMMAND runes-triangle --backend ${lower} --width 128 --height 96)
+                runes_add_test(NAME runes.example.compute_interop.${lower} LABEL gpu
+                    COMMAND runes-compute-interop --backend ${lower} --width 128 --height 96)
+                set_tests_properties(runes.example.triangle.${lower} runes.example.compute_interop.${lower}
                     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
             endif()
         endif()
     endforeach()
+
+    runes_add_compute_example(runes-raster-knot ray-tracing/raster.cpp)
+    target_link_libraries(runes-raster-knot PRIVATE Runes::Graphics)
 endif()
 
-# 08: Mandelbrot renderer (headless benchmark & optional native window)
+if(TARGET Runes::RayTracing)
+    runes_add_compute_example(runes-ray-queries ray-tracing/ray_queries.cpp)
+    target_link_libraries(runes-ray-queries PRIVATE Runes::RayTracing)
+endif()
+
+if(TARGET Runes::GUI)
+    runes_add_compute_example(runes-shader-toy shader-toy/main.cpp)
+    target_link_libraries(runes-shader-toy PRIVATE Runes::GUI)
+endif()
+
+# ---------------------------------------------------------------------------
+# Differentiable programming
+# ---------------------------------------------------------------------------
+
+if(TARGET Runes::Autodiff)
+    runes_add_compute_example(runes-autodiff-relief autodiff-relief/main.cpp)
+    target_link_libraries(runes-autodiff-relief PRIVATE Runes::Autodiff)
+
+    runes_add_compute_example(runes-autodiff-inverse autodiff-inverse/main.cpp)
+    target_link_libraries(runes-autodiff-inverse PRIVATE Runes::Autodiff)
+    if(RUNES_BUILD_TESTS)
+        runes_add_test(NAME runes.example.autodiff_inverse.interpreter LABEL host
+            COMMAND runes-autodiff-inverse --backend interpreter --grid 8 --steps 12)
+        foreach(backend IN ITEMS Vulkan Metal)
+            if(TARGET Runes::${backend})
+                string(TOLOWER "${backend}" lower)
+                runes_add_test(NAME runes.example.autodiff_inverse.${lower} LABEL gpu
+                    COMMAND runes-autodiff-inverse --backend ${lower} --steps 32)
+                set_tests_properties(runes.example.autodiff_inverse.${lower} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+            endif()
+        endforeach()
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# Standalone renderers & fractals
+# ---------------------------------------------------------------------------
+
 add_library(runes-fractal-renderer STATIC fractal/fractal.cpp)
+target_include_directories(runes-fractal-renderer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(runes-fractal-renderer PUBLIC Runes::Runtime)
-add_executable(runes-fractal 08_fractal.cpp)
+add_executable(runes-fractal fractal/main.cpp)
+target_include_directories(runes-fractal PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(runes-fractal PRIVATE runes-fractal-renderer Runes::Interpreter)
 runes_link_compute_backends(runes-fractal)
 
@@ -155,49 +197,44 @@ if(RUNES_BUILD_TESTS)
     set_tests_properties(runes.fractal.invalid_size PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
 endif()
 
-# 09: Reusable reduction workload
-runes_add_compute_example(runes-reduction 09_reduction.cpp)
+runes_add_compute_example(runes-seahorse fractal/seahorse.cpp)
+
+if(RUNES_COMPILER_SUPPORTS_DOLLAR_IDENTIFIERS)
+    function(runes_add_image_example name source)
+        runes_add_compute_example(runes-${name} ${source})
+        target_link_libraries(runes-${name} PRIVATE Runes::DollarSyntax Runes::Debug)
+        if(RUNES_BUILD_TESTS)
+            foreach(backend IN ITEMS Interpreter CPU Vulkan Metal)
+                if(TARGET Runes::${backend})
+                    string(TOLOWER "${backend}" lower)
+                    set(label host)
+                    if(backend MATCHES "Vulkan|Metal")
+                        set(label gpu)
+                    endif()
+                    set(test runes.example.${name}.${lower})
+                    runes_add_test(NAME ${test} LABEL ${label}
+                        COMMAND runes-${name} --backend ${lower} --width 16 --height 12 --spp 4)
+                    set_tests_properties(${test} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+                endif()
+            endforeach()
+        endif()
+    endfunction()
+    runes_add_image_example(smallpt smallpt/smallpt.cpp)
+    runes_add_image_example(nebula nebula/nebula.cpp)
+endif()
+
 if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.example.reduction LABEL host COMMAND runes-reduction --backend interpreter --count 513)
-endif()
-
-# 10: Callable automatic differentiation + Algorithms batch execution
-if(TARGET Runes::Autodiff AND TARGET Runes::Algorithms)
-    runes_add_compute_example(runes-callable-autodiff 10_callable_autodiff.cpp)
-    target_link_libraries(runes-callable-autodiff PRIVATE Runes::Autodiff Runes::Algorithms)
-    if(RUNES_BUILD_TESTS)
-        runes_add_test(NAME runes.callable_math.example LABEL host
-            COMMAND runes-callable-autodiff --backend interpreter)
-    endif()
-endif()
-
-# 11: Compute -> raster -> compute shared resource contracts
-if(TARGET Runes::Graphics)
-    add_executable(runes-shared-resources 11_shared_resources.cpp)
-    target_link_libraries(runes-shared-resources PRIVATE Runes::Graphics Runes::Interpreter)
     foreach(backend IN ITEMS Vulkan Metal)
         if(TARGET Runes::${backend})
-            string(TOUPPER "${backend}" upper)
             string(TOLOWER "${backend}" lower)
-            target_link_libraries(runes-shared-resources PRIVATE Runes::${backend})
-            target_compile_definitions(runes-shared-resources PRIVATE RUNES_EXAMPLE_${upper}=1)
-            if(RUNES_BUILD_TESTS)
-                runes_add_test(NAME runes.shared_resources.${lower} LABEL gpu COMMAND runes-shared-resources ${lower})
-                set_tests_properties(runes.shared_resources.${lower} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
-            endif()
+            foreach(example IN ITEMS autodiff-relief seahorse raster-knot ray-queries)
+                if(TARGET runes-${example})
+                    runes_add_test(NAME runes.example.${example}.${lower} LABEL gpu
+                        COMMAND runes-${example} --backend ${lower} --width 160 --height 100
+                            --out "${CMAKE_CURRENT_BINARY_DIR}/${example}-${lower}.ppm")
+                    set_tests_properties(runes.example.${example}.${lower} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+                endif()
+            endforeach()
         endif()
     endforeach()
-endif()
-
-# 12: Self-contained Runes::Debug export, lane trace, and device print
-add_executable(runes-debug 12_debug.cpp)
-target_link_libraries(runes-debug PRIVATE Runes::Interpreter Runes::Debug)
-if(RUNES_BUILD_TESTS)
-    runes_add_test(NAME runes.debug.example LABEL host COMMAND runes-debug "${CMAKE_CURRENT_BINARY_DIR}/debug-output")
-endif()
-
-# 13: Portable Runes::GUI compute presentation window
-if(TARGET Runes::GUI)
-    runes_add_compute_example(runes-portable-window 13_portable_window.cpp)
-    target_link_libraries(runes-portable-window PRIVATE Runes::GUI)
 endif()

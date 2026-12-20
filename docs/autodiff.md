@@ -40,7 +40,7 @@ Kernel1D eval_grad = [grad_energy](BufferRead<float3> pts, BufferWrite<float3> o
 
 Supported signature types (`R` and `A...`) are `float`, `float2`, `float3`, and `float4` (including their `Value<T>` spellings). References, `Var`, resources, integers, booleans, matrices, structs, and `void` are not supported in differentiated public signatures. Wrappers are copyable, keep their generated IR alive independently of the source `Callable`, and expose `operator()`, `call_at(...)`, `report()`, and `dump_ast()`.
 
-See `examples/10_callable_autodiff.cpp` for a runnable example comparing `ad::grad` and `ad::jvp` against central finite differences.
+See `examples/autodiff-relief/main.cpp` for analytic height-field normals via `ad::grad`, and `examples/autodiff-inverse/main.cpp` for inverse rendering through a differentiable 3-bounce Cornell box path tracer.
 
 ## Supported constructs inside the Callable
 

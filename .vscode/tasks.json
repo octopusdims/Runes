@@ -14,7 +14,7 @@
             "type": "process",
             "command": "cmake",
             "args": ["--build", "build/debug-tools", "--config", "Debug", "--target",
-                     "runes-debug", "runes-debug-tests"],
+                     "runes-gpu-printing", "runes-debug-tests"],
             "dependsOn": "Runes configure debug tools",
             "problemMatcher": ["$gcc", "$msCompile"]
         },
@@ -23,7 +23,7 @@
             "type": "process",
             "command": "ctest",
             "args": ["--test-dir", "build/debug-tools", "-C", "Debug", "-V", "--no-tests=error",
-                     "-R", "^runes[.]debug([.]example)?$"],
+                     "-R", "^(runes[.]debug|runes[.]example[.]gpu_printing)$"],
             "dependsOn": "Runes build debug tools",
             "problemMatcher": []
         },

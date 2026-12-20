@@ -1,10 +1,9 @@
-// 12_debug.cpp
 // Self-contained Runes::Debug walkthrough: export AST/IR/backend artifacts with
 // `compile_debug`, mark recording regions with `record_region`, trace a single
 // lane on the debug interpreter, and print device values via `DebugPrintBuffer`.
 //
 // Also built directly as an external `find_package(Runes)` consumer test.
-// Usage: runes-debug [output-directory]
+// Usage: runes-gpu-printing [output-directory]
 
 #include <runes/backends/interpreter.hpp>
 #include <runes/debug.hpp>
@@ -19,12 +18,8 @@ using namespace runes;
 
 namespace {
 template <typename T> T require(std::expected<T, Error> result) {
-    if (!result) {
-        throw std::runtime_error{result.error().describe()};
-    }
-    if constexpr (!std::is_void_v<T>) {
-        return std::move(*result);
-    }
+    if (!result) throw std::runtime_error{result.error().describe()};
+    if constexpr (!std::is_void_v<T>) return std::move(*result);
 }
 } // namespace
 
@@ -37,8 +32,8 @@ int main(int argc, char **argv) try {
         .spirv = debug_spirv_available(),
         .timings = true,
         .regions = true,
-        .trace_id = DispatchSize{1, 0, 0}, // Trace lane 1 during interpreter execution.
-        .print_capacity = 3,
+        .trace_id = DispatchSize{1, 0, 0},
+        .print_capacity = 4,
     };
 
     auto trace = options.make_trace();
@@ -47,7 +42,6 @@ int main(int argc, char **argv) try {
 
     Kernel1D abs_values = [log](BufferRead<float> input, BufferWrite<float> output) {
         const auto i = dispatch_id().x;
-        // Named regions appear in exported compilation timings without changing program identity.
         record_region("amplitude", [&] {
             Var v = input.read(i);
             if_(v < 0.f, [&] { v.store(-v); });

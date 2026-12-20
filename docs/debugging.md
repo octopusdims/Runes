@@ -45,7 +45,7 @@ auto shader = compile_debug(device, kernel, "out/debug/transform", options);
 
 For an already-compiled pipeline, call `export_diagnostics(directory, options, kernel.recording(), *pipeline.prepared_ir(), compile_options)`. Requesting `msl` or `spirv` when that codegen target was not built returns `ErrorCode::unsupported`.
 
-See `examples/12_debug.cpp` (`runes-debug`) for a self-contained runnable walkthrough.
+See `examples/gpu-printing/main.cpp` (`runes-gpu-printing`) for a self-contained runnable walkthrough.
 
 ## Tracing a single interpreter lane
 
@@ -95,7 +95,7 @@ ctest --test-dir build/lint --output-on-failure -R '^runes[.]lint'
 Or run the script directly on individual files or against a compilation database:
 
 ```sh
-python3 tools/runes-lint.py examples/02_control_flow.cpp
+python3 tools/runes-lint.py examples/smallpt/smallpt.cpp
 python3 tools/runes-lint.py -p build/with-compile-commands path/to/kernel.cpp
 ```
 
