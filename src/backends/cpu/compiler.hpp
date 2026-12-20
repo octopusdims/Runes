@@ -35,7 +35,7 @@ void trace_simd(Invocation *, unsigned binding, const float *rays, const std::ui
                  std::uint32_t active, std::uint32_t any_hit, unsigned width, std::uint32_t *result) noexcept;
 
 struct NativeProgram {
-    unsigned vector_width{1};
+    unsigned vector_width{1}, selected_width{1};
     std::shared_ptr<void> executable;
     std::vector<Entry> segments;
     std::vector<Entry> specialized_segments;
@@ -52,6 +52,7 @@ struct FrozenBuffer {
     unsigned binding{};
     std::uint64_t count{}, stride{};
     std::vector<std::byte> bytes;
+    bool operator==(const FrozenBuffer &) const = default;
 };
 
 [[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,

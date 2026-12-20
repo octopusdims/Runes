@@ -145,7 +145,12 @@ void captured_resources(Device &device, unsigned count) {
         out.write(id, id);
         for_(4u, [&](UInt i) { out.write(id, input->read(id) + increment->value() + i); });
     };
-    auto pipeline = check(device.compile(kernel));
+    CompilationDiagnostics jit;
+    auto pipeline = check(device.compile(kernel, {.diagnostics = &jit}));
+    require(jit.cpu_program_cache_hit == false, "first CPU compile reused an unrelated program");
+    pipeline = check(device.compile(kernel, {.diagnostics = &jit}));
+    require(jit.cpu_program_cache_hit == true && !jit.llvm_lowering_ms && !jit.native_codegen_and_link_ms,
+            "repeat CPU compile did not reuse native code");
     require((pipeline.generated_source().find("runes_cpu_specialized_") != std::string::npos) == (count <= 16384),
             "read-only buffer capture did not respect the bounded specialization budget");
     auto run = [&](const Buffer<std::uint32_t> &out, bool aliased, unsigned value, unsigned scale) {
@@ -162,7 +167,9 @@ void captured_resources(Device &device, unsigned count) {
     check(input.upload(std::vector<std::uint32_t>(count, 9u)));
     check(increment.update(5u));
     run(output, false, 9u, 5u);
-    pipeline = check(device.compile(kernel));
+    pipeline = check(device.compile(kernel, {.diagnostics = &jit}));
+    require(jit.cpu_program_cache_hit == (count > 16384),
+            "CPU JIT cache did not distinguish a changed snapshot from a dynamic input");
     run(output, false, 9u, 5u);
     run(input, true, 9u, 5u);
     check(input.upload(std::vector<std::uint32_t>(count, 9u)));

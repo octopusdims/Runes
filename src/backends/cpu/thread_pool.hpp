@@ -19,7 +19,7 @@ class ThreadPool {
     std::vector<std::thread> _workers;
     std::function<void(std::size_t)> _task;
     std::atomic_size_t _next{0};
-    std::size_t _count{}, _generation{}, _remaining{};
+    std::size_t _count{}, _chunk{}, _generation{}, _remaining{};
     std::exception_ptr _error;
     bool _stop{};
 
@@ -39,10 +39,10 @@ class ThreadPool {
                         lock.unlock();
                         try {
                             for (;;) {
-                                const auto index = _next.fetch_add(1, std::memory_order_relaxed);
-                                if (index >= _count)
-                                    break;
-                                _task(index);
+                                const auto first = _next.fetch_add(_chunk, std::memory_order_relaxed);
+                                if (first >= _count) break;
+                                const auto end = first + std::min(_chunk, _count - first);
+                                for (auto i = first; i < end; ++i) _task(i);
                             }
                         } catch (...) {
                             std::scoped_lock error_lock{_mutex};
@@ -67,9 +67,16 @@ class ThreadPool {
         if (!count)
             return;
         std::scoped_lock submission{_submit};
+        if (count == 1) {
+            task(0);
+            return;
+        }
         std::unique_lock lock{_mutex};
         _task = std::move(task);
         _count = count;
+        // Amortize the shared counter on large grids. Keep enough chunks
+        // per worker for kernels with uneven control flow.
+        _chunk = std::clamp<std::size_t>(count / _workers.size() / 32, 1, 8);
         _next.store(0, std::memory_order_relaxed);
         _error = {};
         _remaining = _workers.size();

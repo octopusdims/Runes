@@ -138,6 +138,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             options.diagnostics->cpu_selected_vector_width = vector_width;
             options.diagnostics->cpu_effective_vector_width = vectorized ? vector_width : 1u;
         }
+        const auto selected_width = vector_width;
         if (!vectorized) vector_width = 1;
         if (vector_width == 1 && detected->getTargetTriple().isX86()) {
             detected->getFeatures().AddFeature("avx512f", false);
@@ -194,7 +195,9 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         else
             llvm::consumeError(generator.takeError());
         const auto cache_start = Clock::now();
-        const auto identity = cache_identity(source, options, frozen, vector_width, target_identity, *jit, preparation_identity);
+        const auto identity = cpu_options.cache_directory.empty()
+            ? std::string{"runes-cpu"}
+            : cache_identity(source, options, frozen, vector_width, target_identity, *jit, preparation_identity);
         auto cached = cache->lookup(identity);
         if (options.diagnostics) {
             options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);
@@ -230,6 +233,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             if (options.diagnostics) options.diagnostics->llvm_lowering_ms = milliseconds(lowering_start);
         }
         NativeProgram result;
+        result.selected_width = selected_width;
         result.vector_width = vectorized ? vector_width : 1;
         result.local_words = lowering.local_words;
         result.private_words = lowering.private_words;

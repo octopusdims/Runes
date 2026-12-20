@@ -4,6 +4,18 @@
 #include "thread_pool.hpp"
 #include <runes/runtime/rhi/command.hpp>
 namespace runes::cpu::detail {
+// Keep executable code independent of the pipeline and its owning device.
+// A prepared program can have many snapshots of mutable captured buffers.
+struct ProgramCache {
+    struct Entry {
+        std::weak_ptr<const compiler::PreparedEntry> prepared;
+        std::vector<FrozenBuffer> frozen;
+        NativeProgram program;
+    };
+    std::mutex mutex;
+    std::vector<Entry> entries;
+};
+
 struct Pipeline final : rhi::PipelineImpl {
     using rhi::PipelineImpl::PipelineImpl;
 
@@ -31,6 +43,6 @@ struct Pipeline final : rhi::PipelineImpl {
 std::expected<void, Error> dispatch(const rhi::DispatchCommand &, ThreadPool &);
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
-              const CpuOptions &cpu_options, unsigned vector_width);
+              const CpuOptions &cpu_options, unsigned vector_width, ProgramCache &cache);
 
 } // namespace runes::cpu::detail

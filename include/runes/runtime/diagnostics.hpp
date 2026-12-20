@@ -53,6 +53,8 @@ struct CompilationDiagnostics {
     std::optional<double> llvm_lowering_ms, llvm_optimization_ms, native_codegen_and_link_ms;
     std::optional<double> cpu_object_cache_lookup_ms;
     std::optional<bool> cpu_object_cache_hit;
+    // In-process JIT reuse, separate from the optional disk object cache.
+    std::optional<bool> cpu_program_cache_hit;
     // Selected packet width and effective width after scalar fallback.
     std::optional<unsigned> cpu_selected_vector_width, cpu_effective_vector_width;
     // Same recorded entry and options on this device. A hit skips IR preparation.

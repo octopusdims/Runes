@@ -14,7 +14,7 @@ class Device final : public rhi::DeviceImpl {
     CpuOptions _options;
     unsigned _vector_width;
     std::shared_ptr<ThreadPool> _pool;
-    std::mutex _compile_mutex;
+    ProgramCache _programs;
 #ifdef RUNES_BACKEND_RAYTRACING
     std::shared_ptr<EmbreeDevice> _embree{std::make_shared<EmbreeDevice>()};
 #endif
@@ -74,7 +74,7 @@ class Device final : public rhi::DeviceImpl {
 
   protected:
     std::expected<std::shared_ptr<rhi::PipelineImpl>, Error> compile_impl(const rhi::ComputeCompileRequest &request) override {
-        return make_pipeline(shared_from_this(), request, _options, _vector_width);
+        return make_pipeline(shared_from_this(), request, _options, _vector_width, _programs);
     }
 };
 } // namespace

@@ -3,6 +3,7 @@
 #include "core/reachable_blocks.hpp"
 #include <runes/backends/cpu_options.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
+#include <runes/runtime/diagnostics.hpp>
 #ifdef RUNES_BACKEND_RAYTRACING
 #include "raytracing.hpp"
 #endif
@@ -19,6 +20,7 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     // is running. Serialize those snapshots and host transfers with dispatch,
     // including duplicate bindings, without taking locks in individual lanes.
     std::vector<rhi::BufferState *> resources;
+    resources.reserve(command.bindings.size());
     for (const auto &binding : command.bindings)
         if (binding.buffer) resources.push_back(binding.buffer.get());
     std::sort(resources.begin(), resources.end(), std::less<>{});
@@ -31,6 +33,9 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     std::vector<void *> pointers;
     std::vector<std::uint32_t> mip_counts;
     std::vector<std::uint64_t> counts, strides;
+    pointers.reserve(command.bindings.size());
+    counts.reserve(command.bindings.size());
+    strides.reserve(command.bindings.size());
     for (const auto &binding : command.bindings) {
         if (binding.texture && binding.texture->mip_count > 1u) {
             if (mip_counts.empty()) mip_counts.resize(command.bindings.size(), 1u);
@@ -95,16 +100,20 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
             nullptr,         nullptr,
             shared.data(),   &status, mip_counts.empty() ? nullptr : mip_counts.data()};
         if (vector_entry) {
+            // Pack the clipped tile in x-major order, including packets
+            // straddling rows. Only a tail packet has inactive lanes.
+            std::uint32_t x{}, y{}, z{};
+            std::uint32_t ids[96];
             for (std::size_t first = 0; first < lanes; first += width) {
-                std::uint32_t ids[96]{};
                 const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(width, lanes - first));
+                if (count < width) std::fill_n(ids, 6 * width, 0u);
                 for (unsigned lane = 0; lane < count; ++lane) {
-                    const auto n = first + lane;
-                    const auto x = static_cast<std::uint32_t>(n % active.x);
-                    const auto y = static_cast<std::uint32_t>(n / active.x % active.y);
-                    const auto z = static_cast<std::uint32_t>(n / active.x / active.y);
                     ids[lane] = origin.x + x; ids[1 * width + lane] = origin.y + y; ids[2 * width + lane] = origin.z + z;
                     ids[3 * width + lane] = x; ids[4 * width + lane] = y; ids[5 * width + lane] = z;
+                    if (++x == active.x) {
+                        x = 0;
+                        if (++y == active.y) { y = 0; ++z; }
+                    }
                 }
                 vector_entry(&invocation, ids, count);
                 if (status) { failure.store(status, std::memory_order_relaxed); return; }
@@ -180,7 +189,7 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
 
 std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
 make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
-              const CpuOptions &cpu_options, unsigned vector_width) {
+              const CpuOptions &cpu_options, unsigned vector_width, ProgramCache &cache) {
 
     const auto &function = request.prepared->function;
     const auto captures = request.captures;
@@ -216,7 +225,37 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         pipeline->frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
         remaining -= pipeline->frozen.back().bytes.size();
     }
-    auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen, vector_width, request.prepared->preparation_identity);
+    const auto load = [&]() -> std::expected<NativeProgram, Error> {
+        // An explicit object cache has its own lookup, integrity checks and
+        // statistics. Leave that path observable, even on a repeated compile.
+        const bool reuse = cpu_options.cache_directory.empty();
+        if (reuse) {
+            std::scoped_lock lock{cache.mutex};
+            auto hit = std::find_if(cache.entries.begin(), cache.entries.end(), [&](const auto &entry) {
+                return entry.prepared.lock() == request.prepared && entry.frozen == pipeline->frozen;
+            });
+            if (auto *d = request.options.diagnostics) d->cpu_program_cache_hit = hit != cache.entries.end();
+            if (hit != cache.entries.end()) {
+                std::rotate(hit, hit + 1, cache.entries.end());
+                const auto &program = cache.entries.back().program;
+                if (auto *d = request.options.diagnostics) {
+                    d->cpu_effective_vector_width = program.vector_width;
+                    d->cpu_selected_vector_width = program.selected_width;
+                }
+                return program;
+            }
+        }
+        auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen,
+                                       vector_width, request.prepared->preparation_identity);
+        if (reuse && program) {
+            std::scoped_lock lock{cache.mutex};
+            std::erase_if(cache.entries, [](const auto &entry) { return entry.prepared.expired(); });
+            if (cache.entries.size() >= 4) cache.entries.erase(cache.entries.begin());
+            cache.entries.push_back({request.prepared, pipeline->frozen, *program});
+        }
+        return program;
+    };
+    auto program = load();
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();
