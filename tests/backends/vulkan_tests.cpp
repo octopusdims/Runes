@@ -780,17 +780,17 @@ void fixed_workgroup(Device device) {
     auto first = require(device.implementation()->compile(runes::tests::executable_ptr(kernel), {}));
     auto compiled = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(first);
     auto pipeline = require(device.compile(kernel));
-    check(compiled && compiled->pipeline && compiled->block_size == ThreadgroupSize{8, 8, 1},
+    check(compiled && compiled->program->pipeline && compiled->block_size == ThreadgroupSize{8, 8, 1},
           "compile did not create the requested workgroup variant");
-    const auto native_pipeline = compiled->pipeline;
+    const auto native_pipeline = compiled->program->pipeline;
     auto output = device.create_buffer<std::uint32_t>(256);
     CommandEncoder commands;
     require(commands.dispatch(pipeline(output), DispatchSize::two(16, 16)));
     require(require(device.submit(std::move(commands))).wait());
-    check(compiled->pipeline == native_pipeline, "first dispatch repeated pipeline creation");
+    check(compiled->program->pipeline == native_pipeline, "first dispatch repeated pipeline creation");
     auto second = std::dynamic_pointer_cast<vulkan::detail::VulkanPipeline>(require(
         device.implementation()->compile(runes::tests::executable_ptr(kernel.with_block_size({4, 4, 1})), {})));
-    check(second && second != compiled && second->shader == compiled->shader && second->pipeline != native_pipeline &&
+    check(second && second != compiled && second->program->shader == compiled->program->shader && second->program->pipeline != native_pipeline &&
               second->block_size == ThreadgroupSize{4, 4, 1} && compiled->block_size == ThreadgroupSize{8, 8, 1},
           "the shared shader module did not retain independent block-size variants");
     check(!device.compile(kernel.with_block_size({0, 8, 1})), "zero workgroup accepted at compile time");

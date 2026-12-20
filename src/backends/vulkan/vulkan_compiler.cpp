@@ -210,11 +210,11 @@ std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native
     check(m->native->vk.vkCreateShaderModule(m->native->device, &create, nullptr, &m->module), "create shader module");
     return m;
 }
-VulkanPipeline::~VulkanPipeline() {
+VulkanProgram::~VulkanProgram() {
     if (pipeline) shader->native->vk.vkDestroyPipeline(shader->native->device, pipeline, nullptr);
     if (layout) shader->native->vk.vkDestroyPipelineLayout(shader->native->device, layout, nullptr);
 }
-void VulkanPipeline::specialize(CompilationDiagnostics *diagnostics) {
+void VulkanProgram::specialize(ThreadgroupSize block_size, CompilationDiagnostics *diagnostics) {
     std::array<std::uint32_t, 3> key{block_size.x, block_size.y, block_size.z};
     const auto &ids = shader->artifact.local_size_specialization_ids;
     VkSpecializationMapEntry entries[]{{ids[0], 0, 4}, {ids[1], 4, 4}, {ids[2], 8, 4}};
@@ -228,7 +228,7 @@ void VulkanPipeline::specialize(CompilationDiagnostics *diagnostics) {
     create.stage.pSpecializationInfo = &info;
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup{
         VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-    if (native_tile_matmul) {
+    if (shader->artifact.uses_tile_matmul) {
         subgroup.requiredSubgroupSize = matrix_subgroup_size;
         create.stage.pNext = &subgroup;
         create.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
@@ -252,47 +252,57 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
     std::scoped_lock lock{_cache_mutex};
     std::string diagnostic_source;
     try {
+        const auto report = [&](const VulkanProgram &program, bool specialized) {
+            if (!options.diagnostics) return;
+            const auto &artifact = program.shader->artifact;
+            options.diagnostics->backend_cache_hit = true;
+            options.diagnostics->specialization_cache_hit = specialized;
+            options.diagnostics->local_storage = artifact.local_storage;
+            options.diagnostics->artifact_bytes = artifact.words.size() * sizeof(std::uint32_t);
+        };
         auto &variants = _cache[key];
         if (auto found = variants.find(group); found != variants.end())
             if (auto cached = found->second.lock()) {
-                if (options.diagnostics) {
-                    options.diagnostics->backend_cache_hit = true;
-                    options.diagnostics->specialization_cache_hit = true;
-                    options.diagnostics->local_storage = cached->shader->artifact.local_storage;
-                    options.diagnostics->artifact_bytes = cached->shader->artifact.words.size() * sizeof(std::uint32_t);
-                }
+                report(*cached->program, true);
                 return cached;
             }
         auto p = std::make_shared<VulkanPipeline>(request);
         p->owner = shared_from_this();
         p->device_id = device_id();
         p->backend = kind();
-        const auto finish = [&] {
-            p->generated_source = diagnostic_source;
-            VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-            create.setLayoutCount = 1;
-            create.pSetLayouts = &p->shader->set_layout;
-            const VkPushConstantRange values{VK_SHADER_STAGE_COMPUTE_BIT, 0u, p->shader->artifact.value_words * 4u};
-            if (p->shader->artifact.uses_push_constants) {
-                create.pushConstantRangeCount = 1;
-                create.pPushConstantRanges = &values;
-            }
-            check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &p->layout), "create compute layout");
-            p->specialize(options.diagnostics);
+        const auto publish = [&] {
+            p->generated_source = p->program->shader->artifact.assembly;
+            p->native_tile_matmul = p->program->shader->artifact.uses_tile_matmul;
             variants[group] = p;
             return p;
         };
+        if (auto program = _recent.find({key, group})) {
+            p->program = *program;
+            report(*p->program, true);
+            return publish();
+        }
+        p->program = std::make_shared<VulkanProgram>();
+        auto &program = *p->program;
+        const auto finish = [&] {
+            VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            create.setLayoutCount = 1;
+            create.pSetLayouts = &program.shader->set_layout;
+            const VkPushConstantRange values{VK_SHADER_STAGE_COMPUTE_BIT, 0u, program.shader->artifact.value_words * 4u};
+            if (program.shader->artifact.uses_push_constants) {
+                create.pushConstantRangeCount = 1;
+                create.pPushConstantRanges = &values;
+            }
+            check(native->vk.vkCreatePipelineLayout(native->device, &create, nullptr, &program.layout), "create compute layout");
+            program.specialize(group, options.diagnostics);
+            _recent.insert({key, group}, p->program);
+            return publish();
+        };
         for (auto it = variants.begin(); it != variants.end();) {
             if (auto cached = it->second.lock()) {
-                if (options.diagnostics) {
-                    options.diagnostics->backend_cache_hit = true;
-                    options.diagnostics->local_storage = cached->shader->artifact.local_storage;
-                    options.diagnostics->artifact_bytes = cached->shader->artifact.words.size() * sizeof(std::uint32_t);
-                }
-                diagnostic_source = cached->generated_source;
-                p->shader = cached->shader;
-                p->native_tile_matmul = cached->native_tile_matmul;
-                p->matrix_subgroup_size = cached->matrix_subgroup_size;
+                program.shader = cached->program->shader;
+                program.matrix_subgroup_size = cached->program->matrix_subgroup_size;
+                diagnostic_source = program.shader->artifact.assembly;
+                report(program, false);
                 return finish();
             }
             it = variants.erase(it);
@@ -302,6 +312,7 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
         codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
                                               .immutable_locals = options.spirv_immutable_locals};
         codegen_options.max_push_constant_bytes = native->properties.limits.maxPushConstantsSize;
+        codegen_options.disassemble = false;
         if (!f->tile_dots.empty()) {
             auto queried = extension(rhi::ComputeFeaturesExtension::extension_name);
             const auto features =
@@ -356,9 +367,8 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
         }
         diagnostic_source = a->assembly;
         validate_pipeline_resources(*native, {&*a});
-        p->native_tile_matmul = a->uses_tile_matmul;
-        if (a->uses_tile_matmul) p->matrix_subgroup_size = codegen_options.native_tile_matmul->subgroup_size;
-        p->shader = create_module(native, std::move(*a));
+        if (a->uses_tile_matmul) program.matrix_subgroup_size = codegen_options.native_tile_matmul->subgroup_size;
+        program.shader = create_module(native, std::move(*a));
         return finish();
     } catch (const Failure &e) {
         auto diagnostic = e.error;

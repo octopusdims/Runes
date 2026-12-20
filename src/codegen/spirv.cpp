@@ -24,7 +24,8 @@ std::expected<SpirvArtifact, Error> compile_spirv(const ir::Function &function, 
                                      .message = "generated SPIR-V failed validation: " + diagnostic,
                                      .generated_source = artifact.assembly});
     }
-    tools.Disassemble(artifact.words, &artifact.assembly, SPV_BINARY_TO_TEXT_OPTION_FRIENDLY_NAMES);
+    if (options.disassemble)
+        tools.Disassemble(artifact.words, &artifact.assembly, SPV_BINARY_TO_TEXT_OPTION_FRIENDLY_NAMES);
     return artifact;
 }
 } // namespace runes::codegen

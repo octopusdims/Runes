@@ -56,6 +56,9 @@ struct SpirvOptions {
     std::optional<TileMatmulMode> native_tile_matmul;
     // Portable Vulkan minimum for offline generation. Zero forces metadata storage.
     std::uint32_t max_push_constant_bytes{128};
+    // Offline callers get canonical disassembly. The runtime can keep the
+    // original assembly and avoid a second trip through SPIRV-Tools.
+    bool disassemble{true};
 };
 struct SpirvArtifact {
     runes::EntryKind entry{runes::EntryKind::compute};

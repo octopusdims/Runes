@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan_common.hpp"
+#include "core/recent_programs.hpp"
 #include <runes/backends/vulkan.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
@@ -47,11 +48,13 @@ struct NativeDevice {
 };
 
 struct VulkanPipeline;
+struct VulkanProgram;
 
 class VulkanDevice final : public rhi::DeviceImpl {
     std::mutex _cache_mutex;
     using ShaderKey = std::tuple<std::uint64_t, std::uint64_t, bool, bool, bool>;
     std::map<ShaderKey, std::map<ThreadgroupSize, std::weak_ptr<VulkanPipeline>>> _cache;
+    runes::detail::RecentPrograms<std::pair<ShaderKey, ThreadgroupSize>, std::shared_ptr<VulkanProgram>> _recent;
 
   public:
     std::shared_ptr<NativeDevice> native;

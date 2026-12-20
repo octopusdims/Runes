@@ -17,15 +17,17 @@ struct ShaderModule {
 };
 std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact);
 VkDescriptorType descriptor_type(codegen::SpirvResourceKind kind);
-struct VulkanPipeline final : rhi::PipelineImpl {
-    using rhi::PipelineImpl::PipelineImpl;
-
+struct VulkanProgram {
     std::shared_ptr<ShaderModule> shader;
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
     std::uint32_t matrix_subgroup_size{};
-    ~VulkanPipeline() override;
-    void specialize(CompilationDiagnostics *diagnostics);
+    ~VulkanProgram();
+    void specialize(ThreadgroupSize block_size, CompilationDiagnostics *diagnostics);
+};
+struct VulkanPipeline final : rhi::PipelineImpl {
+    using rhi::PipelineImpl::PipelineImpl;
+    std::shared_ptr<VulkanProgram> program;
 };
 
 struct RasterOptions {

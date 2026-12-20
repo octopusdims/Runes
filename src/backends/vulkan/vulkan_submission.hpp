@@ -38,6 +38,15 @@ struct SubmissionContext {
     std::uint32_t query_capacity{};
     void reserve_queries(std::uint32_t count);
     std::vector<DescriptorPool> descriptor_pools;
+    // vkUpdateDescriptorSets and parameter uploads consume these arrays
+    // synchronously. A context has only one encoder at a time.
+    struct BindingScratch {
+        std::vector<VkWriteDescriptorSet> writes;
+        std::vector<VkDescriptorBufferInfo> buffers;
+        std::vector<VkDescriptorImageInfo> images;
+        std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelerations;
+        std::vector<std::uint32_t> words;
+    } bindings;
     struct ParameterPage {
         std::shared_ptr<VulkanBuffer> buffer;
         std::size_t used{};

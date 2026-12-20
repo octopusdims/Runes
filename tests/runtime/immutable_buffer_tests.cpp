@@ -153,6 +153,20 @@ void captures_and_cache(const Device &device) {
         return Kernel1D{[input](BufferWrite<float> result) { result.write(0u, input->read(0u) + 2.f); }};
     };
     auto ka = record(a), kb = record(b);
+    // Drop every pipeline, then rebind the detached native artifact to a
+    // fresh wrapper. No resource or device lifetime should rely on the LRU.
+    {
+        auto other = record(make(17.f));
+        { auto transient = require(device.compile(other)); }
+        CompilationDiagnostics rebound;
+        auto restored = require(device.compile(other, {.diagnostics = &rebound}));
+        check(rebound.preparation_cache_hit, "releasing a pipeline discarded its prepared recording");
+        if (rebound.backend_cache_lookup)
+            check(rebound.backend_cache_hit && !rebound.native_pipeline_creation_ms &&
+                      !rebound.spirv_codegen_and_validation_ms, "released native program was recompiled");
+        run(device, restored(output));
+        check(require(output.download_at(0)) == 19.f, "restored program lost captured resource");
+    }
     check(runes::tests::bindings(ka).size() == 1 &&
               runes::tests::bindings(ka)[0].descriptor.access == runes::ResourceAccess::read,
           "immutable capture is not read-only");

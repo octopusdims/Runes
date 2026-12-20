@@ -198,23 +198,24 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
         throw Failure{error("SPIR-V binding count mismatch", ErrorCode::invalid_binding)};
     VkDescriptorSet set = work.context->allocate_descriptors(shader.set_layout, shader.descriptor_sizes);
     const auto count = resources.size() + 2;
-    std::vector<VkWriteDescriptorSet> writes;
+    auto &[writes, buffers, images, accelerations, words] = work.context->bindings;
+    writes.clear();
+    buffers.clear();
+    images.clear();
+    accelerations.clear();
     writes.reserve(count);
-    std::vector<VkDescriptorBufferInfo> buffers;
     buffers.reserve(count);
-    std::vector<VkDescriptorImageInfo> images;
     // VkWriteDescriptorSet stores pointers into this vector until vkUpdateDescriptorSets.
     std::size_t image_count = count;
     for (const auto &b : shader.artifact.parameters) image_count += b.texture_count;
     images.reserve(image_count);
-    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelerations;
     accelerations.reserve(count);
     // Keep the push range and metadata in a single temporary allocation.
     // Spilled values precede the variable-length ray tracing tables.
     const auto header_words = 4 + resources.size();
     const auto push_words = shader.artifact.uses_push_constants ? shader.artifact.value_words : 0u;
     const auto value_base = push_words ? 0u : header_words;
-    std::vector<std::uint32_t> words(header_words + shader.artifact.value_words);
+    words.assign(header_words + shader.artifact.value_words, 0u);
     words[push_words] = dispatch.x;
     words[push_words + 1] = dispatch.y;
     words[push_words + 2] = dispatch.z;
@@ -323,7 +324,7 @@ VkDescriptorSet VulkanCommandEncoder::bind(const ShaderModule &shader, std::span
     if (push_words && !compute)
         throw Failure{error("push constants require a compute pipeline", ErrorCode::invalid_binding)};
     if (push_words)
-        native().vk.vkCmdPushConstants(cb(), compute->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_words * 4u,
+        native().vk.vkCmdPushConstants(cb(), compute->program->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_words * 4u,
                                         words.data());
     const auto metadata = std::as_bytes(std::span{words}.subspan(push_words));
     if (metadata.size() > native().properties.limits.maxStorageBufferRange)
@@ -359,10 +360,10 @@ void VulkanCommandEncoder::encode(const rhi::RecordedCommand &recorded, DeviceId
                     if (groups[i] > native().properties.limits.maxComputeWorkGroupCount[i])
                         throw Failure{error("dispatch exceeds Vulkan workgroup count limits",
                                             ErrorCode::invalid_binding)};
-                auto p = pipeline->pipeline;
-                auto set = bind(*pipeline->shader, command.bindings, d, {}, pipeline.get());
+                auto p = pipeline->program->pipeline;
+                auto set = bind(*pipeline->program->shader, command.bindings, d, {}, pipeline.get());
                 native().vk.vkCmdBindPipeline(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, p);
-                native().vk.vkCmdBindDescriptorSets(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0,
+                native().vk.vkCmdBindDescriptorSets(cb(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->program->layout, 0,
                                                     1, &set, 0, nullptr);
                 flush();
                 native().vk.vkCmdDispatch(cb(), groups[0], groups[1], groups[2]);
