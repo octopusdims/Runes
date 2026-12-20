@@ -17,15 +17,18 @@ namespace runes::metal::detail {
 [[nodiscard]] bool native_interop_callback_running() noexcept;
 #endif
 
-class MetalPipeline final : public rhi::PipelineImpl {
-  public:
-    using rhi::PipelineImpl::PipelineImpl;
-
+struct MetalProgram {
     codegen::BindingLayout binding_layout;
     bool grouped_ray_queries{};
     __strong id<MTLLibrary> library{nil};
     __strong id<MTLFunction> argument_function{nil};
     __strong id<MTLComputePipelineState> state{nil};
+    std::vector<std::uint32_t> alias_candidates;
+};
+
+class MetalPipeline final : public rhi::PipelineImpl, public MetalProgram {
+  public:
+    using rhi::PipelineImpl::PipelineImpl;
     CompileOptions compile_options;
     // Variants retain only their device, not the original pipeline. Each
     // pipeline owns its immutable variants until its last dispatch completes.

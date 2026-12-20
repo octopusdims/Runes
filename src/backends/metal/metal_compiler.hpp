@@ -1,6 +1,7 @@
 #pragma once
 
 #include "metal_resource.hpp"
+#include "core/recent_programs.hpp"
 #include <mutex>
 #include <map>
 #include <span>
@@ -9,7 +10,14 @@ namespace runes::metal::detail {
 
 class MetalCompiler {
     std::mutex _cache_mutex;
-    std::map<std::pair<std::uint64_t, bool>, std::weak_ptr<MetalPipeline>> _cache;
+    using Key = std::pair<std::uint64_t, bool>;
+    struct Artifact {
+        MetalProgram program;
+        std::string source;
+        bool native_tile_matmul;
+    };
+    std::map<Key, std::weak_ptr<MetalPipeline>> _cache;
+    runes::detail::RecentPrograms<Key, Artifact> _recent;
 
   public:
     [[nodiscard]] std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>

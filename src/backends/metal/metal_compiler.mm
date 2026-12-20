@@ -38,16 +38,42 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
         const auto key = std::pair{
             ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math, request.prepared->preparation_identity),
             force_argument_buffer};
+        auto make_pipeline = [&] {
+            auto pipeline = std::make_shared<MetalPipeline>(request);
+            pipeline->owner = owner;
+            pipeline->device_id = owner->device_id();
+            pipeline->backend = rhi::BackendKind::metal;
+            pipeline->compile_options = options;
+            pipeline->compile_options.diagnostics = nullptr;
+            return pipeline;
+        };
         if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
         {
             std::scoped_lock lock{_cache_mutex};
             if (const auto found = _cache.find(key); found != _cache.end()) {
                 if (auto cached = found->second.lock()) {
-                    if (options.diagnostics) options.diagnostics->backend_cache_hit = true;
+                    if (options.diagnostics) {
+                        options.diagnostics->backend_cache_hit = true;
+                        options.diagnostics->artifact_bytes = cached->generated_source.size();
+                    }
                     if (auto result = validate_threadgroup(cached->state); !result)
                         return std::unexpected(result.error());
                     return cached;
                 }
+            }
+            if (const auto *saved = _recent.find(key)) {
+                if (auto result = validate_threadgroup(saved->program.state); !result)
+                    return std::unexpected(result.error());
+                auto pipeline = make_pipeline();
+                static_cast<MetalProgram &>(*pipeline) = saved->program;
+                pipeline->generated_source = saved->source;
+                pipeline->native_tile_matmul = saved->native_tile_matmul;
+                if (options.diagnostics) {
+                    options.diagnostics->backend_cache_hit = true;
+                    options.diagnostics->artifact_bytes = saved->source.size();
+                }
+                _cache[key] = pipeline;
+                return pipeline;
             }
         }
 
@@ -175,10 +201,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             source = &artifact->source;
         }
 
-        auto pipeline = std::make_shared<MetalPipeline>(request);
-        pipeline->owner = owner;
-        pipeline->device_id = owner->device_id();
-        pipeline->backend = rhi::BackendKind::metal;
+        auto pipeline = make_pipeline();
         pipeline->binding_layout = std::move(artifact->bindings);
         pipeline->grouped_ray_queries = grouped_ray_queries;
         pipeline->generated_source = std::move(*source);
@@ -188,11 +211,16 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             pipeline->argument_function = metal_function;
         }
         pipeline->state = state;
-        pipeline->compile_options = options;
-        pipeline->compile_options.diagnostics = nullptr;
+        for (std::uint32_t i = 0; i < function->parameters.size(); ++i) {
+            const auto &param = function->parameters[i];
+            if ((param.kind == ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer) ||
+                (param.kind == ParameterKind::texture && !param.texture_count))
+                pipeline->alias_candidates.push_back(i);
+        }
         {
             std::scoped_lock lock{_cache_mutex};
             _cache[key] = pipeline;
+            _recent.insert(key, {*pipeline, pipeline->generated_source, pipeline->native_tile_matmul});
         }
         return pipeline;
     }
@@ -216,13 +244,16 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
     };
     bool buffer_alias = false;
     bool texture_alias = false;
-    for (std::size_t i = 0; i < parameters.size(); ++i) {
-        for (std::size_t j = 0; j < i; ++j) {
+    const auto &indices = pipeline->alias_candidates;
+    for (std::size_t a = 1; a < indices.size(); ++a) {
+        const auto i = indices[a];
+        for (std::size_t b = 0; b < a; ++b) {
+            const auto j = indices[b];
+            const bool buffer = parameters[i].kind == runes::ParameterKind::buffer;
+            if (!buffer && parameters[i].access == parameters[j].access) continue;
             if (!same_resource(i, j)) continue;
-            buffer_alias |=
-                parameters[i].kind == runes::ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer;
-            texture_alias |=
-                parameters[i].kind == runes::ParameterKind::texture && parameters[i].access != parameters[j].access;
+            buffer_alias |= buffer;
+            texture_alias |= !buffer;
         }
     }
     if (!buffer_alias && !texture_alias) return pipeline;

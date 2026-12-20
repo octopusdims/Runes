@@ -4,6 +4,7 @@
 #include "metal_ray_resource.hpp"
 #endif
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 namespace runes::metal::detail {
@@ -164,7 +165,17 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             return std::unexpected(Error{.code = ErrorCode::unsupported,
                                          .message = "shader metadata exceeds the Metal device allocation limit"});
         }
-        std::vector<std::uint32_t> params(param_words, 0);
+        // Both Metal upload paths copy their input before returning.
+        std::array<std::uint32_t, 64> local;
+        std::vector<std::uint32_t> large;
+        std::span<std::uint32_t> params;
+        if (param_words <= local.size()) {
+            params = std::span{local}.first(param_words);
+            std::fill(params.begin(), params.end(), 0u);
+        } else {
+            large.resize(param_words);
+            params = large;
+        }
         params[0] = command->dispatch.x;
         params[1] = command->dispatch.y;
         params[2] = command->dispatch.z;
