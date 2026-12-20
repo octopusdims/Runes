@@ -120,8 +120,16 @@ Uploads and downloads for `RUNES_STRUCT` buffers/uniforms convert registered fie
 
 `ir::stable_hash(function)` computes a 64-bit FNV-1a hash over explicit semantic fields (entry kind, dimensions, block size, parameter descriptors, allocations, nodes, blocks, statements, and constant bit patterns). It ignores source locations, parameter/allocation names, object padding, and concrete captured handle pointers.
 
-- Metal and Vulkan key their weak device-local pipeline caches by `(stable_hash, fast_math, preparation policy + admitted immutable facts)`.
-- LLVM CPU adds target ISA features and LLVM version to its optional on-disk SHA-256 object cache key.
+### Compute program lifetime
+
+The runtime keeps up to eight recent preparations per device. A match requires the same live DSL recording, the same binding table and equal compile options. The diagnostic sink is per call. Lookup keys hold weak references to the recording and table. Raw IR still goes through preparation on every request.
+
+A dispatch always binds the current resources. The device may keep a native program after its last pipeline is released. Storing a pipeline itself here would create an ownership cycle through its device.
+
+- Vulkan hashes the program independently of threadgroup size and specializes the module for each workgroup shape. The eight most recent native variants retain their modules and layouts. A new shape can share a live module.
+- Metal keeps eight recent compiled artifacts, including their binding layouts. Forced argument buffers have a separate key. Resource alias variants stay on the individual pipeline.
+- LLVM CPU keeps up to four JIT programs when disk caching is disabled. Reuse requires the same preparation and equal frozen buffer snapshots. With a cache directory configured, compilation uses the existing object cache keyed by semantic IR, target features, LLVM version, options and specialization data.
+- The interpreter retains the layout, barrier segments and diagnostic text for eight recent functions. Expression results live only for one evaluation in one lane. Only shared subexpressions need memoization.
 
 ## MSL lowering
 

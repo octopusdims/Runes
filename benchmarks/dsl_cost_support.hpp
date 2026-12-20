@@ -40,7 +40,7 @@ inline void check(bool value, const char *message) { if (!value) throw std::runt
 
 struct Options {
     std::string backend{"interpreter"}, output{"dsl-cost"}, filter, cpu{"unspecified"}, driver{"unreported"}, environment{"unreported"};
-    unsigned warmups{3}, samples{30}, misses{7};
+    unsigned warmups{3}, samples{30}, first_samples{7};
     bool smoke{false};
 };
 

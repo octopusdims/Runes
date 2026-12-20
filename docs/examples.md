@@ -93,6 +93,18 @@ Build in **Release** mode and write output logs under the ignored `out/` directo
 | `runes-hash-benchmark` | `benchmarks/stable_hash.cpp` | Structural `ir::stable_hash` vs textual IR hashing (µs/hash) | None |
 | `runes-algorithms-benchmark` | `benchmarks/algorithms.cpp` | Separate vs fused `Runes::Algorithms` maps (requires `RUNES_ENABLE_ALGORITHMS=ON`) | `--backend cpu\|vulkan` |
 
+### Repeated compilation
+
+Run `runes-dsl-benchmark --backend vulkan --filter fractal --output fractal` in a Release build. Replace `vulkan` with `metal`, `cpu` or `interpreter` for the other backends. The JSONL metadata uses schema 2. The three timing arrays in `timings_us` describe the lifetimes of the objects in the test.
+
+| Field | What the benchmark times |
+|---|---|
+| `device_first_compile_api` | First compile on a fresh device, using `first_compile_samples` independent fixtures |
+| `released_compile_api` | Compile the same recording again after the previous pipeline goes out of scope |
+| `retained_compile_api` | Compile again while a pipeline is still alive |
+
+All three measure the compile API. Device creation and recording are outside the timer. A fresh device can still benefit from driver caches. For an application startup comparison, launch separate processes and report disk cache state, device initialization and time to first result separately. The smoke mode checks the measurement harness and uses too few samples for a performance comparison.
+
 Example Release run for `runes-dsl-benchmark`:
 
 ```sh

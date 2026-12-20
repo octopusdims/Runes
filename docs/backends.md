@@ -15,7 +15,7 @@
 | Ray tracing (`Runes::RayTracing`) | Unsupported | Embree 4.4+ (triangles & curves) | macOS 12+ (curves: macOS 14+) | Vulkan RT query (triangles & curves) |
 | Presentation / swapchain | Unsupported | Windows/Linux software via `Runes::GUI` | Cocoa (`CAMetalLayer`) | Win32, X11, Wayland |
 | GPU timestamps | No | No | Whole command buffer | Whole command buffer + intervals |
-| Pipeline cache | None | Optional on-disk object cache | Weak in-memory device cache | Weak in-memory device cache and optional compute binaries on disk |
+| Compute reuse | Prepared layouts and barrier segments | Recent JIT programs or opt-in disk objects | Recent native programs | Recent native variants and optional disk binaries |
 
 `Device::capabilities()` reports exact limits for the active device. Uniform nested barriers and `subgroup_sum` require full threadgroups (`dispatch % block == 0`) on all four backends.
 

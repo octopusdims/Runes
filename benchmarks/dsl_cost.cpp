@@ -98,7 +98,7 @@ Result run(const Workload &workload, const Options &options, const Device &devic
     // compile on a new device, then the two common reuse lifetimes separately.
     // Device creation, fixture allocation and recording are outside the timer.
     row.cache_status = "fresh device / released wrapper / retained wrapper, driver caches uncontrolled";
-    for (unsigned i = 0; i < options.misses; ++i) {
+    for (unsigned i = 0; i < options.first_samples; ++i) {
         auto fresh = create_device(options.backend);
         auto fixture = workload.prepare(fresh);
         auto cold = fixture.construct();
@@ -158,7 +158,7 @@ Options arguments(int argc, char **argv) {
     if (result.smoke) {
         result.warmups = 1;
         result.samples = 2;
-        result.misses = 2;
+        result.first_samples = 2;
     }
     return result;
 }
@@ -176,7 +176,7 @@ std::string platform() {
 }
 
 void metadata(std::ostream &out, const Options &options, const Device &device, std::int64_t started) {
-    out << "{\"type\":\"metadata\",\"schema\":1,\"source_revision\":" << json_string(RUNES_BENCH_REVISION)
+    out << "{\"type\":\"metadata\",\"schema\":2,\"source_revision\":" << json_string(RUNES_BENCH_REVISION)
         << ",\"source_dirty_at_configure\":" << json_string(RUNES_BENCH_SOURCE_DIRTY)
         << ",\"run_started_unix_seconds\":" << started << ",\"environment\":" << json_string(options.environment)
         << ",\"compiler\":" << json_string(RUNES_BENCH_COMPILER)
@@ -190,7 +190,7 @@ void metadata(std::ostream &out, const Options &options, const Device &device, s
         << ",\"device\":" << json_string(device.name()) << ",\"cpu\":" << json_string(options.cpu)
         << ",\"driver\":" << json_string(options.driver) << ",\"fast_math\":false"
         << ",\"warmups\":" << options.warmups << ",\"samples\":" << options.samples
-        << ",\"miss_samples\":" << options.misses << ",\"smoke\":" << (options.smoke ? "true" : "false")
+        << ",\"first_compile_samples\":" << options.first_samples << ",\"smoke\":" << (options.smoke ? "true" : "false")
         << ",\"time_unit\":\"microseconds\",\"driver_cache\":\"uncontrolled\","
            "\"construction_scope\":\"complete factory including local Callable definitions; compute and graphics record and validate their source graphs; prebuilt synthetic Callable setup reported separately\","
            "\"finalize_scope\":\"source validation gate plus lowering plus IR validation; published immutable graphs reuse source validation; generic inspection expansion is outside construction for all stages\","
@@ -233,7 +233,7 @@ int main(int argc, char **argv) {
                         << ".\n\nCompiler: " << RUNES_BENCH_COMPILER << "; build: " << RUNES_BENCH_BUILD_TYPE
                         << "; source dirty at configure: " << RUNES_BENCH_SOURCE_DIRTY
                         << "; fast_math: false. Warmups: " << options.warmups << "; samples: " << options.samples
-                        << "; Runes-cache miss samples: " << options.misses << '.';
+                        << "; First compile samples: " << options.first_samples << '.';
         write_report(options.output + ".md", results, RUNES_BENCH_REVISION, options.smoke, report_metadata.str());
         std::cout << results.size() << " workloads verified and measured; " << options.output << ".jsonl and "
                   << options.output << ".md\n";
