@@ -8,6 +8,9 @@
 #include <runes/graphics/raster_shader.hpp>
 #include <atomic>
 #include <bit>
+#include <chrono>
+#include <filesystem>
+#include <runes/runtime/diagnostics.hpp>
 #include <future>
 #include <iostream>
 #include <set>
@@ -25,6 +28,62 @@ void require(std::expected<void, Error> r) {
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error{message};
 }
+void pipeline_binary_cache(const Device &disabled) {
+    namespace fs = std::filesystem;
+    Kernel1D fill = [](BufferWrite<unsigned> output) { output.write(0u, 123u); };
+    const auto exercise = [&](const Device &device) {
+        CompilationDiagnostics d;
+        auto pipeline = require(device.compile(fill, {.diagnostics = &d}));
+        auto output = device.create_buffer<unsigned>(1);
+        CommandEncoder encoder;
+        require(encoder.dispatch(pipeline(output), 1u));
+        require(require(device.submit(std::move(encoder))).wait());
+        check(require(output.download_at(0)) == 123u, "cached Vulkan pipeline changed its result");
+        return d.pipeline_binary_cache_hit;
+    };
+    check(!exercise(disabled).has_value(), "disabled Vulkan binary cache reported a lookup");
+
+    const auto path = fs::temp_directory_path() / ("runes-vk-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(path), "cannot create isolated Vulkan cache directory");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{path};
+    const auto make = [&] { return require(vulkan::create_device({.pipeline_cache_directory = path})); };
+    auto first = exercise(make());
+    if (!first) {
+        check(fs::is_empty(path), "unavailable Vulkan binary cache wrote a file");
+        return;
+    }
+    check(!*first, "empty Vulkan cache reported a binary hit");
+    fs::path binary;
+    for (const auto &file : fs::directory_iterator(path))
+        if (file.path().extension() == ".rnvk") binary = file.path();
+    check(!binary.empty() && fs::file_size(binary) > 32, "Vulkan cache did not persist the captured binary");
+    check(exercise(make()) == true, "another device did not reuse the Vulkan binary");
+    fs::resize_file(binary, 32);
+    check(exercise(make()) == false, "truncated Vulkan binary did not fall back to compilation");
+    check(exercise(make()) == true, "truncated Vulkan binary was not repaired");
+#ifdef VK_KHR_pipeline_binary
+    auto unavailable = make();
+    auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(unavailable.implementation())->native;
+    native->vk.vkGetPipelineKeyKHR = nullptr;
+    check(!exercise(unavailable).has_value(), "missing binary extension entry point reported a lookup");
+#endif
+}
+
+void released_shader_module(const Device &device) {
+    Kernel1D kernel = [](BufferWrite<unsigned> output) { output.write(dispatch_id().x, 37u); };
+    { auto first = require(device.compile(kernel.with_block_size(ThreadgroupSize::one(32)))); }
+    CompilationDiagnostics d;
+    auto second = require(device.compile(kernel.with_block_size(ThreadgroupSize::one(16)), {.diagnostics = &d}));
+    check(d.backend_cache_hit && d.specialization_cache_hit == false &&
+              !d.spirv_codegen_and_validation_ms && d.native_pipeline_creation_ms &&
+              second.block_size() == ThreadgroupSize::one(16),
+          "changing workgroup shape after release recompiled the shader module");
+}
+
 bool same_history(const vulkan::detail::ResourceHistory &a, const vulkan::detail::ResourceHistory &b) {
     return a.writer.stages == b.writer.stages && a.writer.access == b.writer.access &&
            a.readers.stages == b.readers.stages && a.readers.access == b.readers.access;
@@ -830,6 +889,8 @@ int main() {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         auto device = std::move(*selected);
+        pipeline_binary_cache(device);
+        released_shader_module(device);
         empty_texture_transfers(device);
         staging_padding(device);
         transfer_buffer_reuse(device);

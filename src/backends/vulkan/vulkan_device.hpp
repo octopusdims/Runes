@@ -47,14 +47,15 @@ struct NativeDevice {
     ~NativeDevice();
 };
 
+struct ShaderModule;
 struct VulkanPipeline;
 struct VulkanProgram;
 
 class VulkanDevice final : public rhi::DeviceImpl {
-    std::mutex _cache_mutex;
     using ShaderKey = std::tuple<std::uint64_t, std::uint64_t, bool, bool, bool>;
-    std::map<ShaderKey, std::map<ThreadgroupSize, std::weak_ptr<VulkanPipeline>>> _cache;
-    runes::detail::RecentPrograms<std::pair<ShaderKey, ThreadgroupSize>, std::shared_ptr<VulkanProgram>> _recent;
+    runes::detail::CompileCache<ShaderKey, std::shared_ptr<ShaderModule>> _modules;
+    runes::detail::RecentPrograms<std::pair<ShaderKey, ThreadgroupSize>, VulkanProgram, VulkanPipeline> _recent;
+    std::expected<std::shared_ptr<ShaderModule>, Error> compile_module(const rhi::ComputeCompileRequest &request);
 
   public:
     std::shared_ptr<NativeDevice> native;

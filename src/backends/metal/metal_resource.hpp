@@ -18,6 +18,8 @@ namespace runes::metal::detail {
 #endif
 
 struct MetalProgram {
+    std::string source;
+    bool native_tile_matmul{};
     codegen::BindingLayout binding_layout;
     bool grouped_ray_queries{};
     __strong id<MTLLibrary> library{nil};
@@ -26,9 +28,10 @@ struct MetalProgram {
     std::vector<std::uint32_t> alias_candidates;
 };
 
-class MetalPipeline final : public rhi::PipelineImpl, public MetalProgram {
+class MetalPipeline final : public rhi::PipelineImpl {
   public:
     using rhi::PipelineImpl::PipelineImpl;
+    std::shared_ptr<MetalProgram> program;
     CompileOptions compile_options;
     // Variants retain only their device, not the original pipeline. Each
     // pipeline owns its immutable variants until its last dispatch completes.

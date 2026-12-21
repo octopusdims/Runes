@@ -11,9 +11,10 @@
 
 namespace runes::metal::detail {
 
-std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
-                       const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
+namespace {
+std::expected<std::shared_ptr<MetalProgram>, Error>
+build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> device,
+              const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
     const auto &function = request.prepared->function;
     const auto &options = request.options;
     if (auto valid = validate_texture_tables(*function, owner->capabilities().texture_tables); !valid)
@@ -35,48 +36,6 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
                 Error{.code = ErrorCode::unsupported,
                       .message = "Metal ray queries require the ray tracing backend, macOS 12 and a supported device"});
         }
-        const auto key = std::pair{
-            ir::preparation_cache_hash(*function, options.optimize_ir, options.fast_math, request.prepared->preparation_identity),
-            force_argument_buffer};
-        auto make_pipeline = [&] {
-            auto pipeline = std::make_shared<MetalPipeline>(request);
-            pipeline->owner = owner;
-            pipeline->device_id = owner->device_id();
-            pipeline->backend = rhi::BackendKind::metal;
-            pipeline->compile_options = options;
-            pipeline->compile_options.diagnostics = nullptr;
-            return pipeline;
-        };
-        if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
-        {
-            std::scoped_lock lock{_cache_mutex};
-            if (const auto found = _cache.find(key); found != _cache.end()) {
-                if (auto cached = found->second.lock()) {
-                    if (options.diagnostics) {
-                        options.diagnostics->backend_cache_hit = true;
-                        options.diagnostics->artifact_bytes = cached->generated_source.size();
-                    }
-                    if (auto result = validate_threadgroup(cached->state); !result)
-                        return std::unexpected(result.error());
-                    return cached;
-                }
-            }
-            if (const auto *saved = _recent.find(key)) {
-                if (auto result = validate_threadgroup(saved->program.state); !result)
-                    return std::unexpected(result.error());
-                auto pipeline = make_pipeline();
-                static_cast<MetalProgram &>(*pipeline) = saved->program;
-                pipeline->generated_source = saved->source;
-                pipeline->native_tile_matmul = saved->native_tile_matmul;
-                if (options.diagnostics) {
-                    options.diagnostics->backend_cache_hit = true;
-                    options.diagnostics->artifact_bytes = saved->source.size();
-                }
-                _cache[key] = pipeline;
-                return pipeline;
-            }
-        }
-
         bool native_tile_matmul = false;
         if (!function->tile_dots.empty()) {
             auto queried = owner->extension(rhi::ComputeFeaturesExtension::extension_name);
@@ -201,29 +160,57 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
             source = &artifact->source;
         }
 
-        auto pipeline = make_pipeline();
-        pipeline->binding_layout = std::move(artifact->bindings);
-        pipeline->grouped_ray_queries = grouped_ray_queries;
-        pipeline->generated_source = std::move(*source);
-        pipeline->native_tile_matmul = artifact->uses_tile_matmul;
-        pipeline->library = library;
-        if (pipeline->binding_layout.uses_argument_buffer) {
-            pipeline->argument_function = metal_function;
+        auto program = std::make_shared<MetalProgram>();
+        program->binding_layout = std::move(artifact->bindings);
+        program->grouped_ray_queries = grouped_ray_queries;
+        program->source = std::move(*source);
+        program->native_tile_matmul = artifact->uses_tile_matmul;
+        program->library = library;
+        if (program->binding_layout.uses_argument_buffer) {
+            program->argument_function = metal_function;
         }
-        pipeline->state = state;
+        program->state = state;
         for (std::uint32_t i = 0; i < function->parameters.size(); ++i) {
             const auto &param = function->parameters[i];
-            if ((param.kind == ParameterKind::buffer && !pipeline->binding_layout.uses_argument_buffer) ||
+            if ((param.kind == ParameterKind::buffer && !program->binding_layout.uses_argument_buffer) ||
                 (param.kind == ParameterKind::texture && !param.texture_count))
-                pipeline->alias_candidates.push_back(i);
+                program->alias_candidates.push_back(i);
         }
-        {
-            std::scoped_lock lock{_cache_mutex};
-            _cache[key] = pipeline;
-            _recent.insert(key, {*pipeline, pipeline->generated_source, pipeline->native_tile_matmul});
-        }
-        return pipeline;
+        return program;
     }
+}
+
+} // namespace
+
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
+MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> device,
+                       const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
+    const auto &options = request.options;
+    const auto hash = _recent.hash(request.prepared, [&] {
+        return ir::preparation_cache_hash(*request.prepared->function, options.optimize_ir, options.fast_math,
+                                          request.prepared->preparation_identity);
+    });
+    if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
+    bool hit{};
+    const auto build = [&] { return build_program(owner, device, request, force_argument_buffer); };
+    const auto wrap = [&](std::shared_ptr<MetalProgram> program) {
+        auto pipeline = std::make_shared<MetalPipeline>(request);
+        pipeline->owner = owner;
+        pipeline->device_id = owner->device_id();
+        pipeline->backend = rhi::BackendKind::metal;
+        pipeline->compile_options = options;
+        pipeline->compile_options.diagnostics = nullptr;
+        pipeline->program = std::move(program);
+        pipeline->generated_source = pipeline->program->source;
+        pipeline->native_tile_matmul = pipeline->program->native_tile_matmul;
+        return pipeline;
+    };
+    auto pipeline = _recent.get({hash, force_argument_buffer}, hit, build, wrap);
+    if (auto *d = options.diagnostics; d && pipeline) {
+        d->backend_cache_hit = hit;
+        d->artifact_bytes = (*pipeline)->generated_source.size();
+    }
+    return pipeline;
 }
 
 std::expected<std::shared_ptr<MetalPipeline>, Error>
@@ -244,7 +231,7 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
     };
     bool buffer_alias = false;
     bool texture_alias = false;
-    const auto &indices = pipeline->alias_candidates;
+    const auto &indices = pipeline->program->alias_candidates;
     for (std::size_t a = 1; a < indices.size(); ++a) {
         const auto i = indices[a];
         for (std::size_t b = 0; b < a; ++b) {
@@ -293,7 +280,7 @@ specialize_aliases(std::shared_ptr<MetalPipeline> pipeline, std::span<const rhi:
         .prepared = std::move(prepared),
         .options = pipeline->compile_options,
         .immutable_bindings = pipeline->immutable_bindings};
-    auto compiled = device->compile_alias_variant(request, pipeline->binding_layout.uses_argument_buffer || buffer_alias);
+    auto compiled = device->compile_alias_variant(request, pipeline->program->binding_layout.uses_argument_buffer || buffer_alias);
     if (!compiled) return std::unexpected(compiled.error());
     auto variant = std::static_pointer_cast<MetalPipeline>(*compiled);
     pipeline->alias_variants.emplace(std::move(groups), variant);

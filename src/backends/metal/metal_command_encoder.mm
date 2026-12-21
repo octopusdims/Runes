@@ -23,7 +23,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             if (!specialized) return std::unexpected(specialized.error());
             pipeline = std::move(*specialized);
         }
-        if (!pipeline || pipeline->block_size.volume() > pipeline->state.maxTotalThreadsPerThreadgroup) {
+        if (!pipeline || pipeline->block_size.volume() > pipeline->program->state.maxTotalThreadsPerThreadgroup) {
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "invalid Metal pipeline or threadgroup size"});
         }
@@ -35,7 +35,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         for (auto fence : context.wait_fences) {
             [encoder waitForFence:(__bridge id<MTLFence>)fence];
         }
-        [encoder setComputePipelineState:pipeline->state];
+        [encoder setComputePipelineState:pipeline->program->state];
         std::vector<std::pair<id<MTLResource>, MTLResourceUsage>> indirect_resources;
         const auto use_resource = [&](id<MTLResource> resource, MTLResourceUsage usage) {
             // Explicit arguments can alias with different access modes. Declare
@@ -48,8 +48,8 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         // Argument encoders hold mutable destination state. Each dispatch gets its
         // own encoder and storage, even when streams share a cached pipeline.
         id<MTLArgumentEncoder> arguments = nil;
-        if (pipeline->binding_layout.uses_argument_buffer) {
-            arguments = [pipeline->argument_function newArgumentEncoderWithBufferIndex:0];
+        if (pipeline->program->binding_layout.uses_argument_buffer) {
+            arguments = [pipeline->program->argument_function newArgumentEncoderWithBufferIndex:0];
             auto storage = arguments == nil ? nil :
                 [_device newBufferWithLength:arguments.encodedLength options:MTLResourceStorageModeShared];
             if (storage == nil) {
@@ -64,7 +64,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         }
         for (std::size_t i = 0; i < command->bindings.size(); ++i) {
             const auto &binding = command->bindings[i];
-            const auto slot = pipeline->binding_layout.parameters[i].slot;
+            const auto slot = pipeline->program->binding_layout.parameters[i].slot;
             const auto access = pipeline->parameter_access[i];
             const auto usage = access == runes::ResourceAccess::read    ? MTLResourceUsageRead
                                : access == runes::ResourceAccess::write ? MTLResourceUsageWrite
@@ -114,12 +114,12 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             } else if (binding.acceleration_structure) {
 #ifdef RUNES_BACKEND_RAYTRACING
                 auto accel = std::dynamic_pointer_cast<MetalAccelerationStructure>(binding.acceleration_structure);
-                if (!accel || (pipeline->grouped_ray_queries ? !accel->scene_arguments : !accel->handle)) {
+                if (!accel || (pipeline->program->grouped_ray_queries ? !accel->scene_arguments : !accel->handle)) {
                     [encoder endEncoding];
                     return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                         .message = "invalid Metal acceleration structure binding"});
                 }
-                if (pipeline->grouped_ray_queries) {
+                if (pipeline->program->grouped_ray_queries) {
                     auto storage = accel->scene_arguments->handle;
                     if (arguments != nil) {
                         [arguments setBuffer:storage offset:0 atIndex:slot];
@@ -159,7 +159,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         // RunesParams begins with uint3, so Metal aligns the whole struct to 16 bytes.
         // Include tail padding even when the resource count is not a multiple of four.
         const auto header_words = 4 + std::max<std::size_t>(1, command->bindings.size());
-        const auto param_words = (header_words + pipeline->binding_layout.value_words + 3) & ~std::size_t{3};
+        const auto param_words = (header_words + pipeline->program->binding_layout.value_words + 3) & ~std::size_t{3};
         if (param_words > _device.maxBufferLength / sizeof(std::uint32_t)) {
             [encoder endEncoding];
             return std::unexpected(Error{.code = ErrorCode::unsupported,
@@ -180,7 +180,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         params[1] = command->dispatch.y;
         params[2] = command->dispatch.z;
         for (std::size_t i = 0; i < command->bindings.size(); ++i) {
-            const auto &parameter = pipeline->binding_layout.parameters[i];
+            const auto &parameter = pipeline->program->binding_layout.parameters[i];
             if (parameter.kind == ParameterKind::value) {
                 const auto &binding = command->bindings[i];
                 if (binding.kind != ParameterKind::value ||
@@ -204,7 +204,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
         const auto metadata_bytes = params.size() * sizeof(std::uint32_t);
         if (metadata_bytes <= 4096u) {
             [encoder setBytes:params.data() length:metadata_bytes
-                      atIndex:pipeline->binding_layout.metadata_buffer_slot];
+                      atIndex:pipeline->program->binding_layout.metadata_buffer_slot];
         } else {
             // Large argument tables and dispatch values can exceed the 4 KiB setBytes limit.
             auto metadata = [_device newBufferWithBytes:params.data() length:metadata_bytes
@@ -214,7 +214,7 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
                 return std::unexpected(Error{.code = ErrorCode::execution_failed,
                     .message = "Metal could not allocate compute metadata storage"});
             }
-            [encoder setBuffer:metadata offset:0 atIndex:pipeline->binding_layout.metadata_buffer_slot];
+            [encoder setBuffer:metadata offset:0 atIndex:pipeline->program->binding_layout.metadata_buffer_slot];
         }
         [encoder dispatchThreads:MTLSizeMake(command->dispatch.x, command->dispatch.y, command->dispatch.z)
             threadsPerThreadgroup:MTLSizeMake(pipeline->block_size.x, pipeline->block_size.y,

@@ -13,6 +13,7 @@ struct ShaderModule {
     VkDescriptorSetLayout set_layout{};
     codegen::SpirvArtifact artifact;
     std::vector<VkDescriptorPoolSize> descriptor_sizes;
+    std::uint32_t matrix_subgroup_size{};
     ~ShaderModule();
 };
 std::shared_ptr<ShaderModule> create_module(std::shared_ptr<NativeDevice> native, codegen::SpirvArtifact artifact);
@@ -21,7 +22,6 @@ struct VulkanProgram {
     std::shared_ptr<ShaderModule> shader;
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
-    std::uint32_t matrix_subgroup_size{};
     ~VulkanProgram();
     void specialize(ThreadgroupSize block_size, CompilationDiagnostics *diagnostics);
 };
