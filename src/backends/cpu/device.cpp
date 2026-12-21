@@ -9,6 +9,9 @@
 #include "embree.hpp"
 #endif
 namespace runes::cpu::detail {
+ProgramCache::ProgramCache(const CpuOptions &options)
+    : disk(std::make_shared<runes::detail::ShaderDiskCache>(
+          options.shader_cache.with_fallback(options.cache_directory), ".objcache")) {}
 namespace {
 class Device final : public rhi::DeviceImpl {
     CpuOptions _options;
@@ -21,7 +24,8 @@ class Device final : public rhi::DeviceImpl {
 
   public:
     explicit Device(CpuOptions options, unsigned vector_width)
-        : _options(std::move(options)), _vector_width(vector_width), _pool(std::make_shared<ThreadPool>(_options.worker_threads)) {}
+        : _options(std::move(options)), _vector_width(vector_width),
+          _pool(std::make_shared<ThreadPool>(_options.worker_threads)), _programs(_options) {}
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::cpu; }
     std::string name() const override { return "Runes LLVM CPU"; }
     DeviceCapabilities capabilities() const noexcept override {

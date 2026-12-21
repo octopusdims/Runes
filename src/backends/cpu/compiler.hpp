@@ -2,8 +2,11 @@
 
 #include <expected>
 #include <span>
+#include <memory>
 #include <runes/error.hpp>
 #include <runes/runtime/rhi/pipeline.hpp>
+
+namespace runes::detail { class ShaderDiskCache; }
 
 namespace runes::cpu {
 struct CpuOptions;
@@ -58,6 +61,7 @@ struct FrozenBuffer {
 
 [[nodiscard]] std::expected<NativeProgram, Error> compile(const ir::Function &, CompileOptions, const CpuOptions &,
                                                           std::span<const FrozenBuffer> = {}, unsigned vector_width = 0,
-                                                          std::uint64_t preparation_identity = 0);
+                                                          std::uint64_t preparation_identity = 0,
+                                                          std::shared_ptr<runes::detail::ShaderDiskCache> disk = {});
 
 } // namespace runes::cpu::detail

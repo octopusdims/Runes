@@ -267,6 +267,11 @@ void compilation_cache() {
         require(diagnostics.cpu_selected_vector_width == diagnostics.cpu_effective_vector_width &&
                     (!width || diagnostics.cpu_effective_vector_width == width),
                 "cached compilation reported the wrong CPU vector width");
+        auto repeat = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
+        require(diagnostics.cpu_program_cache_hit == true && !diagnostics.cpu_object_cache_hit &&
+                    !diagnostics.cpu_object_cache_lookup_ms && !diagnostics.native_codegen_and_link_ms &&
+                    repeat.generated_source() == pipeline.generated_source(),
+                "CPU program reuse should bypass disk lookup and native compilation");
         if (increment == 3.0f) {
             if (first_source.empty())
                 first_source = pipeline.generated_source();

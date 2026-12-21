@@ -1,6 +1,7 @@
 #pragma once
 #include "compiler.hpp"
 #include "core/compile_cache.hpp"
+#include "core/shader_disk_cache.hpp"
 #include "resource.hpp"
 #include "thread_pool.hpp"
 #include <runes/runtime/rhi/command.hpp>
@@ -19,7 +20,12 @@ struct ProgramKey {
         return prepared.lock() == lookup.prepared && frozen == lookup.frozen;
     }
 };
-using ProgramCache = runes::detail::CompileCache<ProgramKey, std::shared_ptr<const NativeProgram>, 4>;
+struct ProgramCache {
+    runes::detail::CompileCache<ProgramKey, std::shared_ptr<const NativeProgram>, 4> programs;
+    std::shared_ptr<runes::detail::ShaderDiskCache> disk;
+
+    explicit ProgramCache(const CpuOptions &options);
+};
 
 struct Pipeline final : rhi::PipelineImpl {
     using rhi::PipelineImpl::PipelineImpl;

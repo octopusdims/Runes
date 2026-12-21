@@ -185,7 +185,8 @@ void captures_and_cache(const Device &device) {
     if (changed.backend_cache_lookup) check(!changed.backend_cache_hit, "different immutable content reused cache");
     if (policy.backend_cache_lookup) check(!policy.backend_cache_hit, "different optimization policy reused cache");
     if (device.implementation()->kind() == rhi::BackendKind::cpu) {
-        check(first.cpu_object_cache_hit == false && repeated.cpu_object_cache_hit == true &&
+        check(first.cpu_object_cache_hit == false && repeated.cpu_program_cache_hit == true &&
+                  !repeated.cpu_object_cache_hit &&
                   changed.cpu_object_cache_hit == false && policy.cpu_object_cache_hit == false,
               "CPU immutable object-cache content/policy identity is incorrect");
     }
@@ -201,7 +202,8 @@ void captures_and_cache(const Device &device) {
         check(!region_policy.backend_cache_hit && repeated_region_policy.backend_cache_hit,
               "per-region policy change/repetition used the wrong backend cache entry");
     if (device.implementation()->kind() == rhi::BackendKind::cpu)
-        check(region_policy.cpu_object_cache_hit == false && repeated_region_policy.cpu_object_cache_hit == true,
+        check(region_policy.cpu_object_cache_hit == false && repeated_region_policy.cpu_program_cache_hit == true &&
+                  !repeated_region_policy.cpu_object_cache_hit,
               "CPU object cache ignored the per-region specialization policy");
     run(device, one_body(output));
     check(require(output.download_at(0)) == 9.f, "per-region policy changed output");

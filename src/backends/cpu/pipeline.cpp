@@ -235,15 +235,13 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         freeze_captures(*pipeline, captures, request.options.immutable_fact_bytes);
     const auto build = [&]() -> std::expected<std::shared_ptr<const NativeProgram>, Error> {
         auto code = detail::compile(*function, request.options, cpu_options, pipeline->frozen,
-                                    vector_width, request.prepared->preparation_identity);
+                                    vector_width, request.prepared->preparation_identity, cache.disk);
         if (!code) return std::unexpected(code.error());
         return std::make_shared<const NativeProgram>(std::move(*code));
     };
-    // An explicit disk cache has its own lookup, integrity checks and statistics.
-    const bool reuse = cpu_options.cache_directory.empty();
     bool hit = false;
-    auto program = reuse ? cache.get(ProgramLookup{request.prepared, pipeline->frozen}, hit, build) : build();
-    if (auto *d = request.options.diagnostics; d && reuse) d->cpu_program_cache_hit = hit;
+    auto program = cache.programs.get(ProgramLookup{request.prepared, pipeline->frozen}, hit, build);
+    if (auto *d = request.options.diagnostics) d->cpu_program_cache_hit = hit;
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();

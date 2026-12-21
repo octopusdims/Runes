@@ -85,7 +85,8 @@ std::string cache_identity(const ir::Function &source, CompileOptions options, s
 
 std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileOptions options,
                                             const CpuOptions &cpu_options, std::span<const FrozenBuffer> frozen,
-                                            unsigned vector_width, std::uint64_t preparation_identity) {
+                                            unsigned vector_width, std::uint64_t preparation_identity,
+                                            std::shared_ptr<runes::detail::ShaderDiskCache> disk) {
     try {
         using Clock = std::chrono::steady_clock;
         const auto milliseconds = [](Clock::time_point start) {
@@ -98,7 +99,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             options.diagnostics->llvm_optimization_ms.reset();
             options.diagnostics->native_codegen_and_link_ms.reset();
             options.diagnostics->cpu_object_cache_lookup_ms.reset();
-            options.diagnostics->cpu_object_cache_hit = false;
+            options.diagnostics->cpu_object_cache_hit.reset();
         }
         if (ir::has_subgroup_nodes(source))
             return std::unexpected(Error{.code = ErrorCode::unsupported,
@@ -145,7 +146,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             detected->getFeatures().AddFeature("avx512vl", false);
         }
         const auto target_identity = detected->getCPU() + ":" + detected->getFeatures().getString();
-        auto cache = std::make_shared<ObjectCache>(cpu_options);
+        auto cache = std::make_shared<ObjectCache>(cpu_options, std::move(disk));
         auto created =
             llvm::orc::LLJITBuilder{}
                 .setJITTargetMachineBuilder(*detected)
@@ -195,11 +196,11 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         else
             llvm::consumeError(generator.takeError());
         const auto cache_start = Clock::now();
-        const auto identity = cpu_options.cache_directory.empty()
+        const auto identity = !cache->enabled()
             ? std::string{"runes-cpu"}
             : cache_identity(source, options, frozen, vector_width, target_identity, *jit, preparation_identity);
         auto cached = cache->lookup(identity);
-        if (options.diagnostics) {
+        if (cache->enabled() && options.diagnostics) {
             options.diagnostics->cpu_object_cache_lookup_ms = milliseconds(cache_start);
             options.diagnostics->cpu_object_cache_hit = cached.has_value();
         }
