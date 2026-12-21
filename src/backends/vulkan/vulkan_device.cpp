@@ -496,7 +496,8 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
 #ifdef VK_KHR_pipeline_binary
         VkPhysicalDeviceMaintenance5FeaturesKHR maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
         VkPhysicalDevicePipelineBinaryFeaturesKHR binary{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR};
-        if (!options.pipeline_cache_directory.empty() && has(available, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
+        auto cache = options.shader_cache.with_fallback(options.pipeline_cache_directory);
+        if (!cache.directory.empty() && cache.max_bytes && has(available, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
             has(available, VK_KHR_PIPELINE_BINARY_EXTENSION_NAME)) {
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             features.pNext = &maintenance;
@@ -507,7 +508,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 device_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
                 binary.pNext = f13.pNext;
                 f13.pNext = &maintenance;
-                n->pipeline_cache_directory = std::move(options.pipeline_cache_directory);
+                n->pipeline_cache.emplace(std::move(cache), ".rnvk");
             }
         }
 #endif

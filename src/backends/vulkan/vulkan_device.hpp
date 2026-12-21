@@ -1,13 +1,14 @@
 #pragma once
 
 #include "vulkan_common.hpp"
-#include "vulkan_cache_budget.hpp"
+#include "core/shader_disk_cache.hpp"
 #include "core/recent_programs.hpp"
 #include <runes/backends/vulkan.hpp>
 #include <runes/runtime/compute_features.hpp>
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <atomic>
 #include <map>
+#include <optional>
 #include <tuple>
 
 namespace runes::vulkan::detail {
@@ -38,8 +39,7 @@ struct NativeDevice {
     bool linear_filter{false};
     bool vertex_stores{false}, fragment_stores{false};
     bool ray_tracing{false};
-    std::filesystem::path pipeline_cache_directory;
-    PipelineCacheBudget pipeline_cache_budget;
+    std::optional<runes::detail::ShaderDiskCache> pipeline_cache;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     std::atomic<bool> lost{false};

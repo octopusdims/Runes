@@ -1,4 +1,4 @@
-add_library(runes_core error.cpp type.cpp)
+add_library(runes_core error.cpp type.cpp shader_disk_cache.cpp)
 add_library(Runes::Core ALIAS runes_core)
 set_target_properties(runes_core PROPERTIES OUTPUT_NAME runes-core EXPORT_NAME Core)
 runes_register_component(runes_core)

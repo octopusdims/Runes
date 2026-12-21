@@ -61,9 +61,11 @@ void pipeline_binary_cache(const Device &disabled) {
             std::ofstream{p, std::ios::binary}.write("1234", 4);
             fs::last_write_time(p, then);
         }
-        vulkan::detail::PipelineCacheBudget budget{10};
+        runes::detail::ShaderDiskCache budget{{budget_path, 10}, ".rnvk"};
         budget.touch(recent);
-        budget.published(fresh, 4);
+        budget.publish(fresh, [](const fs::path &p) {
+            return bool(std::ofstream{p, std::ios::binary}.write("1234", 4));
+        });
         check(fs::exists(recent) && fs::exists(fresh) && !fs::exists(old) && fs::exists(other),
               "cache budget failed to retain hot, new or unrelated files");
         fs::remove_all(budget_path);

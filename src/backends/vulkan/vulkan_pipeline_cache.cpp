@@ -2,16 +2,10 @@
 #include <runes/runtime/diagnostics.hpp>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <span>
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace runes::vulkan::detail {
 namespace {
@@ -43,7 +37,7 @@ fs::path entry_path(NativeDevice &n, VkComputePipelineCreateInfo &create) {
     if (n.vk.vkGetPipelineKeyKHR(n.device, nullptr, &global) != VK_SUCCESS || !valid(global) ||
         n.vk.vkGetPipelineKeyKHR(n.device, &desc, &local) != VK_SUCCESS || !valid(local))
         return {};
-    return n.pipeline_cache_directory / ("v1-" + hex(global) + "-" + hex(local) + ".rnvk");
+    return n.pipeline_cache->entry(hex(global) + "-" + hex(local));
 }
 
 // Only accept data from the application's private cache. The checksum catches
@@ -145,26 +139,16 @@ struct Binaries {
     }
 };
 
-void store(PipelineCacheBudget &budget, const fs::path &path, const Bytes &bytes) {
+void store(runes::detail::ShaderDiskCache &cache, const fs::path &path, const Bytes &bytes) {
     if (bytes.empty()) return;
-    fs::create_directories(path.parent_path());
-    static std::atomic_uint64_t seq{};
-#ifdef _WIN32
-    const auto pid = _getpid();
-#else
-    const auto pid = getpid();
-#endif
-    const auto tmp = path.parent_path() / ("runes-" + std::to_string(pid) + "-" + std::to_string(seq++) + ".tmp");
-    const auto sum = checksum(path, bytes);
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) return;
-    out.write(reinterpret_cast<const char *>(&sum), sizeof(sum));
-    out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-    out.close();
-    std::error_code ec;
-    if (out) fs::rename(tmp, path, ec);
-    if (!out || ec) fs::remove(tmp, ec);
-    else budget.published(path, bytes.size() + sizeof(sum));
+    cache.publish(path, [&](const auto &tmp) {
+        const auto sum = checksum(path, bytes);
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char *>(&sum), sizeof(sum));
+        out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        out.close();
+        return bool(out);
+    });
 }
 #endif
 } // namespace
@@ -182,7 +166,7 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
         return status;
     };
 #ifdef VK_KHR_pipeline_binary
-    if (!n.pipeline_cache_directory.empty() && n.vk.vkGetPipelineKeyKHR && n.vk.vkCreatePipelineBinariesKHR &&
+    if (n.pipeline_cache && n.vk.vkGetPipelineKeyKHR && n.vk.vkCreatePipelineBinariesKHR &&
         n.vk.vkGetPipelineBinaryDataKHR && n.vk.vkDestroyPipelineBinaryKHR && n.vk.vkReleaseCapturedPipelineDataKHR) {
         fs::path file;
         try {
@@ -190,14 +174,14 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
             if (file.empty()) return compile(create.pNext);
             if (diagnostics) diagnostics->pipeline_binary_cache_hit = false;
             Binaries cached{n};
-            if (cached.load(file)) {
+            if (n.pipeline_cache->readable(file, max_entry) && cached.load(file)) {
                 VkPipelineBinaryInfoKHR binaries{VK_STRUCTURE_TYPE_PIPELINE_BINARY_INFO_KHR};
                 binaries.pNext = create.pNext;
                 binaries.binaryCount = cached.out.pipelineBinaryCount;
                 binaries.pPipelineBinaries = cached.handles.data();
                 const auto status = compile(&binaries);
                 if (status == VK_SUCCESS) {
-                    PipelineCacheBudget::touch(file);
+                    n.pipeline_cache->touch(file);
                     if (diagnostics) diagnostics->pipeline_binary_cache_hit = true;
                     return status;
                 }
@@ -213,7 +197,7 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
         if (result == VK_ERROR_DEVICE_LOST) return result;
         if (result != VK_SUCCESS) return compile(create.pNext);
         try {
-            store(n.pipeline_cache_budget, file, Binaries{n}.capture(pipeline));
+            store(*n.pipeline_cache, file, Binaries{n}.capture(pipeline));
         } catch (const std::exception &) {
             // Storage is best effort; the pipeline itself is already usable.
         }

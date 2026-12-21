@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <runes/shader_cache.hpp>
 #include <optional>
 #include <runes/runtime.hpp>
 
@@ -14,8 +15,10 @@ struct DeviceOptions {
     // matrix device features. This does not enable any Runes IR lowering.
     bool enable_optional_compute_features{false};
     // Opt in to persisted compute binaries on VK_KHR_pipeline_binary devices.
-    // Use a private, trusted directory. An empty path disables disk access.
+    // Legacy path, used if shader_cache.directory is empty.
     std::filesystem::path pipeline_cache_directory;
+    // Overrides the legacy directory when supplied.
+    ShaderCacheOptions shader_cache;
 };
 
 [[nodiscard]] std::expected<Device, Error> create_device(DeviceOptions options = {});
