@@ -263,7 +263,7 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
         } else {
             result.generated_source = std::move(cached->source);
         }
-        if (options.diagnostics && cached) options.diagnostics->artifact_bytes = cached->object->getBufferSize();
+        if (cached) result.artifact_bytes = cached->object->getBufferSize();
         const auto native_start = Clock::now();
         auto error = cached ? jit->addObjectFile(std::move(cached->object))
                             : jit->addIRModule(llvm::orc::ThreadSafeModule(std::move(module), std::move(context)));
@@ -285,8 +285,8 @@ std::expected<NativeProgram, Error> compile(const ir::Function &source, CompileO
             }
         }
         if (options.diagnostics) options.diagnostics->native_codegen_and_link_ms = milliseconds(native_start);
-        if (options.diagnostics && !cached)
-            options.diagnostics->artifact_bytes = cache->compiled_bytes.load(std::memory_order_relaxed);
+        if (!cached) result.artifact_bytes = cache->compiled_bytes.load(std::memory_order_relaxed);
+        if (options.diagnostics) options.diagnostics->artifact_bytes = result.artifact_bytes;
         struct Executable {
             std::shared_ptr<ObjectCache> cache;
             std::shared_ptr<llvm::orc::LLJIT> jit;

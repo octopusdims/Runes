@@ -27,7 +27,7 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     resources.erase(std::unique(resources.begin(), resources.end()), resources.end());
     std::vector<std::unique_lock<std::mutex>> resource_locks;
     for (auto *resource : resources) resource_locks.emplace_back(resource->mutex);
-    const auto &program = pipeline->program;
+    const auto &program = *pipeline->program;
     const bool specialized = pipeline->captures_unchanged(command);
     const auto &entries = specialized ? program.specialized_segments : program.segments;
     std::vector<void *> pointers;
@@ -187,13 +187,9 @@ std::expected<void, Error> dispatch(const rhi::DispatchCommand &command, ThreadP
     return {};
 }
 
-std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
-make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
-              const CpuOptions &cpu_options, unsigned vector_width, ProgramCache &cache) {
-
-    const auto &function = request.prepared->function;
-    const auto captures = request.captures;
-    auto pipeline = std::make_shared<Pipeline>(request);
+namespace {
+void freeze_captures(Pipeline &pipeline, std::span<const CaptureBinding> captures, std::size_t budget) {
+    const auto &function = pipeline.function;
     std::vector<bool> read(function->parameters.size()), written(function->parameters.size());
     for (const auto &node : function->nodes) {
         if (node.kind == ir::NodeKind::buffer_read || node.kind == ir::NodeKind::buffer_size)
@@ -207,10 +203,10 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
             if (statement.kind == ir::StatementKind::buffer_write) written.at(statement.index) = true;
     }
     for (unsigned i = 0; i < written.size(); ++i)
-        if (written[i]) pipeline->written_bindings.push_back(i);
+        if (written[i]) pipeline.written_bindings.push_back(i);
     // Embed only bounded, actually read-only captures. Uniforms stay dynamic,
     // and dispatch checks both updates and aliases with formal outputs.
-    std::size_t remaining = std::min<std::size_t>(64 * 1024, request.options.immutable_fact_bytes);
+    std::size_t remaining = std::min<std::size_t>(64 * 1024, budget);
     for (const auto &capture : captures) {
         const auto index = capture.parameter_index;
         if (capture.descriptor.kind != runes::ParameterKind::buffer || !read.at(index) || written.at(index)) continue;
@@ -222,46 +218,43 @@ make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeC
         });
         if (aliased_writer) continue;
         std::scoped_lock resource_lock{resource->mutex};
-        pipeline->frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
-        remaining -= pipeline->frozen.back().bytes.size();
+        pipeline.frozen.push_back({index, resource->count, resource->element_size, resource->bytes});
+        remaining -= pipeline.frozen.back().bytes.size();
     }
-    const auto load = [&]() -> std::expected<NativeProgram, Error> {
-        // An explicit object cache has its own lookup, integrity checks and
-        // statistics. Leave that path observable, even on a repeated compile.
-        const bool reuse = cpu_options.cache_directory.empty();
-        if (reuse) {
-            std::scoped_lock lock{cache.mutex};
-            auto hit = std::find_if(cache.entries.begin(), cache.entries.end(), [&](const auto &entry) {
-                return entry.prepared.lock() == request.prepared && entry.frozen == pipeline->frozen;
-            });
-            if (auto *d = request.options.diagnostics) d->cpu_program_cache_hit = hit != cache.entries.end();
-            if (hit != cache.entries.end()) {
-                std::rotate(hit, hit + 1, cache.entries.end());
-                const auto &program = cache.entries.back().program;
-                if (auto *d = request.options.diagnostics) {
-                    d->cpu_effective_vector_width = program.vector_width;
-                    d->cpu_selected_vector_width = program.selected_width;
-                }
-                return program;
-            }
-        }
-        auto program = detail::compile(*function, request.options, cpu_options, pipeline->frozen,
-                                       vector_width, request.prepared->preparation_identity);
-        if (reuse && program) {
-            std::scoped_lock lock{cache.mutex};
-            std::erase_if(cache.entries, [](const auto &entry) { return entry.prepared.expired(); });
-            if (cache.entries.size() >= 4) cache.entries.erase(cache.entries.begin());
-            cache.entries.push_back({request.prepared, pipeline->frozen, *program});
-        }
-        return program;
+}
+} // namespace
+
+std::expected<std::shared_ptr<rhi::PipelineImpl>, Error>
+make_pipeline(const std::shared_ptr<rhi::DeviceImpl> &owner, const rhi::ComputeCompileRequest &request,
+              const CpuOptions &cpu_options, unsigned vector_width, ProgramCache &cache) {
+
+    const auto &function = request.prepared->function;
+    const auto captures = request.captures;
+    auto pipeline = std::make_shared<Pipeline>(request);
+    if (!captures.empty() && request.options.immutable_fact_bytes)
+        freeze_captures(*pipeline, captures, request.options.immutable_fact_bytes);
+    const auto build = [&]() -> std::expected<std::shared_ptr<const NativeProgram>, Error> {
+        auto code = detail::compile(*function, request.options, cpu_options, pipeline->frozen,
+                                    vector_width, request.prepared->preparation_identity);
+        if (!code) return std::unexpected(code.error());
+        return std::make_shared<const NativeProgram>(std::move(*code));
     };
-    auto program = load();
+    // An explicit disk cache has its own lookup, integrity checks and statistics.
+    const bool reuse = cpu_options.cache_directory.empty();
+    bool hit = false;
+    auto program = reuse ? cache.get(ProgramLookup{request.prepared, pipeline->frozen}, hit, build) : build();
+    if (auto *d = request.options.diagnostics; d && reuse) d->cpu_program_cache_hit = hit;
     if (!program) return std::unexpected(program.error());
     pipeline->owner = owner;
     pipeline->device_id = owner->device_id();
     pipeline->backend = owner->kind();
-    pipeline->generated_source = std::move(program->generated_source);
     pipeline->program = std::move(*program);
+    pipeline->generated_source = pipeline->program->generated_source;
+    if (auto *d = request.options.diagnostics; d && hit) {
+        d->cpu_effective_vector_width = pipeline->program->vector_width;
+        d->cpu_selected_vector_width = pipeline->program->selected_width;
+        d->artifact_bytes = pipeline->program->artifact_bytes;
+    }
     return pipeline;
 }
 

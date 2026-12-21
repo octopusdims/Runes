@@ -45,6 +45,7 @@ struct NativeProgram {
     // zero initially, a static barrier ID on yield, and UINT32_MAX on completion.
     bool resumable{};
     std::size_t continuation_word{};
+    std::size_t artifact_bytes{};
     std::string generated_source;
 };
 

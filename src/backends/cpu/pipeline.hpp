@@ -1,25 +1,30 @@
 #pragma once
 #include "compiler.hpp"
+#include "core/compile_cache.hpp"
 #include "resource.hpp"
 #include "thread_pool.hpp"
 #include <runes/runtime/rhi/command.hpp>
 namespace runes::cpu::detail {
 // Keep executable code independent of the pipeline and its owning device.
 // A prepared program can have many snapshots of mutable captured buffers.
-struct ProgramCache {
-    struct Entry {
-        std::weak_ptr<const compiler::PreparedEntry> prepared;
-        std::vector<FrozenBuffer> frozen;
-        NativeProgram program;
-    };
-    std::mutex mutex;
-    std::vector<Entry> entries;
+struct ProgramLookup {
+    const std::shared_ptr<const compiler::PreparedEntry> &prepared;
+    const std::vector<FrozenBuffer> &frozen;
 };
+struct ProgramKey {
+    std::weak_ptr<const compiler::PreparedEntry> prepared;
+    std::vector<FrozenBuffer> frozen;
+    explicit ProgramKey(const ProgramLookup &lookup) : prepared{lookup.prepared}, frozen{lookup.frozen} {}
+    bool operator==(const ProgramLookup &lookup) const {
+        return prepared.lock() == lookup.prepared && frozen == lookup.frozen;
+    }
+};
+using ProgramCache = runes::detail::CompileCache<ProgramKey, std::shared_ptr<const NativeProgram>, 4>;
 
 struct Pipeline final : rhi::PipelineImpl {
     using rhi::PipelineImpl::PipelineImpl;
 
-    NativeProgram program;
+    std::shared_ptr<const NativeProgram> program;
     std::vector<FrozenBuffer> frozen;
     std::vector<unsigned> written_bindings;
 

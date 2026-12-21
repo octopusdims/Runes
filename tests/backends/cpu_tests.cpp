@@ -148,7 +148,9 @@ void captured_resources(Device &device, unsigned count) {
     CompilationDiagnostics jit;
     auto pipeline = check(device.compile(kernel, {.diagnostics = &jit}));
     require(jit.cpu_program_cache_hit == false, "first CPU compile reused an unrelated program");
+    const auto bytes = jit.artifact_bytes;
     pipeline = check(device.compile(kernel, {.diagnostics = &jit}));
+    require(bytes.value_or(0) && bytes == jit.artifact_bytes, "CPU JIT hit lost its artifact size");
     require(jit.cpu_program_cache_hit == true && !jit.llvm_lowering_ms && !jit.native_codegen_and_link_ms,
             "repeat CPU compile did not reuse native code");
     require((pipeline.generated_source().find("runes_cpu_specialized_") != std::string::npos) == (count <= 16384),
