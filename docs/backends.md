@@ -39,7 +39,7 @@ Link `Runes::CPU` and include `<runes/backends/cpu.hpp>`:
 ```cpp
 auto device = runes::cpu::create_device({
     .worker_threads = 0, // 0 = hardware concurrency
-    .cache_directory = "out/runes-cpu-cache",
+    .shader_cache = {.directory = "out/runes-cpu-cache"},
 });
 ```
 
@@ -47,7 +47,7 @@ auto device = runes::cpu::create_device({
 
 - Lowered to LLVM IR, optimized at `-O3`, and JIT-compiled with LLVM ORC. `CompileOptions::fast_math` defaults to `false`; strict `sqrt`, `floor`, and `fma` keep IEEE semantics.
 - **Automatic SIMD width:** barrier-free kernels without private arrays lower to masked SIMD matching the host ISA (**16** on AVX-512, **8** on AVX2, **4** on SSE2/NEON, **1** otherwise). Kernels using shared memory, private arrays, barriers, or full-group collectives use the scalar scheduler (private arrays ≤4 KiB per lane stay on the native stack; larger arrays and barrier-spanning state use reusable worker scratch). Check `CompilationDiagnostics::cpu_selected_vector_width` vs `cpu_effective_vector_width` to inspect the choice.
-- **On-disk object cache:** keyed by SHA-256 of semantic IR, normalized immutable captures, target features, LLVM version, and compiler options. Verified hits skip lowering and LLVM optimization. Only point `cache_directory` at a directory you control, since it stores native machine code.
+- **On-disk object cache:** keyed by SHA-256 of semantic IR, normalized immutable captures, target features, LLVM version, and compiler options. Verified hits skip lowering and LLVM optimization. Only point `shader_cache.directory` at a directory you control, since it stores native machine code.
 
 ### CPU ray tracing and presentation
 

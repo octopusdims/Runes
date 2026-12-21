@@ -133,8 +133,8 @@ Concurrent requests for the same key share one build. Different keys can build i
 A dispatch always binds the current resources. Live GPU pipeline wrappers hold their device and are tracked weakly. A device can therefore retain a detached native program after the wrapper is released without creating an ownership cycle.
 
 - Vulkan keeps separate caches for eight shader modules and eight workgroup variants. A new workgroup shape can specialize a retained module after the old wrapper is released.
-- Metal keeps eight recent native programs with their argument layouts. Forced argument buffers have a separate key. Resource alias variants stay on the individual pipeline.
-- LLVM CPU keeps four JIT programs when disk caching is disabled. Reuse requires the same preparation and byte-for-byte equal frozen buffer snapshots. With a cache directory configured, compilation uses the object cache keyed by semantic IR, target features, LLVM version, options and specialization data.
+- Metal keeps eight recent native programs with their argument layouts. Forced argument buffers have a separate key. Resource alias variants stay on the individual pipeline. On a memory miss Metal can load the matching compute pipeline from a binary archive after building the MSL library.
+- LLVM CPU keeps four JIT programs even when disk caching is enabled. Reuse requires the same preparation and byte-for-byte equal frozen buffer snapshots. A memory miss can consult the disk object cache keyed by semantic IR, target features, LLVM version, options and specialization data.
 - The interpreter retains lane layouts, execution segments and diagnostic text for eight recent preparations. The same raw IR object may describe different programs across calls. Each fresh preparation gets its own execution plan.
 
 ## MSL lowering

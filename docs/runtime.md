@@ -101,8 +101,26 @@ auto accel = rt->create_accel(std::array{runes::raytracing::Instance{.mesh = *me
 - Invoke `shader(args...)` to get a `BoundKernel`. Value arguments and `BindingGroup` fields are snapshotted immediately into canonical `data_layout<T>()` storage (Vulkan uses push constants when they fit; Metal uses `setBytes` up to 4 KiB).
 - `shader.generated_source()` exposes generated IR (Interpreter), MSL (Metal), or validated SPIR-V assembly (Vulkan). The offline SPIR-V API also provides canonical disassembly by default.
 - Recompiling a published DSL graph with matching options, capture identities and parameter mapping can reuse prepared IR. External mutable graphs and raw IR are prepared again. Inspect `CompilationDiagnostics::preparation_cache_hit` independently of the backend. Skipped preparation stages report no new work.
-- Metal and Vulkan can reuse a native program after its pipeline wrapper is released. With an empty CPU cache path, `cpu_program_cache_hit` reports reuse of an in-memory executable. A hit reports the object size and SIMD widths while leaving the skipped stage timings empty. With a configured path, `cpu_object_cache_hit` reports disk object reuse. See [Compute program lifetime](architecture.md#compute-program-lifetime).
-- To reuse Vulkan compute pipelines across device lifetimes, set `runes::vulkan::DeviceOptions::pipeline_cache_directory` to an application-owned, trusted directory. This is opt-in and requires `VK_KHR_pipeline_binary` and `VK_KHR_maintenance5`. The driver supplies both the global compatibility key and the pipeline key. Entries have an integrity checksum and a 32 MiB limit. A soft 256 MiB budget evicts the least recently used versioned files in batches. Hits refresh the file time at most once every ten minutes. Concurrent writers may temporarily exceed the budget. Unreadable or damaged entries fall back to compilation. `CompilationDiagnostics::pipeline_binary_cache_hit` records disk reuse separately from the device-local specialization lookup.
+
+### Compute shader caches
+
+A device retains recent programs after a pipeline wrapper is released. See [Compute program lifetime](architecture.md#compute-program-lifetime) for retention and capture rules. To reuse compiled code on a later run, give each backend a private, trusted directory. The files contain executable code.
+
+```cpp
+auto cpu = runes::cpu::create_device({.shader_cache = {.directory = "cache/cpu"}});
+auto vk = runes::vulkan::create_device({.shader_cache = {.directory = "cache/vulkan"}});
+auto metal = runes::metal::create_device({.shader_cache = {.directory = "cache/metal"}});
+```
+
+| Backend | On a device cache miss | Work on a disk hit |
+| --- | --- | --- |
+| CPU | Look up a checked LLVM object by target, ABI, options, IR and frozen data | Link into the current JIT, skipping lowering and optimization |
+| Vulkan | Query driver keys with `VK_KHR_pipeline_binary` and `VK_KHR_maintenance5` | Create a pipeline from the saved binaries |
+| Metal | Key a compute binary archive by device, OS, MSL, entry and compile options on macOS 11+ | Compile the MSL library and require an exact archive hit for the pipeline |
+
+`CompilationDiagnostics::memory_cache_hit()` counts reuse of a complete executable. `disk_cache_hit()` reports verified reuse across device lifetimes. Both return `std::optional<bool>`. An empty value means the lookup did not run. A memory hit skips disk access. Unavailable storage, invalid entries or missing driver support fall back to ordinary compilation. These counters exclude opaque driver caches.
+
+`ShaderCacheOptions::directory` defaults to empty. The old CPU `cache_directory` and Vulkan `pipeline_cache_directory` remain fallbacks. Set `max_bytes` to zero to disable disk access even when a fallback is set. The default soft budget is 256 MiB per backend directory. Writers publish complete files by rename and evict older entries in batches. Hits refresh timestamps at most once every ten minutes. Concurrent writers can temporarily exceed the budget.
 
 ### Rebinding resource banks
 
