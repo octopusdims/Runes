@@ -33,6 +33,22 @@ void reject_non_cpu_storage() {
     }
 }
 
+void recompile_external_ir(Device &device) {
+    Kernel1D one = [](BufferWrite<unsigned> out) { out.write(0u, 7u); };
+    Kernel1D two = [](BufferWrite<unsigned> out) { out.write(0u, 8u); out.write(0u, 9u); };
+    auto ir = std::make_shared<ir::Function>(require(Kernel::create(one.recording())).ir_function());
+    auto run = [&] {
+        const auto pipeline = require(device.implementation()->compile(ir, {.optimize_ir = false}));
+        auto output = device.create_buffer<unsigned>(1);
+        require(interpreter::detail::execute_command(
+            rhi::DispatchCommand{pipeline, {output.binding()}, DispatchSize::one(1)}));
+        return require(output.download_at(0));
+    };
+    check(run() == 7u, "raw IR fixture failed");
+    *ir = require(Kernel::create(two.recording())).ir_function();
+    check(run() == 9u, "recompiled IR reused stale interpreter segments");
+}
+
 void empty_segments(Device &device) {
     Kernel1D empty = [] { set_block_size(4); };
     Kernel1D barriers = [] { set_block_size(4); threadgroup_barrier(); threadgroup_barrier(); };
@@ -353,6 +369,7 @@ int main() {
     try {
         auto device = interpreter::create_device();
         reject_non_cpu_storage();
+        recompile_external_ir(device);
         empty_segments(device);
         partial_groups(device);
         storage_isolation(device);
