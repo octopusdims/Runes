@@ -15,22 +15,36 @@
 #include <runes/runtime/rhi/swapchain_interface.hpp>
 
 namespace runes {
+class Device;
 class Kernel;
+namespace dsl { struct Function; }
+namespace ir { struct EntryLayout; }
 }
 
 namespace runes::rhi {
 
 class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
-    struct CachedPreparation;
-    std::mutex _preparation_mutex;
-    std::vector<std::shared_ptr<const CachedPreparation>> _preparations;
+    friend class runes::Device;
+    struct PreparationCache;
+    std::unique_ptr<PreparationCache> _preparations;
     DeviceId _id;
     std::mutex _stream_mutex;
     std::shared_ptr<StreamImpl> _default_stream;
 
+    // Typed DSL calls resolve the bindings without constructing a second
+    // inspectable Kernel. Dynamic kernels already own that same layout.
+    struct BoundPipeline {
+        std::shared_ptr<PipelineImpl> pipeline;
+        std::vector<CaptureBinding> captures;
+    };
+    std::expected<BoundPipeline, Error> compile_recording(const dsl::Function &, CompileOptions);
+    std::expected<std::shared_ptr<PipelineImpl>, Error> compile_resolved(
+        const dsl::Function &, const ir::EntryLayout *, std::span<const CaptureBinding>, std::size_t, CompileOptions);
+    std::expected<std::shared_ptr<PipelineImpl>, Error> lower(const ComputeCompileRequest &);
+
   public:
     DeviceImpl();
-    virtual ~DeviceImpl() = default;
+    virtual ~DeviceImpl();
     [[nodiscard]] DeviceId device_id() const noexcept { return _id; }
     [[nodiscard]] virtual BackendKind kind() const noexcept = 0;
     [[nodiscard]] virtual std::string name() const = 0;

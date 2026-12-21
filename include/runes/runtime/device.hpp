@@ -190,38 +190,26 @@ class Device {
     template <typename Definition>
     [[nodiscard]] auto compile(const dsl::Kernel1D<Definition> &kernel, CompileOptions options = {}) const
         -> std::expected<ComputePipeline<1, typename dsl::Kernel1D<Definition>::args_tuple>, Error> {
-        return compile_kernel<1, typename dsl::Kernel1D<Definition>::args_tuple>(kernel, options);
+        return compile_kernel<ComputePipeline<1, typename dsl::Kernel1D<Definition>::args_tuple>>(kernel, options);
     }
 
     template <typename Definition>
     [[nodiscard]] auto compile(const dsl::Kernel2D<Definition> &kernel, CompileOptions options = {}) const
         -> std::expected<ComputePipeline<2, typename dsl::Kernel2D<Definition>::args_tuple>, Error> {
-        return compile_kernel<2, typename dsl::Kernel2D<Definition>::args_tuple>(kernel, options);
+        return compile_kernel<ComputePipeline<2, typename dsl::Kernel2D<Definition>::args_tuple>>(kernel, options);
     }
 
     template <typename Definition>
     [[nodiscard]] auto compile(const dsl::Kernel3D<Definition> &kernel, CompileOptions options = {}) const
         -> std::expected<ComputePipeline<3, typename dsl::Kernel3D<Definition>::args_tuple>, Error> {
-        return compile_kernel<3, typename dsl::Kernel3D<Definition>::args_tuple>(kernel, options);
+        return compile_kernel<ComputePipeline<3, typename dsl::Kernel3D<Definition>::args_tuple>>(kernel, options);
     }
 
     template<unsigned Dimensions, typename Contract, typename Definition>
     [[nodiscard]] auto compile(const dsl::ResourceKernel<Dimensions, Contract, Definition> &kernel,
                                CompileOptions options = {}) const
         -> std::expected<ResourceComputePipeline<Dimensions, Contract>, Error> {
-        if (options.diagnostics) *options.diagnostics = {};
-        if (!_impl) return std::unexpected(
-            Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
-        if (kernel.build_error()) return std::unexpected(*kernel.build_error());
-        auto recorded = runes::Kernel::create(kernel.recording());
-        if (!recorded) return std::unexpected(recorded.error());
-        if (auto validation = detail::validate_captures(recorded->captures(), recorded->signature().parameters,
-                                                       recorded->parameter_count(), id());
-            !validation)
-            return std::unexpected(validation.error());
-        auto compiled = _impl->compile(*recorded, options);
-        if (!compiled) return std::unexpected(compiled.error());
-        return ResourceComputePipeline<Dimensions, Contract>{std::move(*compiled), recorded->captures()};
+        return compile_kernel<ResourceComputePipeline<Dimensions, Contract>>(kernel, options);
     }
 
     [[nodiscard]] std::expected<Submission, Error> submit(CommandEncoder encoder) const;
@@ -232,39 +220,22 @@ class Device {
         if (!_impl)
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
-        if (auto validation = detail::validate_captures(kernel.captures(), kernel.signature().parameters,
-                                                        kernel.parameter_count(), id());
-            !validation)
-            return std::unexpected(validation.error());
         auto compiled = _impl->compile(kernel, options);
         if (!compiled) return std::unexpected(compiled.error());
         return DynamicPipeline{std::move(*compiled), kernel.captures(), kernel.parameter_count()};
     }
 
   private:
-    template <unsigned Dimensions, typename Tuple, typename Kernel>
-    [[nodiscard]] std::expected<ComputePipeline<Dimensions, Tuple>, Error>
-    compile_kernel(const Kernel &kernel, CompileOptions options) const {
+    template <typename Pipeline, typename Definition>
+    [[nodiscard]] std::expected<Pipeline, Error>
+    compile_kernel(const Definition &kernel, CompileOptions options) const {
         if (options.diagnostics) *options.diagnostics = {};
-        if (!_impl) {
-            return std::unexpected(
-                Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
-        }
-        if (kernel.build_error()) {
-            return std::unexpected(*kernel.build_error());
-        }
-        auto recorded = runes::Kernel::create(kernel.recording());
-        if (!recorded) return std::unexpected(recorded.error());
-        if (auto validation = detail::validate_captures(recorded->captures(), recorded->signature().parameters,
-                                                        recorded->parameter_count(), id());
-            !validation) {
-            return std::unexpected(validation.error());
-        }
-        auto compiled = _impl->compile(*recorded, options);
-        if (!compiled) {
-            return std::unexpected(compiled.error());
-        }
-        return ComputePipeline<Dimensions, Tuple>{std::move(*compiled), recorded->captures()};
+        if (!_impl) return std::unexpected(
+            Error{.code = ErrorCode::backend_unavailable, .message = "cannot compile with an invalid device"});
+        if (kernel.build_error()) return std::unexpected(*kernel.build_error());
+        auto result = _impl->compile_recording(kernel.recording(), options);
+        if (!result) return std::unexpected(result.error());
+        return Pipeline{std::move(result->pipeline), std::move(result->captures)};
     }
 };
 

@@ -1,4 +1,4 @@
-#include <runes/runtime/rhi/device_interface.hpp>
+#include "runtime/preparation_cache.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -10,7 +10,8 @@ namespace runes::rhi {
 namespace {
 std::atomic<DeviceId> next_device_id{1};
 }
-DeviceImpl::DeviceImpl() : _id{next_device_id.fetch_add(1)} {}
+DeviceImpl::DeviceImpl() : _preparations{std::make_unique<PreparationCache>()}, _id{next_device_id.fetch_add(1)} {}
+DeviceImpl::~DeviceImpl() = default;
 
 std::expected<std::shared_ptr<StreamImpl>, Error> DeviceImpl::default_stream() {
     std::scoped_lock lock{_stream_mutex};

@@ -1,4 +1,5 @@
 #include <runes/runtime/kernel.hpp>
+#include "compiler.hpp"
 #include <runes/runtime/capture.hpp>
 #include "ir/translators/ast2ir.hpp"
 #include <chrono>
@@ -89,7 +90,7 @@ struct CaptureCollector {
 };
 } // namespace
 
-std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recording) {
+std::expected<detail::ResolvedBindings, Error> detail::resolve_bindings(const dsl::Function &recording) {
     if (!recording.ast || recording.ast->callable)
         return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "recorded kernel is not an entry"});
     const auto validation_begin = std::chrono::steady_clock::now();
@@ -97,9 +98,12 @@ std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recordin
     const auto validation_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
     try {
-        RecordedEntry kernel;
         const auto &source = *recording.ast;
-        kernel._explicit_count = source.parameters.size() - source.captures.size();
+        // No resource graph to traverse. The compiler supplies the identity
+        // layout in this case, including for direct RHI users.
+        if (source.captures.empty() && source.calls.empty() &&
+            (!recording.bindings || (recording.bindings->captures.empty() && recording.bindings->calls.empty())))
+            return ResolvedBindings{.validation_ms = validation_ms};
         CaptureCollector collector;
         collector.layout.parameter_indices.resize(source.parameters.size(), ~0u);
         std::vector<bool> captured(source.parameters.size());
@@ -110,21 +114,28 @@ std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recordin
                 collector.layout.parameters.push_back(source.parameters[i]);
             }
         collector.visit(source, recording.bindings.get(), true);
-        auto description = compiler::describe_entry(recording.ast, &collector.layout);
-        if (!description) return std::unexpected(description.error());
-        description->diagnostics.record_validation_ms += validation_ms + recording.diagnostics.validation_ms;
-        kernel._signature = std::move(description->signature);
-        kernel._layout = std::move(description->layout);
-        kernel._diagnostics.merge(std::move(description->diagnostics));
-        kernel._diagnostics.recording_ms = recording.diagnostics.recording_ms;
-        kernel._captures = std::move(collector.captures);
-        kernel._recording = std::move(recording);
-        return kernel;
+        return ResolvedBindings{std::move(collector.layout), std::move(collector.captures), validation_ms};
     } catch (const ast::BuildFailure &error) {
         return std::unexpected(error.error());
     } catch (const std::exception &error) {
         return std::unexpected(Error{.code = ErrorCode::invalid_binding, .message = error.what()});
     }
+}
+std::expected<RecordedEntry, Error> RecordedEntry::create(dsl::Function recording) {
+    auto bindings = detail::resolve_bindings(recording);
+    if (!bindings) return std::unexpected(bindings.error());
+    auto description = compiler::describe_entry(recording.ast, bindings->layout ? &*bindings->layout : nullptr);
+    if (!description) return std::unexpected(description.error());
+    description->diagnostics.record_validation_ms += bindings->validation_ms + recording.diagnostics.validation_ms;
+    RecordedEntry kernel;
+    kernel._explicit_count = recording.ast->parameters.size() - recording.ast->captures.size();
+    kernel._signature = std::move(description->signature);
+    kernel._layout = std::move(description->layout);
+    kernel._diagnostics.merge(std::move(description->diagnostics));
+    kernel._diagnostics.recording_ms = recording.diagnostics.recording_ms;
+    kernel._captures = std::move(bindings->captures);
+    kernel._recording = std::move(recording);
+    return kernel;
 }
 std::expected<RecordedEntry, Error> RecordedEntry::create(ir::Function function) {
     RecordedEntry kernel;

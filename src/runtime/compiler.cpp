@@ -1,4 +1,6 @@
 #include "compiler.hpp"
+#include "preparation_cache.hpp"
+#include "ast/function_publication.hpp"
 #include "core/reachable_blocks.hpp"
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture.hpp>
@@ -126,6 +128,10 @@ namespace {
 std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
     // Helpers share the entry node and block arenas. Narrow broad read/write
     // permissions once per pipeline, keeping atomics as read-modify-write.
+    std::vector<ResourceAccess> result;
+    result.reserve(function.parameters.size());
+    for (const auto &parameter : function.parameters) result.push_back(parameter.access);
+    if (std::ranges::find(result, ResourceAccess::read_write) == result.end()) return result;
     std::vector<unsigned> effects(function.parameters.size());
     for (const auto &n : function.nodes) {
         switch (n.kind) {
@@ -145,15 +151,10 @@ std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
             if (s.kind == ir::StatementKind::buffer_write || s.kind == ir::StatementKind::texture_write)
                 effects.at(s.index) |= 2u;
     }
-    std::vector<ResourceAccess> result;
-    result.reserve(effects.size());
     for (std::size_t i = 0; i < effects.size(); ++i) {
-        auto access = function.parameters[i].access;
-        if (access == ResourceAccess::read_write) {
-            if (effects[i] == 1u) access = ResourceAccess::read;
-            if (effects[i] == 2u) access = ResourceAccess::write;
-        }
-        result.push_back(access);
+        if (result[i] != ResourceAccess::read_write) continue;
+        if (effects[i] == 1u) result[i] = ResourceAccess::read;
+        if (effects[i] == 2u) result[i] = ResourceAccess::write;
     }
     return result;
 }
@@ -173,68 +174,62 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(
     auto request = runes::detail::prepare_entry(*this, function, nullptr, captures,
         function->parameters.size() - captures.size(), options);
     if (!request) return std::unexpected(request.error());
-    const auto begin = std::chrono::steady_clock::now();
-    auto result = compile_impl(*request);
-    if (options.diagnostics) options.diagnostics->backend_lowering_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-    return result;
+    return lower(*request);
 }
-// A recording is immutable. Different instantiations may share the AST but
-// capture different resources. Keep both identities weak, and only own data
-// from preparation (no device, resource lease, borrowed span or diagnostics).
-struct DeviceImpl::CachedPreparation {
-    std::weak_ptr<const ast::Function> ast;
-    std::weak_ptr<const dsl::FunctionBindings> bindings;
-    CompileOptions options;
-    std::shared_ptr<const compiler::PreparedEntry> prepared;
-    std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
-};
+
+std::expected<DeviceImpl::BoundPipeline, Error>
+DeviceImpl::compile_recording(const dsl::Function &recording, CompileOptions options) {
+    auto bindings = runes::detail::resolve_bindings(recording);
+    if (!bindings) return std::unexpected(bindings.error());
+    if (recording.ast->entry != EntryKind::compute)
+        return std::unexpected(Error{.code = ErrorCode::invalid_program, .message = "Kernel requires a compute entry"});
+    const auto count = recording.ast->parameters.size() - recording.ast->captures.size();
+    auto result = compile_resolved(recording, bindings->layout ? &*bindings->layout : nullptr,
+                                   bindings->captures, count, options);
+    if (!result) return std::unexpected(result.error());
+    return BoundPipeline{std::move(*result), std::move(bindings->captures)};
+}
 
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(const Kernel &kernel, CompileOptions options) {
-    const auto &recording = kernel.recording();
+    if (!kernel.recording().ast) return compile(kernel.ir_ptr(), options, kernel.captures());
+    return compile_resolved(kernel.recording(), &kernel.entry_layout(), kernel.captures(), kernel.parameter_count(), options);
+}
+
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile_resolved(
+    const dsl::Function &recording, const ir::EntryLayout *layout, std::span<const CaptureBinding> captures,
+    std::size_t explicit_count, CompileOptions options) {
+    if (options.diagnostics) *options.diagnostics = {};
+    const auto prepare = [&]() -> std::expected<Preparation, Error> {
+        auto result = runes::detail::prepare_entry(*this, recording.ast, layout, captures, explicit_count,
+                                                    options, recording.diagnostics);
+        if (!result) return std::unexpected(result.error());
+        return Preparation{std::move(result->prepared), std::move(result->immutable_bindings)};
+    };
+    // A shared_ptr<const T> alone does not rule out writable handles. Only
+    // the recorder can certify that the entire graph has been sealed.
+    const bool cacheable = ast::detail::FunctionPublication::immutable(*recording.ast);
     auto key = options;
     key.diagnostics = nullptr;
-    ComputeCompileRequest request{.options = options, .captures = kernel.captures()};
-    if (recording.ast) {
-        std::scoped_lock lock{_preparation_mutex};
-        auto it = std::find_if(_preparations.begin(), _preparations.end(), [&](const auto &entry) {
-            return entry->options == key && entry->ast.lock() == recording.ast &&
-                   !entry->bindings.owner_before(recording.bindings) &&
-                   !recording.bindings.owner_before(entry->bindings) &&
-                   entry->bindings.lock() == recording.bindings;
-        });
-        if (it != _preparations.end()) {
-            request.prepared = (*it)->prepared;
-            request.immutable_bindings = (*it)->immutable_bindings;
-            std::rotate(it, it + 1, _preparations.end());
-        }
-    }
-    if (request.prepared) {
-        if (options.diagnostics) {
-            *options.diagnostics = {};
-            options.diagnostics->preparation_cache_hit = true;
-        }
-        if (auto valid = runes::detail::validate_captures(kernel.captures(), kernel.signature().parameters,
-                                                           kernel.parameter_count(), device_id()); !valid)
+    const auto indices = layout && !captures.empty() ? std::span{layout->parameter_indices}
+                                                      : std::span<const std::uint32_t>{};
+    const PreparationLookup lookup{recording.ast, indices, captures, key};
+    bool hit = false;
+    auto entry = cacheable ? _preparations->get(lookup, hit, prepare) : prepare();
+    if (!entry) return std::unexpected(entry.error());
+    if (hit) {
+        if (auto valid = runes::detail::validate_captures(captures, entry->prepared->signature.parameters,
+                                                          explicit_count, device_id()); !valid)
             return std::unexpected(valid.error());
-    } else {
-        auto result = runes::detail::prepare_entry(*this, kernel.source(),
-            recording.ast ? &kernel.entry_layout() : nullptr, kernel.captures(), kernel.parameter_count(),
-            options, recording.diagnostics);
-        if (!result) return std::unexpected(result.error());
-        request = std::move(*result);
-        if (recording.ast) {
-            auto entry = std::make_shared<CachedPreparation>(recording.ast, recording.bindings, key,
-                                                              request.prepared, request.immutable_bindings);
-            std::scoped_lock lock{_preparation_mutex};
-            std::erase_if(_preparations, [](const auto &e) { return e->ast.expired(); });
-            if (_preparations.size() >= 8) _preparations.erase(_preparations.begin());
-            _preparations.push_back(std::move(entry));
-        }
+        if (options.diagnostics) options.diagnostics->preparation_cache_hit = true;
     }
+    return lower({std::move(entry->prepared), options, captures, std::move(entry->immutable_bindings)});
+}
+
+std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::lower(const ComputeCompileRequest &request) {
+    if (!request.options.diagnostics) return compile_impl(request);
     const auto begin = std::chrono::steady_clock::now();
     auto result = compile_impl(request);
-    if (options.diagnostics) options.diagnostics->backend_lowering_ms =
+    request.options.diagnostics->backend_lowering_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     return result;
 }
