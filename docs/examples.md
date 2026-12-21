@@ -117,6 +117,7 @@ cmake --build build-bench --config Release --target runes-dsl-benchmark
 
 ### Timing metrics summary
 
-- **Compile (`construction`, `finalize_inclusive`, `msl_api`, `spirv_api`, `runes_cache_{miss,hit}_compile_api`):** measures host API/driver cost; keep `construction` and `finalize_inclusive` separate (they overlap on validation).
-- **Execution (`batch_submit_wait`, `batch_gpu`, fractal `Wall ms` / `GPU ms`):** `Wall ms` spans command recording/submission through completion callback; `GPU ms` comes from backend command-buffer timestamps (absent on CPU/Interpreter).
+- **Compile** measures each API separately. `construction`, `finalize_inclusive`, `compiler_prepare_api`, `msl_api` and `spirv_api` overlap, so adding them double-counts work. Use the device measurements above for end-to-end compile time.
+- **Call policy** reports `batch_submit_wait` from submit through wait. Command recording and readback are outside that interval. `batch_gpu` uses device timestamps when available.
+- **Fractal** reports `Record/submit-to-complete ms` from command recording through the completion callback. `GPU command-buffer ms` measures device time on Vulkan and Metal. The benchmark reports readback separately.
 - Every compute benchmark verifies its output against a host reference before timing. Reconfigure after committing if you want the JSONL Git revision metadata to reflect the latest commit.

@@ -122,14 +122,20 @@ Uploads and downloads for `RUNES_STRUCT` buffers/uniforms convert registered fie
 
 ### Compute program lifetime
 
-The runtime keeps up to eight recent preparations per device. A match requires the same live DSL recording, the same binding table and equal compile options. The diagnostic sink is per call. Lookup keys hold weak references to the recording and table. Raw IR still goes through preparation on every request.
+Typed kernels and dynamic kernels share a preparation cache. Typed calls resolve their captures directly. Constructing an inspectable kernel is optional.
 
-A dispatch always binds the current resources. The device may keep a native program after its last pipeline is released. Storing a pipeline itself here would create an ownership cycle through its device.
+Only a graph published by the recorder can use identity-based reuse. Copying an AST into mutable storage loses the certificate. A published root with an externally owned callee also goes through validation and lowering again. Raw IR is prepared on each request.
 
-- Vulkan hashes the program independently of threadgroup size and specializes the module for each workgroup shape. The eight most recent native variants retain their modules and layouts. A new shape can share a live module.
-- Metal keeps eight recent compiled artifacts, including their binding layouts. Forced argument buffers have a separate key. Resource alias variants stay on the individual pipeline.
-- LLVM CPU keeps up to four JIT programs when disk caching is disabled. Reuse requires the same preparation and equal frozen buffer snapshots. With a cache directory configured, compilation uses the existing object cache keyed by semantic IR, target features, LLVM version, options and specialization data.
-- The interpreter retains the layout, barrier segments and diagnostic text for eight recent functions. Expression results live only for one evaluation in one lane. Only shared subexpressions need memoization.
+The device keeps eight recent preparations. The key includes the published AST, compile options, live resources and the mapping from source slots to deduplicated parameters. For example, the capture lists **A B A** and **A B B** have identical resources but read different buffers in the third slot. The cache holds weak references to the AST and resources. Each caller supplies its own diagnostic sink.
+
+Concurrent requests for the same key share one build. Different keys can build in parallel. Failed builds wake the waiters and leave the key available for retry. Only completed entries count against the LRU capacity.
+
+A dispatch always binds the current resources. Live GPU pipeline wrappers hold their device and are tracked weakly. A device can therefore retain a detached native program after the wrapper is released without creating an ownership cycle.
+
+- Vulkan keeps separate caches for eight shader modules and eight workgroup variants. A new workgroup shape can specialize a retained module after the old wrapper is released.
+- Metal keeps eight recent native programs with their argument layouts. Forced argument buffers have a separate key. Resource alias variants stay on the individual pipeline.
+- LLVM CPU keeps four JIT programs when disk caching is disabled. Reuse requires the same preparation and byte-for-byte equal frozen buffer snapshots. With a cache directory configured, compilation uses the object cache keyed by semantic IR, target features, LLVM version, options and specialization data.
+- The interpreter retains lane layouts, execution segments and diagnostic text for eight recent preparations. The same raw IR object may describe different programs across calls. Each fresh preparation gets its own execution plan.
 
 ## MSL lowering
 
