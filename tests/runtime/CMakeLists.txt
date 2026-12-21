@@ -1,3 +1,8 @@
+add_executable(runes-compile-cache-tests compile_cache_tests.cpp)
+target_link_libraries(runes-compile-cache-tests PRIVATE Runes::Runtime)
+runes_add_test(NAME runes.compile_cache LABEL host COMMAND runes-compile-cache-tests)
+set_tests_properties(runes.compile_cache PROPERTIES TIMEOUT 30)
+
 runes_add_dsl_suite(dispatch dispatch_tests.cpp)
 runes_add_dsl_suite(resource_contract resource_contract_tests.cpp)
 runes_add_dsl_suite(dispatch_values dispatch_value_tests.cpp)
