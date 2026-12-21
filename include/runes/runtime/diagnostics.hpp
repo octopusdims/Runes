@@ -41,12 +41,12 @@ struct CompilationDiagnostics {
     // Per-request Vulkan compute stages; null means not reported/executed.
     // Codegen includes IR validation, assembly, SPIR-V validation and text.
     std::optional<double> spirv_codegen_and_validation_ms;
-    // Inclusive synchronous vkCreateComputePipelines wall time, not a
-    // driver-internal compiler-only metric. No timer is reused on cache hits.
+    // Wall time in vkCreateComputePipelines or Metal pipeline creation
+    // (including Metal archive I/O). Excludes MSL library compilation.
     std::optional<double> native_pipeline_creation_ms;
     // Runes's in-process threadgroup variant lookup; not a driver cache hit.
     std::optional<bool> specialization_cache_hit;
-    // Persistent Vulkan compute binary lookup. Absent when unsupported or disabled.
+    // Vulkan pipeline binary or Metal archive lookup. Absent if no disk lookup ran.
     std::optional<bool> pipeline_binary_cache_hit;
     // CPU LLVM stages. Lowering and optimization are absent when a verified
     // native object is reused; lookup includes the semantic key and checksums.
@@ -63,5 +63,17 @@ struct CompilationDiagnostics {
     // True for backends that report an in-process pipeline cache lookup.
     bool backend_cache_lookup{};
     codegen::LocalStorageDiagnostics local_storage;
+
+    // Only count a complete executable as an L1 hit. A cached Vulkan shader
+    // may still need a new threadgroup specialization and a disk lookup.
+    [[nodiscard]] std::optional<bool> memory_cache_hit() const noexcept {
+        if (cpu_program_cache_hit) return cpu_program_cache_hit;
+        if (specialization_cache_hit) return specialization_cache_hit;
+        if (backend_cache_lookup) return backend_cache_hit;
+        return {};
+    }
+    [[nodiscard]] std::optional<bool> disk_cache_hit() const noexcept {
+        return cpu_object_cache_hit ? cpu_object_cache_hit : pipeline_binary_cache_hit;
+    }
 };
 } // namespace runes
