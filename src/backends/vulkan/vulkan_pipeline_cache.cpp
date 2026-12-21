@@ -21,7 +21,6 @@ using Bytes = std::vector<std::uint8_t>;
 using Key = VkPipelineBinaryKeyKHR;
 constexpr std::size_t max_blobs = 32;
 constexpr std::size_t max_entry = 32u << 20;
-constexpr std::size_t cache_budget = 256u << 20;
 
 bool valid(const Key &k) { return k.keySize && k.keySize <= sizeof(k.key); }
 
@@ -146,15 +145,9 @@ struct Binaries {
     }
 };
 
-void store(const fs::path &path, const Bytes &bytes) {
+void store(PipelineCacheBudget &budget, const fs::path &path, const Bytes &bytes) {
     if (bytes.empty()) return;
     fs::create_directories(path.parent_path());
-    std::uintmax_t used = bytes.size() + sizeof(std::uint64_t);
-    for (const auto &entry : fs::directory_iterator(path.parent_path())) {
-        if (entry.path().extension() != ".rnvk" || entry.path() == path || !entry.is_regular_file()) continue;
-        used += entry.file_size();
-        if (used > cache_budget) return;
-    }
     static std::atomic_uint64_t seq{};
 #ifdef _WIN32
     const auto pid = _getpid();
@@ -171,6 +164,7 @@ void store(const fs::path &path, const Bytes &bytes) {
     std::error_code ec;
     if (out) fs::rename(tmp, path, ec);
     if (!out || ec) fs::remove(tmp, ec);
+    else budget.published(path, bytes.size() + sizeof(sum));
 }
 #endif
 } // namespace
@@ -203,6 +197,7 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
                 binaries.pPipelineBinaries = cached.handles.data();
                 const auto status = compile(&binaries);
                 if (status == VK_SUCCESS) {
+                    PipelineCacheBudget::touch(file);
                     if (diagnostics) diagnostics->pipeline_binary_cache_hit = true;
                     return status;
                 }
@@ -218,7 +213,7 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
         if (result == VK_ERROR_DEVICE_LOST) return result;
         if (result != VK_SUCCESS) return compile(create.pNext);
         try {
-            store(file, Binaries{n}.capture(pipeline));
+            store(n.pipeline_cache_budget, file, Binaries{n}.capture(pipeline));
         } catch (const std::exception &) {
             // Storage is best effort; the pipeline itself is already usable.
         }

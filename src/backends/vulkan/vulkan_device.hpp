@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan_common.hpp"
+#include "vulkan_cache_budget.hpp"
 #include "core/recent_programs.hpp"
 #include <runes/backends/vulkan.hpp>
 #include <runes/runtime/compute_features.hpp>
@@ -38,6 +39,7 @@ struct NativeDevice {
     bool vertex_stores{false}, fragment_stores{false};
     bool ray_tracing{false};
     std::filesystem::path pipeline_cache_directory;
+    PipelineCacheBudget pipeline_cache_budget;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     std::atomic<bool> lost{false};

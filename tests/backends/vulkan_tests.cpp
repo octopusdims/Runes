@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <runes/runtime/diagnostics.hpp>
 #include <future>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <thread>
@@ -50,6 +51,23 @@ void pipeline_binary_cache(const Device &disabled) {
         fs::path path;
         ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
     } cleanup{path};
+    {
+        const auto budget_path = path / "budget";
+        fs::create_directory(budget_path);
+        const auto recent = budget_path / "v1-ab-01.rnvk", old = budget_path / "v1-ab-02.rnvk";
+        const auto other = budget_path / "personal.rnvk", fresh = budget_path / "v1-ab-03.rnvk";
+        const auto then = fs::file_time_type::clock::now() - std::chrono::hours(1);
+        for (const auto &p : {old, recent, fresh, other}) {
+            std::ofstream{p, std::ios::binary}.write("1234", 4);
+            fs::last_write_time(p, then);
+        }
+        vulkan::detail::PipelineCacheBudget budget{10};
+        budget.touch(recent);
+        budget.published(fresh, 4);
+        check(fs::exists(recent) && fs::exists(fresh) && !fs::exists(old) && fs::exists(other),
+              "cache budget failed to retain hot, new or unrelated files");
+        fs::remove_all(budget_path);
+    }
     const auto make = [&] { return require(vulkan::create_device({.pipeline_cache_directory = path})); };
     auto first = exercise(make());
     if (!first) {
