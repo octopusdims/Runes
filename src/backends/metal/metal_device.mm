@@ -131,7 +131,7 @@ std::expected<std::shared_ptr<rhi::StreamImpl>, Error> MetalDevice::create_strea
 } // namespace runes::metal::detail
 
 namespace runes::metal {
-std::expected<Device, Error> create_device() {
+std::expected<Device, Error> create_device(DeviceOptions options) {
     using namespace detail;
     @autoreleasepool {
         auto device = MTLCreateSystemDefaultDevice();
@@ -139,7 +139,7 @@ std::expected<Device, Error> create_device() {
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "this system has no Metal device"});
         }
-        return Device{std::make_shared<MetalDevice>(device)};
+        return Device{std::make_shared<MetalDevice>(device, std::move(options.shader_cache))};
     }
 }
 } // namespace runes::metal

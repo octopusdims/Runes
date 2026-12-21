@@ -7,6 +7,9 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 
 using namespace runes;
 
@@ -57,6 +60,44 @@ template <typename T> T require(std::expected<T, Error> result) {
 }
 void require(std::expected<void, Error> result) {
     if (!result) throw std::runtime_error{result.error().describe()};
+}
+
+void binary_archive() {
+    namespace fs = std::filesystem;
+    if (@available(macOS 11.0, *)) {
+        const auto path = fs::temp_directory_path() /
+            ("runes-metal-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        check(fs::create_directory(path), "cannot create Metal cache directory");
+        struct Cleanup {
+            fs::path path;
+            ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+        } cleanup{path};
+        const auto run = [&](unsigned value, bool fast_math, bool cached) {
+            auto device = require(metal::create_device({.shader_cache = {.directory = path}}));
+            Kernel1D kernel = [value](BufferWrite<unsigned> out) { out.write(0u, value); };
+            CompilationDiagnostics d;
+            auto pipeline = require(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &d}));
+            check(d.memory_cache_hit() == false && d.disk_cache_hit() == cached && d.native_pipeline_creation_ms,
+                  "Metal archive lookup disagreed with expected hit or miss");
+            auto again = require(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &d}));
+            check(d.memory_cache_hit() == true && !d.disk_cache_hit() && !d.native_pipeline_creation_ms,
+                  "in-memory Metal reuse repeated archive lookup");
+            auto out = device.create_buffer<unsigned>(1);
+            CommandEncoder commands;
+            require(commands.dispatch(again(out), 1u));
+            require(require(device.submit(std::move(commands))).wait());
+            check(require(out.download_at(0)) == value, "Metal archive selected the wrong pipeline");
+        };
+        run(5u, false, false);
+        run(5u, false, true);
+        run(6u, false, false);
+        run(6u, true, false);
+        for (const auto &item : fs::directory_iterator(path)) {
+            if (item.path().extension() == ".rnmetal") std::ofstream(item.path(), std::ios::binary) << "incomplete";
+        }
+        run(5u, false, false);
+        run(5u, false, true);
+    }
 }
 
 void fixed_workgroup(Device &device) {
@@ -206,6 +247,7 @@ int main() {
             return 77;
         }
         try {
+            binary_archive();
             fixed_workgroup(*device);
             pipeline_limit(*device);
             math_policy(*device);

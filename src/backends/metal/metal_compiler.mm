@@ -1,5 +1,6 @@
 #include <runes/compiler.hpp>
 #include "metal_compiler.hpp"
+#include "metal_pipeline_cache.hpp"
 #include "metal_compile_options.hpp"
 #include "metal_device.hpp"
 #include <runes/codegen/msl.hpp>
@@ -14,7 +15,8 @@ namespace runes::metal::detail {
 namespace {
 std::expected<std::shared_ptr<MetalProgram>, Error>
 build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> device,
-              const rhi::ComputeCompileRequest &request, bool force_argument_buffer) {
+              const rhi::ComputeCompileRequest &request, bool force_argument_buffer,
+              runes::detail::ShaderDiskCache &cache) {
     const auto &function = request.prepared->function;
     const auto &options = request.options;
     if (auto valid = validate_texture_tables(*function, owner->capabilities().texture_tables); !valid)
@@ -125,8 +127,8 @@ build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> devic
             });
         }
         NSError *pipeline_error = nil;
-        id<MTLComputePipelineState> state = [device newComputePipelineStateWithFunction:metal_function
-                                                                                  error:&pipeline_error];
+        auto state = compute_pipeline(device, metal_function, compile_options, *source, options.fast_math,
+                                      cache, options.diagnostics, &pipeline_error);
         if (state == nil) {
             return std::unexpected(Error{
                 .code = ErrorCode::compilation_failed,
@@ -149,7 +151,8 @@ build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> devic
                                                         from_ns(library_error.localizedDescription),
                                              .generated_source = portable->source});
             metal_function = [library newFunctionWithName:function_name];
-            state = [device newComputePipelineStateWithFunction:metal_function error:&pipeline_error];
+            state = compute_pipeline(device, metal_function, compile_options, portable->source, options.fast_math,
+                                     cache, options.diagnostics, &pipeline_error);
             if (!state)
                 return std::unexpected(Error{.code = ErrorCode::compilation_failed,
                                              .message = "Metal portable tile pipeline failed: " +
@@ -192,7 +195,7 @@ MetalCompiler::compile(std::shared_ptr<rhi::DeviceImpl> owner, id<MTLDevice> dev
     });
     if (options.diagnostics) options.diagnostics->backend_cache_lookup = true;
     bool hit{};
-    const auto build = [&] { return build_program(owner, device, request, force_argument_buffer); };
+    const auto build = [&] { return build_program(owner, device, request, force_argument_buffer, _disk); };
     const auto wrap = [&](std::shared_ptr<MetalProgram> program) {
         auto pipeline = std::make_shared<MetalPipeline>(request);
         pipeline->owner = owner;

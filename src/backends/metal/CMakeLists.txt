@@ -7,6 +7,7 @@ if(RUNES_ENABLE_METAL)
         metal_cooperative_matmul.mm
         metal_resource.mm
         metal_compiler.mm
+        metal_pipeline_cache.mm
         metal_command_encoder.mm
         metal_stream.mm
         metal_swapchain.mm)

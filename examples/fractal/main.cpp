@@ -115,7 +115,7 @@ int main(int argc, char **argv) {
         require(context.register_backend("cpu", [] { return cpu::create_device(); }));
 #endif
 #ifdef RUNES_EXAMPLE_METAL
-        require(context.register_backend("metal", metal::create_device));
+        require(context.register_backend("metal", [] { return metal::create_device(); }));
 #endif
 #ifdef RUNES_EXAMPLE_VULKAN
         require(context.register_backend("vulkan", [validation = options.validation] { return vulkan::create_device({.validation = validation}); }));

@@ -19,7 +19,8 @@ class MetalDevice final : public rhi::DeviceImpl {
 #endif
 
   public:
-    explicit MetalDevice(id<MTLDevice> device) : _device{device} {}
+    explicit MetalDevice(id<MTLDevice> device, ShaderCacheOptions cache = {})
+        : _device{device}, _compiler{std::move(cache)} {}
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::metal; }
     std::string name() const override;
     void *native_handle() const noexcept override { return (__bridge void *)_device; }
