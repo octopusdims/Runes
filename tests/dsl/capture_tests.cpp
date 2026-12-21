@@ -8,6 +8,9 @@
 #endif
 
 #include <array>
+#include <barrier>
+#include <future>
+#include <runes/runtime/diagnostics.hpp>
 #include <chrono>
 #include <thread>
 #include <cmath>
@@ -434,15 +437,94 @@ void native_graphics_captures(const runes::Device &compute) {
     draw(first, color_a); draw(second, color_b); draw(first, color_a);
 }
 #endif
+void concurrent_recording(const Device &device) {
+    Kernel1D code = [](BufferWrite<unsigned> out) { out.write(0u, 217u); };
+    auto kernel = require(Kernel::create(code.recording()));
+    std::array<std::future<CompilationDiagnostics>, 8> jobs;
+    std::barrier start{static_cast<std::ptrdiff_t>(jobs.size())};
+    for (auto &job : jobs)
+        job = std::async(std::launch::async, [&] {
+            CompilationDiagnostics d;
+            start.arrive_and_wait();
+            require(device.compile(kernel, {.diagnostics = &d}));
+            return d;
+        });
+    unsigned preparations{}, native_builds{}, jit_builds{};
+    for (auto &job : jobs) {
+        const auto d = job.get();
+        preparations += !d.preparation_cache_hit;
+        native_builds += d.backend_cache_lookup && !d.backend_cache_hit;
+        jit_builds += d.cpu_program_cache_hit == false;
+    }
+    check(preparations == 1, "a concurrent recording produced multiple preparations");
+    if (device.implementation()->kind() == rhi::BackendKind::vulkan ||
+        device.implementation()->kind() == rhi::BackendKind::metal)
+        check(native_builds == 1, "a concurrent recording produced multiple GPU programs");
+    if (device.implementation()->kind() == rhi::BackendKind::cpu) {
+        check(jit_builds == 1, "a concurrent recording produced multiple CPU JIT objects");
+        for (unsigned i = 0; i < 16; ++i) {
+            CompilationDiagnostics d;
+            // Cross the typed / dynamic boundary after all wrappers are released.
+            require(device.compile(code, {.diagnostics = &d}));
+            check(d.preparation_cache_hit && d.cpu_program_cache_hit == true && d.artifact_bytes.value_or(0),
+                  "concurrent first use left incompatible JIT identities");
+        }
+    }
+}
+
+void mutable_recordings(const Device &device) {
+    const auto run = [&](const dsl::Function &input) {
+        auto out = device.create_buffer<unsigned>(1);
+        auto pipeline = require(device.compile(require(Kernel::create(input))));
+        CommandEncoder commands;
+        const std::array args{out.binding()};
+        require(commands.dispatch(require(pipeline.bind(args)), 1u));
+        require(require(device.submit(std::move(commands))).wait());
+        return require(out.download_at(0));
+    };
+    Kernel1D literal = [](BufferWrite<unsigned> out) { out.write(0u, 7u); };
+    auto tree = std::make_shared<ast::Function>(*literal.ast_ptr());
+    dsl::Function external{tree, literal.recording().bindings};
+    check(run(external) == 7u, "external AST fixture failed");
+    for (auto &node : tree->nodes)
+        if (node.kind == ast::ExpressionKind::constant && node.immediate[0] == 7u)
+            node.immediate[0] = 9u;
+    check(run(external) == 9u, "changed AST reused its old constant");
+
+    const auto a = require(device.create_immutable_buffer<unsigned>(std::array{1u}));
+    const auto b = require(device.create_immutable_buffer<unsigned>(std::array{2u}));
+    const auto c = require(device.create_immutable_buffer<unsigned>(std::array{3u}));
+    Kernel1D read = [a, b, c](BufferWrite<unsigned> output) {
+        auto x = a->read(0u);
+        auto y = b->read(0u);
+        auto z = c->read(0u);
+        output.write(0u, x + 2u * y + 4u * z);
+    };
+    auto table = std::make_shared<dsl::FunctionBindings>(*read.recording().bindings);
+    const dsl::Function rebound{read.ast_ptr(), table};
+    const auto third = table->captures.at(2);
+    table->captures[2] = table->captures[0];
+    check(run(rebound) == 9u, "A B A capture fixture failed");
+    // Same deduplicated resources, different parameter mapping.
+    table->captures[2] = table->captures[1];
+    check(run(rebound) == 13u, "A B B reused the A B A parameter mapping");
+    // Same mapping, different immutable contents.
+    table->captures[1] = table->captures[2] = third;
+    check(run(rebound) == 19u, "A C C reused the A B B immutable facts");
+}
+
 void public_validation_boundaries() {
     auto source = std::make_shared<ast::Function>();
     ast::FunctionBuilder builder{source};
     const auto id = builder.literal(type_of<unsigned>(), {7});
     auto bindings = std::make_shared<dsl::FunctionBindings>();
     auto kernel = require(Kernel::create(dsl::Function{source, bindings}));
+    auto device = interpreter::create_device();
+    require(device.compile(kernel));
     // A caller retaining a mutable construction handle must not turn an earlier
     // successful validation into a persistent certificate for later API calls.
     source->node(id).id = 99;
+    check(!device.compile(kernel), "preparation hit accepted a changed, invalid AST");
     const auto expected = ast::validate(*source);
     check(!expected, "malformed AST fixture was accepted");
     const auto runtime = Kernel::create(dsl::Function{source, bindings});
@@ -511,7 +593,10 @@ void published_recordings() {
     require(parent.finish());
     const auto parent_recording = parent.recording();
     auto delayed = require(Kernel::create(parent_recording));
+    auto device = interpreter::create_device();
+    require(device.compile(delayed));
     child->node(value).id = 99;
+    check(!device.compile(delayed), "a published root hid an invalid external callee");
     check(!ast::validate(*parent_recording.ast) && !Kernel::create(parent_recording) &&
               !ir::describe_entry(parent_recording.ast) && !ir::lower_entry(parent_recording.ast),
           "published root trusted a mutable external callee");
@@ -617,6 +702,8 @@ int main(int argc, char **argv) {
         auto device = std::move(*selected);
         compute_captures(device);
         bound_ast_instances(device);
+        concurrent_recording(device);
+        mutable_recordings(device);
         public_validation_boundaries();
         published_recordings();
         rejected_captures(device);
