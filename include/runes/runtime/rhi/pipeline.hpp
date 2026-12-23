@@ -50,6 +50,7 @@ struct PipelineImpl {
     // resource identities. These requirements are installed at construction.
     const std::shared_ptr<const std::vector<ImmutableSpecializationBinding>> immutable_bindings;
     std::string generated_source;
+    std::string profile_id;
     // Optional matrix instructions actually emitted by the selected backend.
     bool native_tile_matmul{false};
     virtual ~PipelineImpl() = default;

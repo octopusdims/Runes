@@ -70,7 +70,7 @@ std::expected<std::shared_ptr<AS>, Error> RayTracingDevice::finish(std::shared_p
     VkAccelerationStructureDeviceAddressInfoKHR get_address{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     get_address.accelerationStructure = target.handle;
     target.address = native.vk.vkGetAccelerationStructureDeviceAddressKHR(native.device, &get_address);
-    const VkDeviceSize alignment = native.acceleration_limits.minAccelerationStructureScratchOffsetAlignment;
+    const VkDeviceSize alignment = native.ray_limits().minAccelerationStructureScratchOffsetAlignment;
     if (sizes.buildScratchSize > std::numeric_limits<std::size_t>::max() - alignment)
         return std::unexpected(error("acceleration scratch size overflows", ErrorCode::invalid_binding));
     command->scratch = allocate_buffer(_device->native, sizes.buildScratchSize + alignment, false,

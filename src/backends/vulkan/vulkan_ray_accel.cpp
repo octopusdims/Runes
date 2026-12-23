@@ -15,7 +15,7 @@ RayTracingDevice::create_accel(std::span<const raytracing::Instance> instances) 
         if (instances.empty() || instances.size() > std::numeric_limits<std::uint32_t>::max())
             return std::unexpected(error("instance count must fit nonzero u32 IDs", ErrorCode::invalid_binding));
         const auto limit = std::min(std::numeric_limits<std::uint32_t>::max() / 6u,
-            raytracing::detail::build_limit(_device->native->acceleration_limits.maxInstanceCount, _limits.instances));
+            raytracing::detail::build_limit(_device->native->ray_limits().maxInstanceCount, _limits.instances));
         if (!limit)
             return std::unexpected(error("device reports no acceleration instance capacity", ErrorCode::unsupported));
         std::vector<VkAccelerationStructureInstanceKHR> packed;

@@ -4,6 +4,8 @@
 #include "vulkan_loader.hpp"
 #include <runes/runtime/rhi/cooperative_matmul.hpp>
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <numeric>
@@ -287,27 +289,47 @@ NativeDevice::~NativeDevice() {
 } // namespace runes::vulkan::detail
 
 namespace runes::vulkan {
+InitializationTimings initialization_timings(const Device &device) {
+    auto impl = std::dynamic_pointer_cast<detail::VulkanDevice>(device.implementation());
+    return impl ? impl->native->initialization : InitializationTimings{};
+}
+
 std::expected<Device, Error> create_device(DeviceOptions options) {
     using namespace detail;
     try {
+        auto last = std::chrono::steady_clock::now();
         auto n = std::make_shared<NativeDevice>();
+        n->initialization.reserve(16);
+        bool labels{};
+        auto stage = [&](const char *name) {
+            const auto now = std::chrono::steady_clock::now();
+            n->initialization.emplace_back(name, std::chrono::duration<double, std::milli>(now - last).count());
+            last = now;
+        };
         {
             std::scoped_lock loader_lock{loader_mutex()};
+            stage("loader_lock");
             static const VkResult initialized = volkInitialize();
             if (initialized != VK_SUCCESS)
                 return std::unexpected(error("Vulkan loader is unavailable", ErrorCode::backend_unavailable));
             if (volkGetInstanceVersion() < VK_API_VERSION_1_3)
                 return std::unexpected(error("Vulkan 1.3 loader is required", ErrorCode::backend_unavailable));
+            stage("loader");
             std::uint32_t count{};
-            check(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr), "enumerate instance extensions");
-            std::vector<VkExtensionProperties> available(count);
-            check(vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data()),
-                  "enumerate instance extensions");
+            std::vector<VkExtensionProperties> available;
+            if (options.enable_presentation || options.validation || kernel_profiling_enabled()) {
+                check(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr), "enumerate instance extensions");
+                available.resize(count);
+                check(vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data()),
+                      "enumerate instance extensions");
+            }
             std::vector<const char *> extensions;
             for (const char *e :
                  {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"})
-                if (has(available, e)) extensions.push_back(e);
+                if (options.enable_presentation && has(available, e)) extensions.push_back(e);
             const char *layer = "VK_LAYER_KHRONOS_validation";
+            labels = kernel_profiling_enabled() && has(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            if (labels && !options.validation) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             if (options.validation) {
                 check(vkEnumerateInstanceLayerProperties(&count, nullptr), "enumerate validation layers");
                 std::vector<VkLayerProperties> layers(count);
@@ -331,7 +353,9 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 create.enabledLayerCount = 1;
                 create.ppEnabledLayerNames = &layer;
             }
+            stage("instance_extensions");
             const auto created = vkCreateInstance(&create, nullptr, &n->instance);
+            stage("create_instance");
             if (created == VK_ERROR_INCOMPATIBLE_DRIVER)
                 return std::unexpected(
                     error("no compatible Vulkan driver is installed", ErrorCode::backend_unavailable));
@@ -364,10 +388,12 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             check(n->instance_api.vkCreateDebugUtilsMessengerEXT(n->instance, &debug, nullptr, &n->messenger),
                   "create validation messenger");
         }
+        stage("instance_functions");
         std::uint32_t count{};
         check(n->instance_api.vkEnumeratePhysicalDevices(n->instance, &count, nullptr), "enumerate GPUs");
         std::vector<VkPhysicalDevice> devices(count);
         check(n->instance_api.vkEnumeratePhysicalDevices(n->instance, &count, devices.data()), "enumerate GPUs");
+        stage("enumerate_physical_devices");
         std::vector<unsigned> order(count);
         std::iota(order.begin(), order.end(), 0u);
         const auto score = [&](unsigned i) {
@@ -413,6 +439,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             return std::unexpected(error("no suitable Vulkan 1.3 device (timelineSemaphore, "
                                          "synchronization2, dynamicRendering, maintenance4)",
                                          ErrorCode::backend_unavailable));
+        stage("select_device_and_queues");
         // These Vulkan 1.2 core properties have no feature-enable bits. Strict
         // SPIR-V modules validate them before creating a shader module.
         VkPhysicalDeviceProperties2 float_properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -423,7 +450,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         std::vector<VkExtensionProperties> available(count);
         check(n->instance_api.vkEnumerateDeviceExtensionProperties(n->physical, nullptr, &count, available.data()),
               "enumerate device extensions");
-        n->swapchain_supported = has(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        n->swapchain_supported = options.enable_presentation && has(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         std::vector<const char *> device_extensions;
         if (n->swapchain_supported) device_extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         // Existing graphics/compute creation does no optional capability work.
@@ -432,6 +459,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         std::unique_ptr<OptionalComputeFeatures> compute_features;
         if (options.enable_optional_compute_features)
             compute_features = std::make_unique<OptionalComputeFeatures>(*n, available, true);
+        stage("features_and_extensions");
         VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_features{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
         VkPhysicalDeviceRayQueryFeaturesKHR ray_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
@@ -451,12 +479,10 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 device_extensions.insert(device_extensions.end(),
                                          {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
                                           VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME});
-                VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-                properties.pNext = &n->acceleration_limits;
-                n->instance_api.vkGetPhysicalDeviceProperties2(n->physical, &properties);
             }
         }
 #endif
+        stage("ray_tracing");
         acceleration_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
         ray_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -493,11 +519,31 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
         enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
         if (compute_features) compute_features->enable(f11, f12, f13, enabled, device_extensions, n->compute_features);
+        // IR and SPIR-V reuse does not require the optional pipeline binary extension.
+        stage("queue_and_feature_setup");
+        auto cache = options.shader_cache.with_fallback(options.pipeline_cache_directory);
+        if (!cache.directory.empty() && cache.max_bytes) n->pipeline_cache.emplace(std::move(cache), ".rnvk");
+        VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+        const auto *stats = std::getenv("RUNES_VULKAN_PIPELINE_STATS");
+        if (kernel_profiling_enabled() && stats && std::string_view{stats} == "1" &&
+            has(available, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            query.pNext = &executable;
+            n->instance_api.vkGetPhysicalDeviceFeatures2(n->physical, &query);
+            if (executable.pipelineExecutableInfo) {
+                device_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+                executable.pNext = f13.pNext;
+                f13.pNext = &executable;
+                n->capture_statistics = true;
+            }
+        }
 #ifdef VK_KHR_pipeline_binary
         VkPhysicalDeviceMaintenance5FeaturesKHR maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
         VkPhysicalDevicePipelineBinaryFeaturesKHR binary{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR};
-        auto cache = options.shader_cache.with_fallback(options.pipeline_cache_directory);
-        if (!cache.directory.empty() && cache.max_bytes && has(available, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
+        // A profiling pipeline needs fresh compiler statistics. Keep the
+        // ordinary binary cache unchanged and still reuse IR and SPIR-V.
+        if (!n->capture_statistics && n->pipeline_cache && has(available, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
             has(available, VK_KHR_PIPELINE_BINARY_EXTENSION_NAME)) {
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             features.pNext = &maintenance;
@@ -508,10 +554,11 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
                 device_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
                 binary.pNext = f13.pNext;
                 f13.pNext = &maintenance;
-                n->pipeline_cache.emplace(std::move(cache), ".rnvk");
+                n->pipeline_binary_enabled = true;
             }
         }
 #endif
+        stage("pipeline_cache");
         n->vertex_stores = enabled.vertexPipelineStoresAndAtomics;
         n->fragment_stores = enabled.fragmentStoresAndAtomics;
         create.pEnabledFeatures = &enabled;
@@ -520,10 +567,17 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         create.enabledExtensionCount = static_cast<unsigned>(device_extensions.size());
         create.ppEnabledExtensionNames = device_extensions.data();
         check(n->instance_api.vkCreateDevice(n->physical, &create, nullptr, &n->device), "create logical device");
+        stage("create_logical_device");
         n->compute_features_queried = options.enable_optional_compute_features;
         load_device_table(n->vk, n->device, n->instance_api.vkGetDeviceProcAddr);
+        if (labels) {
+            auto proc = n->instance_api.vkGetDeviceProcAddr;
+            n->begin_label = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(proc(n->device, "vkCmdBeginDebugUtilsLabelEXT"));
+            n->end_label = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(proc(n->device, "vkCmdEndDebugUtilsLabelEXT"));
+        }
         n->queues.resize(n->families.size());
         for (auto &q : queues) n->vk.vkGetDeviceQueue(n->device, q.queueFamilyIndex, 0, &n->queues[q.queueFamilyIndex]);
+        stage("device_functions_and_queues");
         VmaVulkanFunctions functions{};
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         functions.vkGetDeviceProcAddr = n->instance_api.vkGetDeviceProcAddr;
@@ -535,6 +589,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         alloc.vulkanApiVersion = VK_API_VERSION_1_3;
         alloc.pVulkanFunctions = &functions;
         check(vmaCreateAllocator(&alloc, &n->allocator), "create memory allocator");
+        stage("vma");
         auto &l = n->properties.limits;
         n->capabilities = {.max_threadgroup_size_x = l.maxComputeWorkGroupSize[0],
                            .max_threadgroup_size_y = l.maxComputeWorkGroupSize[1],
@@ -552,6 +607,7 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         VkFormatProperties formats{};
         n->instance_api.vkGetPhysicalDeviceFormatProperties(n->physical, VK_FORMAT_R32G32B32A32_SFLOAT, &formats);
         n->linear_filter = (formats.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+        stage("capabilities");
         return Device{std::make_shared<VulkanDevice>(std::move(n))};
     } catch (const Failure &f) {
         return std::unexpected(f.error);

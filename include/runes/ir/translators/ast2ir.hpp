@@ -12,6 +12,9 @@ struct EntryLayout {
     std::vector<std::uint32_t> parameter_indices;
     std::vector<std::uint32_t> capture_indices;
 };
+// Offline tools can explore the broad sharing heuristic. Runtime profiles
+// admit narrower families measured on their target.
+enum class AutoCallProfile : std::uint8_t { offline, inline_only, scalar_arithmetic };
 struct ASTToIROptions {
     bool specialize_calls{false};
     const EntryLayout *layout{};
@@ -19,6 +22,7 @@ struct ASTToIROptions {
     CallPolicy call_policy{CallPolicy::Inline};
     bool device_functions{true};
     bool auto_preserve{true};
+    AutoCallProfile auto_profile{AutoCallProfile::offline};
 };
 struct ASTToIRResult {
     std::shared_ptr<const Function> function;

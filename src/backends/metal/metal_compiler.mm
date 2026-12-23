@@ -3,6 +3,7 @@
 #include "metal_pipeline_cache.hpp"
 #include "metal_compile_options.hpp"
 #include "metal_device.hpp"
+#include "codegen/compute_cache.hpp"
 #include <runes/codegen/msl.hpp>
 #include <runes/ir/passes/pipeline.hpp>
 #include <runes/runtime/diagnostics.hpp>
@@ -47,8 +48,21 @@ build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> devic
                                      features->features.cooperative_matrix.compute_stage;
             }
         }
-        auto artifact = codegen::compile_msl(
-            *function, {.force_argument_buffer = force_argument_buffer,
+        const auto generate = [&](codegen::MslOptions msl_options) {
+            runes::detail::ArtifactStats stats;
+            auto result = codegen::detail::cached_msl(&cache, *function, request.prepared->preparation_identity,
+                                                       msl_options, stats);
+            if (auto *d = options.diagnostics) {
+                // A native tile may need a second, portable variant. Only
+                // report a hit when every required source was recovered.
+                if (stats.hit) d->codegen_cache_hit = d->codegen_cache_hit.value_or(true) && *stats.hit;
+                if (stats.lookup_ms)
+                    d->codegen_cache_lookup_ms = d->codegen_cache_lookup_ms.value_or(0.) + *stats.lookup_ms;
+                if (stats.build_ms) d->msl_codegen_ms = d->msl_codegen_ms.value_or(0.) + *stats.build_ms;
+            }
+            return result;
+        };
+        auto artifact = generate({.force_argument_buffer = force_argument_buffer,
                         .native_tile_matmul = native_tile_matmul,
                         .threadgroup_size = function->effective_block_size().x,
                         .max_shared_bytes = static_cast<std::size_t>(device.maxThreadgroupMemoryLength),
@@ -106,9 +120,15 @@ build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> devic
         }
 #endif
         configure_math_options(compile_options, options.fast_math);
-        id<MTLLibrary> library = [device newLibraryWithSource:source_string
-                                                      options:compile_options
-                                                        error:&library_error];
+        const auto compile_library = [&](NSString *text, NSError **error) {
+            const auto start = std::chrono::steady_clock::now();
+            id<MTLLibrary> result = [device newLibraryWithSource:text options:compile_options error:error];
+            if (auto *d = options.diagnostics)
+                d->msl_library_compile_ms = d->msl_library_compile_ms.value_or(0.) +
+                                             runes::detail::artifact_elapsed_ms(start);
+            return result;
+        };
+        id<MTLLibrary> library = compile_library(source_string, &library_error);
         if (library == nil) {
             return std::unexpected(Error{
                 .code = ErrorCode::compilation_failed,
@@ -140,11 +160,10 @@ build_program(const std::shared_ptr<rhi::DeviceImpl> &owner, id<MTLDevice> devic
         // SIMD width is a pipeline property. A native dot is only selected
         // after the emitted pipeline confirms the width used by its layout.
         if (artifact->uses_tile_matmul && state.threadExecutionWidth != 32) {
-            auto portable = codegen::compile_msl(
-                *function, {.force_argument_buffer = force_argument_buffer, .fast_math = options.fast_math});
+            auto portable = generate({.force_argument_buffer = force_argument_buffer, .fast_math = options.fast_math});
             if (!portable) return std::unexpected(portable.error());
             source_string = [NSString stringWithUTF8String:portable->source.c_str()];
-            library = [device newLibraryWithSource:source_string options:compile_options error:&library_error];
+            library = compile_library(source_string, &library_error);
             if (!library)
                 return std::unexpected(Error{.code = ErrorCode::compilation_failed,
                                              .message = "Metal portable tile compilation failed: " +

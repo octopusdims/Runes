@@ -27,7 +27,18 @@ std::expected<void, Error> MetalCommandEncoder::encode(const rhi::RecordedComman
             return std::unexpected(Error{.code = ErrorCode::invalid_binding,
                                          .message = "invalid Metal pipeline or threadgroup size"});
         }
-        auto encoder = [cb computeCommandEncoder];
+        id<MTLComputeCommandEncoder> encoder = nil;
+        if (samples && profile) {
+            auto pass = [MTLComputePassDescriptor computePassDescriptor];
+            auto attachment = pass.sampleBufferAttachments[0];
+            attachment.sampleBuffer = samples;
+            attachment.startOfEncoderSampleIndex = sample_index;
+            attachment.endOfEncoderSampleIndex = sample_index + 1;
+            encoder = [cb computeCommandEncoderWithDescriptor:pass];
+        } else {
+            encoder = [cb computeCommandEncoder];
+        }
+        if (profile) encoder.label = [NSString stringWithUTF8String:profile->label.c_str()];
         if (encoder == nil) {
             return std::unexpected(Error{.code = ErrorCode::execution_failed,
                                          .message = "Metal could not create a compute encoder"});

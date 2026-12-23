@@ -25,6 +25,8 @@ struct PreparationDiagnostics {
 [[nodiscard]] std::string dump_diagnostics(const PreparationDiagnostics &);
 
 struct CompilationDiagnostics {
+    // Same specialization identifier as SubmissionProfile::kernels when profiling.
+    std::string kernel_id;
     PreparationDiagnostics preparation;
     // Optional front-end program library, before recording or Device::compile.
     std::optional<bool> program_cache_hit;
@@ -41,6 +43,14 @@ struct CompilationDiagnostics {
     // Per-request Vulkan compute stages; null means not reported/executed.
     // Codegen includes IR validation, assembly, SPIR-V validation and text.
     std::optional<double> spirv_codegen_and_validation_ms;
+    // Intermediate disk artifacts are independent of native programs. An
+    // absent result means no lookup ran. Lookup includes keying and decoding.
+    std::optional<bool> optimized_ir_cache_hit, codegen_cache_hit;
+    std::optional<double> optimized_ir_cache_lookup_ms, codegen_cache_lookup_ms;
+    // Reusing MSL source still requires building a Metal library.
+    std::optional<double> msl_codegen_ms, msl_library_compile_ms;
+    // Actual state of the returned pipeline, not merely an environment request.
+    std::optional<bool> metal_shader_validation;
     // Wall time in vkCreateComputePipelines or Metal pipeline creation
     // (including Metal archive I/O). Excludes MSL library compilation.
     std::optional<double> native_pipeline_creation_ms;

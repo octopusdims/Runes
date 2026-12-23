@@ -241,6 +241,56 @@ void loop_carried_storage(Device &device) {
     }
 }
 
+void private_intervals(Device &device) {
+    // Cached rays store the ID, origin and interval in separate private arrays.
+    // Successive loops use the exit distance and then the whole interval.
+    Kernel1D kernel = [](BufferWrite<float4> output) {
+        PrivateArray<unsigned> ids(2u);
+        PrivateArray<float3> origins(2u);
+        PrivateArray<float> enter(2u), exit(2u);
+        const auto lane = dispatch_id().x;
+        const auto slot = lane % 2u;
+        const auto t = cast<float>(lane) + 2.f;
+        ids.write(slot, lane);
+        origins.write(slot, make_float3(t, t, t));
+        enter.write(slot, t - 1.f);
+        exit.write(slot, t + 1.f);
+        Var<float> upper = 0.f, value = 0.f;
+        for_(slot + 1u, [&](UInt i) { upper = max(upper.load(), exit.read(i)); });
+        for_(slot + 1u, [&](UInt i) {
+            const auto p = origins.read(i);
+            const auto a = enter.read(i), b = exit.read(i);
+            if_(all(p.x >= a, p.x < b), [&] { value = cast<float>(ids.read(i)) + 1.f; });
+        });
+        output.write(lane, make_float4(upper.load(), value.load(), enter.read(slot), exit.read(slot)));
+    };
+#ifdef RUNES_TEST_MSL
+    const auto msl = require(codegen::compile_msl(runes::tests::executable(kernel)));
+    check(msl.source.find("runes_loop_") == std::string::npos, "dynamic float reads escaped the owning function");
+    Kernel1D self_contained = [](BufferWrite<float> out) {
+        PrivateArray<float> values(2u);
+        for_(2u, [&](UInt i) {
+            values.write(i, cast<float>(i));
+            out.write(i, values.read(i));
+        });
+    };
+    const auto local = require(codegen::compile_msl(runes::tests::executable(self_contained)));
+    check(local.source.find("runes_loop_") != std::string::npos, "self-contained loop lost its MSL helper");
+#endif
+    for (bool optimize : {false, true}) {
+        auto output = device.create_buffer<float4>(17);
+        auto pipeline = require(device.compile(kernel, {.optimize_ir = optimize}));
+        CommandEncoder commands;
+        require(commands.dispatch(pipeline(output), 17u));
+        require(require(device.submit(std::move(commands))).wait());
+        const auto values = require(output.download());
+        for (unsigned lane = 0; lane < values.size(); ++lane) {
+            const auto x = static_cast<float>(lane) + 1.f;
+            check(values[lane] == float4{x + 2.f, x, x, x + 2.f}, "private interval was lost across loops");
+        }
+    }
+}
+
 void unused_private_storage(Device &device) {
     Kernel1D empty = [] { PrivateArray<uint4> unused(64u); };
     const auto unoptimized = require(ir::prepare_function(runes::tests::executable_ptr(empty), {.enabled = false}));
@@ -300,6 +350,7 @@ int main(int argc, char **argv) {
         floating_snapshots(*device);
         aggregate_initialization(*device);
         loop_carried_storage(*device);
+        private_intervals(*device);
         unused_private_storage(*device);
         return 0;
     } catch (const std::exception &error) {

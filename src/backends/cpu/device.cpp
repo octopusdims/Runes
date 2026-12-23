@@ -26,6 +26,9 @@ class Device final : public rhi::DeviceImpl {
     explicit Device(CpuOptions options, unsigned vector_width)
         : _options(std::move(options)), _vector_width(vector_width),
           _pool(std::make_shared<ThreadPool>(_options.worker_threads)), _programs(_options) {}
+    runes::detail::ShaderDiskCache *shader_disk_cache() noexcept override {
+        return _programs.disk->enabled() ? _programs.disk.get() : nullptr;
+    }
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::cpu; }
     std::string name() const override { return "Runes LLVM CPU"; }
     DeviceCapabilities capabilities() const noexcept override {

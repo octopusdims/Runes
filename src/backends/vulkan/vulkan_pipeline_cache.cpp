@@ -166,7 +166,7 @@ VkResult create_compute_pipeline(NativeDevice &n, VkComputePipelineCreateInfo cr
         return status;
     };
 #ifdef VK_KHR_pipeline_binary
-    if (n.pipeline_cache && n.vk.vkGetPipelineKeyKHR && n.vk.vkCreatePipelineBinariesKHR &&
+    if (n.pipeline_binary_enabled && n.pipeline_cache && n.vk.vkGetPipelineKeyKHR && n.vk.vkCreatePipelineBinariesKHR &&
         n.vk.vkGetPipelineBinaryDataKHR && n.vk.vkDestroyPipelineBinaryKHR && n.vk.vkReleaseCapturedPipelineDataKHR) {
         fs::path file;
         try {

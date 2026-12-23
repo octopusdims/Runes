@@ -1,6 +1,7 @@
 #pragma once
 
 #include <runes/ir.hpp>
+#include <cstddef>
 #include <optional>
 
 namespace runes::ir {
@@ -21,14 +22,15 @@ struct OptimizationStatistics {
     std::size_t private_writes_removed{}, regional_expressions_reused{};
     std::size_t specialization_nodes_added{}, specialization_statements_added{};
     std::size_t expression_nodes_added{}, expression_statements_added{};
+    std::size_t forwarded_call_fields{};
     struct Fallback {
         std::string reason;
         std::size_t count{};
     };
     std::vector<Fallback> fallbacks;
 };
-enum class PassExitReason { unchanged, changed, budget_exhausted };
-enum class PipelineExitReason { disabled, converged, iteration_limit };
+enum class PassExitReason { unchanged, changed, budget_exhausted, reused };
+enum class PipelineExitReason { disabled, converged, iteration_limit, cache_hit };
 [[nodiscard]] const char *to_string(PassExitReason) noexcept;
 [[nodiscard]] const char *to_string(PipelineExitReason) noexcept;
 struct OptimizationPassDiagnostics {
@@ -41,6 +43,11 @@ struct OptimizationPassDiagnostics {
     std::size_t constants_folded{}, branches_removed{}, dead_nodes_removed{}, dead_statements_removed{};
     std::size_t expressions_reused{}, private_reads_forwarded{}, immutable_reads_reused{};
     std::size_t private_writes_removed{}, regional_expressions_reused{};
+    std::ptrdiff_t node_delta{}, statement_delta{};
+    std::size_t copies_propagated{}, dead_blocks_removed{}, table_components_folded{}, value_classes_specialized{};
+    std::size_t specialization_nodes_added{}, specialization_statements_added{};
+    std::size_t expression_nodes_added{}, expression_statements_added{}, forwarded_call_fields{};
+    std::size_t budget_fallbacks{};
 };
 struct OptimizationDiagnostics {
     bool optimization_enabled{};
@@ -89,6 +96,7 @@ struct PreparedFunction {
 [[nodiscard]] std::expected<PreparedFunction, Error> prepare_function(std::shared_ptr<const Function> function,
                                                                       OptimizationOptions options = {});
 [[nodiscard]] std::string dump_diagnostics(const OptimizationDiagnostics &diagnostics);
+[[nodiscard]] std::string dump_diagnostics(const OptimizationPassDiagnostics &pass);
 [[nodiscard]] std::uint64_t preparation_cache_hash(const Function &function, bool optimize_ir, bool fast_math,
                                                    std::uint64_t context = 0);
 

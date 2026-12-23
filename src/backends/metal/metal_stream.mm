@@ -2,12 +2,54 @@
 #include "metal_device.hpp"
 #include "metal_command_encoder.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
 namespace runes::metal::detail {
 namespace {
+id<MTLCounterSampleBuffer> timestamp_buffer(id<MTLDevice> device, std::size_t count) {
+    if (![device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) return nil;
+    for (id<MTLCounterSet> set in device.counterSets) {
+        if (![set.name isEqualToString:MTLCommonCounterSetTimestamp]) continue;
+        auto desc = [[MTLCounterSampleBufferDescriptor alloc] init];
+        desc.counterSet = set;
+        desc.sampleCount = 2 * count;
+        desc.storageMode = MTLStorageModeShared;
+        return [device newCounterSampleBufferWithDescriptor:desc error:nullptr];
+    }
+    return nil;
+}
+
+// GPU ticks need not have the same units as the host's steady clock. Calibrate
+// their ratio across the submission. No extra wait or command buffer is needed.
+struct ClockPair {
+    std::chrono::steady_clock::time_point host;
+    MTLTimestamp gpu{};
+};
+ClockPair sample_clock(id<MTLDevice> device) {
+    MTLTimestamp cpu{}, gpu{};
+    const auto start = std::chrono::steady_clock::now();
+    [device sampleTimestamps:&cpu gpuTimestamp:&gpu];
+    return {start + (std::chrono::steady_clock::now() - start) / 2, gpu};
+}
+void resolve_samples(id<MTLCounterSampleBuffer> buffer, ClockPair start, ClockPair end,
+                     std::vector<KernelProfile> &kernels) {
+    if (end.gpu <= start.gpu) return;
+    auto data = [buffer resolveCounterRange:NSMakeRange(0, 2 * kernels.size())];
+    if (data.length != 2 * kernels.size() * sizeof(MTLCounterResultTimestamp)) return;
+    const auto *ticks = static_cast<const MTLCounterResultTimestamp *>(data.bytes);
+    const auto scale = std::chrono::duration<double, std::milli>(end.host - start.host).count() /
+                       static_cast<double>(end.gpu - start.gpu);
+    for (std::size_t i = 0; i < kernels.size(); ++i) {
+        const auto a = ticks[2 * i].timestamp, b = ticks[2 * i + 1].timestamp;
+        if (a == MTLCounterErrorValue || b == MTLCounterErrorValue || b < a) continue;
+        kernels[i].gpu_ms = static_cast<double>(b - a) * scale;
+        kernels[i].timing_source = "metal_compute_pass";
+    }
+}
+
 class HostCompletion final : public MetalCompletion {
     std::atomic_bool _signaled{false};
 
@@ -79,6 +121,14 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
             }
         }
         MetalCommandEncoder encoder{_device};
+        auto &kernels = completion->profile_data.kernels;
+        id<MTLCounterSampleBuffer> samples = nil;
+        if (!kernels.empty()) {
+            cb.label = [NSString stringWithUTF8String:kernels.front().label.c_str()];
+            samples = timestamp_buffer(_device, kernels.size());
+            encoder.samples = samples;
+        }
+        std::size_t dispatch{};
         std::vector<MetalCommandEncoder::PendingReadback> readbacks;
         // build_dependencies emits edges sorted by destination command.
         auto edge = list.dependencies.begin();
@@ -93,6 +143,11 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
             }
             rhi::NativeCommandContext context{rhi::BackendKind::metal, device_id(), (__bridge void *)cb, waits,
                                               (__bridge void *)fences[i]};
+            encoder.profile = nullptr;
+            if (dispatch < kernels.size() && kernels[dispatch].command_index == i) {
+                encoder.sample_index = dispatch * 2;
+                encoder.profile = &kernels[dispatch++];
+            }
             auto result = encoder.encode(list.commands[i], context, readbacks);
             if (!result) {
                 return std::unexpected(result.error());
@@ -103,6 +158,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
         completion->value = ++_value;
         [cb encodeSignalEvent:_timeline value:completion->value];
         auto retained = std::make_shared<rhi::CommandList>(std::move(list));
+        const auto start = samples ? sample_clock(_device) : ClockPair{};
         [cb addCompletedHandler:^(id<MTLCommandBuffer> finished) {
           @autoreleasepool {
               (void)retained; // Commands retain resources, pipelines, and upload staging through
@@ -130,6 +186,7 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> MetalStream::enqueue_prep
                       }
                   }
               }
+              if (samples) resolve_samples(samples, start, sample_clock(finished.device), completion->profile_data.kernels);
               const auto gpu_ms = (finished.GPUEndTime - finished.GPUStartTime) * 1000.0;
               completion->finish({},
                                  std::isfinite(gpu_ms) && gpu_ms > 0 ? std::optional<double>{gpu_ms} : std::nullopt);

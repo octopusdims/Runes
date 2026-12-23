@@ -1,4 +1,4 @@
-add_library(runes_compiler entry.cpp)
+add_library(runes_compiler entry.cpp entry_cache.cpp)
 add_library(Runes::Compiler ALIAS runes_compiler)
 target_link_libraries(runes_compiler PUBLIC Runes::ASTToIR Runes::IR)
 set_target_properties(runes_compiler PROPERTIES OUTPUT_NAME runes-compiler EXPORT_NAME Compiler)

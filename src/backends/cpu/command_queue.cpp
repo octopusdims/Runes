@@ -67,13 +67,30 @@ CommandQueue::CommandQueue(DeviceId device, std::shared_ptr<ThreadPool> pool)
               }
               std::expected<void, Error> result;
               try {
+                  auto &profile = work.completion->profile_data;
+                  using Clock = std::chrono::steady_clock;
+                  const auto ms = [](auto start) {
+                      return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                  };
+                  const bool detailed = !profile.kernels.empty();
+                  if (detailed) profile.queue_ms = ms(work.queued);
+                  const auto waiting = detailed ? Clock::now() : Clock::time_point{};
                   for (const auto &dependency : work.commands.waits) {
                       result = dependency->wait();
                       if (!result) break;
                   }
+                  if (detailed) profile.dependency_wait_ms = ms(waiting);
+                  std::size_t dispatch{};
                   if (result)
                       for (const auto &command : work.commands.commands) {
+                          const bool measure = detailed && std::holds_alternative<rhi::DispatchCommand>(command);
+                          const auto start = measure ? Clock::now() : Clock::time_point{};
                           result = execute(command, *pool, device);
+                          if (measure) {
+                              auto &k = profile.kernels[dispatch++];
+                              k.cpu_ms = ms(start);
+                              k.timing_source = "cpu_steady_clock";
+                          }
                           if (!result) break;
                       }
               } catch (const std::exception &error) {
@@ -103,7 +120,9 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> CommandQueue::enqueue(rhi
     commands.initialize_profile(*completion);
     {
         std::scoped_lock lock{_queue->mutex};
-        _queue->work.push_back({std::move(commands), completion});
+        const auto queued = completion->profile_data.kernels.empty() ? std::chrono::steady_clock::time_point{}
+                                                                     : std::chrono::steady_clock::now();
+        _queue->work.push_back({std::move(commands), completion, queued});
     }
     _queue->ready.notify_one();
     return completion;

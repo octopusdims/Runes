@@ -85,10 +85,13 @@ Both `ast::validate` and `ir::validate` run automatically at recording and compi
 
 ## Shared IR preparation
 
-`ir::prepare_function` (`include/runes/ir/passes/pipeline.hpp`) runs across all four backends when `optimize_ir = true`:
+`ir::prepare_function` (`include/runes/ir/passes/pipeline.hpp`) first reports `aggregate-lowering` on all four backends. This mandatory step measures the flat-input check even when no rewriting is needed. It also runs when `optimize_ir = false`, with the optional pipeline disabled. A prepared IR cache hit skips both stages and has an empty pass list.
 
-1. Initial `constant-cfg-dce` pass removes obvious dead code and constant branches.
+With `optimize_ir = true`, optimization time includes aggregate lowering and the following passes.
+
+1. `initial-constant-cfg-dce` removes obvious dead code and constant branches.
 2. Up to **4 fixed-point iterations** of:
+   - `forward-call-fields` on modules with retained helpers. When a record update passes a field through unchanged, caller-side copies can replace both the input and output parameter. The pass requires fresh result slots, no references, a single unconditional copy, and a constant or immutable input at every call site. A field used by another computation stays in the signature.
    - `structured-dataflow`: value/snapshot propagation, bounded integer-domain narrowing (up to 64 alternatives/lane), finite float-range tracking, immutable table column refinement, dominated read reuse within a conservative memory epoch, small static loop expansion (≤8 iterations), scalar replacement of statically indexed private arrays, and guarded specialization.
    - `constant-cfg-dce`: exact constant folding, unreachable-branch pruning, dead-value elimination, and node/block compaction.
 3. Optional opt-in passes (default `false` in `CompileOptions`): `eliminate_dead_private_writes` (`private-store-dce`) and `reuse_region_expressions` (`region-expression-reuse`).
@@ -99,7 +102,7 @@ Both `ast::validate` and `ir::validate` run automatically at recording and compi
 - **Subnormal safety:** subnormal constants or intervals that could underflow into subnormals stay runtime expressions so native compilers cannot fold past device denormal behavior.
 - **Anchored effects:** reads, atomics, ray queries, barriers, and subgroup collectives keep their recorded execution point and bounds behavior.
 - **Bounded growth:** default budgets cap immutable facts at **64 KiB**, specializations at **4 bodies/region**, and code growth at **+50% / 32,768 nodes / 32,768 statements** (plus a 1M-unit analysis ledger). Exceeding any budget cleanly keeps the generic path.
-- **Diagnostics:** pass `CompileOptions::diagnostics` to inspect per-pass timings, elimination/reuse counts, fallback reasons, `record_region` timings, and Vulkan/CPU backend compilation substages.
+- **Diagnostics**. Each entry in `CompilationDiagnostics::preparation.optimization_passes` reports elapsed milliseconds, signed `node_delta` and `statement_delta`, and the work done in that pass. Growth counters measure added work before cleanup. Negative deltas show net shrinkage. `forwarded_call_fields` counts removed input/output pairs per definition. An exit reason of `reused` means the last cleanup already converged on unchanged IR, so this iteration skipped its scan.
 
 ## Data layout
 

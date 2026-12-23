@@ -37,6 +37,10 @@ Result run(const Workload &workload, const Options &options, const Device &devic
            std::map<std::string, std::vector<double>> &references) {
     auto fixture = workload.prepare(device);
     auto program = fixture.construct();
+    if (options.trial_auto && program.policy == CallPolicy::Auto) {
+        program.auto_profile = ir::AutoCallProfile::scalar_arithmetic;
+        program.flat = {finalize(program).front().function};
+    }
     Result row;
     row.name = workload.name;
     row.variant = workload.variant;
@@ -57,12 +61,14 @@ Result run(const Workload &workload, const Options &options, const Device &devic
             if (!*row.equivalent_pair) throw std::runtime_error{"equivalent pair changed outputs: " + row.pair};
         }
     }
-    for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
-        auto recorded = fixture.construct();
-        if (i >= options.warmups) row.timings["construction"].us.push_back(recorded.construction_us);
+    if (!options.policy_batches) {
+        for (unsigned i = 0; i < options.warmups + options.samples; ++i) {
+            auto recorded = fixture.construct();
+            if (i >= options.warmups) row.timings["construction"].us.push_back(recorded.construction_us);
+        }
+        row.timings["finalize_inclusive"] = measure(options, [&] { return finalize(program); });
+        row.timings["compiler_prepare_api"] = measure(options, [&] { return prepare(program); });
     }
-    row.timings["finalize_inclusive"] = measure(options, [&] { return finalize(program); });
-    row.timings["compiler_prepare_api"] = measure(options, [&] { return prepare(program); });
     for (const auto &entry : prepare(program)) {
         count_function(*entry.function, row.prepared);
         if (!entry.translation) continue;
@@ -77,17 +83,21 @@ Result run(const Workload &workload, const Options &options, const Device &devic
         }
     }
     row.msl_bytes = msl(program).size();
-    row.timings["msl_api"] = measure(options, [&] { return msl(program); });
+    if (!options.policy_batches) row.timings["msl_api"] = measure(options, [&] { return msl(program); });
 #ifdef RUNES_BENCH_SPIRV
     row.spirv_available = true;
     for (const auto &artifact : spirv(program)) {
         row.spirv_bytes += artifact.words.size() * sizeof(std::uint32_t);
         row.spirv_assembly_bytes += artifact.assembly.size();
     }
-    row.timings["spirv_api"] = measure(options, [&] { return spirv(program); });
+    if (!options.policy_batches) row.timings["spirv_api"] = measure(options, [&] { return spirv(program); });
 #endif
     row.codegen_validation = true;
     if (program.measure_dispatch) program.measure_dispatch(device, options, row);
+    if (options.policy_batches) {
+        row.cache_status = "dispatch only, existing device";
+        return row;
+    }
 #ifdef RUNES_BENCH_GRAPHICS
     if ((options.backend == "interpreter" || options.backend == "cpu") && program.layout) {
         row.cache_status = "not_applicable: host backend has no graphics pipeline compiler";
@@ -142,10 +152,16 @@ Options arguments(int argc, char **argv) {
             result.environment = value();
         else if (arg == "--smoke")
             result.smoke = true;
+        else if (arg == "--policy-batches")
+            result.policy_batches = true;
+        else if (arg == "--trial-auto")
+            result.trial_auto = true;
         else if (arg == "--help") {
             std::cout << "runes-dsl-benchmark [--backend interpreter|cpu|vulkan|metal] [--smoke]\n"
                          "  --output PREFIX  Write PREFIX.jsonl and PREFIX.md (default dsl-cost)\n"
                          "  --filter TEXT    Select matching workload names\n"
+                         "  --policy-batches  Only verify and time call-policy dispatches on one device\n"
+                         "  --trial-auto      Test experimental arithmetic retention in --policy-batches\n"
                          "  --cpu TEXT       Record CPU model; defaults to unspecified\n"
                          "  --driver TEXT    Record driver version; defaults to unreported\n"
                          "  --environment TEXT  Record OS version and run conditions\n"
@@ -160,6 +176,8 @@ Options arguments(int argc, char **argv) {
         result.samples = 2;
         result.first_samples = 2;
     }
+    if (result.policy_batches) result.first_samples = 0;
+    if (result.trial_auto && !result.policy_batches) throw std::runtime_error{"--trial-auto requires --policy-batches"};
     return result;
 }
 
@@ -191,6 +209,8 @@ void metadata(std::ostream &out, const Options &options, const Device &device, s
         << ",\"driver\":" << json_string(options.driver) << ",\"fast_math\":false"
         << ",\"warmups\":" << options.warmups << ",\"samples\":" << options.samples
         << ",\"first_compile_samples\":" << options.first_samples << ",\"smoke\":" << (options.smoke ? "true" : "false")
+        << ",\"policy_batches\":" << (options.policy_batches ? "true" : "false")
+        << ",\"trial_auto\":" << (options.trial_auto ? "true" : "false")
         << ",\"time_unit\":\"microseconds\",\"driver_cache\":\"uncontrolled\","
            "\"construction_scope\":\"complete factory including local Callable definitions; compute and graphics record and validate their source graphs; prebuilt synthetic Callable setup reported separately\","
            "\"finalize_scope\":\"source validation gate plus lowering plus IR validation; published immutable graphs reuse source validation; generic inspection expansion is outside construction for all stages\","
@@ -216,6 +236,7 @@ int main(int argc, char **argv) {
         std::vector<Result> results;
         std::map<std::string, std::vector<double>> references;
         for (const auto &workload : workloads(options.smoke)) {
+            if (options.policy_batches && !workload.name.starts_with("call_policy_")) continue;
             if (!options.filter.empty() && workload.name.find(options.filter) == std::string::npos) continue;
             std::cerr << "[dsl-cost] " << workload.name << '/' << workload.variant << " size=" << workload.size
                       << " depth=" << workload.depth << '\n';
@@ -227,6 +248,9 @@ int main(int argc, char **argv) {
         }
         if (results.empty()) throw std::runtime_error{"filter did not select any workloads"};
         std::ostringstream report_metadata;
+        if (options.policy_batches)
+            report_metadata << "Dispatch batches only. Auto profile "
+                            << (options.trial_auto ? "experimental scalar arithmetic" : "runtime default") << ".\n\n";
         report_metadata << "Backend: " << options.backend << "; device: " << device.name()
                         << "; platform: " << platform() << "; CPU: " << options.cpu << "; driver: " << options.driver
                         << ". Environment: " << options.environment << ". Started (Unix seconds): " << started

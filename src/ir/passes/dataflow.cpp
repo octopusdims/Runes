@@ -124,13 +124,16 @@ auto StructuredDataflow::rewrite(NodeId id, Environment &env, std::unordered_map
 }
 
 auto StructuredDataflow::block(BlockId id, Environment &env) -> void {
-    auto statements = f.block(id).statements;
+    // This pass rebuilds the block. Take ownership of its statement storage
+    // before specialization potentially reallocates the block arena.
+    auto statements = std::move(f.block(id).statements);
     // The back is the next statement. Appending a reversed selected arm
     // or unrolled body avoids shifting the entire remaining continuation.
     std::reverse(statements.begin(), statements.end());
     std::vector<Statement> output;
+    output.reserve(statements.size());
     while (!statements.empty()) {
-        auto s = statements.back();
+        auto s = std::move(statements.back());
         statements.pop_back();
         if (s.kind == StatementKind::call) {
             // A direct IR producer can use the same site at different points.
@@ -146,7 +149,7 @@ auto StructuredDataflow::block(BlockId id, Environment &env) -> void {
                 env.reads.clear();
                 env.expressions.clear();
             }
-            output.push_back(s);
+            output.push_back(std::move(s));
             continue;
         }
         std::vector<Statement> expanded;
@@ -363,10 +366,11 @@ auto StructuredDataflow::block(BlockId id, Environment &env) -> void {
             (s.kind == StatementKind::expression && s.operands[0] != invalid_node &&
              anchored(inspect_node(s.operands[0]).kind)))
             env.reads.clear();
-        output.push_back(s);
+        const auto kind = s.kind;
+        output.push_back(std::move(s));
         output.insert(output.end(), following.begin(), following.end());
-        if (f.entry == EntryKind::compute && (s.kind == StatementKind::return_ || s.kind == StatementKind::break_ ||
-                                              s.kind == StatementKind::continue_)) {
+        if (f.entry == EntryKind::compute && (kind == StatementKind::return_ || kind == StatementKind::break_ ||
+                                              kind == StatementKind::continue_)) {
             changed_ |= !statements.empty();
             break;
         }

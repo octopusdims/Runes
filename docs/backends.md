@@ -21,7 +21,17 @@
 
 ## Compute Callables (`CallPolicy`)
 
-All four backends support `CallPolicy::Preserve` on eligible compute helpers (helpers without barriers, shared/private arrays, tile/subgroup ops, dispatch builtins, or autodiff). `CallPolicy::Auto` currently keeps the inline baseline on all runtime backends because retained calls can add call/aggregate overhead at runtime while speeding up compilation; use explicit `Preserve` (globally or per site with `with_policy`) when optimizing compile time or code size on a specific kernel.
+All four backends support `CallPolicy::Preserve` for compute helpers without barriers, shared/private arrays, tile/subgroup operations, dispatch builtins or autodiff. A helper with a simple return needs no early-exit flag. With IR optimization enabled, the compiler can also [remove fields forwarded unchanged](architecture.md) from a retained helper's calling convention.
+
+`CallPolicy::Auto` prioritizes execution time. Its runtime default keeps calls inline on the four backends. Opt in per compile to compare a narrower profile against explicit `Inline` and `Preserve` on the same device.
+
+```cpp
+auto trial = device.compile(kernel, {.experimental_auto_preserve = true});
+```
+
+The trial considers leaf helpers with at least eight source call sites and 64 operations (statements plus nonconstant, nonlocal expressions). It accepts one FP32 input and one FP32 result, scalar addition, multiplication, less-than comparisons and conditionals. Captures, nested calls, literal arguments, disabled IR optimization and fast math keep the inline path. Explicit policies take precedence. The selected profile participates in preparation cache identity.
+
+Offline `ir::lower_entry` and `compiler::prepare_entry` retain their broader sharing heuristic for exploration. Set `auto_profile` to `ir::AutoCallProfile::scalar_arithmetic` for the trial or `ir::AutoCallProfile::inline_only` for the runtime baseline. Compare runtime IR and execution separately from offline code size using the [policy benchmark](examples.md).
 
 ## Interpreter
 
@@ -63,7 +73,7 @@ auto device = runes::cpu::create_device({
 - **Safe algebra:** on macOS 15+, strict compiles select `MTLMathModeSafe` with default fast math functions (explicit `fast_math = true` switches to Fast algebra). Strict `exp`/`exp2` guard NaN/±Inf inputs and `atan2(±0, ±0)` matches IEEE signs.
 - **Strict float comparisons:** because Metal predicates can flush subnormals even under Safe algebra, strict float comparisons and float-to-bool casts use integer bit ordering (`+0 == -0`, subnormals nonzero, ordered NaN comparisons false).
 - **Threadgroup booleans:** stored as unsigned integer words with explicit conversions on read/write to avoid lost mask updates in native threadgroup boolean storage.
-- **Private arrays:** zero-fill loops disable auto-unrolling and dynamic scalar float loads use a `volatile` temporary to preserve exact bit patterns across complex control flow.
+- **Private arrays** use explicit zero-fill loops with auto-unrolling disabled. Dynamic scalar float loads use a `volatile` temporary. When an earlier statement may have written the array, Metal codegen keeps a loop with such a load in the kernel. This avoids losing stored interval endpoints through a helper's array reference on Apple M4. Other eligible loops can still use separate helpers.
 
 ### Resource binding, streams, and presentation
 

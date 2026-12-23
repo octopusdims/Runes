@@ -115,6 +115,15 @@ cmake --build build-bench --config Release --target runes-dsl-benchmark
   --filter call_policy --output out/benchmarks/policy-vulkan
 ```
 
+For a shorter comparison on one device, use `--policy-batches`. Add `--trial-auto` to apply the experimental sharing profile to the Auto dispatches. Replace `vulkan` with `cpu` or `metal` for a build that includes that backend.
+
+```sh
+./build-bench/benchmarks/runes-dsl-benchmark --backend vulkan \
+  --policy-batches --trial-auto --output out/benchmarks/trial-vulkan
+```
+
+The scalar and six-field record cases vary repeated calls and nesting. The arithmetic, cold-branch and mixed-branch cases vary calls and arithmetic steps inside a single helper. On 4096 lanes the expensive arm initially runs on no lanes or about half the lanes, respectively. After each case the harness checks every output lane against a host reference. Compare `runtime_ir` with `batch_gpu` on GPUs and `batch_submit_wait` on CPU. Repeat runs with validation disabled and the same power profile.
+
 ### Timing metrics summary
 
 - **Compile** measures each API separately. `construction`, `finalize_inclusive`, `compiler_prepare_api`, `msl_api` and `spirv_api` overlap, so adding them double-counts work. Use the device measurements above for end-to-end compile time.

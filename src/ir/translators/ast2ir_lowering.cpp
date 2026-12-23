@@ -497,7 +497,7 @@ class Inliner {
     }
     struct BodyInfo {
         std::size_t sites{}, operations{};
-        bool branches{};
+        bool branches{}, needs_return_flag{}, scalar_arithmetic{};
         const char *restriction{};
     };
     std::unordered_map<const ast::Function *, BodyInfo> graph;
@@ -509,11 +509,19 @@ class Inliner {
         if (!first) return info;
         using E = ast::ExpressionKind;
         using S = ast::StatementKind;
+        info.scalar_arithmetic = f.formals.size() == 1 && f.formals[0].mode == ast::PassingMode::value &&
+            f.formals[0].type == type_of<float>() && f.return_types.size() == 1 &&
+            f.return_types[0] == type_of<float>() && f.calls.empty() && f.captures.empty();
         if (!f.private_allocations.empty()) info.restriction = "private array lifetime";
         if (!f.shared_allocations.empty() || !f.tile_dots.empty()) converged_entry = true;
         if (f.derivative_origin != ast::DerivativeOrigin::none) info.restriction = "derivative function";
         for (const auto &n : f.nodes) {
             if (n.kind != E::constant && n.kind != E::local) ++info.operations;
+            if ((n.type != type_of<float>() && n.type != type_of<bool>()) ||
+                (n.kind != E::constant && n.kind != E::local &&
+                 !(n.kind == E::binary && (n.binary == BinaryOp::add || n.binary == BinaryOp::multiply ||
+                                           n.binary == BinaryOp::less))))
+                info.scalar_arithmetic = false;
             switch (n.kind) {
             case E::subgroup_size: case E::subgroup_lane_id: case E::subgroup_sum:
                 converged_entry = true;
@@ -529,6 +537,10 @@ class Inliner {
             info.operations += b.statements.size();
             for (const auto &s : b.statements) {
                 info.branches |= s.kind == S::if_;
+                info.needs_return_flag |= s.kind == S::return_values && b.id != f.entry_block;
+                if (s.kind != S::return_values && s.kind != S::declare_local && s.kind != S::assign_local &&
+                    s.kind != S::if_)
+                    info.scalar_arithmetic = false;
                 converged_entry |= s.kind == S::barrier;
             }
         }
@@ -558,7 +570,14 @@ class Inliner {
             return decide(false, reason);
         }
         if (policy == CallPolicy::Preserve) return decide(true, "forced preserve");
-        if (!options.auto_preserve) return decide(false, "target uses inline baseline");
+        if (!options.auto_preserve || options.auto_profile == AutoCallProfile::inline_only)
+            return decide(false, "target uses inline baseline");
+        if (options.auto_profile == AutoCallProfile::scalar_arithmetic) {
+            if (!info.scalar_arithmetic) return decide(false, "unqualified call signature or effects");
+            if (info.sites < 8 || info.operations < 64) return decide(false, "below scalar sharing threshold");
+            if (literal(mapped(caller, site.arguments.front().node))) return decide(false, "literal scalar input");
+            return decide(true, "repeated arithmetic body");
+        }
         if (info.sites == 1) return decide(false, "single call site");
         if (info.sites <= 3 && info.operations <= 50) return decide(false, "small body");
         if (options.specialize_calls && info.branches)
@@ -619,7 +638,7 @@ class Inliner {
             for (auto id : results)
                 outputs.push_back(node(Node{.kind = NodeKind::local, .type = output->node(id).type}));
             fn.parameters.insert(fn.parameters.end(), outputs.begin(), outputs.end());
-            auto done = local(fn.entry_block, type_of<bool>(), constant(type_of<bool>()), site.location);
+            auto done = return_flag(site, fn.entry_block);
             emit_range(callee, site.callee->entry_block, 0, fn.entry_block, done, outputs, depth + 1);
             // Nested functions precede callers, so emitters can walk in order.
             invocation.function = static_cast<std::uint32_t>(output->module.functions.size());
@@ -634,6 +653,12 @@ class Inliner {
         const auto index = static_cast<std::uint32_t>(output->module.calls.size());
         output->module.calls.push_back(std::move(invocation));
         emit(destination, Statement{.kind = StatementKind::call, .index = index, .location = site.location});
+    }
+    NodeId return_flag(const ast::Call &site, BlockId destination) {
+        // A return directly in the entry block terminates emission. Only
+        // nested returns need to guard a continuation or break a loop.
+        if (!graph.at(site.callee.get()).needs_return_flag) return invalid_node;
+        return local(destination, type_of<bool>(), constant(type_of<bool>()), site.location);
     }
     void call(const Frame &caller, const ast::Call &site, BlockId destination, unsigned depth) {
         if (depth > 64) {
@@ -666,7 +691,7 @@ class Inliner {
                            .location = site.location});
         }
         reset_private(callee, destination);
-        auto done = local(destination, type_of<bool>(), constant(type_of<bool>()), site.location);
+        auto done = return_flag(site, destination);
         emit_range(callee, site.callee->entry_block, 0, destination, done, results, depth + 1);
         chain.pop_back();
     }
@@ -689,7 +714,7 @@ class Inliner {
                 for (std::size_t k = 0; k < results.size(); ++k) {
                     assign(destination, results[k], mapped(f, r->values[k]), r->location);
                 }
-                assign(destination, done, constant(type_of<bool>(), 1), r->location);
+                if (done != invalid_node) assign(destination, done, constant(type_of<bool>(), 1), r->location);
                 return true;
             }
             auto statement = detail::translate_statement(statements[i]);

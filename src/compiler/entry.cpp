@@ -1,5 +1,5 @@
 #include <runes/compiler.hpp>
-#include "ir/passes/prepare.hpp"
+#include "entry_cache.hpp"
 #include "ir/uniformity.hpp"
 #include <algorithm>
 #include <map>
@@ -47,10 +47,11 @@ std::uint64_t identity(const PrepareRequest &request, const ir::EntryLayout &lay
             hash *= 0x100000001b3ull;
         }
     };
-    mix(13); // Include the lowering policy and target call support.
+    mix(14); // Target-specific Auto policy and retained field ABI.
     mix(static_cast<unsigned>(request.call_policy));
     mix(request.device_functions);
     mix(request.auto_preserve);
+    mix(static_cast<unsigned>(request.auto_profile));
     const auto &o = request.options;
     mix(o.enabled);
     mix(o.eliminate_dead_private_writes);
@@ -106,6 +107,12 @@ std::expected<EntryDescription, Error> describe_entry(const EntrySource &source,
     return result;
 }
 std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request) {
+    runes::detail::ArtifactStats stats;
+    return prepare_cached_entry(request, nullptr, stats);
+}
+std::expected<PreparedEntry, Error> prepare_cached_entry(const PrepareRequest &request,
+                                                        runes::detail::ShaderDiskCache *cache,
+                                                        runes::detail::ArtifactStats &stats) {
     auto description = describe_entry(request.source, request.layout);
     if (!description) return std::unexpected(description.error());
     PreparedEntry result;
@@ -130,18 +137,16 @@ std::expected<PreparedEntry, Error> prepare_entry(const PrepareRequest &request)
         auto lowered = ir::lower_entry(*ast, {.specialize_calls = request.options.enabled,
             .layout = &description->layout, .immutable_buffers = request.options.immutable_buffers,
             .call_policy = request.call_policy, .device_functions = request.device_functions,
-            .auto_preserve = request.auto_preserve});
+            .auto_preserve = request.auto_preserve, .auto_profile = request.auto_profile});
         if (!lowered) return std::unexpected(lowered.error());
         result.function = std::move(lowered->function);
         result.translation = std::move(lowered->diagnostics);
     } else result.function = std::get<std::shared_ptr<const ir::Function>>(request.source);
-    auto prepared = result.translation
-        ? ir::detail::prepare_validated_function(result.function, request.options, result.translation->expanded)
-        : ir::prepare_function(result.function, request.options);
+    result.preparation_identity = identity(request, description->layout);
+    auto prepared = prepare_cached_ir(result, request.options, cache, stats);
     if (!prepared) return std::unexpected(prepared.error());
     result.function = std::move(prepared->function);
     result.diagnostics = std::move(prepared->diagnostics);
-    result.preparation_identity = identity(request, description->layout);
     auto &features = result.requirements;
     features.full_threadgroups = ir::detail::requires_full_threadgroups(*result.function);
     for (const auto &node : result.function->nodes) {

@@ -177,11 +177,11 @@ Callable<void(float &)> step_val = [](Var<float> &x) {
 
 ### Call policy and `record_region`
 
-By default, `Device::compile` uses `CallPolicy::Auto` (currently inlining on all runtime backends). Override it globally via `CompileOptions::call_policy` or per call site with `helper.with_policy(CallPolicy::Preserve)`:
+By default, `Device::compile` uses `CallPolicy::Auto`. Override it globally via `CompileOptions::call_policy` or per call site with `helper.with_policy(CallPolicy::Preserve)`.
 
 | Policy | Effect |
 | --- | --- |
-| `CallPolicy::Auto` | Inlines on runtime backends; offline tools can test the retention heuristic via `auto_preserve = true` |
+| `CallPolicy::Auto` | Inlines by default. Set `CompileOptions::experimental_auto_preserve` to evaluate [complexity-based sharing](backends.md#compute-callables-callpolicy) on the selected device. |
 | `CallPolicy::Inline` | Always expand at the call site |
 | `CallPolicy::Preserve` | Emit a native helper function across all four compute backends (`unsupported` if the helper uses barriers, shared/private arrays, tile/subgroup ops, dispatch builtins, or autodiff—pass IDs as arguments instead) |
 

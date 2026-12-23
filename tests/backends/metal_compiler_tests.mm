@@ -72,13 +72,26 @@ void binary_archive() {
             fs::path path;
             ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
         } cleanup{path};
-        const auto run = [&](unsigned value, bool fast_math, bool cached) {
+        const auto run = [&](unsigned value, bool fast_math, bool cached, bool source_cached, bool ir_cached) {
             auto device = require(metal::create_device({.shader_cache = {.directory = path}}));
             Kernel1D kernel = [value](BufferWrite<unsigned> out) { out.write(0u, value); };
             CompilationDiagnostics d;
             auto pipeline = require(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &d}));
-            check(d.memory_cache_hit() == false && d.disk_cache_hit() == cached && d.native_pipeline_creation_ms,
+            const bool instrumented_miss = cached && d.metal_shader_validation == true && d.disk_cache_hit() == false;
+            if (instrumented_miss) {
+                // M4 may reject a valid archive after Shader Validation rewrites the function.
+                // Still require actual IR/source reuse and execute the fallback pipeline.
+                check(d.optimized_ir_cache_hit == true && d.codegen_cache_hit == true,
+                      "instrumentation lost intermediate artifacts");
+                std::cout << "Shader Validation: instrumented archive miss, testing fallback; "
+                             "run the native archive test separately without shader instrumentation.\n";
+            }
+            check(d.memory_cache_hit() == false && (d.disk_cache_hit() == cached || instrumented_miss) &&
+                      d.native_pipeline_creation_ms,
                   "Metal archive lookup disagreed with expected hit or miss");
+            check(d.optimized_ir_cache_hit == ir_cached && d.codegen_cache_hit == source_cached &&
+                      d.msl_codegen_ms.has_value() != source_cached && d.msl_library_compile_ms,
+                  "Metal source lookup or library diagnostics are inconsistent");
             auto again = require(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &d}));
             check(d.memory_cache_hit() == true && !d.disk_cache_hit() && !d.native_pipeline_creation_ms,
                   "in-memory Metal reuse repeated archive lookup");
@@ -88,15 +101,15 @@ void binary_archive() {
             require(require(device.submit(std::move(commands))).wait());
             check(require(out.download_at(0)) == value, "Metal archive selected the wrong pipeline");
         };
-        run(5u, false, false);
-        run(5u, false, true);
-        run(6u, false, false);
-        run(6u, true, false);
+        run(5u, false, false, false, false);
+        run(5u, false, true, true, true);
+        run(6u, false, false, false, false);
+        run(6u, true, false, false, true);
         for (const auto &item : fs::directory_iterator(path)) {
             if (item.path().extension() == ".rnmetal") std::ofstream(item.path(), std::ios::binary) << "incomplete";
         }
-        run(5u, false, false);
-        run(5u, false, true);
+        run(5u, false, false, true, true);
+        run(5u, false, true, true, true);
     }
 }
 

@@ -3,6 +3,7 @@
 #include <runes/runtime/diagnostics.hpp>
 #include "vulkan_device.hpp"
 #include "core/program_encoding.hpp"
+#include "codegen/compute_cache.hpp"
 #include "vulkan_compiler.hpp"
 #include "vulkan_pipeline_cache.hpp"
 #include <algorithm>
@@ -28,13 +29,13 @@ void validate_pipeline_resources(const NativeDevice &native,
         throw Failure{error("shader resources exceed Vulkan pipeline descriptor limits", ErrorCode::unsupported)};
     const auto accel_count = counts[VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR];
     if (accel_count &&
-        (!native.ray_tracing || accel_count > native.acceleration_limits.maxDescriptorSetAccelerationStructures))
+        (!native.ray_tracing || accel_count > native.ray_limits().maxDescriptorSetAccelerationStructures))
         throw Failure{error("ray tracing resources are unavailable or exceed device limits", ErrorCode::unsupported)};
     for (const auto *stage : stages) {
         const auto count = std::count_if(stage->parameters.begin(), stage->parameters.end(), [](const auto &binding) {
             return binding.kind == codegen::SpirvResourceKind::acceleration_structure;
         });
-        if (count > native.acceleration_limits.maxPerStageDescriptorAccelerationStructures)
+        if (count && count > native.ray_limits().maxPerStageDescriptorAccelerationStructures)
             throw Failure{error("ray tracing resources exceed per-stage limits", ErrorCode::unsupported)};
     }
 }
@@ -234,6 +235,16 @@ void VulkanProgram::specialize(ThreadgroupSize block_size, CompilationDiagnostic
         create.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
     if (diagnostics) diagnostics->specialization_cache_hit = false;
+    if (shader->native->capture_statistics) {
+        auto instrumented = create;
+        instrumented.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+        const auto status = create_compute_pipeline(*shader->native, instrumented, pipeline, diagnostics);
+        if (status == VK_SUCCESS) {
+            has_statistics = true;
+            return;
+        }
+        if (status == VK_ERROR_DEVICE_LOST) check(status, "create profiling pipeline");
+    }
     check(create_compute_pipeline(*shader->native, create, pipeline, diagnostics), "create compute pipeline");
 }
 std::expected<std::shared_ptr<ShaderModule>, Error>
@@ -243,8 +254,6 @@ VulkanDevice::compile_module(const rhi::ComputeCompileRequest &request) {
     const auto group = f->effective_block_size();
     std::string diagnostic_source;
     try {
-        const auto codegen_begin =
-            options.diagnostics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         codegen::SpirvOptions codegen_options{.fast_math = options.fast_math,
                                               .immutable_locals = options.spirv_immutable_locals};
         codegen_options.max_push_constant_bytes = native->properties.limits.maxPushConstantsSize;
@@ -279,10 +288,14 @@ VulkanDevice::compile_module(const rhi::ComputeCompileRequest &request) {
                 }
             }
         }
-        auto a = codegen::compile_spirv(*f, codegen_options);
-        if (options.diagnostics)
-            options.diagnostics->spirv_codegen_and_validation_ms =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - codegen_begin).count();
+        runes::detail::ArtifactStats stats;
+        auto a = codegen::detail::cached_spirv(shader_disk_cache(), *f, request.prepared->preparation_identity,
+                                               codegen_options, stats);
+        if (auto *d = options.diagnostics) {
+            d->codegen_cache_hit = stats.hit;
+            d->codegen_cache_lookup_ms = stats.lookup_ms;
+            d->spirv_codegen_and_validation_ms = stats.build_ms;
+        }
         if (!a) return std::unexpected(a.error());
         if (a->uses_float_atomic_add) {
             auto queried = extension(rhi::ComputeFeaturesExtension::extension_name);
@@ -361,6 +374,11 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
         p->program = std::move(program);
         p->generated_source = p->program->shader->artifact.assembly;
         p->native_tile_matmul = p->program->shader->artifact.uses_tile_matmul;
+        if (p->program->has_statistics) {
+            std::scoped_lock lock{profile_mutex};
+            std::erase_if(profiled_programs, [](const auto &item) { return item.second.expired(); });
+            profiled_programs[p->profile_id] = p->program;
+        }
         return p;
     };
     auto pipeline = _recent.get({key, group}, program_hit, build, wrap);
@@ -374,3 +392,52 @@ VulkanDevice::compile_impl(const rhi::ComputeCompileRequest &request) {
     return pipeline;
 }
 } // namespace runes::vulkan::detail
+
+namespace runes::vulkan {
+std::vector<ExecutableStatistic> executable_statistics(const Device &device) {
+    auto impl = std::dynamic_pointer_cast<detail::VulkanDevice>(device.implementation());
+    if (!impl || !impl->native->capture_statistics) return {};
+    const auto &n = *impl->native;
+    if (!n.vk.vkGetPipelineExecutablePropertiesKHR || !n.vk.vkGetPipelineExecutableStatisticsKHR) return {};
+    std::map<std::string, std::weak_ptr<detail::VulkanProgram>> programs;
+    {
+        std::scoped_lock lock{impl->profile_mutex};
+        programs = impl->profiled_programs;
+    }
+    std::vector<ExecutableStatistic> result;
+    for (const auto &[id, weak] : programs) {
+        auto program = weak.lock();
+        if (!program) continue;
+        VkPipelineInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+        info.pipeline = program->pipeline;
+        std::uint32_t count{};
+        auto properties = n.vk.vkGetPipelineExecutablePropertiesKHR;
+        if (properties(n.device, &info, &count, nullptr) != VK_SUCCESS || !count) continue;
+        std::vector<VkPipelineExecutablePropertiesKHR> props(count, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+        if (properties(n.device, &info, &count, props.data()) != VK_SUCCESS) continue;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            VkPipelineExecutableInfoKHR executable{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+            executable.pipeline = program->pipeline;
+            executable.executableIndex = i;
+            auto statistics = n.vk.vkGetPipelineExecutableStatisticsKHR;
+            std::uint32_t size{};
+            if (statistics(n.device, &executable, &size, nullptr) != VK_SUCCESS || !size) continue;
+            std::vector<VkPipelineExecutableStatisticKHR> rows(size, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+            if (statistics(n.device, &executable, &size, rows.data()) != VK_SUCCESS) continue;
+            for (std::uint32_t j = 0; j < size; ++j) {
+                const auto &row = rows[j];
+                ExecutableStatistic value{id, props[i].name, row.name, row.description, {}};
+                switch (row.format) {
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: value.value = row.value.b32 != 0; break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: value.value = row.value.i64; break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: value.value = row.value.u64; break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR: value.value = row.value.f64; break;
+                default: continue;
+                }
+                result.push_back(std::move(value));
+            }
+        }
+    }
+    return result;
+}
+} // namespace runes::vulkan

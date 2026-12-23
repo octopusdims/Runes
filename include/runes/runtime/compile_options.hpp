@@ -24,6 +24,9 @@ struct CompileOptions {
     // Optional per-invocation sink; it is neither retained by a pipeline nor
     // part of cache identity. Kernel preparation diagnostics are separate.
     CompilationDiagnostics *diagnostics{};
+    // Opt-in qualification of the repeated scalar Auto profile. Explicit
+    // Inline/Preserve still take precedence at each call site.
+    bool experimental_auto_preserve{false};
     [[nodiscard]] constexpr auto operator<=>(const CompileOptions &) const = default;
 };
 

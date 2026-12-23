@@ -1,6 +1,7 @@
 #include "metal_pipeline_cache.hpp"
 #import <CommonCrypto/CommonDigest.h>
 #include <chrono>
+#include <cstdlib>
 
 namespace runes::metal::detail {
 namespace {
@@ -17,6 +18,10 @@ std::string archive_key(id<MTLDevice> device, id<MTLFunction> function, MTLCompi
         CC_SHA256_Update(&hash, bytes.data(), static_cast<CC_LONG>(size));
     };
     append("runes-metal-compute-v1");
+    // Instrumented pipelines can have a different Metal function identity.
+    // A validation run must never replace a production archive on a miss.
+    if (const auto *validation = std::getenv("MTL_SHADER_VALIDATION"); validation && std::string_view(validation) == "1")
+        append("shader-validation");
     append(NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String);
     append(device.name.UTF8String);
     append(std::to_string(device.registryID));
@@ -102,6 +107,9 @@ id<MTLComputePipelineState> compute_pipeline(id<MTLDevice> device, id<MTLFunctio
         state = [device newComputePipelineStateWithFunction:function error:error];
     }
     if (diagnostics) {
+        if (@available(macOS 15.0, *)) {
+            if (state) diagnostics->metal_shader_validation = state.shaderValidation == MTLShaderValidationEnabled;
+        }
         const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start);
         diagnostics->native_pipeline_creation_ms = diagnostics->native_pipeline_creation_ms.value_or(0.) + elapsed.count();
     }

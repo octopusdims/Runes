@@ -9,6 +9,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <runes/runtime/diagnostics.hpp>
 #include <future>
@@ -29,12 +30,47 @@ void require(std::expected<void, Error> r) {
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error{message};
 }
+void compute_only_device() {
+    auto device = require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr,
+                                                 .enable_presentation = false}));
+    const auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    check(!native->swapchain_supported, "compute-only device enabled presentation");
+    std::set<std::string> names;
+    for (const auto &[name, ms] : vulkan::initialization_timings(device))
+        check(ms >= 0 && names.insert(name).second, "invalid or duplicate initialization measurement");
+    for (auto name : {"loader", "instance_extensions", "create_instance", "enumerate_physical_devices",
+                      "features_and_extensions", "ray_tracing", "pipeline_cache", "create_logical_device", "vma"})
+        check(names.contains(name), "missing device initialization measurement");
+    check(vulkan::initialization_timings(interpreter::create_device()).empty(), "non-Vulkan device had Vulkan timings");
+    if (native->ray_tracing) {
+        check(native->acceleration_limits.maxGeometryCount == 0, "eagerly queried acceleration limits");
+        auto read = [&] { return native->ray_limits().maxGeometryCount; };
+        auto first = std::async(std::launch::async, read);
+        const auto count = read();
+        check(count > 0 && first.get() == count, "concurrent acceleration limits differ");
+    }
+}
 void pipeline_binary_cache(const Device &disabled) {
     namespace fs = std::filesystem;
     Kernel1D fill = [](BufferWrite<unsigned> output) { output.write(0u, 123u); };
-    const auto exercise = [&](const Device &device) {
+    const auto exercise = [&](const Device &device, std::optional<bool> ir_hit = true,
+                              std::optional<bool> codegen_hit = true) {
         CompilationDiagnostics d;
         auto pipeline = require(device.compile(fill, {.diagnostics = &d}));
+        check(d.optimized_ir_cache_hit == ir_hit && d.codegen_cache_hit == codegen_hit &&
+                  d.optimized_ir_cache_lookup_ms.has_value() == ir_hit.has_value() &&
+                  d.codegen_cache_lookup_ms.has_value() == codegen_hit.has_value() &&
+                  d.spirv_codegen_and_validation_ms.has_value() != codegen_hit.value_or(false) &&
+                  d.disk_cache_hit() == d.pipeline_binary_cache_hit && d.memory_cache_hit() == false,
+              "Vulkan cache layers reported the wrong stage or skipped work");
+        if (ir_hit.value_or(false))
+            check(d.preparation.optimization_passes.empty() && d.preparation.optimization_ms == 0,
+                  "IR hit repeated optimization or reused old timings");
+        CompilationDiagnostics d_again;
+        auto again = require(device.compile(fill, {.diagnostics = &d_again}));
+        check(d_again.memory_cache_hit() == true && !d_again.optimized_ir_cache_hit &&
+                  !d_again.codegen_cache_hit && !d_again.disk_cache_hit(),
+              "in-memory reuse performed another disk lookup");
         auto output = device.create_buffer<unsigned>(1);
         CommandEncoder encoder;
         require(encoder.dispatch(pipeline(output), 1u));
@@ -42,7 +78,7 @@ void pipeline_binary_cache(const Device &disabled) {
         check(require(output.download_at(0)) == 123u, "cached Vulkan pipeline changed its result");
         return d.pipeline_binary_cache_hit;
     };
-    check(!exercise(disabled).has_value(), "disabled Vulkan binary cache reported a lookup");
+    check(!exercise(disabled, {}, {}).has_value(), "disabled Vulkan binary cache reported a lookup");
 
     const auto path = fs::temp_directory_path() / ("runes-vk-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -54,7 +90,7 @@ void pipeline_binary_cache(const Device &disabled) {
     {
         const auto budget_path = path / "budget";
         fs::create_directory(budget_path);
-        const auto recent = budget_path / "v1-ab-01.rnvk", old = budget_path / "v1-ab-02.rnvk";
+        const auto recent = budget_path / "v1-ab-01.rnspv", old = budget_path / "v1-ab-02.rnir";
         const auto other = budget_path / "personal.rnvk", fresh = budget_path / "v1-ab-03.rnvk";
         const auto then = fs::file_time_type::clock::now() - std::chrono::hours(1);
         for (const auto &p : {old, recent, fresh, other}) {
@@ -70,10 +106,26 @@ void pipeline_binary_cache(const Device &disabled) {
               "cache budget failed to retain hot, new or unrelated files");
         fs::remove_all(budget_path);
     }
-    const auto make = [&] { return require(vulkan::create_device({.pipeline_cache_directory = path})); };
-    auto first = exercise(make());
+    const auto make = [&] {
+        return require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr,
+                                              .pipeline_cache_directory = path}));
+    };
+    auto first = exercise(make(), false, false);
+    const auto damage = [&](std::string_view suffix) {
+        for (const auto &item : fs::directory_iterator(path))
+            if (item.path().extension() == suffix) {
+                fs::resize_file(item.path(), 4);
+                return;
+            }
+        throw std::runtime_error("missing intermediate cache file");
+    };
+    damage(".rnspv");
+    exercise(make(), true, false);
+    damage(".rnir");
+    exercise(make(), false, true);
     if (!first) {
-        check(fs::is_empty(path), "unavailable Vulkan binary cache wrote a file");
+        check(!exercise(make()).has_value(), "unavailable Vulkan binary cache reported a lookup");
+        std::cout << "Vulkan IR and SPIR-V cache recovery passed, VK_KHR_pipeline_binary unavailable\n";
         return;
     }
     check(!*first, "empty Vulkan cache reported a binary hit");
@@ -85,6 +137,7 @@ void pipeline_binary_cache(const Device &disabled) {
     fs::resize_file(binary, 32);
     check(exercise(make()) == false, "truncated Vulkan binary did not fall back to compilation");
     check(exercise(make()) == true, "truncated Vulkan binary was not repaired");
+    std::cout << "Vulkan IR, SPIR-V and VK_KHR_pipeline_binary cache hits and corruption recovery passed\n";
 #ifdef VK_KHR_pipeline_binary
     auto unavailable = make();
     auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(unavailable.implementation())->native;
@@ -909,6 +962,7 @@ int main() {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         auto device = std::move(*selected);
+        compute_only_device();
         pipeline_binary_cache(device);
         released_shader_module(device);
         empty_texture_transfers(device);

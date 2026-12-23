@@ -35,6 +35,7 @@ struct PrepareRequest {
     CallPolicy call_policy{CallPolicy::Inline};
     bool device_functions{true};
     bool auto_preserve{true};
+    ir::AutoCallProfile auto_profile{ir::AutoCallProfile::offline};
 };
 struct PreparedEntry {
     std::shared_ptr<const ir::Function> function;

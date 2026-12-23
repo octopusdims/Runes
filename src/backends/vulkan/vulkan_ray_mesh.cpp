@@ -32,7 +32,7 @@ RayTracingDevice::create_mesh(const std::shared_ptr<rhi::BufferState> &vertices,
         group->owner = _device;
         group->device_id = _device->device_id();
         const auto limit =
-            raytracing::detail::build_limit(_device->native->acceleration_limits.maxPrimitiveCount, _limits.primitives);
+            raytracing::detail::build_limit(_device->native->ray_limits().maxPrimitiveCount, _limits.primitives);
         if (!limit)
             return std::unexpected(error("device reports no acceleration primitive capacity", ErrorCode::unsupported));
         for (std::size_t first = 0; first < i->count / 3;) {
@@ -79,7 +79,7 @@ RayTracingDevice::create_bspline_curves(std::span<const float4> controls, std::s
         const auto record_limit = std::numeric_limits<std::uint32_t>::max() / (normals.empty() ? 20u : 36u);
         const auto limit =
             std::min(record_limit, raytracing::detail::build_limit(
-                                       _device->native->acceleration_limits.maxPrimitiveCount, _limits.primitives));
+                                       _device->native->ray_limits().maxPrimitiveCount, _limits.primitives));
         if (!limit)
             return std::unexpected(error("device reports no acceleration primitive capacity", ErrorCode::unsupported));
         for (std::size_t first = 0; first < segments.size();) {

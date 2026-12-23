@@ -9,6 +9,7 @@ class CommandQueue {
     struct Work {
         rhi::CommandList commands;
         std::shared_ptr<rhi::Completion> completion;
+        std::chrono::steady_clock::time_point queued;
     };
     struct Queue {
         std::mutex mutex;

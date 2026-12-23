@@ -181,7 +181,8 @@ class Optimizer {
     }
     void rewrite_block(BlockId id) {
         std::vector<Statement> result;
-        for (auto s : f.block(id).statements) {
+        result.reserve(f.block(id).statements.size());
+        for (auto &s : f.block(id).statements) {
             for (unsigned i = 0; i < s.operands.size(); ++i) {
                 const bool target = i == 0 && (s.kind == StatementKind::declare_local ||
                                                s.kind == StatementKind::assign_local || s.kind == StatementKind::for_);
@@ -356,15 +357,19 @@ class Optimizer {
                 dots.push_back(f.tile_dots[i]);
                 dots.back().private_output = private_ids[dots.back().private_output];
             }
-        for (const auto &n : f.nodes)
+        // The old arenas are discarded after remapping. Move the live source
+        // locations and statement buffers once instead of deep-copying them.
+        nodes.reserve(std::count(used_nodes.begin(), used_nodes.end(), true));
+        blocks.reserve(std::count(used_blocks.begin(), used_blocks.end(), true));
+        for (auto &n : f.nodes)
             if (used_nodes[n.id]) {
                 node_ids[n.id] = static_cast<NodeId>(nodes.size());
-                nodes.push_back(n);
+                nodes.push_back(std::move(n));
             }
-        for (const auto &b : f.blocks)
+        for (auto &b : f.blocks)
             if (used_blocks[b.id]) {
                 block_ids[b.id] = static_cast<BlockId>(blocks.size());
-                blocks.push_back(b);
+                blocks.push_back(std::move(b));
             }
         for (auto &n : nodes) {
             n.id = node_ids[n.id];

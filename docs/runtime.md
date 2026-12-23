@@ -100,7 +100,7 @@ auto accel = rt->create_accel(std::array{runes::raytracing::Instance{.mesh = *me
 - `CompileOptions` controls `fast_math` (default `false`), `optimize_ir` (default `true`), `call_policy` (default `CallPolicy::Auto`), `immutable_fact_bytes` (default 64 KiB), specialization growth budgets, and an optional `CompilationDiagnostics *diagnostics` sink.
 - Invoke `shader(args...)` to get a `BoundKernel`. Value arguments and `BindingGroup` fields are snapshotted immediately into canonical `data_layout<T>()` storage (Vulkan uses push constants when they fit; Metal uses `setBytes` up to 4 KiB).
 - `shader.generated_source()` exposes generated IR (Interpreter), MSL (Metal), or validated SPIR-V assembly (Vulkan). The offline SPIR-V API also provides canonical disassembly by default.
-- Recompiling a published DSL graph with matching options, capture identities and parameter mapping can reuse prepared IR. External mutable graphs and raw IR are prepared again. Inspect `CompilationDiagnostics::preparation_cache_hit` independently of the backend. Skipped preparation stages report no new work.
+- Recompiling a published DSL graph with matching options, capture identities and parameter mapping can reuse its in-memory prepared IR. External mutable graphs and raw IR bypass this device-local lookup. Inspect `CompilationDiagnostics::preparation_cache_hit` independently of the disk cache. Skipped preparation stages report no new work.
 
 ### Compute shader caches
 
@@ -112,15 +112,25 @@ auto vk = runes::vulkan::create_device({.shader_cache = {.directory = "cache/vul
 auto metal = runes::metal::create_device({.shader_cache = {.directory = "cache/metal"}});
 ```
 
-| Backend | On a device cache miss | Work on a disk hit |
+Each layer can hit or rebuild independently. The optimizer always starts with validated input. Its disk lookup runs after call lowering, so changes in call decisions and aliases enter the key. The key also covers the optimization policy, specialization budgets and immutable buffer facts. A hit restores source locations and types from the current request, validates the restored IR and skips the optimization passes. Device capability and binding checks still apply.
+
+| Disk artifact | Diagnostic | Work skipped on a hit |
+| --- | --- | --- |
+| Optimized compute IR (`.rnir`) | `optimized_ir_cache_hit` | IR optimization on CPU, Vulkan and Metal |
+| Vulkan compute (`.rnspv`) | `codegen_cache_hit` | SPIR-V generation, assembly and SPIRV-Tools validation |
+| Metal compute (`.rnmsl`) | `codegen_cache_hit` | MSL source generation. The device still builds the Metal library. |
+
+The intermediate caches work even if the driver cannot persist native pipelines. Use `optimized_ir_cache_lookup_ms` and `codegen_cache_lookup_ms` for key construction, lookup and restoration. On a hit the pass list is empty or the corresponding codegen timing is absent. Metal reports `msl_codegen_ms` separately from `msl_library_compile_ms`. Each measurement belongs to the current request.
+
+| Backend | Native disk lookup | Work on a native hit |
 | --- | --- | --- |
 | CPU | Look up a checked LLVM object by target, ABI, options, IR and frozen data | Link into the current JIT, skipping lowering and optimization |
 | Vulkan | Query driver keys with `VK_KHR_pipeline_binary` and `VK_KHR_maintenance5` | Create a pipeline from the saved binaries |
 | Metal | Key a compute binary archive by device, OS, MSL, entry and compile options on macOS 11+ | Compile the MSL library and require an exact archive hit for the pipeline |
 
-`CompilationDiagnostics::memory_cache_hit()` counts reuse of a complete executable. `disk_cache_hit()` reports verified reuse across device lifetimes. Both return `std::optional<bool>`. An empty value means the lookup did not run. A memory hit skips disk access. Unavailable storage, invalid entries or missing driver support fall back to ordinary compilation. These counters exclude opaque driver caches.
+`CompilationDiagnostics::memory_cache_hit()` counts reuse of a complete executable. `disk_cache_hit()` reports verified native object or pipeline reuse. A memory hit skips the native disk lookup. Each disk lookup reports `true` for a hit, `false` for a miss and an empty optional when skipped. Unavailable storage, invalid entries or missing driver support fall back to ordinary compilation. These counters exclude opaque driver caches.
 
-`ShaderCacheOptions::directory` defaults to empty. The old CPU `cache_directory` and Vulkan `pipeline_cache_directory` remain fallbacks. Set `max_bytes` to zero to disable disk access even when a fallback is set. The default soft budget is 256 MiB per backend directory. Writers publish complete files by rename and evict older entries in batches. Hits refresh timestamps at most once every ten minutes. Concurrent writers can temporarily exceed the budget.
+`ShaderCacheOptions::directory` defaults to empty. The old CPU `cache_directory` and Vulkan `pipeline_cache_directory` remain fallbacks. Set `max_bytes` to zero to disable all disk layers even when a fallback is set. The default soft budget is 256 MiB shared by all layers in each backend directory. Individual intermediate files are limited to 128 MiB. Writers publish complete files by rename and evict older entries in batches. Hits refresh timestamps at most once every ten minutes. Concurrent writers can temporarily exceed the budget. Version tags and checksums detect obsolete or damaged artifacts. Keep the directory private, as these checks cannot authenticate files from an untrusted source.
 
 ### Rebinding resource banks
 
@@ -172,6 +182,28 @@ auto shader_for_b = detached.bind(bank_b);
   - `gpu_ms` — optional whole-command-buffer GPU duration (Metal & Vulkan; absent on Interpreter/CPU).
   - `dispatch_count`, `dependency_count` — compute dispatches and inferred intra-submission resource edges.
   - `intervals` — `{name, gpu_ms}` entries recorded with `begin_interval`/`end_interval` (Vulkan).
+
+### Per-dispatch profiling
+
+Set `RUNES_KERNEL_PROFILE=1` before creating a device. This switch is read once per process. Set `RUNES_PROFILE_RUN` to a distinct run identifier when comparing captures. Each `SubmissionProfile::kernels` entry carries its command index, dispatch dimensions, threadgroup size, static binding access counts, private and shared IR allocation sizes, and a label of the form `run/s<submission>/d<dispatch>/<kernel_id>`. Match the final component to `CompilationDiagnostics::kernel_id`. A kernel may occur more than once in a single command list.
+
+| Backend | Per-dispatch measurement |
+| --- | --- |
+| Vulkan | GPU timestamps at dispatch boundaries. Existing named ranges remain available. |
+| Metal | Compute pass boundaries when the device exposes a timestamp counter set and stage sampling. Calibration spans the submission. |
+| LLVM CPU | Host steady clock around command execution. Queue and dependency waits are reported once per submission. |
+
+Absent measurements stay empty. Whole-command-buffer time can include barriers, transfers and gaps. Keep profiling off for performance comparisons because additional timestamps, labels and queries can alter execution.
+
+For Vulkan, setting `RUNES_VULKAN_PIPELINE_STATS=1` together with kernel profiling requests [pipeline executable statistics](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineExecutableStatisticsKHR.html). Call `runes::vulkan::executable_statistics(device)` while the compute pipelines are still alive. The driver determines the available names and formats. A supported statistics run bypasses native pipeline binary reuse to build a fresh executable with statistics enabled. IR and SPIR-V cache entries remain usable. Register counts and static allocations describe the compiled program. Measuring memory traffic requires a device counter or vendor capture.
+
+On macOS, set `MTL_CAPTURE_ENABLED=1` and `RUNES_METAL_CAPTURE_PATH` to an unused absolute path ending in `.gputrace` for direct Xcode capture. Kernel profiling must also be enabled. The capture runs for the lifetime of the device. Keep captured workloads small.
+
+### Vulkan startup
+
+Compute-only clients may pass `.enable_presentation = false` when creating a device. This skips surface and swapchain discovery. Clients that need a window should keep the default. Validation or debug labels still require instance extension discovery. Physical acceleration structure limits are fetched once at first use.
+
+`runes::vulkan::initialization_timings(device)` returns a sequence of non-overlapping host durations in milliseconds. Keep an outer timer around device creation to account for wrapping and return costs. The pipeline cache stage covers capability setup. Loading an individual native pipeline belongs to compilation.
 
 ## Presentation and portable windows
 

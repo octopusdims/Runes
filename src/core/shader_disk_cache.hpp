@@ -22,7 +22,7 @@ class ShaderDiskCache {
   public:
     ShaderDiskCache(ShaderCacheOptions, std::string_view suffix);
     [[nodiscard]] bool enabled() const noexcept { return !_options.directory.empty() && _options.max_bytes; }
-    [[nodiscard]] Path entry(std::string_view key) const;
+    [[nodiscard]] Path entry(std::string_view key, std::string_view suffix = {}) const;
     [[nodiscard]] bool readable(const Path &, std::uintmax_t max_entry) const noexcept;
     void touch(const Path &) const noexcept;
     void publish(const Path &, const std::function<bool(const Path &)> &write) noexcept;

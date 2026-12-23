@@ -12,6 +12,7 @@ struct MetalInteropRegistry;
 class MetalDevice final : public rhi::DeviceImpl {
     __strong id<MTLDevice> _device;
     MetalCompiler _compiler;
+    bool _owns_capture{};
 #ifdef RUNES_ENABLE_NATIVE_INTEROP
     // Lazily allocated, weak-resource bookkeeping only; no owner cycle.
     std::mutex _interop_mutex;
@@ -21,6 +22,9 @@ class MetalDevice final : public rhi::DeviceImpl {
   public:
     explicit MetalDevice(id<MTLDevice> device, ShaderCacheOptions cache = {})
         : _device{device}, _compiler{std::move(cache)} {}
+    ~MetalDevice() override;
+    void start_profile_capture();
+    runes::detail::ShaderDiskCache *shader_disk_cache() noexcept override { return _compiler.disk_cache(); }
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::metal; }
     std::string name() const override;
     void *native_handle() const noexcept override { return (__bridge void *)_device; }

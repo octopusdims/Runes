@@ -103,11 +103,7 @@ struct CommandList {
     std::vector<ResourceDependency> dependencies;
     std::vector<std::shared_ptr<Completion>> waits;
     std::vector<ProfileRange> profile_ranges;
-    void initialize_profile(Completion &completion) const {
-        completion.profile_data.dependency_count = dependencies.size();
-        for (const auto &command : commands)
-            completion.profile_data.dispatch_count += std::holds_alternative<DispatchCommand>(command);
-    }
+    void initialize_profile(Completion &completion) const;
 };
 
 [[nodiscard]] std::vector<ResourceUsage> command_usages(const RecordedCommand &command);

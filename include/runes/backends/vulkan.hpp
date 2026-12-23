@@ -3,7 +3,11 @@
 #include <filesystem>
 #include <runes/shader_cache.hpp>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 #include <runes/runtime.hpp>
+#include <runes/runtime/profiling.hpp>
 
 namespace runes::vulkan {
 
@@ -19,7 +23,16 @@ struct DeviceOptions {
     std::filesystem::path pipeline_cache_directory;
     // Overrides the legacy directory when supplied.
     ShaderCacheOptions shader_cache;
+    // Compute-only clients can avoid window-system discovery and swapchain enablement.
+    bool enable_presentation{true};
 };
+
+using InitializationTimings = std::vector<std::pair<std::string, double>>;
+// Non-overlapping host durations in milliseconds. Empty on other backends.
+[[nodiscard]] InitializationTimings initialization_timings(const Device &device);
+// Opt in with RUNES_KERNEL_PROFILE=1 and RUNES_VULKAN_PIPELINE_STATS=1.
+// Returns driver-reported properties of live compute programs, when available.
+[[nodiscard]] std::vector<ExecutableStatistic> executable_statistics(const Device &device);
 
 [[nodiscard]] std::expected<Device, Error> create_device(DeviceOptions options = {});
 

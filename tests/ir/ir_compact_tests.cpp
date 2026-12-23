@@ -48,12 +48,19 @@ void run(const char *name, Function f, Expected expected) try {
     if (!prepared) throw std::runtime_error(prepared.error().describe());
     f = *prepared->function;
     valid(f);
-    check(!prepared->diagnostics.optimization_passes.empty(), "missing CFG diagnostics");
-    const auto &statistics = prepared->diagnostics.optimization_passes.front();
+    check(prepared->diagnostics.optimization_passes.size() >= 2, "missing lowering or CFG diagnostics");
+    const auto &lowering = prepared->diagnostics.optimization_passes.front();
+    check(lowering.name == "aggregate-lowering" && !lowering.changed &&
+              lowering.exit_reason == PassExitReason::unchanged && lowering.elapsed_ms >= 0 &&
+              lowering.before.nodes == node_count && lowering.after.nodes == node_count &&
+              !lowering.node_delta && !lowering.statement_delta, "flat IR lowering measurements differ");
+    const auto &statistics = prepared->diagnostics.optimization_passes[1];
     check(statistics.name == "initial-constant-cfg-dce", "initial CFG pass was skipped");
     check((dump(f) != original) == expected.changed, "prepared change differs");
     check(statistics.constants_folded == expected.folded, "fold count differs");
     check(statistics.dead_nodes_removed == expected.dead_nodes, "node removal count differs");
+    check(statistics.node_delta == -static_cast<std::ptrdiff_t>(expected.dead_nodes) &&
+              statistics.dead_blocks_removed == expected.dead_blocks, "pass growth or CFG benefit differs");
     check(statistics.before.blocks - statistics.after.blocks == expected.dead_blocks, "block removal count differs");
     check(statistics.dead_statements_removed == expected.dead_statements, "statement removal count differs");
     if (expected.all_retained)

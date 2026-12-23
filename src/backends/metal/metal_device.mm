@@ -1,5 +1,7 @@
 #include "metal_device.hpp"
 #include "metal_stream.hpp"
+#include <cstdio>
+#include <cstdlib>
 #include <runes/backends/metal.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <runes/runtime/rhi/cooperative_matmul.hpp>
@@ -88,6 +90,36 @@ ComputeFeatures compute_features(id<MTLDevice> device) {
 }
 } // namespace
 
+// Programmatic Xcode capture is opt-in. Leave an existing Instruments or Xcode
+// session alone, and never replace a previous capture on disk.
+void MetalDevice::start_profile_capture() {
+    const auto *path = std::getenv("RUNES_METAL_CAPTURE_PATH");
+    if (!path || !*path || !kernel_profiling_enabled()) return;
+    NSString *file = [NSString stringWithUTF8String:path];
+    auto manager = [MTLCaptureManager sharedCaptureManager];
+    if (!file.isAbsolutePath || [NSFileManager.defaultManager fileExistsAtPath:file] || manager.isCapturing ||
+        ![manager supportsDestination:MTLCaptureDestinationGPUTraceDocument]) {
+        std::fprintf(stderr, "Runes: Metal capture needs MTL_CAPTURE_ENABLED=1 and a new absolute .gputrace path\n");
+        return;
+    }
+    auto descriptor = [[MTLCaptureDescriptor alloc] init];
+    descriptor.captureObject = _device;
+    descriptor.destination = MTLCaptureDestinationGPUTraceDocument;
+    descriptor.outputURL = [NSURL fileURLWithPath:file];
+    NSError *error = nil;
+    _owns_capture = [manager startCaptureWithDescriptor:descriptor error:&error];
+    if (!_owns_capture)
+        std::fprintf(stderr, "Runes: Metal capture failed: %s\n", error ? error.localizedDescription.UTF8String : "unknown error");
+}
+
+MetalDevice::~MetalDevice() {
+    if (_owns_capture) {
+        @autoreleasepool {
+            [[MTLCaptureManager sharedCaptureManager] stopCapture];
+        }
+    }
+}
+
 std::string MetalDevice::name() const { return "Metal: " + from_ns(_device.name); }
 
 bool MetalDevice::supports_ray_queries() const noexcept {
@@ -139,7 +171,9 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             return std::unexpected(
                 Error{.code = ErrorCode::backend_unavailable, .message = "this system has no Metal device"});
         }
-        return Device{std::make_shared<MetalDevice>(device, std::move(options.shader_cache))};
+        auto impl = std::make_shared<MetalDevice>(device, std::move(options.shader_cache));
+        impl->start_profile_capture();
+        return Device{std::move(impl)};
     }
 }
 } // namespace runes::metal

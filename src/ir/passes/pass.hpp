@@ -27,11 +27,12 @@ struct PassContext {
     OptimizationStatistics &statistics;
     OptimizationOptions options;
     AnalysisCache analyses;
+    StageMetrics metrics;
     std::size_t node_budget{}, statement_budget{};
     SpecializationWorkBudget work;
     bool retain_runtime_after_budget{};
 
-    PassContext(Function &, OptimizationStatistics &, OptimizationOptions);
+    PassContext(Function &, OptimizationStatistics &, OptimizationOptions, std::optional<StageMetrics> = {});
     [[nodiscard]] OptimizationOptions remaining_options() const;
     void fallback(const char *reason, bool budget = true);
 };
@@ -45,6 +46,7 @@ struct Pass {
 class PassPipeline {
     PassContext &_context;
     OptimizationDiagnostics &_diagnostics;
+    bool _cleanup_converged{};
 
   public:
     PassPipeline(PassContext &context, OptimizationDiagnostics &diagnostics)
@@ -58,6 +60,7 @@ class PassPipeline {
 #endif
 
 PassResult cleanup(PassContext &);
+PassResult forward_call_fields(PassContext &);
 PassResult structured_dataflow(PassContext &);
 PassResult private_store_dce(PassContext &);
 PassResult reuse_expressions(PassContext &);

@@ -69,6 +69,35 @@ jobs:
             build/*/CMakeFiles/CMakeConfigureLog.yaml
             build/*/Testing/Temporary/*
 
+  clang-cpu-autodiff:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang and the LLVM 22 JIT development files
+        run: |
+          curl --fail --silent --show-error --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' \
+            | sudo tee /etc/apt/sources.list.d/llvm-22.list
+          sudo apt-get update
+          sudo apt-get install -y clang-22 llvm-22-dev libpolly-22-dev libstdc++-14-dev ninja-build
+      - name: Configure CPU and autodiff without the optional Embree dependency
+        run: >-
+          cmake -S . -B build/clang-cpu -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DLLVM_DIR="$(llvm-config-22 --cmakedir)"
+          -DRUNES_ENABLE_CPU=ON -DRUNES_ENABLE_AUTODIFF=ON
+          -DRUNES_ENABLE_RAYTRACING=OFF -DRUNES_ENABLE_GRAPHICS=OFF
+          -DRUNES_BUILD_TESTS=ON -DRUNES_BUILD_EXAMPLES=OFF
+      - name: Build
+        run: cmake --build build/clang-cpu --parallel 4
+      - name: Require autodiff execution on the LLVM backend
+        run: ctest --test-dir build/clang-cpu -R '^runes[.]autodiff[.]cpu$' --no-tests=error --output-on-failure
+      - name: Remaining host tests
+        run: ctest --test-dir build/clang-cpu -L host -E '^runes[.]autodiff[.]cpu$' --no-tests=error --output-on-failure -j 4
+
   portable-components:
     runs-on: ubuntu-24.04
     strategy:

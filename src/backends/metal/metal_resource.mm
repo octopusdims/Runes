@@ -6,12 +6,15 @@ namespace runes::metal::detail {
 
 std::shared_ptr<rhi::BufferState> MetalDevice::create_buffer(rhi::BufferDesc desc) {
     @autoreleasepool {
-        if (desc.element_size && desc.count > _device.maxBufferLength / desc.element_size) {
+        if (desc.element_size && std::max<std::size_t>(1, desc.count) > _device.maxBufferLength / desc.element_size) {
             throw std::length_error{"buffer exceeds the Metal device allocation limit"};
         }
         auto state = std::make_shared<MetalBuffer>();
         rhi::initialize_resource(*state, desc, shared_from_this());
-        state->handle = [_device newBufferWithLength:std::max<std::size_t>(1, state->size_bytes())
+        // Metal validates the pointee size even when the shader's logical count is zero.
+        // Keep that count unchanged, but provide storage for one complete element.
+        const auto allocation = std::max<std::size_t>({1, desc.element_size, state->size_bytes()});
+        state->handle = [_device newBufferWithLength:allocation
                                              options:MTLResourceStorageModeShared];
         if (state->handle == nil) {
             throw std::runtime_error{"Metal buffer allocation failed"};

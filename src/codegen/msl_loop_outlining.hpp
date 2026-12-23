@@ -35,14 +35,23 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
             n.kind == ir::NodeKind::trace_occluded || ir::is_subgroup_node(n.kind)) return {};
 
     std::vector<MslLoopOutline> result;
+    // Track the first top-level statement that can populate each array,
+    // including stores inside a conditional or an earlier loop.
+    std::vector<const ir::Statement *> first_write(function.private_allocations.size());
     for (const auto &loop : function.block(function.entry_block).statements) {
-        if (loop.kind != ir::StatementKind::for_ && loop.kind != ir::StatementKind::while_ &&
-            loop.kind != ir::StatementKind::loop) continue;
+        const bool candidate = loop.kind == ir::StatementKind::for_ || loop.kind == ir::StatementKind::while_ ||
+                               loop.kind == ir::StatementKind::loop;
         MslLoopOutline outline{.statement = &loop, .index = result.size()};
         std::set<ir::NodeId> used, declared;
         std::vector<ir::NodeId> pending;
         bool supported = true;
         const auto statement = [&](auto &&self, const ir::Statement &s) -> void {
+            if (s.kind == ir::StatementKind::private_write && s.index < first_write.size() && !first_write[s.index])
+                first_write[s.index] = &loop;
+            for (const auto block : {s.body, s.else_body})
+                if (block != ir::invalid_block)
+                    for (const auto &child : function.block(block).statements) self(self, child);
+            if (!candidate) return;
             if (s.kind == ir::StatementKind::return_ || s.kind == ir::StatementKind::barrier ||
                 s.kind == ir::StatementKind::tile_dot) supported = false;
             if (s.kind == ir::StatementKind::declare_local || s.kind == ir::StatementKind::for_)
@@ -59,11 +68,9 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
             if (s.kind == ir::StatementKind::private_write) outline.private_arrays.insert(s.index);
             for (const auto id : s.operands)
                 if (id != ir::invalid_node) pending.push_back(id);
-            for (const auto block : {s.body, s.else_body})
-                if (block != ir::invalid_block)
-                    for (const auto &child : function.block(block).statements) self(self, child);
         };
         statement(statement, loop);
+        if (!candidate) continue;
         std::vector<bool> visited(function.nodes.size());
         while (!pending.empty()) {
             const auto id = pending.back();
@@ -84,6 +91,13 @@ inline std::vector<MslLoopOutline> msl_loop_outlines(const ir::Function &functio
                     outline.parameters.insert(n.index);
                 break;
             case ir::NodeKind::private_read:
+                // Apple M4 can read zeros through an outlined thread float
+                // array reference even with a volatile load temporary. Keep
+                // dynamic reads of previously populated arrays in the caller.
+                if (n.index < first_write.size() && first_write[n.index] && first_write[n.index] != &loop &&
+                    n.type == runes::type_of<float>() &&
+                    function.node(n.operands[0]).kind != ir::NodeKind::constant)
+                    supported = false;
                 outline.private_arrays.insert(n.index);
                 break;
             case ir::NodeKind::buffer_size:

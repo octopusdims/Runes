@@ -81,14 +81,33 @@ inline Fixture multi_texture_fixture(const Device &device, unsigned count, unsig
         });
 }
 
+enum class HelperBody { nested, arithmetic, cold_branch, mixed_branch };
 inline Fixture callable_fixture(const Device &device, unsigned count, unsigned depth, bool calls,
-                                std::optional<CallPolicy> policy = {}) {
+                                std::optional<CallPolicy> policy = {}, HelperBody body = HelperBody::nested) {
     auto input = device.create_buffer<float>(1);
     require(input.upload_at(0, 1.f));
     auto output = device.create_buffer<float>(1);
     const auto start = Clock::now();
     Callable<float(float)> helper;
-    if (calls) {
+    if (body != HelperBody::nested) {
+        // Arithmetic depth inside one helper, independent of call count.
+        // Exact for all measured inputs, with the same host oracle as +depth.
+        helper = [depth, body](Float x) {
+            Var y = x;
+            const auto expensive = [&] {
+                for (unsigned i = 0; i < depth; ++i) y = (y * .5f + .5f) * 2.f;
+            };
+            if (body == HelperBody::arithmetic) {
+                expensive();
+            } else {
+                // Runtime buffer input keeps the cold arm reachable. On 4096
+                // lanes the mixed case starts with about half on either path.
+                const float threshold = body == HelperBody::cold_branch ? 0.f : 2048.f;
+                if_else(x < threshold, expensive, [&] { y += static_cast<float>(depth); });
+            }
+            return y.load();
+        };
+    } else if (calls) {
         helper = [](Float x) { return x + 1.f; };
         for (unsigned i = 1; i < depth; ++i) {
             helper = Callable<float(float)>{[previous = helper](Float x) { return previous(x) + 1.f; }};
@@ -361,6 +380,22 @@ inline std::vector<Workload> workloads(bool smoke) {
                                   [=](const Device &d) { return callable_fixture(d, count, depth, true, policy); }});
                 result.push_back({"call_policy_struct", variant, "call_policy_struct" + key, count, depth,
                                   [=](const Device &d) { return struct_fixture(d, count, true, depth, policy); }});
+            }
+        }
+    }
+    for (auto count : (smoke ? std::vector<unsigned>{8} : std::vector<unsigned>{8, 32})) {
+        for (auto depth : (smoke ? std::vector<unsigned>{16} : std::vector<unsigned>{16, 32})) {
+            for (auto body : {HelperBody::arithmetic, HelperBody::cold_branch, HelperBody::mixed_branch}) {
+                const std::string name = body == HelperBody::arithmetic ? "call_policy_arithmetic" :
+                                         body == HelperBody::cold_branch ? "call_policy_cold_branch" :
+                                                                          "call_policy_mixed_branch";
+                const auto key = name + "/" + std::to_string(count) + "/" + std::to_string(depth);
+                for (auto policy : {CallPolicy::Inline, CallPolicy::Auto, CallPolicy::Preserve}) {
+                    const auto variant = policy == CallPolicy::Inline ? "Inline" :
+                                         policy == CallPolicy::Auto ? "Auto" : "Preserve";
+                    result.push_back({name, variant, key, count, depth,
+                                      [=](const Device &d) { return callable_fixture(d, count, depth, true, policy, body); }});
+                }
             }
         }
     }

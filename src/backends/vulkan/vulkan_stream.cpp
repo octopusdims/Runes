@@ -44,7 +44,8 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
     std::optional<double> gpu;
     if (work->context->queries) {
         const auto &ranges = work->commands.profile_ranges;
-        const auto count = static_cast<std::uint32_t>(2 + 2 * ranges.size());
+        auto &kernels = c.profile_data.kernels;
+        const auto count = static_cast<std::uint32_t>(2 + 2 * (ranges.size() + kernels.size()));
         std::vector<std::uint64_t> stamps(count);
         if (n.vk.vkGetQueryPoolResults(n.device, work->context->queries, 0, count, count * sizeof(std::uint64_t),
                                        stamps.data(), 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
@@ -56,6 +57,10 @@ std::optional<double> complete(const std::shared_ptr<NativeSubmission> &work) {
             if (const auto ms = elapsed(0); std::isfinite(ms) && ms > 0) gpu = ms;
             for (std::size_t i = 0; i < ranges.size(); ++i)
                 c.profile_data.intervals.push_back({ranges[i].name, elapsed(2 + i * 2)});
+            for (std::size_t i = 0; i < kernels.size(); ++i) {
+                kernels[i].gpu_ms = elapsed(2 + 2 * (ranges.size() + i));
+                kernels[i].timing_source = "vulkan_timestamp";
+            }
         }
     }
     return gpu;
@@ -201,9 +206,10 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(_native->vk.vkBeginCommandBuffer(context.command_buffer, &begin), "begin command buffer");
         const auto &ranges = work->commands.profile_ranges;
-        if (ranges.size() > (UINT32_MAX - 2u) / 2u)
+        const auto &kernels = c.profile_data.kernels;
+        if (ranges.size() + kernels.size() > (UINT32_MAX - 2u) / 2u)
             throw Failure{error("too many GPU intervals", ErrorCode::invalid_binding)};
-        const auto query_count = static_cast<std::uint32_t>(2 + 2 * ranges.size());
+        const auto query_count = static_cast<std::uint32_t>(2 + 2 * (ranges.size() + kernels.size()));
         context.reserve_queries(query_count);
         if (context.queries) {
             _native->vk.vkCmdResetQueryPool(context.command_buffer, context.queries, 0, query_count);
@@ -211,14 +217,26 @@ std::expected<std::shared_ptr<rhi::Completion>, Error> VulkanStream::enqueue_pre
                                              context.queries, 0);
         }
         VulkanCommandEncoder encoder{*work};
-        std::size_t next{};
+        std::size_t next{}, dispatch{};
         const auto stamp = [&](std::size_t index) {
             _native->vk.vkCmdWriteTimestamp2(context.command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                              context.queries, static_cast<std::uint32_t>(index));
         };
         for (std::size_t i = 0; i < work->commands.commands.size(); ++i) {
             if (context.queries && next < ranges.size() && ranges[next].first == i) stamp(2 + next * 2);
+            const bool measure = dispatch < kernels.size() && kernels[dispatch].command_index == i;
+            const auto query = 2 + 2 * (ranges.size() + dispatch);
+            const bool label = measure && _native->begin_label && _native->end_label;
+            if (label) {
+                VkDebugUtilsLabelEXT marker{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+                marker.pLabelName = kernels[dispatch].label.c_str();
+                _native->begin_label(context.command_buffer, &marker);
+            }
+            if (measure && context.queries) stamp(query);
             encoder.encode(work->commands.commands[i], device_id());
+            if (measure && context.queries) stamp(query + 1);
+            if (label) _native->end_label(context.command_buffer);
+            if (measure) ++dispatch;
             if (context.queries && next < ranges.size() && ranges[next].end == i + 1) {
                 stamp(3 + next * 2);
                 ++next;

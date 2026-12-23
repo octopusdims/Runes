@@ -32,15 +32,20 @@ ShaderDiskCache::ShaderDiskCache(ShaderCacheOptions options, std::string_view su
     while (!directory.has_filename() && directory.has_relative_path()) directory = directory.parent_path();
 }
 
-ShaderDiskCache::Path ShaderDiskCache::entry(std::string_view key) const {
+ShaderDiskCache::Path ShaderDiskCache::entry(std::string_view key, std::string_view suffix) const {
     if (!enabled() || !valid_key(key)) return {};
-    return _options.directory / ("v1-" + std::string(key) + _suffix);
+    return _options.directory / ("v1-" + std::string(key) + (suffix.empty() ? _suffix : std::string{suffix}));
 }
 
 bool ShaderDiskCache::owns(const Path &file) const {
     const auto name = file.filename().generic_string();
-    if (!name.starts_with("v1-") || !name.ends_with(_suffix)) return false;
-    return valid_key(std::string_view(name).substr(3, name.size() - 3 - _suffix.size()));
+    if (!name.starts_with("v1-")) return false;
+    const auto dot = name.rfind('.');
+    if (dot == name.npos || dot <= 3) return false;
+    const auto suffix = std::string_view(name).substr(dot);
+    if (suffix != _suffix && suffix != ".rnir" && !(_suffix == ".rnvk" && suffix == ".rnspv") &&
+        !(_suffix == ".rnmetal" && suffix == ".rnmsl")) return false;
+    return valid_key(std::string_view(name).substr(3, dot - 3));
 }
 
 bool ShaderDiskCache::readable(const Path &file, std::uintmax_t max_entry) const noexcept {

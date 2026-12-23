@@ -17,6 +17,7 @@
 namespace runes {
 class Device;
 class Kernel;
+namespace detail { class ShaderDiskCache; }
 namespace dsl { struct Function; }
 namespace ir { struct EntryLayout; }
 }
@@ -45,6 +46,9 @@ class DeviceImpl : public std::enable_shared_from_this<DeviceImpl> {
   public:
     DeviceImpl();
     virtual ~DeviceImpl();
+    // Intermediate compute artifacts share the backend's private directory and
+    // byte budget. Backends without persistence keep the default.
+    [[nodiscard]] virtual runes::detail::ShaderDiskCache *shader_disk_cache() noexcept { return nullptr; }
     [[nodiscard]] DeviceId device_id() const noexcept { return _id; }
     [[nodiscard]] virtual BackendKind kind() const noexcept = 0;
     [[nodiscard]] virtual std::string name() const = 0;

@@ -1,10 +1,12 @@
 #include "compiler.hpp"
+#include "compiler/entry_cache.hpp"
 #include "preparation_cache.hpp"
 #include "ast/function_publication.hpp"
 #include "core/reachable_blocks.hpp"
 #include <runes/runtime/kernel.hpp>
 #include <runes/runtime/capture.hpp>
 #include <runes/runtime/diagnostics.hpp>
+#include <runes/runtime/profiling.hpp>
 #include <runes/runtime/rhi/compute_features.hpp>
 #include <algorithm>
 #include <chrono>
@@ -63,13 +65,18 @@ std::expected<rhi::ComputeCompileRequest, Error> prepare_entry(
     const auto kind = device.kind();
     const bool functions = kind == rhi::BackendKind::interpreter || kind == rhi::BackendKind::vulkan ||
                            kind == rhi::BackendKind::cpu || kind == rhi::BackendKind::metal;
-    // The shared-body heuristic reduced preparation times but regressed
-    // execution in the scalar/record policy trials on Interpreter, Vulkan
-    // and LLVM. Metal still needs native measurements. Keep Auto on the
-    // inline baseline until a backend qualifies. Preserve remains explicit.
-    constexpr bool auto_preserve = false;
-    auto prepared = compiler::prepare_entry(
-        {std::move(source), layout, optimization, options.call_policy, functions, auto_preserve});
+    // No target has qualified the scalar trial as an execution-speed default.
+    // Trials stay per compile, never process-wide or implicit on another device.
+    const auto auto_profile = options.experimental_auto_preserve && !options.fast_math && options.optimize_ir
+        ? ir::AutoCallProfile::scalar_arithmetic : ir::AutoCallProfile::inline_only;
+    ArtifactStats stats;
+    auto prepared = compiler::prepare_cached_entry(
+        {std::move(source), layout, optimization, options.call_policy, functions, true, auto_profile},
+        device.shader_disk_cache(), stats);
+    if (auto *d = options.diagnostics) {
+        d->optimized_ir_cache_hit = stats.hit;
+        d->optimized_ir_cache_lookup_ms = stats.lookup_ms;
+    }
     if (!prepared) return std::unexpected(prepared.error());
     prepared->diagnostics.optimizations.budget_fallbacks += skipped;
     if (skipped) prepared->diagnostics.optimizations.fallbacks.push_back(
@@ -163,7 +170,15 @@ std::vector<ResourceAccess> compute_accesses(const ir::Function &function) {
 PipelineImpl::PipelineImpl(const ComputeCompileRequest &request)
     : prepared{request.prepared}, function{prepared->function},
       parameter_access{compute_accesses(*function)}, block_size{function->effective_block_size()},
-      requires_full_threadgroups{prepared->requirements.full_threadgroups}, immutable_bindings{request.immutable_bindings} {}
+      requires_full_threadgroups{prepared->requirements.full_threadgroups}, immutable_bindings{request.immutable_bindings} {
+    if (kernel_profiling_enabled()) {
+        profile_id = function->name + "-" + std::to_string(ir::stable_hash(*function)) +
+                     "-" + std::to_string(prepared->preparation_identity) +
+                     (request.options.fast_math ? "-fast-" : "-precise-") +
+                     std::to_string(block_size.x) + "x" + std::to_string(block_size.y) + "x" +
+                     std::to_string(block_size.z);
+    }
+}
 std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::compile(
     std::shared_ptr<const ir::Function> function, CompileOptions options, std::span<const CaptureBinding> captures) {
     if (options.diagnostics) *options.diagnostics = {};
@@ -229,6 +244,7 @@ std::expected<std::shared_ptr<PipelineImpl>, Error> DeviceImpl::lower(const Comp
     if (!request.options.diagnostics) return compile_impl(request);
     const auto begin = std::chrono::steady_clock::now();
     auto result = compile_impl(request);
+    if (result) request.options.diagnostics->kernel_id = (*result)->profile_id;
     request.options.diagnostics->backend_lowering_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     return result;

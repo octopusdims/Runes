@@ -132,6 +132,77 @@ void retained_aliases(Device &device) {
     }
 }
 
+void retained_fields(Device &device) {
+    using Fields = Struct<unsigned, unsigned, unsigned>;
+    Callable<Fields(Fields)> update = [](Fields v) {
+        return make_struct(v.get<0>() + 1u, v.get<1>(), v.get<2>() + v.get<1>());
+    };
+    // The middle field is also used to compute the third. It must stay in the ABI.
+    Callable<Fields(Fields)> advance = [](Fields v) {
+        return make_struct(v.get<0>() + 1u, v.get<1>(), v.get<2>());
+    };
+    Kernel1D kernel = [update, advance](BufferWrite<unsigned> out) {
+        const auto id = dispatch_id().x;
+        auto v = make_struct(id, id + 2u, id + 3u);
+        auto result = update(advance(advance(v)));
+        out.write(id, result.get<0>() + result.get<1>() + result.get<2>());
+    };
+    CompilationDiagnostics diagnostics;
+    auto shader = require(device.compile(kernel, {.call_policy = CallPolicy::Preserve, .diagnostics = &diagnostics}));
+    const auto &module = shader.prepared_ir()->module;
+    check(module.functions.size() == 2 && module.functions[0].value_count == 1 &&
+              module.functions[1].value_count == 3 && module.calls[0].arguments.size() == 2 &&
+              module.calls[1].arguments.size() == 2, "retained field forwarding changed a live input or missed a site");
+    check(diagnostics.preparation.optimizations.forwarded_call_fields == 2 &&
+              dump_diagnostics(diagnostics.preparation).find("forwarded_call_fields=2") != std::string::npos,
+          "retained field savings missing from pass diagnostics");
+    retained_codegen(*shader.prepared_ir());
+    auto output = device.create_buffer<unsigned>(retained_count);
+    CommandEncoder commands;
+    require(commands.dispatch(shader(output), retained_count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < retained_count; ++i)
+        check(values[i] == 4u * i + 10u, "retained field forwarding changed execution");
+}
+
+void arithmetic_policy(Device &device) {
+    Callable<float(float)> helper = [](Float x) {
+        Var y = x;
+        for (unsigned i = 0; i < 16; ++i) y = (y * .5f + .5f) * 2.f;
+        return y.load();
+    };
+    Kernel1D kernel = [helper](BufferWrite<float> out) {
+        const auto id = dispatch_id().x;
+        Var y = dsl::cast<float>(id);
+        for (unsigned i = 0; i < 8; ++i) y = helper(y);
+        out.write(id, y);
+    };
+    const auto candidate = require(ir::lower_entry(kernel.ast_ptr(), {.call_policy = CallPolicy::Auto,
+        .auto_profile = ir::AutoCallProfile::scalar_arithmetic}));
+    check(candidate.function->module.functions.size() == 1 && candidate.function->module.calls.size() == 8,
+          "repeated arithmetic did not use the selected Auto profile");
+    const auto baseline = require(ir::lower_entry(kernel.ast_ptr(), {.call_policy = CallPolicy::Auto,
+        .auto_profile = ir::AutoCallProfile::inline_only}));
+    check(baseline.function->module.functions.empty(), "inline profile retained arithmetic");
+    check(std::none_of(baseline.function->nodes.begin(), baseline.function->nodes.end(), [](const auto &n) {
+        return n.type == type_of<bool>();
+    }), "straight-line helpers kept a redundant return flag");
+    auto baseline_shader = require(device.compile(kernel));
+    check(baseline_shader.prepared_ir()->module.functions.empty(), "unqualified Auto profile enabled by default");
+    auto shader = require(device.compile(kernel, {.experimental_auto_preserve = true}));
+    check(shader.prepared_ir()->module.functions.size() == 1, "Auto trial reused the inline preparation");
+    auto fast = require(device.compile(kernel, {.fast_math = true, .experimental_auto_preserve = true}));
+    check(fast.prepared_ir()->module.functions.empty(), "Auto trial qualified unmeasured fast math");
+    auto output = device.create_buffer<float>(retained_count);
+    CommandEncoder commands;
+    require(commands.dispatch(shader(output), retained_count));
+    require(require(device.submit(std::move(commands))).wait());
+    const auto values = require(output.download());
+    for (unsigned i = 0; i < retained_count; ++i)
+        check(values[i] == float(i + 8 * 16), "Auto changed arithmetic results");
+}
+
 void retained_policies(Device &device) {
     Callable<unsigned(BufferReadWrite<unsigned>, unsigned)> next = [](BufferReadWrite<unsigned> buffer, UInt i) {
         return buffer.atomic_fetch_add(i, 1u);
@@ -297,6 +368,8 @@ void retained_cases(Device &device) {
     retained_ir_validation();
     retained_restrictions();
     retained_policies(device);
+    retained_fields(device);
+    arithmetic_policy(device);
     retained_aliases(device);
     retained_loop(device);
     retained_groups(device);

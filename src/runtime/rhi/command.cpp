@@ -1,10 +1,23 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include "dispatch_validation.hpp"
+#include <runes/compiler.hpp>
+#include <atomic>
+#include <cstdlib>
 
 #include <algorithm>
 #include <limits>
 #include <optional>
 #include <unordered_map>
+
+namespace runes {
+bool kernel_profiling_enabled() noexcept {
+    static const bool enabled = [] {
+        const auto *value = std::getenv("RUNES_KERNEL_PROFILE");
+        return value && std::string_view(value) == "1";
+    }();
+    return enabled;
+}
+} // namespace runes
 
 namespace runes::detail {
 std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command) {
@@ -113,6 +126,38 @@ std::expected<void, Error> validate_dispatch(const rhi::DispatchCommand &command
 } // namespace runes::detail
 
 namespace runes::rhi {
+void CommandList::initialize_profile(Completion &completion) const {
+    static std::atomic<std::uint64_t> sequence{};
+    auto &out = completion.profile_data;
+    out.dependency_count = dependencies.size();
+    const bool detailed = kernel_profiling_enabled();
+    const auto serial = detailed ? sequence.fetch_add(1, std::memory_order_relaxed) : 0;
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+        auto *cmd = std::get_if<DispatchCommand>(&commands[i]);
+        if (!cmd) continue;
+        ++out.dispatch_count;
+        if (!detailed) continue;
+        const auto &pipeline = *cmd->pipeline;
+        auto &k = out.kernels.emplace_back();
+        k.kernel_id = pipeline.profile_id;
+        const auto *run = std::getenv("RUNES_PROFILE_RUN");
+        k.label = std::string{run && *run ? run : "Runes"} + "/s" + std::to_string(serial) +
+                  "/d" + std::to_string(out.dispatch_count) + "/" + k.kernel_id;
+        k.command_index = i;
+        k.grid = cmd->dispatch;
+        k.block = pipeline.block_size;
+        const auto &metrics = pipeline.prepared->diagnostics.optimized;
+        k.private_bytes = metrics.private_bytes;
+        k.shared_bytes = metrics.shared_bytes;
+        for (std::size_t p = 0; p < pipeline.parameter_access.size(); ++p) {
+            if (pipeline.function->parameters[p].kind == ParameterKind::value) continue;
+            const auto access = pipeline.parameter_access[p];
+            k.read_bindings += access != ResourceAccess::write;
+            k.write_bindings += access != ResourceAccess::read;
+        }
+    }
+}
+
 namespace {
 Error invalid(std::string message) { return Error{.code = ErrorCode::invalid_binding, .message = std::move(message)}; }
 

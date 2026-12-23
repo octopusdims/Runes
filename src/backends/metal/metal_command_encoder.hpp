@@ -17,6 +17,9 @@ class MetalCommandEncoder {
         std::uint32_t height{0};
     };
     explicit MetalCommandEncoder(id<MTLDevice> device) : _device{device} {}
+    __strong id<MTLCounterSampleBuffer> samples{nil};
+    const KernelProfile *profile{};
+    std::size_t sample_index{};
     std::expected<void, Error> encode(const rhi::RecordedCommand &recorded, const rhi::NativeCommandContext &context,
                                       std::vector<PendingReadback> &readbacks);
 };

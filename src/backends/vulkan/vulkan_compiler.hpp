@@ -22,6 +22,7 @@ struct VulkanProgram {
     std::shared_ptr<ShaderModule> shader;
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
+    bool has_statistics{};
     ~VulkanProgram();
     void specialize(ThreadgroupSize block_size, CompilationDiagnostics *diagnostics);
 };

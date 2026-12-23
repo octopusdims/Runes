@@ -41,7 +41,7 @@ inline void check(bool value, const char *message) { if (!value) throw std::runt
 struct Options {
     std::string backend{"interpreter"}, output{"dsl-cost"}, filter, cpu{"unspecified"}, driver{"unreported"}, environment{"unreported"};
     unsigned warmups{3}, samples{30}, first_samples{7};
-    bool smoke{false};
+    bool smoke{false}, policy_batches{false}, trial_auto{false};
 };
 
 inline Device create_device(const std::string &backend) {
@@ -68,6 +68,7 @@ struct Program {
     std::vector<std::shared_ptr<const ir::Function>> flat;
     std::size_t capture_count{};
     std::optional<CallPolicy> policy;
+    ir::AutoCallProfile auto_profile{ir::AutoCallProfile::inline_only};
     double construction_us{};
     std::function<Compiled(const Device &)> compile;
     std::function<Verification(const Device &)> verify;
@@ -106,7 +107,8 @@ Fixture compute_fixture(Factory factory, Verify verify, double setup_us = 0,
         // Generic inspection defaults to Inline, independent of Device::compile.
         // For policy comparisons also lower the offline codegen input with that policy.
         if (policy)
-            program.flat = {require(ir::lower_entry(kernel.ast_ptr(), {.call_policy = *policy})).function};
+            program.flat = {require(ir::lower_entry(kernel.ast_ptr(), {.call_policy = *policy,
+                .auto_profile = program.auto_profile})).function};
         else
             program.flat = {entry.ir_ptr()};
         program.capture_count = entry.captures().size();
@@ -183,14 +185,15 @@ inline std::vector<compiler::PreparedEntry> prepare(const Program &program) {
     std::vector<compiler::PreparedEntry> result;
     for (const auto &source : program.recorded)
         result.push_back(require(compiler::prepare_entry({.source = source,
-            .call_policy = program.policy.value_or(CallPolicy::Inline)})));
+            .call_policy = program.policy.value_or(CallPolicy::Inline), .auto_profile = program.auto_profile})));
     return result;
 }
 
 inline std::vector<ir::ASTToIRResult> finalize(const Program &program) {
     std::vector<ir::ASTToIRResult> result;
     for (const auto &f : program.recorded)
-        result.push_back(require(ir::lower_entry(f, {.call_policy = program.policy.value_or(CallPolicy::Inline)})));
+        result.push_back(require(ir::lower_entry(f, {.call_policy = program.policy.value_or(CallPolicy::Inline),
+            .auto_profile = program.auto_profile})));
     return result;
 }
 
@@ -266,7 +269,8 @@ void measure_policy_dispatch(const Device &device, const K &kernel, CallPolicy p
     const auto &expected = row.verification.expected;
     auto output = device.create_buffer<float>(row.items_per_dispatch * expected.size());
     CompilationDiagnostics diagnostics;
-    auto shader = require(device.compile(kernel, {.call_policy = policy, .diagnostics = &diagnostics}));
+    auto shader = require(device.compile(kernel, {.call_policy = policy, .diagnostics = &diagnostics,
+        .experimental_auto_preserve = options.trial_auto && policy == CallPolicy::Auto}));
     row.artifact_bytes = diagnostics.artifact_bytes;
     count_function(*shader.prepared_ir(), row.runtime);
     Samples gpu;

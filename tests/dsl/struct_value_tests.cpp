@@ -240,6 +240,17 @@ void lifetime_and_validation() {
     require(codegen::compile_spirv(runes::tests::ir_fixture(source.ast_function())));
 #endif
     auto bad = std::make_shared<ir::Function>(runes::tests::ir_fixture(source.ast_function()));
+    const auto flat = ir::lower_aggregates(bad);
+    const auto prepared = require(ir::prepare_function(bad, {.enabled = false}));
+    check(prepared.diagnostics.optimization_passes.size() == 1, "mandatory aggregate lowering not reported");
+    const auto &lowering = prepared.diagnostics.optimization_passes.front();
+    check(lowering.name == "aggregate-lowering" && lowering.changed &&
+              lowering.exit_reason == ir::PassExitReason::changed && lowering.elapsed_ms >= 0 &&
+              lowering.before.nodes == bad->nodes.size() && lowering.after.nodes == flat->nodes.size() &&
+              lowering.node_delta == static_cast<std::ptrdiff_t>(flat->nodes.size()) -
+                                         static_cast<std::ptrdiff_t>(bad->nodes.size()) &&
+              ir::stable_hash(*prepared.function) == ir::stable_hash(*flat),
+          "aggregate lowering measurement or result differs");
     for (auto &node : bad->nodes)
         if (node.kind == ir::NodeKind::aggregate_extract) {
             node.index = 99;

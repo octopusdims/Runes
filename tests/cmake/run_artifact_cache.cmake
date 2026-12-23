@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20)
+
+string(RANDOM LENGTH 20 suffix)
+set(directory "${CMAKE_CURRENT_BINARY_DIR}/runes-artifact-${suffix}")
+if(EXISTS "${directory}")
+    message(FATAL_ERROR "Expected a fresh cache directory")
+endif()
+file(MAKE_DIRECTORY "${directory}")
+foreach(phase IN ITEMS cold warm)
+    execute_process(COMMAND "${TEST_PROGRAM}" "--${phase}" WORKING_DIRECTORY "${directory}"
+                    RESULT_VARIABLE status TIMEOUT 30)
+    if(NOT "${status}" STREQUAL "0")
+        file(REMOVE_RECURSE "${directory}")
+        message(FATAL_ERROR "Cross-process cache test failed on ${phase} run (${status})")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${directory}")

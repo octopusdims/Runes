@@ -8,6 +8,7 @@
 #include <runes/runtime/rhi/device_interface.hpp>
 #include <atomic>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <tuple>
 
@@ -19,6 +20,7 @@ bool native_interop_callback_running() noexcept;
 #endif
 
 struct NativeDevice {
+    InitializationTimings initialization;
     VkInstance instance{};
     VolkInstanceTable instance_api{};
     VkPhysicalDevice physical{};
@@ -26,6 +28,8 @@ struct NativeDevice {
     VolkDeviceTable vk{};
     VmaAllocator allocator{};
     VkDebugUtilsMessengerEXT messenger{};
+    PFN_vkCmdBeginDebugUtilsLabelEXT begin_label{};
+    PFN_vkCmdEndDebugUtilsLabelEXT end_label{};
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceFloatControlsProperties float_controls{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES};
     std::vector<VkQueue> queues;
@@ -40,12 +44,23 @@ struct NativeDevice {
     bool vertex_stores{false}, fragment_stores{false};
     bool ray_tracing{false};
     std::optional<runes::detail::ShaderDiskCache> pipeline_cache;
-    VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
+    bool pipeline_binary_enabled{};
+    mutable std::once_flag acceleration_once;
+    mutable VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_limits{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+    const VkPhysicalDeviceAccelerationStructurePropertiesKHR &ray_limits() const {
+        std::call_once(acceleration_once, [this] {
+            VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            props.pNext = &acceleration_limits;
+            instance_api.vkGetPhysicalDeviceProperties2(physical, &props);
+        });
+        return acceleration_limits;
+    }
     std::atomic<bool> lost{false};
     std::atomic<unsigned> validation_errors{0};
     // Covers all VkQueue access and committed image layouts, including presentation.
     std::recursive_mutex submit_mutex;
+    bool capture_statistics{};
     ~NativeDevice();
 };
 
@@ -65,7 +80,12 @@ class VulkanDevice final : public rhi::DeviceImpl {
     std::mutex interop_mutex;
     std::shared_ptr<VulkanInteropRegistry> interop_registry;
 #endif
+    std::mutex profile_mutex;
+    std::map<std::string, std::weak_ptr<VulkanProgram>> profiled_programs;
     explicit VulkanDevice(std::shared_ptr<NativeDevice> n) : native{std::move(n)} {}
+    runes::detail::ShaderDiskCache *shader_disk_cache() noexcept override {
+        return native->pipeline_cache ? &*native->pipeline_cache : nullptr;
+    }
     rhi::BackendKind kind() const noexcept override { return rhi::BackendKind::vulkan; }
     std::string name() const override { return "Vulkan: " + std::string{native->properties.deviceName}; }
     DeviceCapabilities capabilities() const noexcept override { return native->capabilities; }

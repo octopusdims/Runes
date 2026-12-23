@@ -48,6 +48,8 @@ void fixed_point_budget() {
         check(pass.name == (i % 2 ? "observe" : "grow") && pass.iteration == i / 2,
               "pipeline changed pass order or iteration numbering");
         check(pass.changed == (i % 2 == 0) && pass.elapsed_ms >= 0, "pass change or timing report is invalid");
+        check(pass.specialization_nodes_added == (i % 2 == 0 ? 1u : 0u),
+              "growth budget counter leaked across pass boundaries");
     }
     context.statistics.specialization_nodes_added = 10;
     context.work.remaining = ir::detail::SpecializationWorkBudget::default_limit - 10;
@@ -56,6 +58,24 @@ void fixed_point_budget() {
     check(exhausted.budget_exhausted && exhausted.exit_reason == ir::PassExitReason::budget_exhausted &&
               diagnostics.exit_reason == ir::PipelineExitReason::converged && diagnostics.iterations == 1,
           "budget fallback failed to converge or lost its exit reason");
+}
+void redundant_cleanup() {
+    ir::Function f;
+    f.blocks.push_back({.id = 0});
+    ir::OptimizationDiagnostics d;
+    ir::detail::PassContext context{f, d.optimizations, {}};
+    ir::detail::PassPipeline pipeline{context, d};
+    const ir::detail::Pass cleanup{"cleanup", ir::detail::cleanup};
+    check(pipeline.run(cleanup, 0).has_value() && pipeline.run(cleanup, 1).has_value() &&
+              d.optimization_passes.back().exit_reason == ir::PassExitReason::reused,
+          "converged cleanup reprocessed unchanged IR");
+    check(pipeline.run({"add-unused", [](ir::detail::PassContext &ctx) -> ir::detail::PassResult {
+              ctx.function.nodes.push_back({.id = 0, .kind = ir::NodeKind::constant, .type = type_of<bool>()});
+              return {.changed = true};
+          }}, 1).has_value(), "failed to mutate cleanup input");
+    auto rerun = pipeline.run(cleanup, 2);
+    check(rerun && *rerun && f.nodes.empty() && d.optimization_passes.back().node_delta == -1,
+          "cleanup reused a stale result after IR mutation");
 }
 void analysis_invalidation() {
     ir::Function function;
@@ -75,9 +95,24 @@ void analysis_invalidation() {
                                         }},
                                        0);
     check(detached && *detached, "detach pass did not complete");
+    const auto &pass = diagnostics.optimization_passes.back();
+    check(pass.statement_delta == -1 && pass.node_delta == 0 &&
+              ir::dump_diagnostics(pass).find("statement_delta=-1") != std::string::npos,
+          "shrinking pass did not report a signed delta");
     check(!context.analyses.reachable_blocks(function)[1], "changed pass retained a stale reachability cache");
     ir::detail::PassContext independent{function, diagnostics.optimizations, {}};
     check(!independent.analyses.reachable_blocks(function)[1], "analysis leaked across preparation contexts");
+    const auto growth = pipeline.run({"append",
+                                      [](ir::detail::PassContext &ctx) -> ir::detail::PassResult {
+                                          auto &nodes = ctx.function.nodes;
+                                          nodes.push_back({.id = static_cast<ir::NodeId>(nodes.size()),
+                                                           .kind = ir::NodeKind::constant, .type = type_of<bool>()});
+                                          return {.changed = true};
+                                      }}, 1);
+    const auto &appended = diagnostics.optimization_passes.back();
+    check(growth && *growth && appended.node_delta == 1 && appended.statement_delta == 0 &&
+              appended.before.statements == 0 && appended.after.nodes == 2,
+          "metrics were stale or a growing pass did not report its delta");
 }
 
 #ifndef NDEBUG
@@ -104,6 +139,7 @@ void invalid_stage_diagnostics() {
 int main() {
     try {
         fixed_point_budget();
+        redundant_cleanup();
         analysis_invalidation();
 #ifndef NDEBUG
         invalid_stage_diagnostics();

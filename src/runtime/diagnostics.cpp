@@ -53,15 +53,7 @@ std::string dump_diagnostics(const PreparationDiagnostics &d) {
         << " private_writes_removed=" << d.optimizations.private_writes_removed
         << " region_expressions_reused=" << d.optimizations.regional_expressions_reused
         << " immutable_reads=" << d.optimizations.immutable_reads_reused << '\n';
-    for (const auto &pass : d.optimization_passes)
-        out << "pass: " << pass.name << " iteration=" << pass.iteration << " milliseconds=" << pass.elapsed_ms
-            << " nodes=" << pass.before.nodes << "->" << pass.after.nodes << " statements=" << pass.before.statements
-            << "->" << pass.after.statements << " constants=" << pass.constants_folded
-            << " branches=" << pass.branches_removed << " dead_nodes=" << pass.dead_nodes_removed
-            << " dead_statements=" << pass.dead_statements_removed << " reused=" << pass.expressions_reused
-            << " private_forwarded=" << pass.private_reads_forwarded
-            << " changed=" << pass.changed << " exit=" << ir::to_string(pass.exit_reason)
-            << " immutable_reused=" << pass.immutable_reads_reused << '\n';
+    for (const auto &pass : d.optimization_passes) out << ir::dump_diagnostics(pass);
     for (const auto &fallback : d.optimizations.fallbacks)
         out << "fallback: " << fallback.reason << " count=" << fallback.count << '\n';
     for (const auto &s : d.expansion_sources) {

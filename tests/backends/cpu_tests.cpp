@@ -259,6 +259,10 @@ void compilation_cache() {
         Kernel1D kernel = [increment](BufferWrite<float> out) { out.write(0u, increment); };
         CompilationDiagnostics diagnostics;
         auto pipeline = check(device.compile(kernel, {.fast_math = fast_math, .diagnostics = &diagnostics}));
+        if (increment == 3.f)
+            require(diagnostics.optimized_ir_cache_hit == expect_cached && diagnostics.optimized_ir_cache_lookup_ms &&
+                        !diagnostics.codegen_cache_hit && !diagnostics.codegen_cache_lookup_ms,
+                    "CPU optimization cache did not survive device recreation or recover from corruption");
         require(diagnostics.cpu_object_cache_hit == expect_cached &&
                     diagnostics.llvm_lowering_ms.has_value() != expect_cached &&
                     diagnostics.cpu_object_cache_lookup_ms && diagnostics.native_codegen_and_link_ms &&
