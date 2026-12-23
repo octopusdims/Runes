@@ -35,7 +35,15 @@ void check_device_queues(const Device &device) {
     check(native->queues.size() == native->families.size() && native->family < native->queues.size(),
           "Vulkan queue slots must retain the physical family indices");
     for (std::size_t i = 0; i < native->queues.size(); ++i) {
-        const bool expected = i == native->family || (native->swapchain_supported && native->families[i].queueCount);
+        bool candidate = native->swapchain_supported && native->families[i].queueCount;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (candidate) {
+            const auto supports = reinterpret_cast<PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR>(
+                vkGetInstanceProcAddr(native->instance, "vkGetPhysicalDeviceWin32PresentationSupportKHR"));
+            if (supports) candidate = supports(native->physical, static_cast<std::uint32_t>(i));
+        }
+#endif
+        const bool expected = i == native->family || candidate;
         check((native->queues[i] != VK_NULL_HANDLE) == expected, "unexpected Vulkan queue selection");
     }
 }

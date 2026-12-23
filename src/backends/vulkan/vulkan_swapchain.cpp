@@ -234,11 +234,12 @@ class VulkanSwapchain final : public rhi::SwapchainImpl, public std::enable_shar
         bool supported = false;
         for (unsigned k = 0; k < n->queues.size(); ++k) {
             const unsigned index = k == 0 ? n->family : k <= n->family ? k - 1 : k;
+            if (!n->queues[index]) continue;
             VkBool32 present{};
             check(n->instance_api.vkGetPhysicalDeviceSurfaceSupportKHR(n->physical, index, _surface->handle,
                                                                        &present),
                   "query presentation queue");
-            if (present && n->queues[index]) {
+            if (present) {
                 g->family = index;
                 supported = true;
                 break;

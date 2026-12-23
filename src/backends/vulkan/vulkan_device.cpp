@@ -364,8 +364,13 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
             // Installed volk libraries may have been built without WSI platform
             // defines. Load the selected platform entry points explicitly.
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-            n->instance_api.vkCreateWin32SurfaceKHR = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
-                vkGetInstanceProcAddr(n->instance, "vkCreateWin32SurfaceKHR"));
+            if (options.enable_presentation && has(available, VK_KHR_WIN32_SURFACE_EXTENSION_NAME)) {
+                n->instance_api.vkCreateWin32SurfaceKHR = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
+                    vkGetInstanceProcAddr(n->instance, "vkCreateWin32SurfaceKHR"));
+                n->instance_api.vkGetPhysicalDeviceWin32PresentationSupportKHR =
+                    reinterpret_cast<PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR>(
+                        vkGetInstanceProcAddr(n->instance, "vkGetPhysicalDeviceWin32PresentationSupportKHR"));
+            }
 #endif
 #ifdef VK_USE_PLATFORM_XLIB_KHR
             n->instance_api.vkCreateXlibSurfaceKHR = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
@@ -505,14 +510,25 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         std::vector<VkDeviceQueueCreateInfo> queues;
         // Streams and interop use the primary family. Only presentation may
         // need another family, selected when the actual surface is available.
-        for (unsigned k = 0; k < n->families.size(); ++k)
-            if (n->families[k].queueCount && (k == n->family || n->swapchain_supported)) {
-                VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-                q.queueFamilyIndex = k;
-                q.queueCount = 1;
-                q.pQueuePriorities = &priority;
-                queues.push_back(q);
-            }
+        const auto needs_queue = [&](unsigned k) {
+            if (k == n->family) return true;
+            if (!n->swapchain_supported) return false;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+            // Win32 can rule out families before a window exists. Xlib and
+            // Wayland need a display connection, so retain all candidates.
+            if (auto supports = n->instance_api.vkGetPhysicalDeviceWin32PresentationSupportKHR)
+                return supports(n->physical, k) == VK_TRUE;
+#endif
+            return true;
+        };
+        for (unsigned k = 0; k < n->families.size(); ++k) {
+            if (!n->families[k].queueCount || !needs_queue(k)) continue;
+            VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            q.queueFamilyIndex = k;
+            q.queueCount = 1;
+            q.pQueuePriorities = &priority;
+            queues.push_back(q);
+        }
         VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         create.pNext = options.enable_optional_compute_features ? static_cast<void *>(&f11) : static_cast<void *>(&f12);
         VkPhysicalDeviceFeatures supported{};

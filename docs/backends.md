@@ -105,7 +105,7 @@ auto device = runes::vulkan::create_device({
 ### Submission, synchronization, and raster
 
 - Compute, transfers, and raster share one native queue; `vulkan_resource_state` tracks each resource's last writer, active reader scopes, and image layouts across command lists and emits `Synchronization2` barriers automatically.
-- Headless applications can set `DeviceOptions::enable_presentation = false` to skip surface discovery and request only the main graphics/compute queue. With swapchains enabled, the device reserves one queue per nonempty family because the surface may require a different family. Stream and interop submissions always use the main queue.
+- Headless applications can set `DeviceOptions::enable_presentation = false` to skip surface discovery and request only the main graphics/compute queue. With swapchains enabled, Win32 also reserves a queue from each other family reporting desktop presentation support. Without that query, including on Linux, all nonempty families remain candidates. The swapchain checks the actual surface before choosing a queue. Stream and interop submissions always use the main queue.
 - Retired submission contexts pool up to 16 host-visible staging buffers (≤4 MiB per context) and reuse timestamp query pools for `begin_interval`/`end_interval` profiling.
 - Graphics uses `VK_KHR_dynamic_rendering` with vertex pulling and a negative-height viewport so host vertex layouts and top-left coordinates match Metal.
 
