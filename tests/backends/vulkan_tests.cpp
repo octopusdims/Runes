@@ -30,11 +30,28 @@ void require(std::expected<void, Error> r) {
 void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error{message};
 }
+void check_device_queues(const Device &device) {
+    const auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
+    check(native->queues.size() == native->families.size() && native->family < native->queues.size(),
+          "Vulkan queue slots must retain the physical family indices");
+    for (std::size_t i = 0; i < native->queues.size(); ++i) {
+        const bool expected = i == native->family || (native->swapchain_supported && native->families[i].queueCount);
+        check((native->queues[i] != VK_NULL_HANDLE) == expected, "unexpected Vulkan queue selection");
+    }
+}
 void compute_only_device() {
     auto device = require(vulkan::create_device({.validation = std::getenv("RUNES_VULKAN_VALIDATION") != nullptr,
                                                  .enable_presentation = false}));
     const auto native = std::dynamic_pointer_cast<vulkan::detail::VulkanDevice>(device.implementation())->native;
     check(!native->swapchain_supported, "compute-only device enabled presentation");
+    check_device_queues(device);
+    Kernel1D fill = [](BufferWrite<unsigned> output) { output.write(0u, 42u); };
+    auto pipeline = require(device.compile(fill));
+    auto output = device.create_buffer<unsigned>(1);
+    CommandEncoder encoder;
+    require(encoder.dispatch(pipeline(output), 1u));
+    require(require(device.submit(std::move(encoder))).wait());
+    check(require(output.download_at(0)) == 42u, "compute-only queue did not complete a dispatch");
     std::set<std::string> names;
     for (const auto &[name, ms] : vulkan::initialization_timings(device))
         check(ms >= 0 && names.insert(name).second, "invalid or duplicate initialization measurement");
@@ -962,6 +979,7 @@ int main() {
             return selected.error().code == ErrorCode::backend_unavailable ? 77 : 1;
         }
         auto device = std::move(*selected);
+        check_device_queues(device);
         compute_only_device();
         pipeline_binary_cache(device);
         released_shader_module(device);

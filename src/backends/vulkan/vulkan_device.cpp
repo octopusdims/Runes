@@ -503,8 +503,10 @@ std::expected<Device, Error> create_device(DeviceOptions options) {
         }
         float priority = 1;
         std::vector<VkDeviceQueueCreateInfo> queues;
+        // Streams and interop use the primary family. Only presentation may
+        // need another family, selected when the actual surface is available.
         for (unsigned k = 0; k < n->families.size(); ++k)
-            if (n->families[k].queueCount) {
+            if (n->families[k].queueCount && (k == n->family || n->swapchain_supported)) {
                 VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
                 q.queueFamilyIndex = k;
                 q.queueCount = 1;
